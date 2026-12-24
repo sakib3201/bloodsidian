@@ -1,0 +1,33 @@
+/// Bloodsidian: a light, native note app. For now, only a window that proves the setup.
+namespace bloodsidian
+
+@derive(Copy, Eq) pub enum Msg { Add, Reset }
+@derive(Copy) pub struct State { count: u64 = 0 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.label("Bloodsidian is set up")
+        v.label("Clicked ${s.count} times")
+        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("add", "Add one", .Add)
+            v.button("reset", "Reset", .Reset)
+        }
+    }
+}
+
+fn update(mut s: State, msg: Msg) {
+    match msg {
+        .Add => s.count += 1
+        .Reset => s.count = 0
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    update(mut s, msg)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } { ui.app.run("Bloodsidian", 960.0, 640.0, State {}, draw, on) }
+}

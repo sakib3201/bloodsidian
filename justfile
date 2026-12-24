@@ -1,0 +1,28 @@
+export BLOOD_CC := justfile_directory() / ".toolchain/bin/clang"
+
+# List the commands
+default:
+    @just --list
+
+# Prepare .toolchain/ (once, or after changing versions)
+setup:
+    tools/setup.sh
+
+# Build and open the app
+run: build
+    ./bin/bloodsidian
+
+# Build the app
+build:
+    @test -x "$BLOOD_CC" || { echo "Run 'just setup' first."; exit 1; }
+    mkdir -p bin
+    blood build bloodsidian.main -o ./bin/bloodsidian
+
+# Run the app's tests
+test:
+    blood test app/
+
+# Type check and lint the app
+check:
+    blood check app/
+    blood lint app/

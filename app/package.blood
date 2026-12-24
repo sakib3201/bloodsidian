@@ -1,0 +1,10 @@
+Package {
+    name: "bloodsidian"
+    version: "0.1.0"
+    entry: "bloodsidian.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.app", allow_ffi: true },
+    ]
+}
