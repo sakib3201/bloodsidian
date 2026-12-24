@@ -1,0 +1,3 @@
+# Embeds itself
+
+![[Embeds itself]]

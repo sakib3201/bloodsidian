@@ -1,0 +1,39 @@
+# Sample vault
+
+Invented notes for tests. Nothing here comes from a real vault. Keep the exact bytes: some files are wrong on purpose.
+
+| File | Checks |
+|---|---|
+| `Home.md` | links of every kind, a missing link, an embed |
+| `Garden plan.md` | heading links, block id, nested numbered list |
+| `Watering log.md` | tables, alignment, a link with `|` in a cell |
+| `Quote of the week.md` | nested quote |
+| `Every block.md` | every standard Markdown block |
+| `Callouts.md` | callout types, folding, nesting |
+| `Embeds.md` | embedded notes, sections, images, sizes |
+| `Embeds itself.md` | must stop at one level |
+| `Embed loop A.md` | two notes that embed each other, with B |
+| `Code.md` | Go, PHP, Blood, unknown language, diff, nested and unclosed fences |
+| `Diagrams.md` | one Mermaid diagram drawn in S5, one chart |
+| `Math.md` | math next to prices |
+| `Frontmatter only.md` | no body |
+| `Frontmatter broken.md` | never closed |
+| `Frontmatter odd.md` | comments and quoting to preserve |
+| `Not frontmatter.md` | a rule that is not frontmatter |
+| `Empty.md` | zero bytes |
+| `Only blank lines.md` | nothing to show |
+| `No final newline.md` | must stay without one |
+| `Windows line endings.md` | CR LF must be kept |
+| `Byte order mark.md` | BOM must be kept and not shown |
+| `Emoji 🌱 in name.md` | joined emoji, also in the file name |
+| `Other scripts.md` | must not crash |
+| `Very long line.md` | 3,000 words in one line, then 5,000 letters without a space |
+| `Deep nesting.md` | 30 list levels, 40 quote levels |
+| `name with  two spaces & (symbols) #1.md` | odd file name |
+| `Not valid text.md` | bytes that are not UTF-8 |
+| `Projects/` | two notes named `Notes`; one folder in lower case |
+| `attachments/` | a real PNG and a broken one |
+| `.hidden note.md, .obsidian/` | must not be listed |
+| `not a note.txt` | must not be listed |
+
+`tools/make-big-note.sh FILE [BLOCKS]` writes a long note, 2,000 blocks by default.
