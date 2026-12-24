@@ -18,7 +18,7 @@ if [ ! -d "$src" ]; then
     mkdir -p "$root/.cache"
     tmp=$(mktemp -d "$root/.cache/fetch.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
-    git clone -q --depth 1 --branch "$tag" --filter=blob:none --sparse "$url" "$tmp/blood"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" --filter=blob:none --sparse "$url" "$tmp/blood"
     git -C "$tmp/blood" sparse-checkout set pkg
     mv "$tmp/blood" "$src"
 fi
