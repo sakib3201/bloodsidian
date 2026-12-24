@@ -1,49 +1,72 @@
-/// Bloodsidian: a light, native note app. For now, only a window that proves the setup.
+/// Bloodsidian: a light, native note app. It reads a folder of Markdown notes and cannot change it.
 namespace bloodsidian
 
-@derive(Copy, Eq) pub enum Msg { Add, Reset }
-@derive(Copy) pub struct State { count: u64 = 0 }
-
-fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.label("Bloodsidian is set up")
-        v.label("Clicked ${s.count} times")
-        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("add", "Add one", .Add)
-            v.button("reset", "Reset", .Reset)
+fn start(args: Args, mut sh: ui.Window) -> State needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
+    let (kind, missing) = load_fonts(mut sh, font_folder())
+    for name in missing { std.sys.Stdio.eprintln("bloodsidian: font not found: $name") }
+    let s = State.new(args.root, vault.list_all(args.root), move kind, args.w, args.h)
+    if !args.note.is_empty() {
+        match s.tree.find(args.note) {
+            .Some(entry) => s.show(entry)
+            .None => { s.reader = Reader.say("There is no note called ${args.note}.") }
         }
     }
+    s
 }
 
-fn update(mut s: State, msg: Msg) {
-    match msg {
-        .Add => s.count += 1
-        .Reset => s.count = 0
+/// Loads and lays out whatever the next frame needs. True when a note was loaded.
+fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
+    let loaded = s.load()
+    provide { Ruler.Window(sh.host_handle()) } { s.prepare() }
+    loaded
+}
+
+/// Draws the app once, off screen, and writes a PNG.
+priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
+    let sh = ui.Window.open(args.w, args.h, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return false }
+    defer sh.close()
+    let s = start(args, mut sh)
+    let _ = ready(mut s, sh)
+    let scene = ui.Scene.new<Msg>(args.w, args.h)
+    let kind = scene.step_host_with(s, mut sh, draw)
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    sh.screenshot(args.shot)
+}
+
+priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
+    let sh = ui.Window.open(args.w, args.h, "Bloodsidian", .Dark, .Standard { min_w_pt: 480.0, min_h_pt: 320.0 })
+    if !sh.is_open() { return false }
+    defer sh.close()
+    let s = start(args, mut sh)
+    let w = ui.Scene.new<Msg>(args.w, args.h)
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let open = true
+    while open && !w.quit {
+        s.resize(w.slab.v.vw, w.slab.v.vh)
+        if ready(mut s, sh) { w.invalidate() }
+        let kind = w.step_host_with(s, mut sh, draw)
+        if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        open = sh.poll_inputs_with(16, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
     }
-}
-
-fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
-    update(mut s, msg)
+    true
 }
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        match shot_args(std.os.args()) {
-            .None => provide { ui.WindowHost } { ui.app.run("Bloodsidian", 960.0, 640.0, State {}, draw, on) }
-            .Bad { why } => {
-                std.sys.Stdio.eprintln("bloodsidian: ${why}")
-                2
-            }
-            .Take { shot } => {
-                let ok = provide { ui.WindowHost } { take(shot, State {}, draw) }
-                if ok { 0 } else {
-                    std.sys.Stdio.eprintln("bloodsidian: could not draw ${shot.path}")
-                    1
-                }
+        let args = match read_args(std.os.args()) {
+            .Ok(a) => a
+            .Err(why) => {
+                std.sys.Stdio.eprintln("bloodsidian: $why")
+                return 2
             }
         }
+        let ok = provide { ui.WindowHost, vault.Files.Disk, std.os.Libc } {
+            if args.check { check_vault(args) } else if args.shot.is_empty() { run_window(args) } else { take_shot(args) }
+        }
+        if !ok { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
+        if ok { 0 } else { 1 }
     }
 }

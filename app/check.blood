@@ -1,0 +1,99 @@
+/// `--check`: opens every note in the folder off screen, scrolls one, and prints how long it all took.
+namespace bloodsidian
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn ms(ns: u64) -> str {
+    let part = ns / 10000 % 100
+    let zero = if part < 10 { "0" } else { "" }
+    "${ns / 1000000}.$zero$part ms"
+}
+
+priv fn cpu_ns() -> u64 needs { std.os.Libc } { std.sys.telemetry_sample_host().proc_cpu_ns }
+
+@derive(Copy)
+priv struct Timing { entry: u64, ns: u64 }
+
+/// The time below which `per_1000` of the frames stay.
+priv fn at_share(sorted: Vec<u64>, per_1000: u64) -> u64 { sorted[(sorted.len() - 1) * per_1000 / 1000] }
+
+priv fn report(name: str, move times: Vec<u64>) needs { std.sys.Stdio } {
+    if times.is_empty() { return }
+    times.sort()
+    say("$name: half within ${ms(at_share(times, 500))}, 99% within ${ms(at_share(times, 990))}, worst ${ms(at_share(times, 1000))}")
+}
+
+/// One frame of the scroll script: slow, fast, a page at a time, back up, then far jumps.
+priv fn script(frame: u64) -> f32 {
+    match frame / 200 {
+        0 => 12.0
+        1 => 120.0
+        2 => if frame % 200 < 100 { 800.0 } else { -800.0 }
+        3 => -120.0
+        _ => if frame % 3 == 2 { -31000.0 } else { 23000.0 }
+    }
+}
+
+/// Times scrolling through the open note. A frame's time covers the event, layout and drawing.
+priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, std.sys.Stdio, vault.Files, std.os.Libc } {
+    let built: Vec<u64> = []
+    let cpu: Vec<u64> = []
+    for f in 0..1000 {
+        let cpu_from = cpu_ns()
+        let from = std.perf.now_ns()
+        w.input_with(mut s, .Wheel { x: s.width - 100.0, y: 300.0, dy: script(f) }, draw, update)
+        let _ = ready(mut s, sh)
+        let kind = w.step_host_with(s, mut sh, draw)
+        built.push(std.perf.now_ns() - from)
+        let _ = sh.present_offscreen(mut w, kind, false)
+        cpu.push(cpu_ns() - cpu_from)
+    }
+    report("frame, building", move built)
+    report("frame, all processor work", move cpu)
+}
+
+pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
+    let sh = ui.Window.open(args.w, args.h, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return false }
+    defer sh.close()
+    let from = std.perf.now_ns()
+    let s = start(args, mut sh)
+    say("${s.tree.entries.len()} entries listed after ${ms(std.perf.now_ns() - from)}")
+    let w = ui.Scene.new<Msg>(args.w, args.h)
+    let times: Vec<Timing> = []
+    let refused: u64 = 0
+    let longest: u64 = 0
+    let most: u64 = 0
+    for i in 0..s.tree.entries.len() {
+        if s.tree.entries[i].kind is .Folder { continue }
+        s.wanted = .Some(i)
+        // From the click until the frame is ready for the graphics card.
+        let click = std.perf.now_ns()
+        let _ = ready(mut s, sh)
+        w.invalidate()
+        let kind = w.step_host_with(s, mut sh, draw)
+        times.push(Timing { entry: i, ns: std.perf.now_ns() - click })
+        let _ = sh.present_offscreen(mut w, kind, false)
+        if !s.reader.message.is_empty() {
+            refused += 1
+            say("  ${s.tree.entries[i].path}: ${s.reader.message}")
+        }
+        if s.reader.rows.len() > most {
+            most = s.reader.rows.len()
+            longest = i
+        }
+        // Lay out the rest as well, to find notes that crash further down.
+        provide { Ruler.Window(sh.host_handle()) } { s.reader.lay_all(s.kind, s.look) }
+    }
+    if times.is_empty() { return true }
+    say("${times.len()} notes opened, $refused without text to show")
+    times.sort_by { a, b => std.Ord.cmp(b.ns, a.ns) }
+    for t in times[0..std.num.min(times.len(), 5)] { say("  ${ms(t.ns)}  ${s.tree.entries[t.entry].path}") }
+    s.wanted = .Some(if args.note.is_empty() { longest } else { s.tree.find(args.note) ?? longest })
+    let _ = ready(mut s, sh)
+    say("scrolling ${s.tree.entries[s.open ?? longest].path}, ${s.reader.rows.len()} rows")
+    time_scroll(mut s, mut sh, mut w)
+    let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return true }
+    for line in status.lines() { if line.starts_with("VmHWM") { say("memory at most: ${line[6..line.len()].trim()}") } }
+    true
+}

@@ -1,0 +1,150 @@
+/// What the app remembers, and how messages change it.
+namespace bloodsidian
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// A row of the tree was clicked.
+    Row { row: u64 }
+    Tree { step: Step }
+    ScrollTree { dy: f32 }
+    ScrollNote { dy: f32 }
+    /// Scrolls the note by a share of its visible height.
+    Page { by: f32 }
+    Top
+    Bottom
+    /// The sidebar's edge was dragged to `x`.
+    Edge { x: f32 }
+}
+
+pub struct State {
+    root: str
+    tree: Tree
+    reader: Reader
+    /// The entry on show.
+    open: Option<u64> = .None
+    /// The entry to load before the next frame. Reading files is left to the window loop.
+    wanted: Option<u64> = .None
+    /// The sidebar's width once it was dragged; until then the look decides.
+    side: Option<f32> = .None
+    width: f32
+    height: f32
+    look: theme.Theme = theme.Theme.dark()
+    kind: Type
+}
+
+pub fn State.new(root: str, move entries: Vec<vault.Entry>, move kind: Type, width: f32, height: f32) -> State {
+    let hint = if entries.is_empty() { "There are no notes in this folder." } else if !entries[0].error.is_empty() && entries[0].path.is_empty() {
+        "Cannot open ${root}: ${entries[0].error}."
+    } else { "Choose a note on the left." }
+    let s = State { root: root.clone(), tree: Tree.new(move entries), reader: Reader.say(hint), kind: move kind, width, height }
+    s.fit_tree()
+    s
+}
+
+pub fn State.side_width(s: State) -> f32 {
+    let sp = s.look.space
+    s.side ?? (if s.width < sp.narrow { sp.sidebar_narrow } else { sp.sidebar })
+}
+
+priv fn State.note_side(s: State) -> f32 { if s.width < s.look.space.narrow { s.look.space.side_narrow } else { s.look.space.side } }
+
+/// The width a note's text may fill.
+pub fn State.note_width(s: State) -> f32 { std.num.max(s.width - s.side_width() - 2.0 * s.note_side(), 120.0) }
+
+priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad, 0.0) }
+
+priv fn State.fit_tree(mut s: State) {
+    let view = s.tree_view()
+    s.tree.fit(s.look.text.sidebar.line, view)
+}
+
+pub fn State.resize(mut s: State, width: f32, height: f32) {
+    if width == s.width && height == s.height { return }
+    s.width = width
+    s.height = height
+    s.fit_tree()
+}
+
+/// Loads the wanted note. True when something changed.
+pub fn State.load(mut s: State) -> bool needs { vault.Files } {
+    let .Some(entry) = s.wanted else { return false }
+    s.wanted = .None
+    s.open = .Some(entry)
+    let path = s.tree.entries[entry].path.clone()
+    s.reader = match vault.read_note(s.root, path) {
+        .Ok(src) => Reader.open(src, s.height, s.look)
+        .Err(.Missing { why }) => Reader.say("Cannot show this note: $why.")
+        .Err(.NotText) => Reader.say("Cannot show this note: it is not valid text.")
+    }
+    true
+}
+
+pub fn State.prepare(mut s: State) needs { Ruler } {
+    let width = s.note_width()
+    s.reader.prepare(width, s.height, s.kind, s.look)
+}
+
+pub fn State.show(mut s: State, entry: u64) {
+    s.tree.reveal(entry)
+    s.wanted = .Some(entry)
+    s.fit_tree()
+    let view = s.tree_view()
+    s.tree.follow(s.look.text.sidebar.line, view)
+}
+
+pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Row { row } => {
+            s.tree.cursor = row
+            if s.tree.step(.Enter) is .Some(entry) { s.wanted = .Some(entry) }
+            s.fit_tree()
+        }
+        .Tree { step } => {
+            if s.tree.step(step) is .Some(entry) { s.wanted = .Some(entry) }
+            s.fit_tree()
+            let view = s.tree_view()
+            s.tree.follow(s.look.text.sidebar.line, view)
+        }
+        .ScrollTree { dy } => { let _ = s.tree.list.scroll_by(dy) }
+        .ScrollNote { dy } => { let _ = s.reader.list.scroll_by(dy) }
+        .Page { by } => { let _ = s.reader.list.scroll_by(s.height * by) }
+        .Top => { let _ = s.reader.list.scroll_to(0) }
+        .Bottom => { let _ = s.reader.list.scroll_to(s.reader.list.rows.total()) }
+        .Edge { x } => { s.side = .Some(std.num.clamp(x, s.look.space.sidebar_min, std.num.min(s.look.space.sidebar_max, std.num.max(s.width / 2.0, s.look.space.sidebar_min)))) }
+    }
+    cmds
+}
+
+pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    v.key(.Up, plain, .Tree { step: .Up })
+    v.key(.Down, plain, .Tree { step: .Down })
+    v.key(.Left, plain, .Tree { step: .Left })
+    v.key(.Right, plain, .Tree { step: .Right })
+    v.key(.Enter, plain, .Tree { step: .Enter })
+    v.key(.PageDown, plain, .Page { by: 0.9 })
+    v.key(.PageUp, plain, .Page { by: -0.9 })
+    v.key(.Space, plain, .Page { by: 0.9 })
+    v.key(.Home, plain, .Top)
+    v.key(.End, plain, .Bottom)
+    let sp = s.look.space
+    let side = s.side_width()
+    let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.ground)) })
+    v.row("app", ui.Box { h: .Fill, style: ground }) { mut v =>
+        let pad = v.style(ui.Style { pad: ui.Insets.all(sp.sidebar_pad) })
+        v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, style: pad }) { mut v =>
+            draw_tree(s.tree, s.open, side - sp.grip - 2.0 * sp.sidebar_pad, s.look, mut v)
+        }
+        v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
+        // The strip that can be dragged is wider than the line it shows.
+        v.stack("edge", ui.Box { w: .Fixed(sp.grip), h: .Fill }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: sp.grip - sp.rule, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
+        }
+        v.on_drag() { e => .Some(.Edge { x: e.x }) }
+        let gap = s.note_side()
+        v.col("reader", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: gap, right: gap } }) }) { mut v => draw_reader(s.reader, s.kind, s.look, mut v) }
+        v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollNote { dy }), _ => .Pass } }
+    }
+}

@@ -1,0 +1,144 @@
+/// The folder tree on the left.
+namespace bloodsidian
+
+pub struct Tree {
+    entries: Vec<vault.Entry>
+    /// Which folders are open, one for each entry.
+    open: Vec<bool>
+    /// The entries on show, from top to bottom.
+    rows: Vec<u64> = []
+    /// The row the arrow keys are on.
+    cursor: u64 = 0
+    list: ui.VList
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step { Up, Down, Left, Right, Enter }
+
+pub fn Tree.new(move entries: Vec<vault.Entry>) -> Tree {
+    let t = Tree { open: [false for _ in entries], entries: move entries, list: empty_list() }
+    t.show_rows()
+    t
+}
+
+fn empty_list() -> ui.VList { ui.VList.from(1, 0, [], [], 0.0, 0.0) }
+
+/// Works out which entries are on show, after a folder opened or closed.
+priv fn Tree.show_rows(mut t: Tree) {
+    let rows: Vec<u64> = []
+    // Entries deeper than this are inside a closed folder.
+    let limit: u64 = 0
+    for i in 0..t.entries.len() {
+        let depth = t.entries[i].depth
+        if depth > limit { continue }
+        rows.push(i)
+        limit = if t.open[i] { depth + 1 } else { depth }
+    }
+    t.rows = move rows
+    t.cursor = std.num.min(t.cursor, std.num.max(t.rows.len(), 1) - 1)
+}
+
+/// Gives the list its row height and the height it may fill, keeping its place.
+pub fn Tree.fit(mut t: Tree, row: f32, view: f32) {
+    let was = t.list.offset()
+    let n = t.rows.len()
+    t.list = ui.VList.from(n + 1, 0, [ui.engine.units(row) for _ in t.rows], [false for _ in t.rows], view, row)
+    let _ = t.list.scroll_to(was)
+}
+
+pub fn Tree.toggle(mut t: Tree, entry: u64) {
+    t.open[entry] = !t.open[entry]
+    t.show_rows()
+}
+
+/// The row that shows `entry`, if its folders are open.
+pub fn Tree.row_of(t: Tree, entry: u64) -> Option<u64> { t.rows.find_index() { i => i == entry } }
+
+/// Opens every folder above `entry` and puts the cursor on it.
+pub fn Tree.reveal(mut t: Tree, entry: u64) {
+    let depth = t.entries[entry].depth
+    for back in 1..=entry {
+        let i = entry - back
+        if t.entries[i].depth < depth {
+            t.open[i] = true
+            depth = t.entries[i].depth
+        }
+    }
+    t.show_rows()
+    if t.row_of(entry) is .Some(row) { t.cursor = row }
+}
+
+pub fn Tree.find(t: Tree, path: str) -> Option<u64> { t.entries.find_index() { e => e.path == path } }
+
+/// Moves with the arrow keys. Returns the note to open, if any.
+pub fn Tree.step(mut t: Tree, step: Step) -> Option<u64> {
+    if t.rows.is_empty() { return .None }
+    let at = t.rows[t.cursor]
+    let folder = t.entries[at].kind is .Folder
+    match step {
+        .Up => { if t.cursor > 0 { t.cursor -= 1 } }
+        .Down => { if t.cursor + 1 < t.rows.len() { t.cursor += 1 } }
+        .Right => {
+            if folder && !t.open[at] { t.toggle(at) }
+            else if folder && t.cursor + 1 < t.rows.len() && t.entries[t.rows[t.cursor + 1]].depth > t.entries[at].depth { t.cursor += 1 }
+        }
+        .Left => {
+            if folder && t.open[at] { t.toggle(at) } else {
+                let depth = t.entries[at].depth
+                while t.cursor > 0 && t.entries[t.rows[t.cursor]].depth >= depth && depth > 0 { t.cursor -= 1 }
+            }
+        }
+        .Enter => { if folder { t.toggle(at) } else { return .Some(at) } }
+    }
+    .None
+}
+
+/// Scrolls just far enough to show the cursor.
+pub fn Tree.follow(mut t: Tree, row: f32, view: f32) {
+    let top = t.cursor.to_f32() * row
+    let now = ui.engine.points(t.list.offset())
+    if top < now { let _ = t.list.scroll_to(ui.engine.units(top)) }
+    else if top + row > now + view { let _ = t.list.scroll_to(ui.engine.units(top + row - view)) }
+}
+
+/// `width` is the space for a row.
+pub fn draw_tree(t: Tree, open: Option<u64>, width: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let at = t.list.shown()
+    v.list("tree", ui.Box { h: .Fill }, at) { mut v =>
+        for r in at.first..at.end {
+            let i = t.rows[r]
+            let here = open is .Some(o) && o == i
+            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor, width, look, mut v)
+        }
+    }
+}
+
+priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, width: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let size = look.text.sidebar
+    let folder = e.kind is .Folder
+    let style = v.style(ui.Style {
+        radius: look.space.row_corner
+        bg: if here { .Some(rgb(c.blue)) } else { .None }
+        hover_bg: .Some(rgb(if here { c.blue } else { c.panel }))
+        border_w: if cursor && !here { 1.0 } else { 0.0 }
+        border: if cursor && !here { .Some(rgb(c.rule)) } else { .None }
+    })
+    let ink = if here { c.on_blue } else if folder && open { c.text } else { c.muted }
+    let face: rich.Face = if here || folder { .Bold } else { .Body }
+    v.stack("r$row", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+        let left = look.space.row_corner * 2.0 + e.depth.to_f32() * look.space.row_indent
+        let text = left + look.space.row_indent
+        if folder {
+            let _ = v.paint_text(if open { "⌄" } else { "›" }, mark_at(left, look.space.row_indent, size, rgb(ink), .Bold))
+        }
+        let name = if e.error.is_empty() { e.name.clone() } else { "${e.name} (${e.error})" }
+        let _ = v.paint_text(name, mark_at(text, std.num.max(width - text, 1.0), size, rgb(ink), face))
+        v.on_click(.Row { row })
+    }
+}
+
+/// Where one line of text goes in a row: `x` from the left and `w` wide. Text that is too long gets an ellipsis.
+fn mark_at(x: f32, w: f32, size: theme.TextSize, color: ui.Color, face: rich.Face) -> ui.PaintText {
+    ui.PaintText { at: ui.Rect { x, y: 0.0, w, h: size.line }, color, font: font(face, size.size) }
+}

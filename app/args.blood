@@ -1,0 +1,43 @@
+/// The command line: `bloodsidian [FOLDER] [--note PATH] [--shot out.png | --check] [--size 1200x800]`.
+namespace bloodsidian
+
+/// `note` is relative to `root`. With `shot`, a picture is written there and no window opens.
+/// With `check`, the app opens every note and times itself, also without a window.
+@derive(Eq, Show)
+pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, w: f32 = 1200.0, h: f32 = 800.0 }
+
+priv fn side(text: str) -> Option<f32> {
+    let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    if n < 100 || n > 4096 { .None } else { .Some(n.to_f32()) }
+}
+
+/// Reads the options, or says what is wrong with them. `args` does not hold the program's name.
+pub fn read_args(args: Vec<str>) -> Result<Args, str> {
+    let out = Args {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        if !name.starts_with("--") {
+            out.root = if name.len() > 1 && name.ends_with("/") { name[0..name.len() - 1].clone() } else { name }
+            i += 1
+            continue
+        }
+        if name == "--check" {
+            out.check = true
+            i += 1
+            continue
+        }
+        if name != "--shot" && name != "--size" && name != "--note" { return .Err("unknown option $name") }
+        let .Some(value) = args.get_cloned(i + 1) else { return .Err("$name needs a value") }
+        if name == "--shot" { out.shot = value } else if name == "--note" { out.note = value } else {
+            let parts = value.split("x")
+            if parts.len() != 2 { return .Err("--size needs a value such as 1200x800") }
+            let .Some(w) = side(parts[0]) else { return .Err("--size takes sides from 100 to 4096") }
+            let .Some(h) = side(parts[1]) else { return .Err("--size takes sides from 100 to 4096") }
+            out.w = w
+            out.h = h
+        }
+        i += 2
+    }
+    .Ok(out)
+}

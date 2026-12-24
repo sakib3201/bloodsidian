@@ -1,0 +1,55 @@
+/// Fonts: loading them, and asking the window how wide text is.
+namespace bloodsidian
+
+/// Blood's own fonts use the slots below this one.
+const FIRST_FACE: u8 = 16u8
+
+pub service Ruler {
+    /// How wide `text` is on one line, in points.
+    fn width(text: str, size: f32, face: rich.Face) -> f32
+}
+
+pub layer Ruler.Window(host: u64): Ruler needs { ui.WindowHost } {
+    fn width(text: str, size: f32, face: rich.Face) -> f32 {
+        let none: [u8] = text[0..0]
+        ui.WindowHost.measure_text(host, text, size, slot(face).to_u64(), none)
+    }
+}
+
+/// What the app knows about its fonts. `rise` moves a run so that all fonts on a line share a baseline.
+pub struct Type { adv: rich.Advances, rise: Vec<f32> }
+
+pub fn slot(face: rich.Face) -> u8 { FIRST_FACE + face.index().to_u8() }
+
+pub fn font(face: rich.Face, size: f32) -> ui.Font { ui.Font.sized(size, slot(face)) }
+
+/// How far down a run must move to sit on the baseline of `base` text on the same line.
+pub fn Type.drop(t: Type, base: rich.Face, base_size: f32, face: rich.Face, size: f32) -> f32 {
+    t.rise[base.index()] * base_size - t.rise[face.index()] * size
+}
+
+const FILES: [str; 5] = ["Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf", "JetBrainsMono-Regular.ttf"]
+
+/// The folder with the app's fonts: next to the program's folder.
+pub fn font_folder() -> str needs { std.sys.Fs } {
+    let exe = try { std.sys.Fs.read_link("/proc/self/exe")? } catch { std.sys.IoError { .. } => return "assets/fonts" }
+    let bin = std.path.parent(exe) ?? "."
+    "$bin/../assets/fonts"
+}
+
+/// Loads the fonts into `sh`. A missing file leaves Blood's own font in that slot, and its name is returned.
+pub fn load_fonts(mut sh: ui.Window, folder: str) -> (Type, Vec<str>) needs { ui.WindowHost } {
+    let missing: Vec<str> = []
+    let rise: Vec<f32> = []
+    for i in 0..rich.FACES {
+        let face = FIRST_FACE + i.to_u8()
+        let name = FILES[i].clone()
+        if !sh.font(face, "$folder/$name", 0u8) { missing.push(name) }
+        // Measured at a large size, because the answer is rounded to whole pixels.
+        rise.push(match sh.font_metrics(200.0, face) { .Some(m) => (m.ascent - m.descent) / 400.0, .None => 0.36 })
+    }
+    let adv = provide { Ruler.Window(sh.host_handle()) } {
+        rich.Advances.new() { face, letter => Ruler.width(letter, 100.0, face) / 100.0 }
+    }
+    (Type { adv: move adv, rise: move rise }, move missing)
+}

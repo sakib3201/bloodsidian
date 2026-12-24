@@ -1,0 +1,125 @@
+/// The app without a window: every letter is half as wide as the text is high.
+namespace bloodsidian
+
+priv layer HalfWide: Ruler {
+    fn width(text: str, size: f32, _face: rich.Face) -> f32 { std.text.char_count(text).to_f32() * size * 0.5 }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    } catch { std.sys.IoError { .. } => assert false }
+}
+
+priv fn long_note() -> str {
+    let s = "# Long\n"
+    for i in 0..300 { s.push("\nParagraph $i with **bold** and `code`.\n\n| a | b |\n|---|---|\n| $i | x |\n") }
+    s
+}
+
+/// Two notes in folders, one long note, an empty one and one that is not text.
+priv fn sample() -> State needs { std.sys.Fs, vault.Files } {
+    put("/v/Den/deep/c.md", "# C\n\ntext")
+    put("/v/Den/d.md", "d")
+    put("/v/empty.md", "")
+    put("/v/long.md", long_note())
+    try { std.sys.Fs.write("/v/odd.md", [0xffu8])? } catch { std.sys.IoError { .. } => assert false }
+    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    State.new("/v", vault.list_all("/v"), move kind, 1200.0, 800.0)
+}
+
+priv fn send(mut s: State, msg: Msg) needs { vault.Files, Ruler } {
+    let _ = update(mut s, msg, ui.Cmds.new<Msg>())
+    let _ = s.load()
+    s.prepare()
+}
+
+priv fn shown(s: State) -> Vec<str> { [s.tree.entries[i].name.clone() for i in s.tree.rows] }
+
+test "arrow keys walk the tree and Enter opens a note" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = sample()
+        assert shown(s) == ["Den", "empty", "long", "odd"]
+        send(mut s, .Tree { step: .Right })
+        assert shown(s) == ["Den", "deep", "d", "empty", "long", "odd"]
+        send(mut s, .Tree { step: .Right })
+        send(mut s, .Tree { step: .Enter })
+        send(mut s, .Tree { step: .Down })
+        assert s.open is .None
+        send(mut s, .Tree { step: .Enter })
+        assert s.tree.entries[s.open ?? 99].name == "c"
+        send(mut s, .Tree { step: .Left })
+        assert s.tree.cursor == 1
+        send(mut s, .Tree { step: .Left })
+        send(mut s, .Tree { step: .Left })
+        assert s.tree.cursor == 0
+        send(mut s, .Tree { step: .Left })
+        assert shown(s) == ["Den", "empty", "long", "odd"]
+        send(mut s, .Tree { step: .Up })
+        assert s.tree.cursor == 0
+    }
+}
+
+test "notes that cannot be shown say why" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = sample()
+        send(mut s, .Row { row: 1 })
+        assert s.reader.message == "This note is empty."
+        send(mut s, .Row { row: 3 })
+        assert s.reader.message.contains("not valid text")
+        try { std.sys.Fs.remove("/v/long.md")? } catch { std.sys.IoError { .. } => assert false }
+        send(mut s, .Row { row: 2 })
+        assert s.reader.message.contains("no longer exists")
+    }
+}
+
+test "only the rows near the visible part are laid out, and scrolling reaches both ends" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = sample()
+        send(mut s, .Row { row: 2 })
+        assert s.reader.rows.len() == 901
+        let laid = s.reader.rows.filter() { r => r.laid }.len()
+        assert laid > 5 && laid < 60
+        send(mut s, .Bottom)
+        assert s.reader.list.shown().end >= 901
+        send(mut s, .Page { by: -0.9 })
+        send(mut s, .Top)
+        assert s.reader.list.offset() == 0
+        // A narrower note is laid out again.
+        send(mut s, .Edge { x: 500.0 })
+        assert s.side_width() == 500.0 && s.reader.width == s.note_width()
+    }
+}
+
+test "clicks and the wheel reach the right part" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = sample()
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // The third row, "long".
+        w.input_with(mut s, .Down { x: 100.0, y: 12.0 + 27.0 * 2.5 }, draw, update)
+        w.input_with(mut s, .Up { x: 100.0, y: 12.0 + 27.0 * 2.5 }, draw, update)
+        assert s.wanted == .Some(5)
+        let _ = s.load()
+        s.prepare()
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Wheel { x: 800.0, y: 400.0, dy: 200.0 }, draw, update)
+        assert ui.engine.points(s.reader.list.offset()) == 200.0
+        w.input_with(mut s, .Key { key: .End }, draw, update)
+        assert ui.engine.points(s.reader.list.offset()) > 1000.0
+        // Drag the sidebar's edge.
+        w.input_with(mut s, .Down { x: 289.0, y: 300.0 }, draw, update)
+        w.input_with(mut s, .Move { x: 400.0, y: 300.0 }, draw, update)
+        w.input_with(mut s, .Up { x: 400.0, y: 300.0 }, draw, update)
+        assert s.side_width() == 400.0
+    }
+}
+
+test "columns keep their text's width when it fits, and share the rest when not" {
+    assert column_edges([50.0, 30.0], 200.0) == [0.0, 50.0, 80.0]
+    assert column_edges([50.0, 500.0, 300.0], 450.0) == [0.0, 50.0, 250.0, 450.0]
+    assert column_edges([], 100.0) == [0.0]
+}

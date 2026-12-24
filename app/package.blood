@@ -5,6 +5,10 @@ Package {
     ffi: .Some { value: Ffi { symbols: [] } }
     deps: [
         Dep { name: "ui", allow_ffi: true },
-        Dep { name: "ui.app", allow_ffi: true },
+        Dep { name: "ui.tokens" },
+        Dep { name: "note" },
+        Dep { name: "rich" },
+        Dep { name: "theme" },
+        Dep { name: "vault", caps: [.Fs] },
     ]
 }

@@ -8,9 +8,9 @@ default:
 setup:
     tools/setup.sh
 
-# Build and open the app
-run: build
-    ./bin/bloodsidian
+# Build and open the app on a folder of notes
+run VAULT="../sakibs_obsidian": build
+    ./bin/bloodsidian {{quote(VAULT)}}
 
 # Build the app
 build:
@@ -18,33 +18,40 @@ build:
     mkdir -p bin
     blood build bloodsidian.main -o ./bin/bloodsidian
 
-# Run the app's tests
+# Run all tests
 test:
     blood test app/
+    blood test lib/note
+    blood test lib/rich
+    blood test lib/theme
+    blood test lib/vault
 
-# Type check everything we wrote, and lint the app
+# Type check and lint everything we wrote, and check that it cannot change files
 check:
+    tools/read-only.sh
     blood check app/
-    blood lint app/
-    blood check spikes/scroll/
+    blood lint app/ lib/
 
 # Copy Blood packages into pkg/, or check the copies with --verify
 vendor *ARGS:
     tools/vendor.sh {{ARGS}}
 
-# Draw the app to a PNG without opening a window: just shot out.png [--size 1200x800]
-shot OUT *ARGS: build
-    ./bin/bloodsidian --shot {{quote(OUT)}} {{ARGS}}
+# Draw a note to a PNG without a window: just shot out.png "Every block.md" [--size 1200x800]
+shot OUT NOTE="Every block.md" *ARGS: build
+    ./bin/bloodsidian testdata/vault --note {{quote(NOTE)}} --shot {{quote(OUT)}} {{ARGS}}
 
-# Open the 2,000-block test note to scroll by hand (Escape closes it)
-scroll-test: _build-scroll
-    ./bin/scroll bin/big-note.md
+# Open every note of a vault without a window, time it, and prove that nothing changed
+open-all VAULT="testdata/vault": build
+    tools/open-all.sh {{quote(VAULT)}}
 
-# Scroll the test note by script, without a window, and print the frame times
-scroll-measure: _build-scroll
-    ./bin/scroll bin/big-note.md --measure
+# Time scrolling through a 2,000-block note, without a window
+scroll-measure: build _big-note
+    ./bin/bloodsidian bin/big --check --size 1920x1080
 
-_build-scroll:
-    mkdir -p bin
-    tools/make-big-note.sh bin/big-note.md
-    blood build scroll.main -o ./bin/scroll
+# Open the 2,000-block note to scroll by hand
+scroll-test: build _big-note
+    ./bin/bloodsidian bin/big --note big-note.md
+
+_big-note:
+    mkdir -p bin/big
+    tools/make-big-note.sh bin/big/big-note.md
