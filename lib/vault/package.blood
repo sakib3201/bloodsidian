@@ -1,0 +1,6 @@
+/// Lists a vault and reads its notes. Until slice 3 it must hold no code that writes.
+Package {
+    name: "vault"
+    version: "0.1.0"
+    caps: [.Fs]
+}

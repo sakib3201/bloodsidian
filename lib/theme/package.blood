@@ -1,0 +1,6 @@
+/// Every colour, size and space the app uses, as plain data.
+Package {
+    name: "theme"
+    version: "0.1.0"
+    caps: []
+}

@@ -1,0 +1,46 @@
+/// What a note is made of once it has been read.
+namespace note
+
+@derive(Copy, Eq, Show)
+pub struct Style { bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false }
+
+@derive(Eq, Show)
+pub enum Link { None, Web { url: str }, Note { target: str } }
+
+/// A stretch of `Text.plain`, from `start` up to `end` in bytes, that looks special or leads somewhere.
+@derive(Eq, Show)
+pub struct Inline { start: u64, end: u64, style: Style = Style {}, link: Link = .None }
+
+/// Text without its Markdown marks. `marks` are in order and do not overlap.
+@derive(Eq, Show)
+pub struct Text { plain: str = "", marks: Vec<Inline> = [] }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Para, Heading { level: u64 }, Code, Html, Rule, Table { cols: u64 } }
+
+/// What stands in front of a list item's first block.
+@derive(Copy, Eq, Show)
+pub enum Marker { None, Bullet, Number { n: u64 }, Task { done: bool } }
+
+/// One block. `start` and `end` are its byte range in the file: later slices change a note only through it.
+@derive(Eq, Show)
+pub struct Block {
+    kind: Kind
+    start: u64
+    end: u64
+    text: Text = Text {}
+    /// A table's cells, row by row, the head first.
+    cells: Vec<Text> = []
+    /// The word after a code fence, such as `go`.
+    info: str = ""
+    marker: Marker = .None
+    /// How many lists and quotes the block is in.
+    depth: u64 = 0
+    quote: u64 = 0
+    /// In a list without blank lines between its items.
+    tight: bool = false
+}
+
+/// `front` is the end of the frontmatter in bytes, or 0 without one.
+@derive(Eq, Show)
+pub struct Note { blocks: Vec<Block> = [], front: u64 = 0 }

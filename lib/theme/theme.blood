@@ -1,0 +1,76 @@
+/// The app's look as named values. Views must take every colour and size from here.
+/// The values come from the note "Bloodsidian look" in the vault.
+namespace theme
+
+/// Colours as 0xRRGGBB.
+@derive(Copy, Eq, Show)
+pub struct Colors {
+    ground: u32 = 0x0f0f11
+    panel: u32 = 0x1a1a1e
+    code_ground: u32 = 0x17171a
+    rule: u32 = 0x2a2a2f
+    strong_rule: u32 = 0x55555d
+    text: u32 = 0xe8e8ea
+    muted: u32 = 0x9a9aa3
+    blue: u32 = 0x6b93ff
+    on_blue: u32 = 0x0b0b0d
+    link: u32 = 0x86a8ff
+}
+
+/// A text size and its line height, in points.
+@derive(Copy, Eq, Show)
+pub struct TextSize { size: f32, line: f32 }
+
+@derive(Copy, Eq, Show)
+pub struct Texts {
+    body: TextSize = TextSize { size: 19.0, line: 30.0 }
+    title: TextSize = TextSize { size: 36.0, line: 41.0 }
+    heading2: TextSize = TextSize { size: 26.0, line: 32.0 }
+    heading3: TextSize = TextSize { size: 21.0, line: 34.0 }
+    table: TextSize = TextSize { size: 17.5, line: 25.0 }
+    code: TextSize = TextSize { size: 16.0, line: 26.0 }
+    sidebar: TextSize = TextSize { size: 14.5, line: 27.0 }
+    /// Inline code, as a share of the text around it.
+    inline_code: f32 = 0.86
+}
+
+@derive(Eq, Show)
+pub struct Spaces {
+    side: f32 = 88.0
+    side_narrow: f32 = 40.0
+    /// Below this window width the narrow values apply.
+    narrow: f32 = 1000.0
+    note_top: f32 = 48.0
+    note_bottom: f32 = 160.0
+    block: f32 = 18.0
+    tight: f32 = 4.0
+    title_below: f32 = 18.0
+    heading2_above: f32 = 49.0
+    heading2_below: f32 = 16.0
+    heading3_above: f32 = 31.0
+    heading3_below: f32 = 10.0
+    list_indent: f32 = 28.0
+    quote_indent: f32 = 24.0
+    code_pad: f32 = 15.0
+    cell_x: f32 = 12.0
+    cell_y: f32 = 9.0
+    rule: f32 = 1.0
+    sidebar: f32 = 292.0
+    sidebar_narrow: f32 = 232.0
+    sidebar_min: f32 = 160.0
+    sidebar_max: f32 = 560.0
+    sidebar_pad: f32 = 12.0
+    row_indent: f32 = 16.0
+    grip: f32 = 6.0
+    corner: f32 = 4.0
+    row_corner: f32 = 3.0
+}
+
+@derive(Eq, Show)
+pub struct Theme { color: Colors = Colors {}, text: Texts = Texts {}, space: Spaces = Spaces {} }
+
+pub fn Theme.dark() -> Theme { Theme {} }
+
+pub fn Theme.heading(t: Theme, level: u64) -> TextSize {
+    if level <= 1 { t.text.title } else if level == 2 { t.text.heading2 } else { t.text.heading3 }
+}

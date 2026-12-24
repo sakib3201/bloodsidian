@@ -1,0 +1,8 @@
+/// Turns a note's Markdown into blocks. It touches no files.
+Package {
+    name: "note"
+    version: "0.1.0"
+    deps: [Dep { name: "md" }]
+    caps: []
+    test_caps: [.Fs]
+}
