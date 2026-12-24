@@ -1,0 +1,99 @@
+namespace scroll
+
+priv fn ms(ns: u64) -> str {
+    let us = ns / 1000
+    let part = us % 1000
+    let zeros = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
+    "${us / 1000}.$zeros$part"
+}
+
+priv fn at_share(sorted: Vec<u64>, per_1000: u64) -> u64 { sorted[(sorted.len() - 1) * per_1000 / 1000] }
+
+priv fn report(name: str, move times: Vec<u64>) needs { std.sys.Stdio } {
+    if times.is_empty() { return }
+    let over: u64 = 0
+    for t in times { if t >= 8000000 { over += 1 } }
+    times.sort()
+    say("$name: ${times.len()} frames, half ${ms(at_share(times, 500))}, 99% ${ms(at_share(times, 990))}, 99.9% ${ms(at_share(times, 999))}, worst ${ms(at_share(times, 1000))} ms, $over took 8 ms or more")
+}
+
+priv fn cpu_ns() -> u64 needs { std.os.Libc } { std.sys.telemetry_sample_host().proc_cpu_ns }
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let out = "$line\n"
+    try { std.sys.Stdio.write_out(std.bytes.of_str(out))? } catch { _ => () }
+}
+
+/// How far one frame of the script scrolls, and which part of the script it is.
+priv fn step_at(frame: u64) -> (u64, f32) {
+    let part = frame / 300
+    match part {
+        0 => (0, 12.0)
+        1 => (1, 120.0)
+        // Turns round before the end, so every frame moves.
+        2 => (2, if frame % 300 < 150 { 900.0 } else { -900.0 })
+        3 => (3, -120.0)
+        // Far jumps, forwards and back, so every row in view is new.
+        _ => (4, if frame % 3 == 2 { -31000.0 } else { 23000.0 })
+    }
+}
+
+/// Scrolls off screen and prints how long each frame took to build. Building is everything on the processor:
+/// the event, drawing, layout and text shaping. Off screen, Blood then waits for the graphics card to finish
+/// each frame, which a window does not, so that wait is timed apart from the processor's work.
+pub fn measure(src: str, png: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    let t0 = std.perf.now_ns()
+    let app = open_note(src, VIEW_H)
+    let parsed = std.perf.now_ns()
+    let sh = ui.Window.open(VIEW_W, VIEW_H, "scroll", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return 1 }
+    defer sh.close()
+    if !set_fonts(mut sh) { say("some fonts are missing; a system font is used") }
+    let w = ui.Scene.new<Msg>(VIEW_W, VIEW_H)
+    let first = w.step_host_with(app, mut sh, draw)
+    let _ = learn_heights(mut app, w)
+    let _ = sh.present_offscreen(mut w, first, false)
+    say("${app.rows.len()} rows; read in ${ms(parsed - t0)} ms, first picture after ${ms(std.perf.now_ns() - t0)} ms")
+
+    let names = ["slow", "fast", "very fast", "back up", "far jumps"]
+    let all: Vec<u64> = []
+    let sent: Vec<u64> = []
+    let cpu: Vec<u64> = []
+    let cur: Vec<u64> = []
+    let last_part: u64 = 0
+    let painted: u64 = 0
+    let moved: u64 = 0
+    for f: u64 in 0..1500 {
+        let (part, dy) = step_at(f)
+        if part != last_part {
+            report(names[last_part], move cur)
+            cur = []
+            last_part = part
+        }
+        let before = app.list.offset()
+        let cpu_from = cpu_ns()
+        let a = std.perf.now_ns()
+        w.input_with(mut app, .Wheel { x: 900.0, y: 500.0, dy }, draw, update)
+        let kind = w.step_host_with(app, mut sh, draw)
+        let moved_now = app.list.offset() != before
+        let _ = learn_heights(mut app, w)
+        let b = std.perf.now_ns()
+        let _ = sh.present_offscreen(mut w, kind, false)
+        let c = std.perf.now_ns()
+        cpu.push(cpu_ns() - cpu_from)
+        if !(kind is .Idle) { painted += 1 }
+        if moved_now { moved += 1 }
+        cur.push(b - a)
+        all.push(b - a)
+        sent.push(c - b)
+    }
+    report(names[last_part], move cur)
+    report("ALL building", move all)
+    report("ALL processor time, building and sending, every thread", move cpu)
+    report("ALL waiting for sending to the graphics card", move sent)
+    say("$moved of 1500 frames moved the page, $painted were painted, ended at ${ui.engine.points(app.list.offset())} of ${ui.engine.points(app.list.rows.total())} points")
+    let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { _ => "" }
+    for line in status.lines() { if line.starts_with("VmRSS") || line.starts_with("VmHWM") || line.starts_with("RssAnon") { say(line) } }
+    if !png.is_empty() && !sh.screenshot(png) { return 1 }
+    0
+}

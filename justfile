@@ -22,10 +22,11 @@ build:
 test:
     blood test app/
 
-# Type check and lint the app
+# Type check everything we wrote, and lint the app
 check:
     blood check app/
     blood lint app/
+    blood check spikes/scroll/
 
 # Copy Blood packages into pkg/, or check the copies with --verify
 vendor *ARGS:
@@ -34,3 +35,16 @@ vendor *ARGS:
 # Draw the app to a PNG without opening a window: just shot out.png [--size 1200x800]
 shot OUT *ARGS: build
     ./bin/bloodsidian --shot {{quote(OUT)}} {{ARGS}}
+
+# Open the 2,000-block test note to scroll by hand (Escape closes it)
+scroll-test: _build-scroll
+    ./bin/scroll bin/big-note.md
+
+# Scroll the test note by script, without a window, and print the frame times
+scroll-measure: _build-scroll
+    ./bin/scroll bin/big-note.md --measure
+
+_build-scroll:
+    mkdir -p bin
+    tools/make-big-note.sh bin/big-note.md
+    blood build scroll.main -o ./bin/scroll

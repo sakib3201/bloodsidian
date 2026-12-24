@@ -1,0 +1,162 @@
+/// The S0.5 scroll test: a long note in a `ui.VList`.
+///   scroll NOTE.md                    opens a window to scroll by hand
+///   scroll NOTE.md --measure [PNG]    scrolls by script off screen and prints the frame times
+namespace scroll
+
+const FACE_BODY: u8 = 16u8
+const FACE_BOLD: u8 = 17u8
+const FACE_CODE: u8 = 18u8
+const VIEW_W: f32 = 1920.0
+const VIEW_H: f32 = 1080.0
+const SIDE: f32 = 88.0
+
+@derive(Copy, Eq)
+pub enum Msg { Scroll { dy: f32 }, Page { by: f32 }, Top, Bottom, Quit }
+
+pub struct State { rows: Vec<Row>, list: ui.VList, list_node: ui.Id = ui.Id.none() }
+
+priv fn rgb(v: u32) -> ui.Color { ui.Color.from_rgb(v, 1.0) }
+
+priv fn guess_height(r: Row) -> f32 {
+    let chars = r.text.len().to_f32()
+    match r.look {
+        .Heading { .. } => 60.0
+        .Code => r.text.lines().len().to_f32() * 24.0 + 40.0
+        .Rule => 33.0
+        .TableHead { .. } | .TableRow { .. } => 40.0
+        _ => (chars / 190.0 + 1.0).to_u64().to_f32() * 30.0 + 14.0
+    }
+}
+
+pub fn open_note(src: str, view: f32) -> State {
+    let rows = read_rows(src)
+    let hs: Vec<i64> = []
+    let heads: Vec<bool> = []
+    for r in rows {
+        hs.push(ui.engine.units(guess_height(r)))
+        heads.push(false)
+    }
+    let n = rows.len()
+    State { rows: move rows, list: ui.VList.from(n + 1, 0, hs, heads, view, 300.0) }
+}
+
+priv fn table_row(r: Row, face: u8, rule: ui.StyleId, mut v: ui.View<Msg>) {
+    let cell = v.style(ui.Style { color: .Some(rgb(0xe8e8ea)), font: ui.Font.sized(17.0, face), pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 } })
+    v.col("t", ui.Box { style: rule }) { mut v =>
+        v.row("cells", ui.Box {}) { mut v =>
+            for c in 0..r.cells.len() { v.item_styled(c, r.cells[c], cell) }
+        }
+    }
+}
+
+priv fn draw_row(r: Row, mut v: ui.View<Msg>) {
+    let text = rgb(0xe8e8ea)
+    match r.look {
+        .Heading { level } => {
+            let pt: f32 = if level == 1 { 34.0 } else if level == 2 { 27.0 } else { 22.0 }
+            v.text("t", r.text, v.style(ui.Style { color: .Some(text), font: ui.Font.sized(pt, FACE_BOLD), pad: ui.Insets { top: 24.0, bottom: 10.0 } }))
+        }
+        .Body => v.text("t", r.text, v.style(ui.Style { color: .Some(text), font: ui.Font.sized(19.0, FACE_BODY), pad: ui.Insets { bottom: 16.0 } }))
+        .Item => v.text("t", "•  ${r.text}", v.style(ui.Style { color: .Some(text), font: ui.Font.sized(19.0, FACE_BODY), pad: ui.Insets { left: 24.0, bottom: 8.0 } }))
+        .Quote => v.text("t", r.text, v.style(ui.Style { color: .Some(rgb(0x9a9aa3)), font: ui.Font.sized(19.0, FACE_BODY), pad: ui.Insets { left: 24.0, bottom: 16.0 } }))
+        .Code => v.text("t", r.text, v.style(ui.Style { color: .Some(text), bg: .Some(rgb(0x17171a)), font: ui.Font.sized(16.0, FACE_CODE), pad: ui.Insets.all(16.0) }))
+        .Rule => v.rect("t", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(0x2a2a2f)) }) })
+        .TableHead { .. } => table_row(r, FACE_BOLD, v.style(ui.Style { bg: .Some(rgb(0x1a1a1e)) }), mut v)
+        .TableRow { .. } => table_row(r, FACE_BODY, ui.StyleId.none(), mut v)
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Quit)
+    v.key(.PageDown, ui.Mods {}, .Page { by: 0.9 })
+    v.key(.PageUp, ui.Mods {}, .Page { by: -0.9 })
+    v.key(.Down, ui.Mods {}, .Scroll { dy: 60.0 })
+    v.key(.Up, ui.Mods {}, .Scroll { dy: -60.0 })
+    v.key(.Home, ui.Mods {}, .Top)
+    v.key(.End, ui.Mods {}, .Bottom)
+    let at = s.list.shown()
+    let page = v.style(ui.Style { bg: .Some(rgb(0x0f0f11)), pad: ui.Insets { left: SIDE, right: SIDE } })
+    v.col("page", ui.Box { h: .Fill, style: page }) { mut v =>
+        v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
+            for r in at.first..at.end {
+                v.col("r$r", ui.Box {}) { mut v => draw_row(s.rows[r], mut v) }
+            }
+        }
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => .Send(.Scroll { dy })
+            _ => .Pass
+        }
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Scroll { dy } => { let _ = s.list.scroll_by(dy) }
+        .Page { by } => { let _ = s.list.scroll_by(ui.engine.points(s.list.view) * by) }
+        .Top => { let _ = s.list.scroll_to(0) }
+        .Bottom => { let _ = s.list.scroll_to(s.list.rows.total()) }
+        .Quit => cmds.quit()
+    }
+    cmds
+}
+
+/// Gives the list the heights that layout found for the rows it just placed.
+pub fn learn_heights(mut s: State, w: ui.Scene<Msg>) -> bool {
+    match w.slab.v.decl.find(ui.key("page").child("rows")) {
+        .Some(node) => {
+            s.list.view = ui.engine.units(w.slab.laid.target[node.to_u64()].h)
+            s.list.measured(w.slab.v.decl, w.slab.laid, node)
+        }
+        .None => false
+    }
+}
+
+priv fn set_fonts(mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let a = sh.font(FACE_BODY, "Inter", 0u8)
+    let b = sh.font(FACE_BOLD, "Inter", 2u8)
+    let c = sh.font(FACE_CODE, "JetBrainsMono Nerd Font", 0u8)
+    a && b && c
+}
+
+priv fn by_hand(move app: State) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(1200.0, 800.0, "Bloodsidian scroll test", .Dark, .Standard {})
+    if !sh.is_open() { return 1 }
+    defer sh.close()
+    let _ = set_fonts(mut sh)
+    let w = ui.Scene.new<Msg>(1200.0, 800.0)
+    let text = ui.OutlineText {}
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let open = true
+    while open && !w.quit {
+        let kind = w.step_host_with(app, mut sh, draw)
+        if learn_heights(mut app, w) { w.invalidate() }
+        if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        open = sh.poll_inputs_with(8, mut into, mut w, mut app, text, draw, update)
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() {
+            std.sys.Stdio.eprintln("usage: scroll NOTE.md [--measure [PNG]]")
+            return 2
+        }
+        let src = try { std.sys.Fs.read_text(args[0])? } catch { _ => "" }
+        if src.is_empty() {
+            std.sys.Stdio.eprintln("scroll: cannot read ${args[0]}")
+            return 1
+        }
+        provide { ui.WindowHost, std.os.Libc } {
+            if args.len() > 1 && args[1] == "--measure" {
+                measure(src, args.get_cloned(2) ?? "")
+            } else {
+                by_hand(open_note(src, 800.0))
+            }
+        }
+    }
+}
