@@ -1,0 +1,47 @@
+namespace vault
+
+priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str("# x\n"))?
+}
+
+priv fn shown(all: Vec<Entry>) -> Vec<str> { ["${e.depth} ${e.path}" for e in all] }
+
+test "folders come first, then names, ignoring case, and hidden or other files are left out" {
+    provide { std.sys.MemFs, Files.Disk } {
+        for p in ["/v/b.md", "/v/A.md", "/v/.hidden.md", "/v/.obsidian/x.md", "/v/pic.png", "/v/zoo/n.md", "/v/Den/deep/c.MD"] { put(p)? }
+        assert shown(list_all("/v")) == ["0 Den", "1 Den/deep", "2 Den/deep/c.MD", "0 zoo", "1 zoo/n.md", "0 A.md", "0 b.md"]
+        assert list_all("/v")[2].name == "c"
+    }
+}
+
+test "a link that leaves the vault is not followed" {
+    provide { std.sys.MemFs, Files.Disk } {
+        put("/v/a.md")?
+        put("/secret/s.md")?
+        put("/v2/t.md")?
+        std.sys.Fs.symlink("/secret/s.md", "/v/out.md")?
+        std.sys.Fs.symlink("/v2/t.md", "/v/near.md")?
+        std.sys.Fs.symlink("/v/a.md", "/v/in.md")?
+        std.sys.Fs.symlink("/secret", "/v/folder")?
+        assert shown(list_all("/v")) == ["0 a.md", "0 in.md"]
+    }
+}
+
+test "a vault that cannot be listed becomes an entry with an error" {
+    provide { std.sys.MemFs, Files.Disk } {
+        let all = list_all("/nowhere")
+        assert all.len() == 1 && all[0].error == "it no longer exists"
+    }
+}
+
+test "reading says why a note cannot be shown" {
+    provide { std.sys.MemFs, Files.Disk } {
+        put("/v/a.md")?
+        let bad: Vec<u8> = [0xffu8, 0xfeu8]
+        std.sys.Fs.write("/v/bad.md", bad)?
+        assert read_note("/v", "a.md") == .Ok("# x\n")
+        assert read_note("/v", "bad.md") == .Err(.NotText)
+        assert read_note("/v", "gone.md") == .Err(.Missing { why: "it no longer exists" })
+    }
+}

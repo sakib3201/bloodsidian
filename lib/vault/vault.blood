@@ -1,0 +1,92 @@
+namespace vault
+
+@derive(Copy, Eq, Show)
+pub enum EntryKind { Folder, Note }
+
+/// One row of the tree. `path` is relative to the vault. `error` says why a folder could not be listed.
+@derive(Eq, Show)
+pub struct Entry { path: str, name: str, kind: EntryKind, depth: u64 = 0, error: str = "" }
+
+/// Why a note cannot be shown.
+@derive(Eq, Show)
+pub enum ReadError { Missing { why: str }, NotText }
+
+priv fn say_why(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "it no longer exists"
+        .Denied => "you do not have permission"
+        _ => "the disk reported an error"
+    }
+}
+
+priv fn join(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
+
+priv fn is_note(name: str) -> bool { std.text.lower(name).ends_with(".md") }
+
+/// Whether the link at `path` ends inside the vault.
+priv fn stays_inside(root: str, path: str) -> bool needs { Files } {
+    let home = try { Files.resolve(root)? } catch { std.sys.IoError { .. } => return false }
+    let real = try { Files.resolve("$root/$path")? } catch { std.sys.IoError { .. } => return false }
+    real.starts_with("$home/")
+}
+
+priv struct Found { key: str, entry: Entry }
+
+priv fn before(a: Found, b: Found) -> std.Ordering {
+    if a.entry.kind != b.entry.kind {
+        return if a.entry.kind is .Folder { std.Ordering.Less } else { std.Ordering.Greater }
+    }
+    let by_key = std.Ord.cmp(a.key, b.key)
+    if by_key is .Equal { std.Ord.cmp(a.entry.name, b.entry.name) } else { by_key }
+}
+
+/// Adds what `dir` holds to `out`, each folder followed by its own contents.
+priv fn add_folder(root: str, dir: str, depth: u64, mut out: Vec<Entry>) needs { Files } {
+    let from = if dir.is_empty() { root.clone() } else { "$root/$dir" }
+    let listed = try { Files.list(from)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if out.is_empty() {
+                out.push(Entry { path: "", name: root.clone(), kind: .Folder, error: say_why(kind) })
+            } else {
+                let last = out.len() - 1
+                out[last].error = say_why(kind)
+            }
+            return
+        }
+    }
+    let found: Vec<Found> = []
+    for e in listed {
+        if e.name.starts_with(".") { continue }
+        let path = join(dir, e.name)
+        let kind = match e.kind {
+            .Dir => EntryKind.Folder
+            .File => if is_note(e.name) { EntryKind.Note } else { continue }
+            // Linked folders are left out: they could lead round in a circle.
+            .Symlink => if is_note(e.name) && stays_inside(root, path) { EntryKind.Note } else { continue }
+            .Other => continue
+        }
+        let name = if kind is .Note { e.name[0..e.name.len() - 3].clone() } else { e.name.clone() }
+        found.push(Found { key: std.text.lower(name), entry: Entry { path, name, kind, depth } })
+    }
+    found.sort_by { a, b => before(a, b) }
+    for f in move found {
+        let path = f.entry.path.clone()
+        let folder = f.entry.kind is .Folder
+        out.push(move f.entry)
+        if folder { add_folder(root, path, depth + 1, mut out) }
+    }
+}
+
+/// Every folder and note in the vault, in the order the tree shows them.
+pub fn list_all(root: str) -> Vec<Entry> needs { Files } {
+    let out: Vec<Entry> = []
+    add_folder(root, "", 0, mut out)
+    out
+}
+
+pub fn read_note(root: str, path: str) -> Result<str, ReadError> needs { Files } {
+    let bytes = try { Files.read("$root/$path")? } catch {
+        std.sys.IoError { kind, .. } => return .Err(.Missing { why: say_why(kind) })
+    }
+    try { .Ok(std.text.from_utf8(bytes)?) } catch { std.Malformed { .. } => .Err(.NotText) }
+}
