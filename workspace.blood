@@ -3,6 +3,7 @@ Workspace {
     members: [
         "app",
         "lib/note",
+        "lib/rich",
         "lib/theme",
         "lib/vault",
         "pkg/abi",

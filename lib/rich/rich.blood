@@ -1,0 +1,160 @@
+namespace rich
+
+/// The fonts the app loads, in the order of `Face.index`.
+@derive(Copy, Eq, Show)
+pub enum Face { Body, Bold, Italic, BoldItalic, Code }
+
+pub fn Face.index(f: Face) -> u64 { match f { .Body => 0, .Bold => 1, .Italic => 2, .BoldItalic => 3, .Code => 4 } }
+
+pub const FACES: u64 = 5
+
+/// How wide each letter is, per point of text size, for each face. Lines are broken with these.
+/// Real text is a little narrower, since letters move closer together, so runs are measured again afterwards.
+pub struct Advances { tables: Vec<Vec<f32>> }
+
+const TABLE: u64 = 0x250
+
+/// `width` answers how wide one letter is at one point of text size.
+pub fn Advances.new(width: |Face, str| -> f32 from { width }) -> Advances {
+    let tables: Vec<Vec<f32>> = []
+    for f in [Face.Body, Face.Bold, Face.Italic, Face.BoldItalic, Face.Code] {
+        let t: Vec<f32> = []
+        for c in 0..TABLE {
+            t.push(if c < 32 || (c >= 127 && c < 160) { 0.0 } else { width(f, std.text.from_scalar(c.to_u32())) })
+        }
+        tables.push(move t)
+    }
+    Advances { tables: move tables }
+}
+
+/// Every letter `per_point` wide. For tests.
+pub fn Advances.fixed(per_point: f32) -> Advances { Advances.new() { _, _ => per_point } }
+
+priv fn Advances.width(a: Advances, text: view str, face: u64) -> f32 {
+    let sum: f32 = 0.0
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { break }
+        let c = d.c.to_u64()
+        // Beyond the table: punctuation such as dashes is about half as wide as Chinese letters and emoji.
+        sum += if c < TABLE { a.tables[face][c] } else if c < 0x2e80 { 0.6 } else { 1.1 }
+        at += d.len
+    }
+    sum
+}
+
+impl ui.tokens.RichMeasurer for Advances {
+    fn measure_text(a: Advances, text: view str, style: ui.tokens.TextStyle) -> i64 {
+        let face: u64 = if style.font is .App(n) { n.to_u64() } else { 0 }
+        ui.tokens.Pt64.from_f32(a.width(text, face) * style.size.to_f32()).raw
+    }
+    fn metrics(_a: Advances, _style: ui.tokens.TextStyle) -> ui.tokens.RichFontMetrics { ui.tokens.RichFontMetrics {} }
+}
+
+/// One stretch of text on one line, in one font. `mark` is its place in `Text.marks`, for clicks and colours.
+@derive(Copy, Eq, Show)
+pub struct Run { x: f32, w: f32, line: u32, start: u32, end: u32, size: f32, face: Face, mark: Option<u32> = .None }
+
+/// Text broken into lines of equal height. `runs` go from top to bottom and left to right.
+@derive(Eq, Show)
+pub struct Placed { runs: Vec<Run> = [], lines: u64 = 0, line: f32, width: f32 = 0.0 }
+
+pub fn Placed.height(p: Placed) -> f32 { p.lines.to_f32() * p.line }
+
+/// How text is set: its size, its normal weight, and how lines break.
+@derive(Copy, Eq, Show)
+pub struct Setting { size: theme.TextSize, bold: bool = false, code: bool = false, inline_code: f32 = 0.86 }
+
+priv fn face_of(set: Setting, s: note.Style) -> Face {
+    if set.code || s.code { return .Code }
+    let bold = set.bold || s.bold
+    if bold && s.italic { .BoldItalic } else if bold { .Bold } else if s.italic { .Italic } else { .Body }
+}
+
+@derive(Copy)
+priv struct Piece { face: Face, size: f32, mark: Option<u32> }
+
+priv struct Doc { rich: ui.tokens.RichDoc = ui.tokens.RichDoc.new(), pieces: Vec<Piece> = [] }
+
+priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, mark: Option<u32>) {
+    if text.is_empty() { return }
+    let face = face_of(set, style)
+    let size = if style.code && !set.code { set.size.size * set.inline_code } else { set.size.size }
+    let look = ui.tokens.TextStyle {
+        size: ui.tokens.Pt64.from_f32(size), font: .App(face.index().to_u8()), wrap: .Words
+    }
+    let .Ok(ix) = d.rich.push_style(look) else { return }
+    let pushed = d.rich.push_text(text, ix) is .Ok(_)
+    if pushed { d.pieces.push(Piece { face, size, mark }) }
+}
+
+/// Breaks `text` into lines at most `width` wide.
+pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances) -> Placed {
+    let doc = Doc {}
+    let at: u64 = 0
+    for i in 0..text.marks.len() {
+        let m = text.marks.get_view(i) ?? continue
+        doc.add(set, text.plain[at..m.start].clone(), note.Style {}, .None)
+        doc.add(set, text.plain[m.start..m.end].clone(), m.style, .Some(i.to_u32()))
+        at = m.end
+    }
+    doc.add(set, text.plain[at..text.plain.len()].clone(), note.Style {}, .None)
+    let out = ui.tokens.RichLayout.new()
+    let ok = ui.tokens.layout_rich(doc.rich, ui.tokens.Pt64.from_f32(width).raw, adv, mut out) is .Ok(_)
+    // Empty text keeps one line, so an empty item or cell has a height.
+    let p = Placed { lines: if ok { std.num.max(out.lines.len(), 1) } else { 1 }, line: set.size.line }
+    for r in out.runs {
+        let piece = doc.pieces[r.item_ix.to_u64()]
+        let x = ui.tokens.Pt64.from_raw(r.x).to_f32()
+        let w = ui.tokens.Pt64.from_raw(r.width).to_f32()
+        p.runs.push(Run { x, w, line: r.line, start: r.byte_start, end: r.byte_start + r.byte_len, size: piece.size, face: piece.face, mark: piece.mark })
+        p.width = std.num.max(p.width, x + w)
+    }
+    p
+}
+
+/// Puts the runs of each line edge to edge, using the widths they really have.
+pub fn Placed.settle(mut p: Placed, text: note.Text, width: |str, f32, Face| -> f32 from { width }) {
+    let line: u32 = 0
+    let x: f32 = 0.0
+    p.width = 0.0
+    for r in mut p.runs {
+        if r.line != line {
+            line = r.line
+            x = 0.0
+        }
+        r.x = x
+        r.w = width(text.plain[r.start.to_u64()..r.end.to_u64()].clone(), r.size, r.face)
+        x += r.w
+        p.width = std.num.max(p.width, x)
+    }
+}
+
+/// The runs on lines `first` up to `end`, as a range of `runs`.
+pub fn Placed.runs_between(p: Placed, first: u64, end: u64) -> (u64, u64) {
+    (p.first_run(first), p.first_run(end))
+}
+
+/// The first run on `line` or below, found by halving.
+priv fn Placed.first_run(p: Placed, line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.runs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.runs[mid].line.to_u64() < line { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The mark at a point, such as the link under the pointer.
+pub fn Placed.mark_at(p: Placed, x: f32, y: f32) -> Option<u64> {
+    if x < 0.0 || y < 0.0 || y >= p.height() { return .None }
+    let line = (y / p.line).to_u64()
+    let (from, to) = p.runs_between(line, line + 1)
+    for i in from..to {
+        let r = p.runs[i]
+        if x >= r.x && x < r.x + r.w { return match r.mark { .Some(m) => .Some(m.to_u64()), .None => .None } }
+    }
+    .None
+}

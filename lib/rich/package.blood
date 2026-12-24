@@ -1,0 +1,7 @@
+/// Breaks a block's text into placed lines. It never touches the window: widths are handed in.
+Package {
+    name: "rich"
+    version: "0.1.0"
+    deps: [Dep { name: "ui.tokens" }, Dep { name: "note" }, Dep { name: "theme" }]
+    caps: []
+}
