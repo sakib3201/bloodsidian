@@ -3,6 +3,8 @@ Workspace {
     members: [
         "app",
         "pkg/abi",
+        "pkg/ansi",
+        "pkg/md",
         "pkg/ui",
         "pkg/ui/app",
         "pkg/ui/authority",

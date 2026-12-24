@@ -1,6 +1,7 @@
 .blood/
+/.cache/
 .toolchain/
 .toolchain.new/
-bin/
+/bin/
 .impeccable/mocks/
 .claude/settings.local.json

@@ -26,3 +26,7 @@ test:
 check:
     blood check app/
     blood lint app/
+
+# Copy Blood packages into pkg/, or check the copies with --verify
+vendor *ARGS:
+    tools/vendor.sh {{ARGS}}
