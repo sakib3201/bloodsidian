@@ -13,7 +13,16 @@ just setup   # once; downloads libraries into .toolchain/, no sudo
 just run
 ```
 
-`just test` runs the tests, and `just check` type checks and lints.
+| Command | What it does |
+|---|---|
+| `just test` | runs the tests |
+| `just check` | type checks and lints |
+| `just shot out.png` | draws the app to a picture, without a window |
+| `just scroll-test` | opens a 2,000-block note to scroll by hand |
+| `just scroll-measure` | scrolls that note by script and prints frame times |
+| `just vendor --verify` | checks that the copied Blood packages are unchanged |
+
+The plan and task cards are in the Obsidian vault next door; `AGENTS.md` links them.
 
 ## Layout
 
@@ -21,6 +30,8 @@ just run
 |---|---|
 | `app/` | the app |
 | `pkg/` | unmodified Blood packages, see `pkg/README.md` |
-| `tools/setup.sh` | builds `.toolchain/` |
+| `spikes/` | throwaway tests that answer one question each |
+| `testdata/` | an invented vault for tests |
+| `tools/` | setup, package copying, long note generator |
 
 If you move the project folder, run `just setup` again: the wrapper contains absolute paths.
