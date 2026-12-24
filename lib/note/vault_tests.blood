@@ -1,0 +1,51 @@
+/// Reads every note of the sample vault.
+namespace note
+
+priv const VAULT: str = "testdata/vault"
+
+priv fn sample_notes(dir: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        if e.kind is .Dir { sample_notes("$dir/${e.name}", mut out)? } else if e.name.ends_with(".md") { out.push("$dir/${e.name}") }
+    }
+}
+
+priv fn letter(b: u8) -> bool { std.text.is_ascii_alnum(b) }
+
+/// Whether the letters and digits of `text` all stand in `source`, in the same order.
+priv fn comes_from(text: str, source: str) -> bool {
+    let at: u64 = 0
+    for i in 0..text.len() {
+        let want = text.byte(i)
+        if !letter(want) { continue }
+        while at < source.len() && source.byte(at) != want { at += 1 }
+        if at == source.len() { return false }
+        at += 1
+    }
+    true
+}
+
+test "every block's byte range gives back its own source" {
+    provide { std.sys.Host } {
+        let paths: Vec<str> = []
+        sample_notes(VAULT, mut paths)?
+        assert paths.len() > 30
+        for p in paths {
+            if p.ends_with("Not valid text.md") { continue }
+            let src = std.sys.Fs.read_text(p)?
+            let last: u64 = 0
+            for b in read(src).blocks {
+                assert b.start >= last && b.end >= b.start && b.end <= src.len()
+                assert src.is_char_boundary(b.start) && src.is_char_boundary(b.end)
+                let source = src[b.start..b.end].clone()
+                assert comes_from(b.text.plain, source)
+                for c in b.cells { assert comes_from(c.plain, source) }
+                let end: u64 = 0
+                for m in b.text.marks {
+                    assert m.start >= end && m.end > m.start && m.end <= b.text.plain.len()
+                    end = m.end
+                }
+                last = b.end
+            }
+        }
+    }
+}

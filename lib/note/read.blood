@@ -1,0 +1,124 @@
+/// Block Markdown: turns a whole note into blocks.
+namespace note
+
+/// Where the frontmatter ends, or 0. It must start the file with `---` and be closed by another `---`.
+priv fn front_end(src: str) -> u64 {
+    let start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+    let at = start
+    let first = true
+    while at < src.len() {
+        let next = src.len()
+        for i in at..src.len() { if src.byte(i) == '\n' { next = i + 1; break } }
+        let line: view str = src[at..next]
+        let fence = line == "---" || line == "---\n" || line == "---\r\n"
+        if first && (!fence || next == src.len()) { return 0 }
+        if !first && fence { return next }
+        first = false
+        at = next
+    }
+    0
+}
+
+priv struct Reader {
+    blocks: Vec<Block> = []
+    front: u64 = 0
+    depth: u64 = 0
+    quote: u64 = 0
+    marker: Marker = .None
+    /// The open item's place in the file, until its first block takes it.
+    item: Option<md.Span> = .None
+}
+
+priv fn Reader.put(mut r: Reader, move b: Block, src: md.Span) {
+    b.start = src.start + r.front
+    b.end = src.end + r.front
+    b.depth = r.depth
+    b.quote = r.quote
+    b.marker = r.marker
+    r.marker = .None
+    r.item = .None
+    r.blocks.push(move b)
+}
+
+/// An item with nothing in it still gets a line of its own.
+priv fn Reader.close_item(mut r: Reader) {
+    if r.item is .Some(src) { r.put(Block { kind: .Para, start: 0, end: 0, tight: true }, src) }
+}
+
+priv fn code_text(bytes: [u8]) -> Text {
+    let s = std.text.from_utf8_lossy(bytes)
+    if s.ends_with("\n") { s = s[0..s.len() - 1].clone() }
+    Text { plain: s.replace("\t", "    ") }
+}
+
+priv fn read_table(mut inl: md.Inlines, b: md.Batch, table: [u8], layout: md.TableLayout) -> Vec<Text> {
+    let cols = layout.end - layout.start
+    let cells: Vec<Text> = []
+    for c in b.columns[layout.start..layout.end] { cells.push(read_inline(mut inl, c.cell.slice(table), true)) }
+    let spans: Vec<md.Span> = []
+    let at = layout.body
+    while at < table.len {
+        let end = std.bytes.find_byte(table, at, table.len, '\n')
+        let row = table[at..end]
+        md.split_table_row(row, mut spans)
+        for c in 0..cols {
+            if c < spans.len() { cells.push(read_inline(mut inl, spans[c].slice(row), true)) } else { cells.push(Text {}) }
+        }
+        at = end + 1
+    }
+    cells
+}
+
+priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
+    for i in 0..b.events.len {
+        let src = b.sources[i]
+        match b.events[i] {
+            .Quote { count } => { r.quote += count }
+            .EndQuote { count } => { r.quote -= count }
+            .Item { kind, task, .. } => {
+                r.close_item()
+                r.depth += 1
+                r.item = .Some(src)
+                r.marker = match task {
+                    .Unchecked => .Task { done: false }
+                    .Checked => .Task { done: true }
+                    .None => match kind { .Bullet => .Bullet, .Ordered { start } => .Number { n: start } }
+                }
+            }
+            .EndItem => {
+                r.close_item()
+                r.depth -= 1
+            }
+            .EndList { count, .. } => {
+                r.close_item()
+                r.depth -= count
+            }
+            .Heading { level, text } => {
+                let t = read_inline(mut inl, text.slice(b.text), false)
+                r.put(Block { kind: .Heading { level }, start: 0, end: 0, text: move t }, src)
+            }
+            .Para { text, .. } => {
+                let t = read_inline(mut inl, text.slice(b.text), false)
+                r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight: md.is_tight_para(b.events, i) }, src)
+            }
+            .Rule => r.put(Block { kind: .Rule, start: 0, end: 0 }, src)
+            .Code { info, text } => {
+                let word = std.text.from_utf8_lossy(info.slice(b.text)).trim()
+                r.put(Block { kind: .Code, start: 0, end: 0, text: code_text(text.slice(b.text)), info: word }, src)
+            }
+            .Raw { text } => r.put(Block { kind: .Html, start: 0, end: 0, text: code_text(text.slice(b.text)) }, src)
+            .Table { text, layout } => {
+                let cells = read_table(mut inl, b, text.slice(b.text), layout)
+                r.put(Block { kind: .Table { cols: layout.end - layout.start }, start: 0, end: 0, cells: move cells }, src)
+            }
+        }
+    }
+}
+
+/// Reads a note. Anything that is not Markdown comes out as plain text; nothing makes this fail.
+pub fn read(src: str) -> Note {
+    let front = front_end(src)
+    let r = Reader { front }
+    md.parse_events(src[front..src.len()], .Gfm) { b, mut inl => r.take(b, mut inl) }
+    Note { blocks: move r.blocks, front }
+}

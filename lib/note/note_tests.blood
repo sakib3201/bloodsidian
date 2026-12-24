@@ -1,0 +1,64 @@
+namespace note
+
+priv fn one(src: str) -> Block { read(src).blocks[0].clone() }
+
+test "marks become styles on plain text" {
+    let t = one("a **b *c*** `d` ~~e~~").text
+    assert t.plain == "a b c d e"
+    assert t.marks == [
+        Inline { start: 2, end: 4, style: Style { bold: true } },
+        Inline { start: 4, end: 5, style: Style { bold: true, italic: true } },
+        Inline { start: 6, end: 7, style: Style { code: true } },
+        Inline { start: 8, end: 9, style: Style { strike: true } },
+    ]
+}
+
+test "note links keep their target and show their label" {
+    let t = one("see [[A b]], [[C#D|label]] and **[[E]]**, not `[[F]]` or [[ ]]").text
+    assert t.plain == "see A b, label and E, not [[F]] or [[ ]]"
+    assert t.marks[0] == Inline { start: 4, end: 7, link: .Note { target: "A b" } }
+    assert t.marks[1] == Inline { start: 9, end: 14, link: .Note { target: "C#D" } }
+    assert t.marks[2] == Inline { start: 19, end: 20, style: Style { bold: true }, link: .Note { target: "E" } }
+    assert one("![[pic.png]]").text.plain == "pic.png"
+}
+
+test "web links and plain addresses" {
+    let t = one("[x](https://e.com) www.e.com").text
+    assert t.marks[0].link == .Web { url: "https://e.com" }
+    assert t.marks[1].link == .Web { url: "http://www.e.com" }
+}
+
+test "lists carry a marker, a depth and tasks" {
+    let b = read("- a\n  - b\n\n3. c\n4. [x] d\n\nend").blocks
+    assert b[0].marker == .Bullet && b[0].depth == 1
+    assert b[1].marker == .Bullet && b[1].depth == 2
+    assert b[2].marker == .Number { n: 3 } && b[2].depth == 1
+    assert b[3].marker == .Task { done: true }
+    assert b[4].marker == .None && b[4].depth == 0
+}
+
+test "an empty list item still gets a line" {
+    let b = read("- \n- b").blocks
+    assert b.len() == 2 && b[0].marker == .Bullet && b[0].text.plain == ""
+}
+
+test "a table fills short rows and drops extra cells" {
+    let b = one("| a | b |\n|---|---|\n| 1 |\n| [[N\\|n]] | `x\\|y` | 3 |\n")
+    assert b.kind == .Table { cols: 2 }
+    assert [c.plain.clone() for c in b.cells] == ["a", "b", "1", "", "n", "x|y"]
+}
+
+test "frontmatter is cut out only when it is closed" {
+    let n = read("---\na: 1\n---\nx")
+    assert n.front == 13 && n.blocks.len() == 1
+    assert n.blocks[0].start == 13 && n.blocks[0].end == 14
+    assert read("---\na: 1\n\nx").front == 0
+    assert read("x\n---\ny\n---\n").front == 0
+    assert read("---").front == 0
+}
+
+test "Windows line endings and a byte order mark" {
+    let n = read("\u{feff}---\r\na: 1\r\n---\r\nx\r\ny\r\n")
+    assert n.blocks[0].text.plain == "x y"
+    assert read("\u{feff}# T").blocks[0].text.plain == "T"
+}

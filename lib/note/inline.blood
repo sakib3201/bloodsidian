@@ -1,0 +1,120 @@
+/// Inline Markdown: turns a paragraph's source into plain text and marks.
+namespace note
+
+/// Collects text piece by piece, with the styles that are open at the moment.
+priv struct Builder {
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    marks: Vec<Inline> = []
+    bold: u64 = 0
+    italic: u64 = 0
+    strike: u64 = 0
+    link: Link = .None
+}
+
+priv fn Builder.add(mut b: Builder, text: [u8], code: bool) {
+    if text.len == 0 { return }
+    let style = Style { bold: b.bold > 0, italic: b.italic > 0, strike: b.strike > 0, code }
+    b.add_as(text, style, b.link.clone())
+}
+
+priv fn Builder.add_as(mut b: Builder, text: [u8], style: Style, move link: Link) {
+    let start = b.out.len()
+    b.out.push_bytes(text)
+    let plain = style == (Style {})
+    if plain && link is .None { return }
+    let end = b.out.len()
+    if !b.marks.is_empty() {
+        let last = b.marks.len() - 1
+        if b.marks[last].end == start && b.marks[last].style == style && b.marks[last].link == link {
+            b.marks[last].end = end
+            return
+        }
+    }
+    b.marks.push(Inline { start, end, style, link: move link })
+}
+
+priv fn Builder.take(mut b: Builder, x: md.Inline) {
+    match x {
+        .Text { text } => b.add(text, false)
+        .Code { text } => b.add(text, true)
+        .Html { text } => {
+            let tag = std.text.from_utf8_lossy(text)
+            if std.text.lower(tag).starts_with("<br") { b.out.push_byte('\n') } else { b.add(text, false) }
+        }
+        .Autolink { text, kind, .. } => {
+            let shown = std.text.from_utf8_lossy(text)
+            let url = match kind { .Email => "mailto:$shown", .Www => "http://$shown", _ => shown }
+            let style = Style { bold: b.bold > 0, italic: b.italic > 0, strike: b.strike > 0 }
+            b.add_as(text, style, .Web { url })
+        }
+        .Open { tag } => match tag { .Strong => { b.bold += 1 }, .Em => { b.italic += 1 }, .Del => { b.strike += 1 } }
+        .Close { tag } => match tag { .Strong => { b.bold -= 1 }, .Em => { b.italic -= 1 }, .Del => { b.strike -= 1 } }
+        .Link { dest, .. } | .Image { dest, .. } => { b.link = .Web { url: std.text.from_utf8_lossy(dest) } }
+        .EndLink | .EndImage => { b.link = .None }
+        .Break { kind } => b.out.push_byte(if kind is .Hard { '\n' } else { ' ' })
+    }
+}
+
+/// Reads one paragraph, heading or table cell.
+fn read_inline(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
+    let b = Builder {}
+    if cell { inl.parse_cell(src) { x => b.take(x) } } else { inl.parse(src) { x => b.take(x) } }
+    let text = Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
+    if text.plain.contains("[[") { find_note_links(text) } else { text }
+}
+
+priv fn find_from(s: str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
+
+/// True when `at` lies in inline code, where brackets mean nothing.
+priv fn in_code(t: Text, at: u64) -> bool {
+    for m in t.marks { if m.style.code && m.start <= at && at < m.end { return true } }
+    false
+}
+
+/// Copies `t.plain[from..to]` with its marks.
+priv fn copy_part(mut b: Builder, t: Text, from: u64, to: u64) {
+    let at = from
+    for m in t.marks {
+        if m.end <= at || m.start >= to { continue }
+        let start = std.num.max(m.start, at)
+        let end = std.num.min(m.end, to)
+        if start > at { b.out.push_bytes(t.plain[at..start]) }
+        b.add_as(t.plain[start..end], m.style, m.link.clone())
+        at = end
+    }
+    if at < to { b.out.push_bytes(t.plain[at..to]) }
+}
+
+/// Turns `[[note]]` and `[[note|label]]` into links. `![[note]]` becomes one too, until notes can be embedded.
+priv fn find_note_links(t: Text) -> Text {
+    let b = Builder {}
+    let at: u64 = 0
+    let look: u64 = 0
+    loop {
+        let .Some(open) = find_from(t.plain, "[[", look) else { break }
+        let .Some(close) = find_from(t.plain, "]]", open + 2) else { break }
+        let inside = t.plain[open + 2..close].clone()
+        if in_code(t, open) || inside.trim().is_empty() || inside.contains("\n") || inside.contains("[[") {
+            look = open + 1
+            continue
+        }
+        let bar = find_from(inside, "|", 0)
+        let target = match bar { .Some(i) => inside[0..i].clone(), .None => inside.clone() }
+        let label = match bar { .Some(i) => inside[i + 1..inside.len()].clone(), .None => inside.clone() }
+        // In a table the bar is written `\|`.
+        if target.ends_with("\\") { target = target[0..target.len() - 1].clone() }
+        let from = if open > at && t.plain.byte(open - 1) == '!' { open - 1 } else { open }
+        copy_part(mut b, t, at, from)
+        let style = style_at(t, open)
+        b.add_as(if label.is_empty() { target } else { label }, style, .Note { target: target.trim() })
+        at = close + 2
+        look = at
+    }
+    copy_part(mut b, t, at, t.plain.len())
+    Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
+}
+
+priv fn style_at(t: Text, at: u64) -> Style {
+    for m in t.marks { if m.start <= at && at < m.end { return m.style } }
+    Style {}
+}
