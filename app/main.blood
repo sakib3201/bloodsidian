@@ -28,6 +28,22 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     update(mut s, msg)
 }
 
+/// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
-    provide { ui.WindowHost } { ui.app.run("Bloodsidian", 960.0, 640.0, State {}, draw, on) }
+    provide { std.sys.Host } {
+        match shot_args(std.os.args()) {
+            .None => provide { ui.WindowHost } { ui.app.run("Bloodsidian", 960.0, 640.0, State {}, draw, on) }
+            .Bad { why } => {
+                std.sys.Stdio.eprintln("bloodsidian: ${why}")
+                2
+            }
+            .Take { shot } => {
+                let ok = provide { ui.WindowHost } { take(shot, State {}, draw) }
+                if ok { 0 } else {
+                    std.sys.Stdio.eprintln("bloodsidian: could not draw ${shot.path}")
+                    1
+                }
+            }
+        }
+    }
 }

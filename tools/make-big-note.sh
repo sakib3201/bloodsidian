@@ -14,7 +14,7 @@ function words(count,   s, i) {
 }
 BEGIN {
     seed = 7
-    nw = split("the kiln holds heat for a long time and every shelf needs room so plan **firing order** first then `cone 6` glazes with [[Notes]] beside water garden beans boat hull varnish slowly", w, " ")
+    nw = split("the kiln holds heat for a long time and every shelf needs room so plan **firing** order first then `cone` *six* glazes with [[Notes]] beside water garden beans boat hull varnish slowly", w, " ")
     for (b = 0; b < n; b++) {
         k = b % 10
         if (k == 0) print "## Section " b / 10 + 1 ": " words(3)

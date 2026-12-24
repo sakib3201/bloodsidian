@@ -30,3 +30,7 @@ check:
 # Copy Blood packages into pkg/, or check the copies with --verify
 vendor *ARGS:
     tools/vendor.sh {{ARGS}}
+
+# Draw the app to a PNG without opening a window: just shot out.png [--size 1200x800]
+shot OUT *ARGS: build
+    ./bin/bloodsidian --shot {{quote(OUT)}} {{ARGS}}
