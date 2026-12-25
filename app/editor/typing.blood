@@ -25,6 +25,8 @@ pub enum Op {
     Tick { start: u64 }
     /// Changes a property at the top of the note.
     SetProp { at: u64, name: str, text: str }
+    /// Writes values into the first lines of the script block that starts at `start`.
+    KeepValues { start: u64, values: Vec<script.Setting> }
     /// Takes one of the names on offer.
     PutName { hit: u64 }
     StepName { down: bool }
@@ -38,7 +40,7 @@ pub enum Op {
 /// Whether it changes the text, and needs to know nothing about where letters are on the screen.
 fn Op.is_writing(op: Op) -> bool {
     match op {
-        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } => true
+        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .KeepValues { .. } => true
         _ => false
     }
 }
@@ -265,7 +267,7 @@ priv fn State.run_side(mut s: State, move ops: Vec<(str, Op)>) needs { vault.Fil
         let i: Option<u64> = if s.pane.reader.page.path == path { s.open_draft() } else { .None }
         if i is .Some(at) {
             // Saving, copying and letting go leave the view where it is.
-            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. } || op is .SetProp { .. }) { follow = true }
+            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. } || op is .SetProp { .. } || op is .KeepValues { .. }) { follow = true }
             s.run_op(at, op)
             done = true
         } else if path == here && s.pane.wanted is .Some(_) { s.ops.push(Wish { right: s.right, path, op }) }
@@ -405,6 +407,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
             if found is .Some(b) { s.drafts[i].tick(b) }
         }
         .SetProp { at, name, text } => { if !s.drafts[i].set_prop(at, name, text) { s.notice = "The property $name changed in the meantime, so it was left alone." } }
+        .KeepValues { start, values } => { if !s.drafts[i].keep_values(start, values) { s.notice = "The values cannot be saved here. A script block in a list or a quote keeps its text as it is." } }
         .Begin => {
             if !s.pane.editing {
                 s.lay_draft(i)

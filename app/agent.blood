@@ -1,0 +1,172 @@
+/// What agents in a terminal may do with the open notes. Every request comes through `lib/bridge`.
+namespace bloodsidian
+
+/// The name of a text: the same text always has the same one.
+pub fn version_of(text: view str) -> str {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()).wrapping_mul(0x100000001b3) }
+    let out: str = ""
+    for i in 0..16 { out.push("0123456789abcdef"[(h >> (60 - 4 * i)) & 15..((h >> (60 - 4 * i)) & 15) + 1].clone()) }
+    out
+}
+
+/// The number of the line that byte `at` is in.
+priv fn line_of(text: str, at: u64) -> u64 {
+    let n: u64 = 1
+    for i in 0..std.num.min(at, text.len()) { if text.byte(i) == '\n' { n += 1 } }
+    n
+}
+
+priv fn refused(why: str) -> Result<str, bridge.Trouble> { .Err(bridge.Trouble { code: bridge.REFUSED, message: why.clone() }) }
+
+priv fn arg(params: str, name: str) -> Option<str> {
+    try {
+        let bytes = std.bytes.of_str(params)
+        let c = std.json.Cursor.new(bytes.view_of())
+        while c.next_field()? is .Some(f) { if f.key_str()? == name { return .Some(f.value.as_str()?) } }
+        .None
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// Does what an agent asked for. The answer is JSON.
+pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str, bridge.Trouble> needs { vault.Files, Ruler, Board } {
+    // What was typed before counts first.
+    s.run_ops()
+    match method {
+        "get_context" => .Ok(s.context())
+        "read_note" => {
+            let path = arg(params, "path") ?? s.path()
+            if path.is_empty() { return refused("No note is open.") }
+            match s.text_at(path) {
+                .Some(text) => .Ok("{\"path\":${std.json.encode(path)},\"version\":\"${version_of(text)}\",\"text\":${std.json.encode(text)}}")
+                .None => refused("There is no note $path in this vault.")
+            }
+        }
+        "open_note" => {
+            let path = arg(params, "path") ?? return refused("open_note needs a path.")
+            if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return refused("There is no note $path in this vault.") }
+            s.open(path, arg(params, "heading") ?? "", false)
+            .Ok("{\"opened\":${std.json.encode(path)}}")
+        }
+        "replace_selection" => s.agent_replaces(params)
+        "insert_block" => s.agent_inserts(params)
+        _ => .Err(bridge.Trouble { code: bridge.NO_METHOD, message: "Bloodsidian cannot do $method." })
+    }
+}
+
+/// A note of this vault as it is now, with what is not saved yet.
+priv fn State.text_at(s: State, path: str) -> Option<str> needs { vault.Files } {
+    if s.may_edit && s.draft_at(path) is .Some(i) { return .Some(s.drafts[i].doc.to_str()) }
+    if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return .None }
+    match vault.read_note(s.lib.root, path) { .Ok(text) => .Some(text), .Err(_) => .None }
+}
+
+priv fn State.context(s: State) -> str needs { vault.Files } {
+    let path = s.path()
+    let out = "{\"vault\":${std.json.encode(std.path.file_name(s.lib.root) ?? s.lib.root)},\"may_edit\":${s.may_edit}"
+    if path.is_empty() || s.pane.reader.page.path != path {
+        out.push(",\"note\":null}")
+        return out
+    }
+    let text = s.text_at(path) ?? ""
+    out.push(",\"note\":${std.json.encode(path)},\"version\":\"${version_of(text)}\"")
+    // The heading above what is on screen, or above the cursor.
+    let first = s.pane.reader.list.shown().first
+    let block = if first < s.pane.reader.rows.len() { s.pane.reader.rows[first].block } else { 0 }
+    if s.open_draft() is .Some(i) && s.pane.editing {
+        let d = s.drafts[i].sel.caret
+        for b in 0..s.pane.reader.page.note.blocks.len() { if s.pane.reader.page.note.blocks[b].start <= d && !s.pane.reader.page.note.is_embedded(s.pane.reader.page.note.blocks[b]) { block = b } }
+        out.push(",\"cursor_line\":${line_of(text, d)}")
+        if s.drafts[i].has_selection() { out.push(",\"selection\":${std.json.encode(s.drafts[i].selected())}") }
+    }
+    let section: str = ""
+    for (b, _, name) in s.pane.reader.sections() { if b <= block { section = name.clone() } }
+    out.push(",\"section\":${std.json.encode(section)}")
+    if s.other_path() != "" { out.push(",\"note_beside\":${std.json.encode(s.other_path())}") }
+    out.push("}")
+    out
+}
+
+/// The draft an agent wants to change, when it may, and knows its text.
+priv fn State.draft_for_agent(s: State, params: str) -> Result<u64, bridge.Trouble> {
+    if !s.may_edit { return .Err(bridge.Trouble { code: bridge.REFUSED, message: "Bloodsidian was opened for reading only, so notes cannot be changed." }) }
+    let i = s.open_draft() ?? return .Err(bridge.Trouble { code: bridge.REFUSED, message: "No note is open." })
+    if s.drafts[i].path != s.path() { return .Err(bridge.Trouble { code: bridge.REFUSED, message: "Another note is being opened. Ask again." }) }
+    if s.drafts[i].needs_care() { return .Err(bridge.Trouble { code: bridge.REFUSED, message: "This note waits for a decision of the user, because it was changed in two places or cannot be saved." }) }
+    let text = s.drafts[i].text()
+    let version = arg(params, "version") ?? ""
+    if version != version_of(text) {
+        let now = "{\"path\":${std.json.encode(s.drafts[i].path)},\"version\":\"${version_of(text)}\",\"text\":${std.json.encode(text.clone())}}"
+        return .Err(bridge.Trouble { code: bridge.CHANGED, message: "Nothing was written, because this is not the version of the open note. This is the note now:", data: now })
+    }
+    .Ok(i)
+}
+
+/// The only place of `part` in the note.
+priv fn only_place(text: view str, part: str) -> Result<u64, bridge.Trouble> {
+    let at = text.find(part) ?? return .Err(bridge.Trouble { code: bridge.REFUSED, message: "This text is not in the note." })
+    if part.is_empty() || text[at + part.len()..].contains(part) { return .Err(bridge.Trouble { code: bridge.REFUSED, message: "This text is in the note more than once. Give more of it." }) }
+    .Ok(at)
+}
+
+priv fn State.agent_replaces(mut s: State, params: str) -> Result<str, bridge.Trouble> needs { vault.Files, Ruler } {
+    let i = match s.draft_for_agent(params) { .Ok(i) => i, .Err(t) => return .Err(t) }
+    let text = arg(params, "text") ?? return refused("replace_selection needs a text.")
+    if arg(params, "old_text") is .Some(old) {
+        let from = match only_place(s.drafts[i].text(), old) { .Ok(at) => at, .Err(t) => return .Err(t) }
+        return s.agent_writes(i, from, from + old.len(), text)
+    }
+    if !s.pane.editing || !s.drafts[i].has_selection() { return refused("The user selected nothing. Give old_text, or use insert_block.") }
+    s.agent_writes(i, s.drafts[i].low(), s.drafts[i].high(), text)
+}
+
+priv fn State.agent_inserts(mut s: State, params: str) -> Result<str, bridge.Trouble> needs { vault.Files, Ruler } {
+    let i = match s.draft_for_agent(params) { .Ok(i) => i, .Err(t) => return .Err(t) }
+    let block = arg(params, "text") ?? return refused("insert_block needs a text.")
+    if block.trim().is_empty() { return refused("The new block is empty.") }
+    let at = s.drafts[i].doc.len()
+    if arg(params, "after_text") is .Some(near) {
+        at = match only_place(s.drafts[i].text(), near) { .Ok(from) => from, .Err(t) => return .Err(t) }
+        if s.drafts[i].note.piece_at(at) is .Ok(p) { at = s.drafts[i].note.pieces[p].end }
+    } else if s.pane.editing { at = s.drafts[i].raw_range().1 }
+    // The new block stands alone, with one empty line on each side.
+    let src = s.drafts[i].text()
+    while at > s.drafts[i].note.front && at > 0 && (src.byte(at - 1) == '\n' || src.byte(at - 1) == '\r') { at -= 1 }
+    let before = if at <= s.drafts[i].note.front { "" } else { "\n\n" }
+    let rest = src[at..].clone()
+    let after = if rest.trim().is_empty() || rest.starts_with("\n\n") || rest.starts_with("\r\n\r\n") { if rest.is_empty() { "\n" } else { "" } } else if rest.starts_with("\n") || rest.starts_with("\r\n") { "\n" } else { "\n\n" }
+    s.agent_writes(i, at, at, "$before${block.trim()}$after")
+}
+
+/// Makes one change, as a step of its own for undo, and shows it.
+priv fn State.agent_writes(mut s: State, i: u64, from: u64, to: u64, text: str) -> Result<str, bridge.Trouble> needs { vault.Files, Ruler } {
+    let plain = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u{0}", "")
+    let end = s.drafts[i].line_break()
+    if end != "\n" { plain = plain.replace("\n", end) }
+    if s.drafts[i].text()[from..to] == plain { return refused("The note already says this.") }
+    s.drafts[i].agent_swap(from, to, plain)
+    s.drafts[i].touch(s.now)
+    s.touched = true
+    s.names.on = false
+    s.lay_draft(i)
+    s.show_change(from)
+    let now = s.drafts[i].doc.to_str()
+    .Ok("{\"version\":\"${version_of(now)}\",\"line\":${line_of(now, from)}}")
+}
+
+/// Goes to the block at byte `at`, unless it is on screen or the user is writing.
+priv fn State.show_change(mut s: State, at: u64) {
+    if s.pane.editing || s.pane.reader.rows.is_empty() { return }
+    let block: u64 = 0
+    for b in 0..s.pane.reader.page.note.blocks.len() { if s.pane.reader.page.note.blocks[b].start <= at + 2 && !s.pane.reader.page.note.is_embedded(s.pane.reader.page.note.blocks[b]) { block = b } }
+    let on = s.pane.reader.list.shown()
+    for i in on.first..std.num.min(on.end, s.pane.reader.rows.len()) { if s.pane.reader.rows[i].block == block { return } }
+    s.pane.reader.goal = .Some(s.pane.reader.spot_at(block, s.look))
+}
+
+/// Whether an agent changed this block, and nobody changed it since.
+fn State.is_by_agent(s: State, path: str, b: note.Block) -> bool {
+    let i = s.draft_at(path) ?? return false
+    for (from, to) in s.drafts[i].marked { if b.start < to && b.end > from { return true } }
+    false
+}

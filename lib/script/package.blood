@@ -1,0 +1,7 @@
+/// Runs script blocks under limits. No files, no network, no programs: only a clock, to stop what takes too long.
+Package {
+    name: "script"
+    deps: [Dep { name: "psychoscript", caps: [] }, Dep { name: "note" }, Dep { name: "draw" }]
+    caps: [.Clock]
+    test_caps: [.Clock, .Stdio, .Fs, .Env, .Net, .Process, .Random]
+}

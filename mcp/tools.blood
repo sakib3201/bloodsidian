@@ -1,0 +1,72 @@
+/// What agents can ask for.
+namespace bloodsidian_mcp
+
+/// One argument of a tool.
+struct Arg { name: str, kind: str = "string", about: str, must: bool = false }
+
+/// `writes` is true for tools that change a note.
+struct Tool { name: str, about: str, args: Vec<Arg> = [], writes: bool = false }
+
+const ABOUT: str = "Bloodsidian is a note app that is open on the user's screen. Start with get_context: it tells which note is open and what the user selected. Notes are Markdown. To change one, give the version you last saw; if the note changed since, nothing is written and you get the new text. Every change shows at once, and the user can undo it with one key. A code block with the language psycho is a small JavaScript program that shows controls, charts and shapes in the note: test it with check_script before you insert it."
+
+fn tools() -> Vec<Tool> {
+    [
+        Tool { name: "get_context", about: "Which note is open in Bloodsidian, its version, the section on screen, the cursor's line and the text the user selected." }
+        Tool { name: "read_note", about: "The whole text of a note as it is now, with what was typed but not saved yet, and its version.", args: [Arg { name: "path", about: "The note's path in the vault, such as Projects/Plan.md. Leave it out for the open note." }] }
+        Tool { name: "open_note", about: "Shows a note to the user.", args: [Arg { name: "path", about: "The note's path in the vault.", must: true }, Arg { name: "heading", about: "A heading to go to." }] }
+        Tool {
+            name: "replace_selection", writes: true, about: "Replaces what the user selected in the open note, or exactly the text in old_text. Everything else in the note stays as it is."
+            args: [Arg { name: "text", about: "The new text, as Markdown.", must: true }, Arg { name: "version", about: "The note's version this change was made for.", must: true }, Arg { name: "old_text", about: "The text to replace, copied exactly. It must occur once in the note. Leave it out to replace the user's selection." }]
+        }
+        Tool {
+            name: "insert_block", writes: true, about: "Adds Markdown as its own block to the open note, with empty lines around it."
+            args: [Arg { name: "text", about: "The new block, as Markdown.", must: true }, Arg { name: "version", about: "The note's version this change was made for.", must: true }, Arg { name: "after_text", about: "A text that occurs once in the note: the new block goes under the block with this text. Leave it out to insert under the cursor, or at the end when the cursor is not in the note." }]
+        }
+        Tool {
+            name: "check_script", about: "Runs a script for a psycho block without the app, under the same limits, and tells which controls and results it shows or what is wrong with it."
+            args: [Arg { name: "script", about: "The content of the block, without the lines with the backquotes.", must: true }]
+        }
+    ]
+}
+
+/// The tools as MCP lists them.
+fn tools_json() -> str {
+    let out: str = "["
+    for t in tools() {
+        if out.len() > 1 { out.push(",") }
+        let props: str = ""
+        let must: Vec<str> = []
+        for a in t.args {
+            if !props.is_empty() { props.push(",") }
+            props.push("${std.json.encode(a.name)}:{\"type\":${std.json.encode(a.kind)},\"description\":${std.json.encode(a.about)}}")
+            if a.must { must.push(a.name.clone()) }
+        }
+        out.push("{\"name\":${std.json.encode(t.name)},\"description\":${std.json.encode(t.about)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$props},\"required\":${std.json.encode(must)},\"additionalProperties\":false},\"annotations\":{\"readOnlyHint\":${!t.writes},\"destructiveHint\":false,\"openWorldHint\":false}}")
+    }
+    out.push("]")
+    out
+}
+
+/// What a script shows, in words.
+fn tell_parts(parts: Vec<script.Part>) -> str {
+    if parts.is_empty() { return "The script runs, but shows nothing. Call text, table, chart or shapes." }
+    let out: str = "The script runs and shows:\n"
+    for p in parts {
+        out.push("- ${tell_part(p)}\n")
+    }
+    out
+}
+
+priv fn tell_part(p: script.Part) -> str {
+    match p {
+        .Slider { name, low, high, value, .. } => "slider \"$name\" from $low to $high, now $value"
+        .Number { name, value, .. } => "number \"$name\", now $value"
+        .Choice { name, options, value } => "choice \"$name\" of ${std.text.join(options, ", ")}, now $value"
+        .Toggle { name, on } => "toggle \"$name\", now ${if on { "on" } else { "off" }}"
+        .Button { name, .. } => "button \"$name\""
+        .Text { text } => "text: $text"
+        .Table { cols, cells, .. } => "table with $cols columns and ${cells.len() / std.num.max(cols, 1)} rows"
+        .Chart { chart } => "chart \"${chart.title}\" with ${chart.series.len()} rows of ${chart.names.len()} numbers"
+        .Shapes { w, h, steps } => "shapes, $w by $h, in ${steps.len()} steps"
+    }
+}

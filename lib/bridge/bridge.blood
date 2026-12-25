@@ -1,0 +1,177 @@
+/// A Unix socket that only this user can open. Each connection carries one JSON-RPC request on one line, and its answer.
+namespace bridge
+
+/// Longer requests and answers are refused.
+pub const LARGEST: u64 = 4194304
+
+/// How long the other side may take to send its line, and the app to answer.
+const PATIENCE_MS: u64 = 3000
+const ANSWER_MS: u64 = 10000
+
+pub const PARSE_ERROR: i64 = -32700
+pub const BAD_REQUEST: i64 = -32600
+pub const NO_METHOD: i64 = -32601
+pub const BAD_PARAMS: i64 = -32602
+/// The app cannot or may not do this now.
+pub const REFUSED: i64 = -32000
+/// The text changed since the version the request names. `data` holds what is there now.
+pub const CHANGED: i64 = -32001
+/// No app is open.
+pub const CLOSED: i64 = -32002
+
+/// Why there is no result. `data` is JSON or empty.
+@derive(Eq, Show)
+pub struct Trouble { code: i64, message: str, data: str = "" }
+
+/// A request for the app. `params` is a JSON object.
+@derive(Eq, Show)
+pub struct Call { id: u64, method: str, params: str }
+
+/// The app's answer to the call with the same `id`: JSON, or why not.
+pub struct Reply { id: u64, answer: Result<str, Trouble> }
+
+/// Where the socket is, or nothing when the system gives this user no folder of their own for it.
+pub fn place() -> Option<str> needs { std.sys.Env } {
+    let folder = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? return .None
+    if folder.starts_with("/") { .Some("$folder/bloodsidian.sock") } else { .None }
+}
+
+fn write_error(id: str, t: Trouble) -> str {
+    let data = if t.data.is_empty() { "" } else { ",\"data\":${t.data}" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":${t.code},\"message\":${std.json.encode(t.message)}$data}}"
+}
+
+fn raw_field(line: str, name: str) -> Option<str> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(line)
+    let c = std.json.Cursor.new(bytes.view_of())
+    while c.next_field()? is .Some(f) {
+        if f.key_str()? == name { return .Some(std.text.from_utf8_slice(f.value.raw()?) ?? "") }
+    }
+    .None
+}
+
+/// Reads a request: its id as JSON, the method and the params.
+fn read_request(line: str) -> Result<(str, str, str), Trouble> {
+    try {
+        let id = raw_field(line, "id")? ?? "null"
+        let method = raw_field(line, "method")? ?? return .Err(Trouble { code: BAD_REQUEST, message: "A request needs a method." })
+        let params = raw_field(line, "params")? ?? "{}"
+        if !params.starts_with("{") { return .Err(Trouble { code: BAD_PARAMS, message: "The params must be an object." }) }
+        .Ok((id, std.json.decode<str>(method)?, params))
+    } catch { std.json.Bad { .. } => .Err(Trouble { code: PARSE_ERROR, message: "This is not JSON." }) }
+}
+
+/// Whether something can be read within `ms`.
+priv fn is_ready(fd: std.os.Fd, ms: u64) -> bool needs { std.os.Libc } {
+    let fds = std.os.poll_batch_fd(fd.borrow(), std.os.POLLIN)
+    try { std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms.to_i32())? > 0 } catch { std.os.Errno { .. } => false }
+}
+
+/// Reads up to the end of a line. Nothing when it is too long, comes too slowly, or is not text.
+priv fn read_line(fd: std.os.Fd, patience_ms: u64) -> Option<str> needs { std.os.Libc, std.sys.Clock } {
+    let all: Vec<u8> = []
+    let buf = [0u8; 65536]
+    let until = std.sys.Clock.now() + patience_ms * 1_000_000
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until || !is_ready(fd, (until - now) / 1_000_000 + 1) { return .None }
+        let n = try { std.os.read(fd, mut buf)? } catch { std.os.Errno { .. } => return .None }
+        if n == 0 { return .None }
+        if all.len() + n > LARGEST { return .None }
+        for i in 0..n {
+            if buf[i] == '\n' { return .Some(std.text.from_utf8(all) ?? return .None) }
+            all.push(buf[i])
+        }
+    }
+}
+
+/// The user this program runs as.
+priv fn own_uid() -> Option<u32> needs { std.sys.Unix, std.os.Libc } {
+    let (a, b) = try { std.sys.Unix.pair()? } catch { std.sys.IoError { .. } => return .None }
+    let uid = uid_of(a)
+    std.os.close_quiet(move a)
+    std.os.close_quiet(move b)
+    uid
+}
+
+/// The user at the other end.
+priv fn uid_of(fd: std.os.Fd) -> Option<u32> needs { std.sys.Unix } {
+    try { .Some(std.sys.Unix.peer(fd)?.uid()) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Sends a line. False when the other side is gone.
+priv fn send_line(fd: std.os.Fd, line: str) -> bool needs { std.os.Libc } {
+    try {
+        std.os.send_all(fd, std.bytes.of_str(line).view_of())?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
+/// What the file at `path` is and who may use it, or nothing when there is none.
+fn mode_of(path: str) -> Option<u16> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.stat(path)?.mode) } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Takes connections until `replies` is closed. False when there is no socket, because another window has it.
+pub fn serve(path: str, calls: std.sync.Channel<Call>, replies: std.sync.Channel<Reply>) -> bool needs { std.os.Libc, std.sys.Unix, std.sys.Fs, std.sys.Clock } {
+    let me = own_uid() ?? return false
+    if ask(path, "ping", "{}", 1000) is .Ok(_) { return false }
+    // Left behind by an app that was stopped. Only a socket is taken away, never a file.
+    if mode_of(path) is .Some(mode) {
+        if mode & 0xF000u16 != 0xC000u16 { return false }
+        try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => return false }
+    }
+    let door = try { std.sys.Unix.listen_with_mode(path, 8, 384)? } catch { std.sys.IoError { .. } => return false }
+    let id: u64 = 0
+    loop {
+        if replies.try_recv() is .Err(.Closed) { break }
+        if !is_ready(door, 200) { continue }
+        let guest = try { std.sys.Unix.accept(door)? } catch { std.sys.IoError { .. } => continue }
+        if uid_of(guest) == .Some(me) {
+            if read_line(guest, PATIENCE_MS) is .Some(line) {
+                id += 1
+                let _ = send_line(guest, "${answer(line, id, calls, replies)}\n")
+            }
+        }
+        std.os.close_quiet(move guest)
+    }
+    std.os.close_quiet(move door)
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => return true }
+    true
+}
+
+/// Passes one request on and waits for its answer.
+priv fn answer(line: str, id: u64, calls: std.sync.Channel<Call>, replies: std.sync.Channel<Reply>) -> str {
+    let (own, method, params) = match read_request(line) { .Ok(r) => r, .Err(t) => return write_error("null", t) }
+    if method == "ping" { return "{\"jsonrpc\":\"2.0\",\"id\":$own,\"result\":{}}" }
+    if calls.send(Call { id, method, params }) is .Err(_) { return write_error(own, Trouble { code: CLOSED, message: "Bloodsidian is closing." }) }
+    loop {
+        let r = match replies.recv_timeout(ANSWER_MS * 1_000_000) {
+            .Ok(r) => r
+            .Err(_) => return write_error(own, Trouble { code: REFUSED, message: "Bloodsidian did not answer in time." })
+        }
+        // An answer that came too late for the request before this one.
+        if r.id != id { continue }
+        return match r.answer {
+            .Ok(json) => "{\"jsonrpc\":\"2.0\",\"id\":$own,\"result\":$json}"
+            .Err(t) => write_error(own, t)
+        }
+    }
+}
+
+/// Asks the open app something, and waits for the answer.
+pub fn ask(path: str, method: str, params: str, wait_ms: u64) -> Result<str, Trouble> needs { std.os.Libc, std.sys.Unix, std.sys.Clock } {
+    let away = Trouble { code: CLOSED, message: "Bloodsidian is not open. Ask the user to open it." }
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":${std.json.encode(method)},\"params\":$params}\n"
+    if line.len() > LARGEST { return .Err(Trouble { code: BAD_PARAMS, message: "This is too long." }) }
+    let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return .Err(away) }
+    let one: Option<str> = if send_line(fd, line) { read_line(fd, wait_ms) } else { .None }
+    std.os.close_quiet(move fd)
+    let said = one ?? return .Err(Trouble { code: REFUSED, message: "Bloodsidian did not answer." })
+    try {
+        if raw_field(said, "result")? is .Some(r) { return .Ok(r) }
+        let e = raw_field(said, "error")? ?? "{}"
+        let code = std.json.decode<i64>(raw_field(e, "code")? ?? "0")?
+        .Err(Trouble { code, message: std.json.decode<str>(raw_field(e, "message")? ?? "\"\"")?, data: raw_field(e, "data")? ?? "" })
+    } catch { std.json.Bad { .. } => .Err(Trouble { code: PARSE_ERROR, message: "Bloodsidian's answer cannot be read." }) }
+}

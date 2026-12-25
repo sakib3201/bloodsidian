@@ -10,7 +10,10 @@ pub enum Picture {
     Bad { why: str }
 }
 
-pub struct Pictures { items: std.Map<str, Picture> = std.Map.new(), jobs: Vec<str> = [] }
+pub struct Pictures { items: std.Map<str, Picture> = std.Map.new(), jobs: Vec<str> = []
+    /// The script blocks that were on show.
+    lives: Vec<Live> = []
+}
 
 /// A decoded picture, or why there is none.
 pub struct Decoded { path: str, result: Result<Raster, str> }

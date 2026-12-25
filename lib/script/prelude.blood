@@ -1,0 +1,50 @@
+/// The functions a script block can call. They check what they get, so that the rest of the app can trust the answer.
+namespace script
+
+/// It must stay on one line: the lines of the script are counted after it.
+fn prelude(values: str) -> str {
+    let js: Vec<str> = [
+        "const __values=JSON.parse(${std.json.encode(values)});const __parts=[];const __names=new Set();"
+        "const __bad=(m)=>{throw new Error(m)};"
+        "const __num=(v,what)=>{const n=Number(v);if(v===null||v===''||!Number.isFinite(n))__bad(what+' must be a number');return n};"
+        "const __put=(p)=>{if(__parts.length>=200)__bad('a block can show at most 200 things');__parts.push(p)};"
+        "const __ctl=(kind,name,o,fix)=>{if(typeof name!=='string'||name==='')__bad(kind+' needs a name first, such as '+kind+'(\"Years\")');"
+        "if(__names.has(name))__bad('two controls are called \"'+name+'\"');__names.add(name);"
+        "const has=Object.prototype.hasOwnProperty.call(__values,name);let v=has?fix(__values[name]):undefined;if(v===undefined)v=o.value;"
+        "__put({...o,kind:kind,name:name,value:v});return v};"
+        "const slider=(name,o)=>{o=o||{};const min=__num(o.min??0,'min of '+name),max=__num(o.max??100,'max of '+name);if(max<=min)__bad('max of '+name+' must be larger than min');"
+        "const step=__num(o.step??1,'step of '+name);if(step<=0)__bad('step of '+name+' must be larger than 0');"
+        "const hold=(v)=>Math.min(max,Math.max(min,v));const value=hold(__num(o.value??min,'value of '+name));"
+        "return __ctl('slider',name,{min:min,max:max,step:step,value:value,unit:String(o.unit??'')},(v)=>typeof v==='number'?hold(v):undefined)};"
+        "const number=(name,o)=>{if(typeof o!=='object'||o===null)o={value:o};const min=o.min===undefined?-1e15:__num(o.min,'min of '+name),max=o.max===undefined?1e15:__num(o.max,'max of '+name);"
+        "const hold=(v)=>Math.min(max,Math.max(min,v));const step=__num(o.step??1,'step of '+name);"
+        "return __ctl('number',name,{min:min,max:max,step:step,value:hold(__num(o.value??0,'value of '+name)),unit:String(o.unit??'')},(v)=>typeof v==='number'?hold(v):undefined)};"
+        "const choice=(name,options,value)=>{if(!Array.isArray(options)||options.length===0||options.length>40)__bad('choice needs 1 to 40 options, such as choice(\"Colour\", [\"red\", \"blue\"])');"
+        "const all=options.map(String);const first=value===undefined?all[0]:String(value);if(!all.includes(first))__bad('\"'+first+'\" is not one of the options of '+name);"
+        "return __ctl('choice',name,{options:all,value:first},(v)=>all.includes(v)?v:undefined)};"
+        "const toggle=(name,value)=>__ctl('toggle',name,{value:Boolean(value)},(v)=>typeof v==='boolean'?v:undefined);"
+        "const button=(name)=>__ctl('button',name,{value:0},(v)=>typeof v==='number'?v:undefined);"
+        "const text=(...all)=>{__put({kind:'text',text:all.map((x)=>typeof x==='object'&&x!==null?JSON.stringify(x):String(x)).join(' ').slice(0,20000)})};"
+        "const table=(rows)=>{if(!Array.isArray(rows)||rows.length===0||!rows.every(Array.isArray))__bad('table needs rows, such as table([[\"Name\", \"Age\"], [\"Ann\", 3]])');"
+        "if(rows.length>500)__bad('a table can have at most 500 rows');const n=Math.max(...rows.map((r)=>r.length));if(n<1||n>20)__bad('a table needs 1 to 20 columns');"
+        "__put({kind:'table',cols:n,cells:rows.flatMap((r)=>Array.from({length:n},(_,i)=>r[i]===undefined||r[i]===null?'':String(r[i]))),right:Array.from({length:n},(_,i)=>rows.length>1&&rows.slice(1).every((r)=>typeof r[i]==='number'))})};"
+        "const chart=(o)=>{o=o||{};const kinds=['bar','line','area','points','pie'];const type=String(o.type??'bar');if(!kinds.includes(type))__bad('type of a chart must be one of: '+kinds.join(', '));"
+        "if(!Array.isArray(o.x))__bad('chart needs x: the names along the axis');if(o.x.length>2000)__bad('a chart can have at most 2000 places');const y=Array.isArray(o.y)?{'':o.y}:o.y;"
+        "if(typeof y!=='object'||y===null)__bad('chart needs y: numbers, or an object with a list of numbers for each name');const names=Object.keys(y);if(names.length<1||names.length>6)__bad('a chart needs 1 to 6 rows of numbers');"
+        "const series=names.map((k)=>{if(!Array.isArray(y[k]))__bad('y of a chart must hold lists of numbers');return {name:k,values:o.x.map((_,i)=>{const v=y[k][i];return typeof v==='number'&&Number.isFinite(v)?v:null})}});"
+        "__put({kind:'chart',type:type,title:String(o.title??''),xTitle:String(o.xTitle??''),yTitle:String(o.yTitle??''),sideways:Boolean(o.sideways),names:o.x.map(String),series:series})};"
+        "const __shape=(s,i)=>{if(typeof s!=='object'||s===null)__bad('a shape must be an object');const c=String(s.color??'text');const base={name:String(s.name??i),color:c,width:__num(s.width??1.5,'width')};"
+        "const nums=(v,n,what)=>{if(!Array.isArray(v)||v.length!==n)__bad(what+' needs '+n+' numbers');return v.map((x)=>__num(x,what))};"
+        "if(s.box)return {...base,form:'box',at:nums(s.box,4,'box'),fill:String(s.fill??''),corner:__num(s.corner??0,'corner')};if(s.line)return {...base,form:'line',at:nums(s.line,4,'line'),fill:'',corner:0};"
+        "if(s.circle)return {...base,form:'circle',at:[...nums(s.circle,3,'circle'),0],fill:String(s.fill??''),corner:0};"
+        "if(s.text!==undefined){if(!s.at)__bad('a text shape needs at: [x, y]');return {...base,form:'text',at:[...nums(s.at,2,'at'),__num(s.size??15,'size'),0],fill:'',corner:0,text:String(s.text)}}"
+        "__bad('a shape needs one of: box, line, circle, text')};"
+        "const shapes=(o)=>{o=Array.isArray(o)?{shapes:o}:o||{};const w=__num(o.width??400,'width'),h=__num(o.height??200,'height');if(w<1||h<1||w>4000||h>4000)__bad('width and height of shapes must be 1 to 4000');"
+        "const steps=o.steps??[o.shapes];if(!Array.isArray(steps)||steps.length<1||steps.length>60||!steps.every(Array.isArray))__bad('shapes needs shapes: a list, or steps: 1 to 60 lists');"
+        "if(steps.reduce((n,s)=>n+s.length,0)>2000)__bad('at most 2000 shapes can be drawn');__put({kind:'shapes',w:w,h:h,steps:steps.map((s)=>s.map(__shape))})};"
+        "(function(){"
+    ]
+    let out: str = ""
+    for part in js { out.push(part) }
+    out
+}

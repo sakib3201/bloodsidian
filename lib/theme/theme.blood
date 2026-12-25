@@ -57,6 +57,8 @@ pub struct Texts {
     /// Numbers and names in charts, and a chart's title.
     chart: TextSize = TextSize { size: 13.5, line: 20.0 }
     chart_title: TextSize = TextSize { size: 17.0, line: 28.0 }
+    /// Controls of script blocks.
+    control: TextSize = TextSize { size: 15.0, line: 36.0 }
     /// Inline code, as a share of the text around it.
     inline_code: f32 = 0.86
 }
@@ -121,6 +123,13 @@ pub struct Spaces {
     /// The widest a chart gets, and how high its plot is.
     chart: f32 = 860.0
     plot: f32 = 280.0
+    /// How far left of the text the bar is that marks what an agent wrote.
+    agent_gap: f32 = 14.0
+    /// In script blocks: the names of controls, how long a slider is, its line, and what is dragged.
+    control_name: f32 = 180.0
+    track: f32 = 320.0
+    track_line: f32 = 4.0
+    knob: f32 = 16.0
     /// How far quick open moves while it appears.
     quick_drop: f32 = 6.0
     corner: f32 = 4.0

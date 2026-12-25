@@ -1,0 +1,56 @@
+namespace bridge
+
+/// Answers what comes in, as the app would.
+priv fn play_app(calls: std.sync.Channel<Call>, replies: std.sync.Channel<Reply>) {
+    loop {
+        let c = try { calls.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let answer: Result<str, Trouble> = if c.method == "echo" { .Ok(c.params.clone()) } else { .Err(Trouble { code: NO_METHOD, message: "No ${c.method}", data: "[1]" }) }
+        let _ = replies.send(Reply { id: c.id, answer })
+    }
+}
+
+priv fn send_raw(path: str, line: str) -> str needs { std.os.Libc, std.sys.Unix, std.sys.Clock } {
+    let fd = try { std.sys.Unix.connect(path)? } catch { std.sys.IoError { .. } => return "no socket" }
+    let said: Option<str> = if send_line(fd, line) { read_line(fd, 5000) } else { .None }
+    std.os.close_quiet(move fd)
+    said ?? "nothing"
+}
+
+test "requests reach the app, and only this user can open the socket" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let folder = "/tmp/bloodsidian-test-${std.perf.now_ns()}"
+        std.sys.Fs.make_dir_all(folder)?
+        let path = "$folder/b.sock"
+        let calls: std.sync.Channel<Call> = std.sync.Channel.unbounded<Call>()
+        let replies: std.sync.Channel<Reply> = std.sync.Channel.unbounded<Reply>()
+        scope {
+            let server = fork { serve(path, calls, replies) }
+            let app = fork { play_app(calls, replies) }
+            // The other thread may still be on its way to the socket.
+            for _ in 0..1000000 { if ask(path, "ping", "{}", 1000) is .Ok(_) { break } }
+            assert mode_of(path) == .Some(0xC180u16)
+            assert ask(path, "echo", "{\"a\":\"ü\\n\"}", 5000) == .Ok("{\"a\":\"ü\\n\"}")
+            assert ask(path, "other", "{}", 5000) == .Err(Trouble { code: NO_METHOD, message: "No other", data: "[1]" })
+            assert send_raw(path, "not json\n").contains("-32700")
+            assert send_raw(path, "{\"id\":\"x\",\"method\":\"echo\",\"params\":[1]}\n").contains("-32602")
+            assert send_raw(path, "{\"id\":7}\n").contains("-32600")
+            // A second window leaves the socket to the first.
+            assert !serve(path, calls, replies)
+            replies.close()
+            calls.close()
+            assert server.join_ok()
+            app.join_ok()
+        }
+        calls.release()
+        replies.release()
+        assert mode_of(path) is .None
+        assert ask(path, "echo", "{}", 1000) is .Err(t) && t.code == CLOSED
+        std.sys.Fs.remove_tree(folder)?
+    }
+}
+
+test "requests are read or refused" {
+    assert read_request("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"m\"}") == .Ok(("\"a\"", "m", "{}"))
+    assert read_request("{\"id\":1,\"method\":\"m\",\"params\":{\"x\":[1,{}]}}") == .Ok(("1", "m", "{\"x\":[1,{}]}"))
+    assert read_request("[]") is .Err(_)
+}

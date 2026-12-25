@@ -21,7 +21,7 @@ priv fn paragraph_lines(n: u64) -> str {
 }
 
 /// What the window loop does before a frame.
-priv fn beat(mut s: State) needs { vault.Files, Ruler, Board } {
+fn beat(mut s: State) needs { vault.Files, Ruler, Board } {
     for _ in 0..3 {
         s.run_ops()
         let _ = s.load()
@@ -37,14 +37,14 @@ priv fn beat(mut s: State) needs { vault.Files, Ruler, Board } {
     }
 }
 
-priv fn ask_for(mut s: State, msg: Msg) needs { vault.Files, Ruler, Board } {
+fn ask_for(mut s: State, msg: Msg) needs { vault.Files, Ruler, Board } {
     let _ = update(mut s, msg.clone(), ui.Cmds.new<Msg>())
     beat(mut s)
 }
 
 priv fn words_of(p: Pane) -> str { std.text.join([b.text.plain.clone() for b in p.reader.page.note.blocks], "\n") }
 
-priv fn text_of(s: State, path: str) -> str { match s.draft_at(path) { .Some(i) => s.drafts[i].doc.to_str(), .None => "" } }
+fn text_of(s: State, path: str) -> str { match s.draft_at(path) { .Some(i) => s.drafts[i].doc.to_str(), .None => "" } }
 
 test "both sides show what is typed in one" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {

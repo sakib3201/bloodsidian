@@ -26,6 +26,14 @@ pub enum Msg {
     /// Shows a picture as large as the window, or closes it.
     Enlarge { row: u64 }
     Shrink
+    /// A slider of a script block was put at a share of its way, or let go.
+    Slide { row: u64, item: u64, share: f32 }
+    SlideEnd
+    /// Another control was clicked. `at` is the option, or the direction of a number.
+    Control { row: u64, item: u64, at: u64 }
+    AskNumber { row: u64, item: u64 }
+    /// Writes the values of a script's controls into the note.
+    KeepValues { row: u64 }
     CopyDone
     Travel { back: bool }
     Tab { at: u64 }
@@ -402,6 +410,7 @@ pub fn State.prepare(mut s: State) needs { Ruler } {
     s.pane.reader.prepare(width, view, s.pics, s.kind, s.look)
     s.mark_draft()
     s.pane.reader.want_pictures(mut s.pics)
+    s.pane.reader.want_scripts(mut s.pics)
 }
 
 /// What to write to disk. Notes that no longer exist are forgotten.
@@ -558,6 +567,14 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.pane.pointed = .None
         }
         .Shrink => { s.large = .None }
+        .Slide { row, item, share } => {
+            s.pane.sliding = .Some((row, item))
+            s.slide(row, item, share)
+        }
+        .SlideEnd => { s.pane.sliding = .None }
+        .Control { row, item, at } => s.click_control(row, item, at)
+        .AskNumber { row, item } => { if s.ask_number(row, item) { cmds.focus(ask_field()) } }
+        .KeepValues { row } => s.keep_values(row)
         .CopyDone => {
             s.pane.copied = .None
             if s.other is .Some(_) {
@@ -727,6 +744,7 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
         let here = s.path()
         if !here.is_empty() && s.pane.reader.page.path == here {
             v.key(.F { n: 2 }, plain, .Ask { question: .Rename { path: here.clone() } })
+            if !s.pane.editing && s.open_draft() is .Some(i) && s.drafts[i].agent_was_last() { v.key(.Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
             if !s.pane.editing { v.key(.Delete, plain, .Ask { question: .Delete { path: here } }) }
         }
         if s.open_clash() is .Some(c) {

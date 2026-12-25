@@ -9,6 +9,8 @@ Package {
         Dep { name: "ui.doc" },
         Dep { name: "save", caps: [.Clock, .Fs] },
         Dep { name: "draw" },
+        Dep { name: "bridge", caps: [.Clock, .Env, .Fs, .Net], allow_ffi: true },
+        Dep { name: "script", caps: [.Clock] },
         Dep { name: "note" },
         Dep { name: "rich" },
         Dep { name: "theme" },

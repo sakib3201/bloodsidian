@@ -29,6 +29,8 @@ pub struct Extra {
     why: Option<(note.Text, rich.Placed)> = .None
     /// The formulas in each text of the row, in the order of its marks.
     formulas: Vec<Vec<Option<draw.Formula>>> = []
+    /// The controls and results of a script block.
+    panel: Option<Panel> = .None
 }
 
 /// Where a group is: its sides, and its first and last row on show.
@@ -185,8 +187,8 @@ pub fn Reader.change(mut r: Reader, move page: Page, view: f32, look: theme.Them
         std.mem.swap(mut r.rows[i].placed, mut rows[at].placed)
         std.mem.swap(mut r.rows[i].cols, mut rows[at].cols)
         std.mem.swap(mut r.rows[i].extra, mut rows[at].extra)
-        // The table above may have changed.
-        if is_chart(r.page.note.blocks[block]) { r.rows[i].laid = false }
+        // The table above may have changed, or there is one more script before this one.
+        if is_chart(r.page.note.blocks[block]) || is_script(r.page.note.blocks[block]) { r.rows[i].laid = false }
     }
     r.build_list(view, look)
     let _ = r.list.scroll_to(offset)
@@ -438,6 +440,12 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
     out
 }
 
+/// Lays out one row of a table that is not a block of the note: the cells, the columns and the height.
+fn lay_table_row(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures, kind: Type, look: theme.Theme) -> (Vec<rich.Placed>, Vec<f32>, f32) needs { Ruler } {
+    let laid = lay(b, line, known, room, pics, kind, look)
+    (laid.placed.clone(), laid.cols.clone(), laid.height)
+}
+
 /// Lays out a diagram, a chart or a formula. One that cannot be drawn shows its code, and why.
 priv fn lay_picture(n: note.Note, at: u64, room: f32, pics: Pictures, kind: Type, look: theme.Theme) -> Laid needs { Ruler } {
     let b = n.blocks.get_view(at) ?? return Laid {}
@@ -484,7 +492,10 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return
     let (left, right) = r.sides(b, look)
     let room = r.width - left - right
-    let laid = if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if draws_picture(b) { lay_picture(r.page.note, r.rows[at].block, room, pics, kind, look) }
+    let laid = if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if is_script(b) {
+        let p = lay_panel(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look)
+        Laid { height: p.h, extra: Extra { panel: .Some(p) } }
+    } else if draws_picture(b) { lay_picture(r.page.note, r.rows[at].block, room, pics, kind, look) }
         else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
     r.rows[at].tall = laid.height
     r.rows[at].room = room

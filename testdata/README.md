@@ -27,6 +27,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `No final newline.md` | must stay without one |
 | `Windows line endings.md` | CR LF must be kept |
 | `Byte order mark.md` | BOM must be kept and not shown |
+| `Scripts.md` | script blocks: every control, an endless loop, a mistake, one in a list |
 | `Emoji 🌱 in name.md` | joined emoji, also in the file name |
 | `Other scripts.md` | must not crash |
 | `Very long line.md` | 3,000 words in one line, then 5,000 letters without a space |
