@@ -49,18 +49,21 @@ fn State.settle(mut s: State, choice: Choice) {
 }
 
 /// The conflict of the note on show.
-pub fn State.open_clash(s: State) -> Option<Clash> {
-    let i = s.open_draft() ?? return .None
+pub fn State.open_clash(s: State) -> Option<Clash> { s.clash_in(s.pane) }
+
+pub fn State.clash_in(s: State, p: Pane) -> Option<Clash> {
+    if !s.may_edit { return .None }
+    let i = s.draft_at(p.reader.page.path) ?? return .None
     s.drafts[i].clash.clone()
 }
 
 /// Shown in place of the note until the user has chosen.
-pub fn draw_conflict(s: State, c: Clash, mut v: ui.View<Msg>) {
+pub fn draw_conflict(s: State, p: Pane, c: Clash, mut v: ui.View<Msg>) {
     let look = s.look
-    let i = s.open_draft() ?? return
+    let i = s.draft_at(p.reader.page.path) ?? return
     let gone = c.theirs is .None
     let (mine, theirs) = compare(s.drafts[i].doc.to_str(), c.theirs ?? "", 3)
-    let w = s.note_width()
+    let w = std.num.max(p.reader.width, 120.0)
     let half = (w - look.space.sidebar_pad) / 2.0
     v.col("conflict", ui.Box { h: .Fill, pad: ui.Insets { top: look.space.note_top } }) { mut v =>
         v.stack("title", ui.Box { h: .Fixed(look.text.heading3.line) }) { mut v =>

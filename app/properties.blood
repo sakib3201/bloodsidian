@@ -1,0 +1,89 @@
+/// The properties at the top of a note, as rows above its text. They are folded until they are asked for.
+namespace bloodsidian
+
+/// Where the button that opens them stands, and how high it is.
+const TOP: f32 = 12.0
+const BUTTON: f32 = 26.0
+
+/// The room that open properties need beyond the usual space above a note.
+fn props_height(count: u64, open: bool, look: theme.Theme) -> f32 {
+    if !open || count == 0 { return 0.0 }
+    count.to_f32() * look.text.found.line + look.space.block
+}
+
+/// How wide a word is, roughly.
+priv fn width_of(text: str, size: f32, s: State) -> f32 { rich.plain_width(text, .Body, s.kind.adv) * size }
+
+/// Draws them at `y`, the top of the note.
+pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
+    if r.props.is_empty() { return }
+    let look = s.look
+    let c = look.color
+    let n = r.props.len()
+    let label = if r.open { "⌄  Properties" } else if n == 1 { "›  1 property" } else { "›  $n properties" }
+    let w = width_of(label, look.text.small.size, s) + 20.0
+    let at = ui.Rect { x: 0.0, y: y + TOP, w, h: BUTTON }
+    if r.open {
+        for i in 0..n {
+            let p = r.props.get_view(i) ?? break
+            draw_prop(s, p, i, ui.Rect { x: 0.0, y: y + TOP + BUTTON + look.space.tight + i.to_f32() * look.text.found.line, w: r.width, h: look.text.found.line }, mut v)
+        }
+    }
+    let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
+    v.stack("props", around(at)) { mut v =>
+        v.stack("on", within(at, style)) { mut v =>
+            let _ = v.paint_text(label, mark_at(0.0, w, theme.TextSize { size: look.text.small.size, line: BUTTON }, rgb(c.muted), .Body))
+            v.on_click(.Props)
+        }
+    }
+}
+
+priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let size = look.text.found
+    let may = s.may_edit && p.value.may_change()
+    let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: if may { .Some(rgb(c.panel)) } else { .None } })
+    let row = at
+    let named = if sp.prop > at.w * 0.4 { at.w * 0.4 } else { sp.prop }
+    let x = named
+    let room = at.w - named
+    v.stack("p$i", around(row)) { mut v =>
+        v.stack("on", within(row, style)) { mut v =>
+            let _ = v.paint_text(p.name, mark_at(0.0, named - 12.0, size, rgb(c.muted), .Body))
+            match p.value {
+                .YesNo { on } => {
+                    let side = size.size * 0.95
+                    let box = ui.Rect { x, y: (size.line - side) / 2.0, w: side, h: side }
+                    let _ = v.paint_rect(ui.PaintRect {
+                            at: box, radius: sp.row_corner, border_w: 1.5
+                            fill: if on { rgb(c.blue) } else { ui.Color.clear() }
+                            border_color: rgb(if on { c.blue } else { c.strong_rule })
+                    })
+                    if on { let _ = v.paint_text("✓", ui.PaintText { at: box, color: rgb(c.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) }) }
+                }
+                .List { items } => {
+                    let left = x
+                    for t in items {
+                        let w = width_of(t, size.size, s) + 16.0
+                        // What does not fit is cut off with a sign.
+                        if left + w > x + room {
+                            let _ = v.paint_text("…", mark_at(left, 20.0, size, rgb(c.muted), .Body))
+                            break
+                        }
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y: sp.tight, w, h: size.line - 2.0 * sp.tight }, fill: rgb(c.panel), radius: sp.row_corner })
+                        let _ = v.paint_text(t, mark_at(left + 8.0, w - 8.0, size, rgb(c.text), .Body))
+                        left += w + 6.0
+                    }
+                }
+                .Raw { .. } => { let _ = v.paint_text(p.value.shown(), mark_at(x, room, theme.TextSize { size: size.size * look.text.inline_code, line: size.line }, rgb(c.muted), .Code)) }
+                _ => { let _ = v.paint_text(p.value.shown(), mark_at(x, room, size, rgb(c.text), .Body)) }
+            }
+            if may {
+                if p.value is .YesNo { on } { v.on_click(.Edit { op: .SetProp { at: i, name: p.name.clone(), text: if on { "false" } else { "true" } } }) }
+                else { v.on_click(.Ask { question: .Property { at: i, name: p.name.clone() } }) }
+            }
+        }
+    }
+}

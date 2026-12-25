@@ -16,7 +16,7 @@ priv fn garden() -> State needs { std.sys.Fs, vault.Files } {
 }
 
 priv fn mark_of(s: State, block: u64, words: str) -> u64 {
-    let t = s.reader.page.note.blocks[block].text.clone()
+    let t = s.pane.reader.page.note.blocks[block].text.clone()
     for i in 0..t.marks.len() { if t.plain[t.marks[i].start..t.marks[i].end] == words { return i } }
     assert words == "no such mark"
     0
@@ -25,7 +25,7 @@ priv fn mark_of(s: State, block: u64, words: str) -> u64 {
 priv fn click(mut s: State, words: str, tab: bool) needs { vault.Files, Ruler } { let mark = mark_of(s, 1, words); send(mut s, .Follow { row: 1, cell: 0, mark, tab }) }
 
 /// The words at the top of the view.
-priv fn top_block(s: State) -> str { s.reader.page.note.blocks[s.reader.spot().block].text.plain.clone() }
+priv fn top_block(s: State) -> str { s.pane.reader.page.note.blocks[s.pane.reader.spot().block].text.plain.clone() }
 
 test "links open notes, back and forward return to the same line" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
@@ -38,7 +38,7 @@ test "links open notes, back and forward return to the same line" {
         let there = top_block(s)
         assert there.contains("B line")
         send(mut s, .Travel { back: true })
-        assert s.path() == "a.md" && s.reader.list.offset() == 0
+        assert s.path() == "a.md" && s.pane.reader.list.offset() == 0
         send(mut s, .Travel { back: true })
         assert s.path() == "a.md"
         send(mut s, .Travel { back: false })
@@ -49,7 +49,7 @@ test "links open notes, back and forward return to the same line" {
         assert top_block(s) == there
         send(mut s, .Travel { back: true })
         click(mut s, "b#Deep", false)
-        assert s.reader.section_now(s.reader.sections(), s.look) is .Some(1)
+        assert s.pane.reader.section_now(s.pane.reader.sections(), s.look) is .Some(1)
     }
 }
 
@@ -60,7 +60,7 @@ test "only web addresses leave the app, and missing notes do nothing" {
         send(mut s, .Top)
         click(mut s, "nowhere", false)
         assert s.path() == "a.md" && s.errands.url == ""
-        for m in s.reader.page.note.blocks[1].text.marks { if m.link is .Web { url } { assert url == "https://example.org/x" } }
+        for m in s.pane.reader.page.note.blocks[1].text.marks { if m.link is .Web { url } { assert url == "https://example.org/x" } }
         click(mut s, "web", false)
         assert s.errands.url == "https://example.org/x" && s.path() == "a.md"
     }
@@ -72,17 +72,17 @@ test "tabs keep their own place" {
         s.open("a.md", "", false)
         send(mut s, .ScrollNote { dy: 0.0 })
         click(mut s, "b", true)
-        assert s.tabs.len() == 2 && s.active == 1
+        assert s.pane.tabs.len() == 2 && s.pane.active == 1
         send(mut s, .ScrollNote { dy: 900.0 })
         let there = top_block(s)
         send(mut s, .NextTab { back: false })
-        assert s.path() == "a.md" && s.reader.list.offset() == 0
+        assert s.path() == "a.md" && s.pane.reader.list.offset() == 0
         send(mut s, .NextTab { back: true })
         assert s.path() == "b.md" && top_block(s) == there
         send(mut s, .CloseTab)
-        assert s.path() == "a.md" && s.tabs.len() == 1
+        assert s.path() == "a.md" && s.pane.tabs.len() == 1
         send(mut s, .CloseTab)
-        assert s.tabs.is_empty() && s.path() == ""
+        assert s.pane.tabs.is_empty() && s.path() == ""
         send(mut s, .CloseTab)
         send(mut s, .NextTab { back: false })
         send(mut s, .Travel { back: true })
@@ -113,11 +113,11 @@ test "panels, a new width and changes on disk keep the same text at the top" {
         try { std.sys.Fs.remove("/g/b.md")? } catch { std.sys.IoError { .. } => assert false }
         s.refresh(vault.list_all("/g"))
         s.prepare()
-        assert s.reader.message.contains("no longer exists")
+        assert s.pane.reader.message.contains("no longer exists")
         put("/g/b.md", "${paragraphs("B", 60)}")
         s.refresh(vault.list_all("/g"))
         s.prepare()
-        assert s.reader.message == ""
+        assert s.pane.reader.message == ""
     }
 }
 
@@ -126,18 +126,18 @@ test "callouts fold, embeds show the other note" {
         let s = garden()
         s.open("sub/c.md", "", false)
         send(mut s, .Top)
-        let rows = s.reader.rows.len()
+        let rows = s.pane.reader.rows.len()
         send(mut s, .Fold { group: 0 })
-        assert s.reader.rows.len() == rows + 3
+        assert s.pane.reader.rows.len() == rows + 3
         send(mut s, .Fold { group: 1 })
-        assert s.reader.rows.len() == rows + 2
+        assert s.pane.reader.rows.len() == rows + 2
         send(mut s, .Fold { group: 0 })
-        assert s.reader.rows.len() == rows
-        let texts = [b.text.plain.clone() for b in s.reader.page.note.blocks]
+        assert s.pane.reader.rows.len() == rows
+        let texts = [b.text.plain.clone() for b in s.pane.reader.page.note.blocks]
         assert texts.contains("Deep") && !texts.contains("B line 3 with enough words to fill some of the width of the window, and a few more.")
         assert texts.contains("There is no file called no.png in this vault.")
         // A heading in an embedded note is not a section of this one.
-        assert s.reader.sections().is_empty()
+        assert s.pane.reader.sections().is_empty()
     }
 }
 
@@ -162,7 +162,7 @@ test "everything comes back after closing, except notes that are gone" {
         let _ = again.load()
         again.prepare()
         assert again.path() == "b.md" && top_block(again) == there
-        assert again.tabs.len() == 2 && again.sections && again.side_width() == 333.0
+        assert again.pane.tabs.len() == 2 && again.sections && again.side_width() == 333.0
         assert again.tree.open_folders() == ["sub"]
         assert again.recent.len() > 0
     }
@@ -199,7 +199,7 @@ test "clicking a link follows it, and a click on a folder opens it once" {
         let (x, y) = link_middle(s, "b")
         w.input_with(mut s, .Down { x, y }, draw, update)
         w.input_with(mut s, .Up { x, y }, draw, update)
-        assert s.tabs.len() == 1 && s.path() == "b.md"
+        assert s.pane.tabs.len() == 1 && s.path() == "b.md"
         // The first row of the tree is the folder "sub".
         assert s.tree.open_folders().is_empty()
         w.input_with(mut s, .Down { x: 100.0, y: 60.0 }, draw, update)
@@ -218,10 +218,10 @@ test "clicking a link follows it, and a click on a folder opens it once" {
 /// The middle of a link in the second row of the open note.
 priv fn link_middle(s: State, words: str) -> (f32, f32) {
     let m = mark_of(s, 1, words).to_u32()
-    let p = s.reader.rows[1].placed.get_view(0) ?? return (0.0, 0.0)
+    let p = s.pane.reader.rows[1].placed.get_view(0) ?? return (0.0, 0.0)
     let at = p.runs.find_index() { r => r.mark is .Some(k) && k == m } ?? 0
     let r = p.runs[at]
-    let top = ui.engine.points(s.reader.list.rows.top(1)) + s.reader.rows[1].above
+    let top = ui.engine.points(s.pane.reader.list.rows.top(1)) + s.pane.reader.rows[1].above
     (s.side_width() + s.look.space.side + r.x + r.w / 2.0, s.look.space.tabs + top + (r.line.to_f32() + 0.5) * p.line)
 }
 

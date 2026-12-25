@@ -22,9 +22,9 @@ priv fn lines_in_view(p: rich.Placed, y: f32, top: f32, bottom: f32) -> (u64, u6
 
 /// Where text is drawn, which part of the row is visible, and in what colour.
 @derive(Copy)
-priv struct Pen { x: f32, y: f32, top: f32, bottom: f32, ink: u32 }
+struct Pen { x: f32, y: f32, top: f32, bottom: f32, ink: u32 }
 
-priv fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind: Type, look: theme.Theme, mut v: ui.View<Msg>) {
+fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind: Type, look: theme.Theme, mut v: ui.View<Msg>) {
     let base: rich.Face = if set.code { .Code } else if set.bold { .Bold } else { .Body }
     let (first, end) = lines_in_view(p, at.y, at.top, at.bottom)
     let (from, to) = p.runs_between(first, end)
@@ -196,7 +196,7 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
     }
 }
 
-priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v: ui.View<Msg>) {
+priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pane, mut v: ui.View<Msg>) {
     let look = s.look
     let kind = s.kind
     let c = look.color
@@ -237,14 +237,14 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v:
         let line_y = y + pad
         let lines = b.text.plain.split("\n")
         for i in 0..row.placed.len() {
-            let p = row.placed.get_view(i) ?? break
+            let q = row.placed.get_view(i) ?? break
             if line_y > bottom { break }
-            if line_y + p.height() >= top {
+            if line_y + q.height() >= top {
                 let part = lines.get_view(i) ?? break
                 let (words, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
-                paint_runs(p, note.Text { plain: words, marks: note.mark_raw(words, code) }, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
+                paint_runs(q, note.Text { plain: words, marks: note.mark_raw(words, code) }, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
             }
-            line_y += p.height()
+            line_y += q.height()
         }
     } else if b.kind is .Code {
         let pad = sp.code_pad
@@ -253,7 +253,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v:
         draw_glow(r, at, look, mut v)
         draw_diff_lines(row.placed[0], b, x, y + pad, w, top, bottom, look, mut v)
         paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad, ..here }, set, kind, look, mut v)
-        draw_copy(ui.Rect { x: x + w - 60.0, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, s.copied, look, mut v)
+        draw_copy(ui.Rect { x: x + w - 60.0, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, p.copied, look, mut v)
     } else if b.kind is .Table { cols } {
         let line = height - row.pad_bottom - sp.rule
         rule(x, line, row.cols[cols], if row.line == 0 { c.strong_rule } else { c.rule }, look, mut v)
@@ -349,13 +349,14 @@ priv fn draw_glow(r: Reader, row: u64, look: theme.Theme, mut v: ui.View<Msg>) {
     if r.caret is .Some(m) && m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
 }
 
-pub fn draw_reader(s: State, mut v: ui.View<Msg>) {
+pub fn draw_reader(s: State, p: Pane, mut v: ui.View<Msg>) {
     let look = s.look
-    let r = s.reader
+    let r = p.reader
     if !r.message.is_empty() {
         v.stack("message", ui.Box { h: .Fill }) { mut v =>
-            let mark = mark_at(0.0, s.note_width(), look.text.body, rgb(look.color.muted), .Body)
-            let _ = v.paint_text(r.message, ui.PaintText { at: ui.Rect { y: look.space.note_top, ..mark.at }, ..mark })
+            let mark = mark_at(0.0, std.num.max(p.reader.width, 300.0), look.text.body, rgb(look.color.muted), .Body)
+            let _ = v.paint_text(r.message, ui.PaintText { at: ui.Rect { y: look.space.note_top + r.head, ..mark.at }, ..mark })
+            draw_props(s, r, 0.0, mut v)
         }
         return
     }
@@ -363,7 +364,8 @@ pub fn draw_reader(s: State, mut v: ui.View<Msg>) {
     v.list("note", ui.Box { h: .Fill }, at) { mut v =>
         for i in at.first..at.end {
             v.stack("b$i", ui.Box { h: .Fixed(ui.engine.points(r.list.rows.height(i))) }) { mut v =>
-                if i < r.rows.len() && r.rows[i].laid { draw_block(r, i, r.rows[i], r.page.note.blocks[r.rows[i].block], s, mut v) }
+                if i < r.rows.len() && r.rows[i].laid { draw_block(r, i, r.rows[i], r.page.note.blocks[r.rows[i].block], s, p, mut v) }
+                if i == 0 { draw_props(s, r, 0.0, mut v) }
             }
         }
     }

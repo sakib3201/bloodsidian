@@ -65,12 +65,12 @@ test "notes that cannot be shown say why" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
         let s = sample()
         send(mut s, .Row { row: 1, tab: false })
-        assert s.reader.message == "This note is empty."
+        assert s.pane.reader.message == "This note is empty."
         send(mut s, .Row { row: 3, tab: false })
-        assert s.reader.message.contains("not valid text")
+        assert s.pane.reader.message.contains("not valid text")
         try { std.sys.Fs.remove("/v/long.md")? } catch { std.sys.IoError { .. } => assert false }
         send(mut s, .Row { row: 2, tab: false })
-        assert s.reader.message.contains("no longer exists")
+        assert s.pane.reader.message.contains("no longer exists")
     }
 }
 
@@ -78,17 +78,17 @@ test "only the rows near the visible part are laid out, and scrolling reaches bo
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
         let s = sample()
         send(mut s, .Row { row: 2, tab: false })
-        assert s.reader.rows.len() == 901
-        let laid = s.reader.rows.filter() { r => r.laid }.len()
+        assert s.pane.reader.rows.len() == 901
+        let laid = s.pane.reader.rows.filter() { r => r.laid }.len()
         assert laid > 5 && laid < 60
         send(mut s, .Bottom)
-        assert s.reader.list.shown().end >= 901
+        assert s.pane.reader.list.shown().end >= 901
         send(mut s, .Page { by: -0.9 })
         send(mut s, .Top)
-        assert s.reader.list.offset() == 0
+        assert s.pane.reader.list.offset() == 0
         // A narrower note is laid out again.
         send(mut s, .Edge { x: 500.0 })
-        assert s.side_width() == 500.0 && s.reader.width == s.note_width()
+        assert s.side_width() == 500.0 && s.pane.reader.width == s.note_width()
     }
 }
 
@@ -107,9 +107,9 @@ test "clicks and the wheel reach the right part" {
         w.invalidate()
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         w.input_with(mut s, .Wheel { x: 800.0, y: 400.0, dy: 200.0 }, draw, update)
-        assert ui.engine.points(s.reader.list.offset()) == 200.0
+        assert ui.engine.points(s.pane.reader.list.offset()) == 200.0
         w.input_with(mut s, .Key { key: .End }, draw, update)
-        assert ui.engine.points(s.reader.list.offset()) > 1000.0
+        assert ui.engine.points(s.pane.reader.list.offset()) > 1000.0
         // Drag the sidebar's edge.
         w.input_with(mut s, .Down { x: 289.0, y: 300.0 }, draw, update)
         w.input_with(mut s, .Move { x: 400.0, y: 300.0 }, draw, update)

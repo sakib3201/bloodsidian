@@ -1,4 +1,4 @@
-/// `--torture`: types in the notes called "Play …" as a restless user would, while another program changes them too.
+/// `--torture`: types in the notes called "Play …" as a restless user would, on one side or two, while another program changes them too.
 /// Each word it types is a token of its own, `qa1z`, `qa2z` and so on, so that a script can look for lost ones.
 namespace bloodsidian
 
@@ -16,7 +16,7 @@ priv fn do_op(mut s: State, op: Op) { let _ = update(mut s, .Edit { op: op.clone
 pub fn Typist.act(mut t: Typist, mut s: State, now: u64) {
     if now < t.next { return }
     t.next = now + (5 + t.roll(40)) * 1_000_000
-    if s.wanted is .Some(_) { return }
+    if s.pane.wanted is .Some(_) { return }
     if s.open_clash() is .Some(_) {
         let choice = match t.roll(3) { 0 => Choice.Mine, 1 => Choice.Theirs, _ => Choice.Both }
         let _ = update(mut s, .Settle { choice }, ui.Cmds.new<Msg>())
@@ -31,7 +31,22 @@ pub fn Typist.act(mut t: Typist, mut s: State, now: u64) {
         if !play.is_empty() { s.open(play[t.roll(play.len())], "", false) }
         return
     }
-    if !s.editing {
+    if t.roll(40) == 0 {
+        let _ = update(mut s, .Split, ui.Cmds.new<Msg>())
+        return
+    }
+    if s.other is .Some(_) && t.roll(15) == 0 {
+        let right = !s.right
+        let _ = update(mut s, .Side { right }, ui.Cmds.new<Msg>())
+        return
+    }
+    if !s.pane.reader.props.is_empty() && t.roll(12) == 0 {
+        let at = t.roll(s.pane.reader.props.len())
+        let p = s.pane.reader.props[at].clone()
+        if p.name == "status" || p.name == "tags" { do_op(mut s, .SetProp { at, name: p.name, text: "step ${t.typed}, b" }) }
+        return
+    }
+    if !s.pane.editing {
         let _ = update(mut s, .Begin, ui.Cmds.new<Msg>())
         return
     }

@@ -1,0 +1,61 @@
+namespace note
+
+const FRONT: str = "---\n# about\ntitle: A plan   # keep me\nstatus: 'draft'\ndue: 2026-12-31\ndone: false\ntags: [a, \"b c\"]\naliases:\n  - One\n  - Two\nempty:\nnested:\n  a: 1\nlong: |\n  text\nurl: http://x.y/#z\n---\n# Body #real `#no`\n"
+
+priv fn props() -> Vec<Prop> { read_props(FRONT, read(FRONT).front) }
+
+priv fn named(name: str) -> Prop { props()[props().find_index() { p => p.name == name } ?? 0].clone() }
+
+/// The note after `name` was set to `text`.
+priv fn set(name: str, text: str) -> str {
+    let p = named(name)
+    match p.write(FRONT, text) { .Ok(t) => "${FRONT[0..p.start]}$t${FRONT[p.end..]}", .Err(why) => "refused: $why" }
+}
+
+test "properties are read as what they are" {
+    assert [p.name.clone() for p in props()] == ["title", "status", "due", "done", "tags", "aliases", "empty", "nested", "long", "url"]
+    assert named("title").value == Value.Text { text: "A plan" } && named("status").value == Value.Text { text: "draft" }
+    assert named("due").value == Value.Date { text: "2026-12-31" } && named("done").value == Value.YesNo { on: false }
+    assert named("tags").value == Value.List { items: ["a", "b c"] } && named("aliases").value == Value.List { items: ["One", "Two"] }
+    assert named("empty").value == Value.Text { text: "" } && named("url").value == Value.Text { text: "http://x.y/#z" }
+    assert named("nested").value is .Raw { .. } && named("long").value is .Raw { .. }
+}
+
+test "a change touches only the bytes of its value" {
+    assert set("title", "New: name") == FRONT.replace("A plan ", "\"New: name\" ")
+    assert set("title", "Simple") == FRONT.replace("A plan ", "Simple ")
+    assert set("status", "it's") == FRONT.replace("'draft'", "'it''s'")
+    assert set("due", "2027-01-01") == FRONT.replace("2026-12-31", "2027-01-01") && set("due", "soon").starts_with("refused")
+    assert set("done", "true") == FRONT.replace("false", "true")
+    assert set("tags", "a, d") == FRONT.replace("[a, \"b c\"]", "[a, d]")
+    assert set("aliases", "One, Two, Three: x") == FRONT.replace("  - Two\n", "  - Two\n  - \"Three: x\"\n")
+    assert set("empty", "x") == FRONT.replace("empty:", "empty: x")
+    assert set("title", "true") == FRONT.replace("A plan ", "\"true\" ")
+    assert set("nested", "x").starts_with("refused")
+}
+
+test "what is written is read back" {
+    for text in ["a", "a, b", "- x", "#x", "x # y", "\"q\"", "back\\slash", "it's", "[x]", "null", "é: ü", "x:", "@me", "1", ""] {
+        let src = set("title", text)
+        let p = read_props(src, read(src).front)[0].clone()
+        assert p.value.shown() == text && p.name == "title" && src.contains("# keep me")
+        let quoted = set("status", text)
+        assert read_props(quoted, read(quoted).front)[1].value.shown() == text
+    }
+}
+
+test "odd frontmatter never traps" {
+    for src in ["---\n---\n", "---\n- a\n---\n", "---\na\n---\n", "---\n: x\n---\n", "---\na: [x\n---\n", "---\na: 'x\n---\n", "---\r\na: b\r\nc:\r\n  - d\r\n---\r\nx", "---\na: \"\\\"\n---\n", "---\nü: é\n---"] {
+        let _ = read_props(src, read(src).front)
+        let _ = tags_of(src, read(src).front)
+    }
+    let win = "---\r\na: b\r\nc:\r\n  - d\r\n---\r\nx"
+    let p = read_props(win, read(win).front)
+    assert p[0].value == Value.Text { text: "b" } && p[1].value == Value.List { items: ["d"] }
+    assert p[1].write(win, "d, e") is .Ok(t) && t == "\r\n  - d\r\n  - e"
+}
+
+test "tags are found in the properties and in the text" {
+    assert tags_of(FRONT, read(FRONT).front) == ["a", "b c", "real"]
+    assert tags_of("#1 #a/b x#no\n```\n#code\n```\n(#also)", 0) == ["a/b"]
+}

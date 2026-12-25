@@ -8,6 +8,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Garden plan.md` | heading links, block id, nested numbered list |
 | `Watering log.md` | tables, alignment, a link with `|` in a cell |
 | `Quote of the week.md` | nested quote |
+| `Properties.md` | text, a date, yes and no, lists and a nested property with a comment |
 | `Every block.md` | every standard Markdown block |
 | `Callouts.md` | callout types, folding, nesting |
 | `Embeds.md` | embedded notes, sections, images, sizes |

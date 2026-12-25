@@ -43,6 +43,10 @@ pub struct Reader {
     /// The cursor, and what is chosen: rows, and places in them.
     caret: Option<Mark> = .None
     glow: Vec<Mark> = []
+    /// The properties at the top of the note, and how much room they take above the text beyond the usual space.
+    props: Vec<note.Prop> = []
+    head: f32 = 0.0
+    open: bool = false
 }
 
 /// Something drawn at a place in a row.
@@ -208,11 +212,12 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         spans[g].left = left
         spans[g].right = right
     }
+    r.head = props_height(r.props.len(), r.open, look)
     let before: Option<u64> = .None
     for i in 0..r.page.note.blocks.len() {
         let b = r.page.note.blocks.get_view(i) ?? break
         if r.hidden(b) { continue }
-        let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look)
+        let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look) + if before is .None { r.head } else { 0.0 }
         before = .Some(i)
         let lines = if b.kind is .Table { cols } { b.cells.len() / std.num.max(cols, 1) } else { 1 }
         for line in 0..lines {
@@ -276,7 +281,7 @@ priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting 
     }
 }
 
-priv fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type) -> rich.Placed needs { Ruler } {
+fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type) -> rich.Placed needs { Ruler } {
     let p = rich.place(text, set, width, kind.adv)
     p.settle(text) { s, size, face => Ruler.width(s, size, face) }
     // Lines are broken with rounded letter widths. If one came out too long, break again a little earlier.
@@ -500,6 +505,34 @@ pub fn Reader.pictures(r: Reader) -> Vec<str> {
     out
 }
 
+/// Shows the properties above the text, or only that there are some.
+pub fn Reader.set_props(mut r: Reader, props: Vec<note.Prop>, open: bool, look: theme.Theme, view: f32) {
+    let same = r.head == props_height(props.len(), open, look)
+    r.props = props.clone()
+    r.open = open
+    if same { return }
+    if r.rows.is_empty() {
+        r.head = props_height(props.len(), open, look)
+        return
+    }
+    let spot = r.spot()
+    r.build(view, look)
+    r.goal = .Some(spot)
+}
+
+/// Shows block `block`, also when it is in a folded callout.
+pub fn Reader.unfold_to(mut r: Reader, block: u64, view: f32, look: theme.Theme) {
+    if block >= r.page.note.blocks.len() { return }
+    let changed = false
+    let at = r.page.note.blocks[block].group
+    while at is .Some(g) {
+        if r.folded[g] { changed = true }
+        r.folded[g] = false
+        at = r.page.note.groups[g].parent
+    }
+    if changed { r.build(view, look) }
+}
+
 /// Asks for the pictures near the visible part.
 pub fn Reader.want_pictures(r: Reader, mut pics: Pictures) {
     let at = r.list.shown()
@@ -538,6 +571,8 @@ priv fn Reader.go(mut r: Reader, spot: state.Spot, pics: Pictures, kind: Type, l
     if !r.rows[i].laid { r.lay_row(i, pics, kind, look) }
     let row = r.rows.get_view(i) ?? return
     let y = row.above + row.pad_top + spot.down
+    // The very top stays the very top, whether the properties are open or not.
+    if exact && i == 0 && spot.at == 0 && spot.down <= -look.space.note_top { y = 0.0 }
     if exact && !is_table && spot.at > 0 && row.placed.len() == 1 { y += row.placed[0].line_of(spot.at).to_f32() * row.placed[0].line }
     let _ = r.list.scroll_to(r.list.rows.top(i) + ui.engine.units(y))
 }

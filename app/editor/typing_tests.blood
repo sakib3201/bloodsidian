@@ -44,8 +44,8 @@ priv fn ahead(s: State, n: u64) -> str {
 priv fn spot_of(mut s: State, words: str) -> (f32, f32) needs { Ruler } {
     let t = draft_text(s)
     let at = try { t.find_from(words, 0)? } catch { std.NotFound { .. } => 0 }
-    let p = s.reader.point_of(at, t, s.pics, s.kind, s.look) ?? Point { row: 0, field: 0, line: 0, x: 0.0, y: 0.0, h: 0.0 }
-    (p.x, ui.engine.points(s.reader.list.rows.top(p.row) - s.reader.list.offset()) + p.y + p.h / 2.0)
+    let p = s.pane.reader.point_of(at, t, s.pics, s.kind, s.look) ?? Point { row: 0, field: 0, line: 0, x: 0.0, y: 0.0, h: 0.0 }
+    (p.x, ui.engine.points(s.pane.reader.list.rows.top(p.row) - s.pane.reader.list.offset()) + p.y + p.h / 2.0)
 }
 
 priv fn tap(mut s: State, words: str, clicks: u32) needs { vault.Files, Ruler, Board } {
@@ -61,14 +61,14 @@ test "a click puts the cursor at the clicked letter, and only that block turns r
         for words in ["Title", "bold", "paragraph.", "of two", "task", "item", "x1", "y1", "code()", "last"] {
             tap(mut s, words, 1)
             assert ahead(s, words.len()) == words
-            assert s.reader.page.note.blocks.filter() { b => b.kind is .Raw { .. } }.len() == 1
+            assert s.pane.reader.page.note.blocks.filter() { b => b.kind is .Raw { .. } }.len() == 1
             // The same click again, now on raw text, changes nothing.
             tap(mut s, words, 1)
             assert ahead(s, words.len()) == words
-            assert s.reader.caret is .Some(_)
+            assert s.pane.reader.caret is .Some(_)
         }
         act(mut s, .Leave)
-        assert s.reader.page.note == read_page(NOTE, "n.md", s.lib).note
+        assert s.pane.reader.page.note == read_page(NOTE, "n.md", s.lib).note
     }
 }
 
@@ -136,7 +136,7 @@ test "typing changes only what was typed, and new paragraphs begin on an empty l
         act(mut s, .Go { way: .Bottom, extend: false, word: false })
         act(mut s, .Enter)
         act(mut s, .Enter)
-        assert s.reader.caret is .Some(_)
+        assert s.pane.reader.caret is .Some(_)
         act(mut s, .Type { text: "New" })
         assert draft_text(s) == "${NOTE.replace("Second", "My Second")}\n\nNew"
         // Typing twice before a frame, and opening another note right after, loses nothing.
@@ -144,7 +144,7 @@ test "typing changes only what was typed, and new paragraphs begin on an empty l
         let _ = update(mut s, .Edit { op: .Type { text: "!" } }, ui.Cmds.new<Msg>())
         s.open("other.md", "", false)
         turn(mut s)
-        assert s.path() == "other.md" && !s.editing
+        assert s.path() == "other.md" && !s.pane.editing
         let i = s.draft_at("n.md") ?? 9
         assert s.drafts[i].doc.to_str().ends_with("\n\nNewer!")
         // No waiting for the pause: the note was left.
@@ -167,7 +167,7 @@ test "text can be chosen across blocks, and is copied as Markdown" {
         let i = s.open_draft() ?? 9
         assert s.drafts[i].selected() == "first **bold** paragraph.\n\nSecond paragraph\nof two lines.\n\n- [ ] task\n- "
         // One box each for the raw paragraph, the formatted one, which fits on a line, and the task.
-        assert [s.reader.page.note.blocks[s.reader.rows[m.row].block].text.plain.clone() for m in s.reader.glow] == ["The first **bold** paragraph.", "Second paragraph of two lines.", "task"]
+        assert [s.pane.reader.page.note.blocks[s.pane.reader.rows[m.row].block].text.plain.clone() for m in s.pane.reader.glow] == ["The first **bold** paragraph.", "Second paragraph of two lines.", "task"]
         act(mut s, .Paste)
         assert draft_text(s).starts_with("# Title\n\nThe pasted\ntextitem\n")
         act(mut s, .Undo)
@@ -193,7 +193,7 @@ test "keys and clicks reach the note through the window" {
         w.input_with(mut s, .Down { x: at.0, y: at.1 }, draw, update)
         w.input_with(mut s, .Up { x: at.0, y: at.1 }, draw, update)
         turn(mut s)
-        assert s.editing && ahead(s, 6) == "Second"
+        assert s.pane.editing && ahead(s, 6) == "Second"
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         w.input_with(mut s, .Commit { text: "A" }, draw, update)
         w.input_with(mut s, .Key { key: .Space }, draw, update)
@@ -218,7 +218,7 @@ test "keys and clicks reach the note through the window" {
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         w.input_with(mut s, .Key { key: .Escape }, draw, update)
         turn(mut s)
-        assert !s.editing
+        assert !s.pane.editing
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let row = s.tree.cursor
         w.input_with(mut s, .Key { key: .Down }, draw, update)
@@ -230,10 +230,10 @@ test "an empty note can be written, and without leave nothing can" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         let s = desk("")
         turn(mut s)
-        assert s.reader.message.contains("empty")
+        assert s.pane.reader.message.contains("empty")
         act(mut s, .Press { x: 5.0, y: 90.0, clicks: 1, extend: false })
         act(mut s, .Type { text: "x" })
-        assert draft_text(s) == "x" && s.reader.message.is_empty()
+        assert draft_text(s) == "x" && s.pane.reader.message.is_empty()
         act(mut s, .Erase { back: true, word: false })
         act(mut s, .Type { text: "# y" })
         assert draft_text(s) == "# y"
@@ -252,7 +252,7 @@ test "changes from outside come in while nothing is typed, and wait when somethi
         put("/e/n.md", "# New top\n\n$NOTE")
         s.refresh(vault.list_all("/e"))
         s.prepare()
-        assert draft_text(s) == "# New top\n\n$NOTE" && ahead(s, 4) == "last" && s.editing
+        assert draft_text(s) == "# New top\n\n$NOTE" && ahead(s, 4) == "last" && s.pane.editing
         act(mut s, .Type { text: "mine " })
         put("/e/n.md", "theirs")
         s.refresh(vault.list_all("/e"))
@@ -271,7 +271,7 @@ test "letters typed in the moment a tab closes are kept" {
         let _ = update(mut s, .Edit { op: .Type { text: "last " } }, ui.Cmds.new<Msg>())
         let _ = update(mut s, .CloseTab, ui.Cmds.new<Msg>())
         turn(mut s)
-        assert s.tabs.is_empty()
+        assert s.pane.tabs.is_empty()
         s.now = 10
         let jobs = s.take_saves(false)
         assert jobs.len() == 1 && jobs[0].text == "last One"
@@ -301,10 +301,10 @@ test "a click in the tree gives the note its formatted look back" {
         let s = desk("**One**")
         turn(mut s)
         act(mut s, .Begin)
-        assert s.reader.page.note.blocks[0].kind is .Raw { .. }
+        assert s.pane.reader.page.note.blocks[0].kind is .Raw { .. }
         let _ = update(mut s, .Row { row: 0, tab: false }, ui.Cmds.new<Msg>())
         turn(mut s)
-        assert !s.editing && s.reader.page.note.blocks[0].kind is .Para && s.tree.open_folders() == ["sub"]
+        assert !s.pane.editing && s.pane.reader.page.note.blocks[0].kind is .Para && s.tree.open_folders() == ["sub"]
     }
 }
 
@@ -320,6 +320,6 @@ test "a click on a task's box changes one letter" {
         w.input_with(mut s, .Down { x: at.0, y: at.1 }, draw, update)
         w.input_with(mut s, .Up { x: at.0, y: at.1 }, draw, update)
         turn(mut s)
-        assert draft_text(s) == NOTE.replace("[ ]", "[x]") && !s.editing
+        assert draft_text(s) == NOTE.replace("[ ]", "[x]") && !s.pane.editing
     }
 }

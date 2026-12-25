@@ -33,27 +33,30 @@ pub fn tab_width(room: f32, count: u64, look: theme.Theme) -> f32 {
     std.num.clamp(room / std.num.max(count, 1).to_f32() - look.space.tab_gap, 40.0, look.space.tab_max)
 }
 
-pub fn draw_tabs(s: State, mut v: ui.View<Msg>) {
+pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     let look = s.look
     let c = look.color
     let sp = look.space
     let tool: f32 = 76.0
-    let room = s.width - s.side_width() - 2.0 * sp.tab_gap - tool
+    let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if s.may_show_sections() { tool } else { 0.0 })
+    // Of two sides, only the one with the keyboard shows the blue line.
+    let has_keys = s.other is .None || s.right == right
     v.row("tabs", ui.Box { h: .Fixed(sp.tabs), pad: ui.Insets { left: sp.tab_gap, top: sp.tight, right: sp.sidebar_pad } }) { mut v =>
         v.row("list", ui.Box { h: .Fill, gap: sp.tab_gap }) { mut v =>
-            for i in 0..s.tabs.len() {
-                let on = i == s.active
-                let title = file_title(s.tabs[i].path)
+            for i in 0..p.tabs.len() {
+                let on = i == p.active
+                let title = file_title(p.tabs[i].path)
                 // A dot tells that something is not saved yet; it turns red when that needs the user.
-                let dot: Option<u32> = if s.draft_at(s.tabs[i].path) is .Some(d) { if s.drafts[d].needs_care() { .Some(c.removed) } else if s.drafts[d].is_dirty() { .Some(c.blue) } else { .None } } else { .None }
+                let dot: Option<u32> = if s.draft_at(p.tabs[i].path) is .Some(d) { if s.drafts[d].needs_care() { .Some(c.removed) } else if s.drafts[d].is_dirty() { .Some(c.blue) } else { .None } } else { .None }
                 let mark = if dot is .Some(_) { sp.dot * 2.0 } else { 0.0 }
-                let w = std.num.min(tab_width(room, s.tabs.len(), look), s.title_width(title) + 2.0 + mark)
+                let w = std.num.min(tab_width(room, p.tabs.len(), look), s.title_width(title) + 2.0 + mark)
                 let size = look.text.tab
                 v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
                     let _ = v.paint_text(title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))
                     if dot is .Some(ink) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - sp.dot, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
-                    let line = if on { sp.tab_line } else { sp.rule }
-                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: size.line, w, h: line }, fill: rgb(if on { c.blue } else { c.strong_rule }) })
+                    let lit = on && has_keys
+                    let line = if lit { sp.tab_line } else { sp.rule }
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: size.line, w, h: line }, fill: rgb(if lit { c.blue } else { c.strong_rule }) })
                     v.on_click(.Tab { at: i })
                 }
             }
@@ -66,8 +69,8 @@ pub fn draw_tabs(s: State, mut v: ui.View<Msg>) {
 pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
     let look = s.look
     let sp = look.space
-    let all = s.reader.sections()
-    let now = s.reader.section_now(all, look)
+    let all = s.pane.reader.sections()
+    let now = s.pane.reader.section_now(all, look)
     let size = look.text.section
     let pad = v.style(ui.Style { pad: ui.Insets { top: sp.jump, right: sp.sidebar_pad, bottom: sp.jump } })
     v.scroll("sections", ui.Box { w: .Fixed(sp.sections), h: .Fill, style: pad }) { mut v =>
@@ -94,8 +97,8 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
 pub fn State.message(s: State) -> str {
     if !s.notice.is_empty() { return s.notice.clone() }
     for d in s.drafts { if !d.trouble.is_empty() { return "Cannot save ${file_title(d.path)}: ${d.trouble}. What you typed is still here, and saving is tried again." } }
-    let here = s.path()
-    for d in s.drafts { if d.clash is .Some(_) && d.path != here { return "Another program changed ${file_title(d.path)} as well. Open it to choose a version; what you typed is not saved yet." } }
+    let (here, there) = (s.path(), s.other_path())
+    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return "Another program changed ${file_title(d.path)} as well. Open it to choose a version; what you typed is not saved yet." } }
     ""
 }
 
@@ -104,7 +107,7 @@ pub fn draw_notice(s: State, text: str, mut v: ui.View<Msg>) {
     let look = s.look
     let size = look.text.hit
     let w = s.note_width()
-    let at = ui.Rect { x: s.side_width() + s.note_side(), y: s.height - size.line - look.space.sidebar_pad, w, h: size.line }
+    let at = ui.Rect { x: s.pane_box(s.right).0 + s.note_side(), y: s.height - size.line - look.space.sidebar_pad, w, h: size.line }
     v.stack("notice", around(at)) { mut v =>
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)) })
         v.stack("box", within(at, style)) { mut v =>
