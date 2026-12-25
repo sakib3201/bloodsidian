@@ -94,6 +94,8 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
 pub fn State.message(s: State) -> str {
     if !s.notice.is_empty() { return s.notice.clone() }
     for d in s.drafts { if !d.trouble.is_empty() { return "Cannot save ${file_title(d.path)}: ${d.trouble}. What you typed is still here, and saving is tried again." } }
+    let here = s.path()
+    for d in s.drafts { if d.clash is .Some(_) && d.path != here { return "Another program changed ${file_title(d.path)} as well. Open it to choose a version; what you typed is not saved yet." } }
     ""
 }
 

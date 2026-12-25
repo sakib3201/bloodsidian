@@ -182,3 +182,32 @@ test "both versions are shown around their difference" {
     let (c, d) = compare("same", "same", 2)
     assert c.len() == 1 && !d[0].own
 }
+
+test "a conflict in a note that is no longer open is told" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("One")
+            turn(mut s)
+            tell(mut s, .Begin)
+            let _ = update(mut s, .Edit { op: .Type { text: "Mine " } }, ui.Cmds.new<Msg>())
+            put("/e/n.md", "Theirs")
+            s.open("other.md", "", false)
+            tell(mut s, .Edit { op: .Release })
+            assert s.path() == "other.md" && s.message().contains("Another program changed n")
+            s.open("n.md", "", false)
+            tell(mut s, .Edit { op: .Release })
+            assert s.open_clash() is .Some(_) && draft_text(s) == "Mine One" && s.message().is_empty()
+        }
+    }
+}
+
+test "after a change from outside the cursor stands between letters" {
+    let d = Draft.new("n.md", "a é z")
+    d.go(2, false)
+    d.go(4, false)
+    // The two letters begin with the same byte.
+    d.replace_all("a è z")
+    assert d.text().is_char_boundary(d.sel.caret)
+    d.type_text("x")
+    assert d.text().contains("x")
+}
