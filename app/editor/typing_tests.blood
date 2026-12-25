@@ -307,3 +307,19 @@ test "a click in the tree gives the note its formatted look back" {
         assert !s.editing && s.reader.page.note.blocks[0].kind is .Para && s.tree.open_folders() == ["sub"]
     }
 }
+
+test "a click on a task's box changes one letter" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let (x, y) = spot_of(mut s, "task")
+        let at = (s.side_width() + s.look.space.side + x - 15.0, s.look.space.tabs + y)
+        w.input_with(mut s, .Down { x: at.0, y: at.1 }, draw, update)
+        w.input_with(mut s, .Up { x: at.0, y: at.1 }, draw, update)
+        turn(mut s)
+        assert draft_text(s) == NOTE.replace("[ ]", "[x]") && !s.editing
+    }
+}

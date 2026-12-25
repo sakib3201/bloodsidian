@@ -226,13 +226,6 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v:
         // The marker of a list item stands outside the box.
         draw_marker(b, r.spans[own].left, y, look, mut v)
     } else { draw_marker(b, x, y, look, mut v) }
-    if s.may_edit && b.marker is .Task { .. } && !r.page.note.is_embedded(b) {
-        let start = b.start
-        let spot = ui.Rect { x: (if b.kind is .Title && b.group is .Some(own) { r.spans[own].left } else { x }) - sp.list_indent, y, w: sp.list_indent, h: look.text.body.line }
-        v.stack("task", around(spot)) { mut v =>
-            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }) }
-        }
-    }
     let here = Pen { x, y, top, bottom, ink: if quoted || b.kind is .Html { c.muted } else { c.text } }
     if !(b.kind is .Code || b.kind is .Raw { .. }) { draw_glow(r, at, look, mut v) }
     if b.kind is .Rule {
@@ -294,6 +287,14 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v:
         }
         put_links(row.placed[0], b.text, here, at, 0, s.over, look, mut v)
     }
+    // After everything painted, like links.
+    if s.may_edit && b.marker is .Task { .. } && !r.page.note.is_embedded(b) {
+        let start = b.start
+        let spot = ui.Rect { x: (if b.kind is .Title && b.group is .Some(own) { r.spans[own].left } else { x }) - sp.list_indent, y, w: sp.list_indent, h: look.text.body.line }
+        v.stack("task", around(spot)) { mut v =>
+            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }) }
+        }
+    }
 }
 
 /// The button in the corner of a code block.
@@ -341,9 +342,11 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
     }
 }
 
-/// Chosen text has a ground of its own, under the letters.
+/// Chosen text has a ground of its own, under the letters. The cursor is painted here too: Blood does not show what is
+/// painted after a node was put in the same place, such as a link.
 priv fn draw_glow(r: Reader, row: u64, look: theme.Theme, mut v: ui.View<Msg>) {
     for m in r.glow { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.selection) }) } }
+    if r.caret is .Some(m) && m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
 }
 
 pub fn draw_reader(s: State, mut v: ui.View<Msg>) {
@@ -361,7 +364,6 @@ pub fn draw_reader(s: State, mut v: ui.View<Msg>) {
         for i in at.first..at.end {
             v.stack("b$i", ui.Box { h: .Fixed(ui.engine.points(r.list.rows.height(i))) }) { mut v =>
                 if i < r.rows.len() && r.rows[i].laid { draw_block(r, i, r.rows[i], r.page.note.blocks[r.rows[i].block], s, mut v) }
-                if r.caret is .Some(m) && m.row == i && s.editing { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
             }
         }
     }

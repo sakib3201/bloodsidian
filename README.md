@@ -1,8 +1,8 @@
 # Bloodsidian
 
 A light, native note app written in [Blood](https://github.com/anomalyco/blood). It opens an existing
-Obsidian vault of plain Markdown files. Today it is a reader: links, tabs, callouts,
-embeds, pictures and coloured code. It cannot change a note.
+Obsidian vault of plain Markdown files. It shows links, tabs, callouts,
+embeds, pictures and coloured code. With `--edit` it also writes; without it, it cannot change a note.
 
 ## Run it
 
@@ -26,8 +26,32 @@ sidebar's edge to resize it.
 | Ctrl+\ | hides or shows the sidebar |
 | Ctrl+Shift+O | hides or shows the list of sections |
 
-The app reopens where you stopped reading. It keeps that in `~/.local/state/bloodsidian/`, one file per vault, and
-writes nowhere else. `--no-motion` turns movement off.
+## Write
+
+Writing is new, so for now try it on a copy: `just try-edit ~/path/to/notes` copies the folder to `.cache/try-vault` and
+opens the copy. The next `just try-edit` goes on with the same copy; `just fresh-copy ~/path/to/notes` makes a new one
+and keeps the old one beside it.
+
+Click in a note and type. The block with the cursor shows its Markdown, the rest stays formatted.
+
+| Key | What it does |
+|---|---|
+| Ctrl+E, Escape | start and stop writing with the keyboard |
+| Ctrl+Z, Ctrl+Y | undo and redo |
+| Ctrl+B, Ctrl+I | bold and italic |
+| Tab, Shift+Tab | move a list item in and out |
+| `[[` | offers the names of notes |
+| Ctrl+S | saves now; the app also saves by itself after a short pause |
+| Ctrl+N, F2, Delete | new note, rename or move, delete (Delete only while you are not writing) |
+
+A dot on the tab means that something is not saved yet. When another program changed the same note, the app shows both
+versions and asks. Every version that is replaced goes to `~/.local/state/bloodsidian/backup/`, and a deleted note to
+`.trash/` in the vault.
+
+Not possible yet: changing the properties at the top of a note, and updating links when a note is renamed.
+
+The app reopens where you stopped reading. It keeps that in `~/.local/state/bloodsidian/`, one file per vault.
+Without `--edit` it writes nowhere else. `--no-motion` turns movement off.
 
 | Command | What it does |
 |---|---|
@@ -36,6 +60,7 @@ writes nowhere else. `--no-motion` turns movement off.
 | `just shot out.png "Every block.md"` | draws a sample note to a picture, without a window |
 | `just open-all VAULT` | opens every note without a window, times it, and proves nothing changed |
 | `just try-loop` | runs the app without a window while files change, and checks saving and reopening |
+| `just torture` | lets the app and a script change the same notes for a minute, and looks for lost words |
 | `just light-graphics` | builds a graphics library that reserves 47 MB instead of 211 MB; needs Rust and some minutes |
 | `just scroll-test` | opens a 2,000-block note to scroll by hand |
 | `just scroll-measure` | scrolls that note by script and prints frame times |
@@ -47,8 +72,8 @@ The plan and task cards are in the Obsidian vault next door; `AGENTS.md` links t
 
 | Path | What it is |
 |---|---|
-| `app/` | the window: tree, reader, tabs, quick open, messages |
-| `lib/` | reading files, Markdown, links, line layout, remembered places and the look; none of it needs a window |
+| `app/` | the window: tree, reader, editor (`app/editor/`), tabs, quick open, messages |
+| `lib/` | reading and saving files, Markdown, links, line layout, remembered places and the look; none of it needs a window |
 | `assets/fonts/` | Inter and JetBrains Mono |
 | `pkg/` | unmodified Blood packages, see `pkg/README.md` |
 | `testdata/` | an invented vault for tests |
