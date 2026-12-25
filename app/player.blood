@@ -1,0 +1,232 @@
+/// Everything that moves: blocks that play in steps, charts that change, and notes that are shown step by step.
+/// Motion never holds up a click or a key: the state changes at once, and only the picture follows.
+namespace bloodsidian
+
+/// One thing that plays. `nth` counts the code blocks of its note, `part` the parts of a script block.
+@derive(Eq, Show)
+pub struct PlayKey { path: str, nth: u64, part: u64 = 0 }
+
+pub struct Play { key: PlayKey, player: motion_steps.Player }
+
+@derive(Copy, Eq, Show)
+pub enum PlayAct { Toggle, Step { back: bool }, Drag { share: f32 }, Drop, Close }
+
+/// How a note is shown step by step: which step, and since when.
+@derive(Copy, Eq, Show)
+pub struct Reveal { step: u64 = 0, since: u64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum RevealAct { Toggle, Next, Back, End }
+
+fn Pictures.play_of(p: Pictures, key: PlayKey) -> Option<motion_steps.Player> {
+    for x in p.plays { if x.key == key { return .Some(x.player) } }
+    .None
+}
+
+/// What to show now. A thing nobody played yet shows its first step.
+fn Pictures.moment(p: Pictures, key: PlayKey, count: u64) -> motion_steps.Moment {
+    let q = p.play_of(key) ?? motion_steps.Player { count }
+    // The steps may have changed since.
+    q.count = count
+    q.moment(p.still)
+}
+
+fn State.act_on_play(mut s: State, key: PlayKey, count: u64, act: PlayAct) {
+    let known = s.pics.plays.find_index() { x => x.key == key }
+    if act is .Close {
+        s.pics.plays.retain() { x => x.key != key }
+        s.relay(key.path)
+        return
+    }
+    let i = match known {
+        .Some(i) => i
+        .None => {
+            s.pics.plays.push(Play { key: key.clone(), player: motion_steps.Player { count } })
+            // A picture gets a place for its buttons.
+            s.relay(key.path)
+            s.pics.plays.len() - 1
+        }
+    }
+    s.pics.plays[i].player.count = count
+    match act {
+        .Toggle => s.pics.plays[i].player.toggle()
+        .Step { back } => s.pics.plays[i].player.go(if back { .Back } else { .On }, s.pics.still)
+        .Drag { share } => {
+            s.pics.held = .Some(key.clone())
+            s.pics.plays[i].player.drag(share)
+        }
+        .Drop => { s.pics.held = .None }
+        .Close => ()
+    }
+}
+
+/// Lays the code blocks of a note out again, on both sides.
+priv fn State.relay(mut s: State, path: str) {
+    s.pane.reader.relay(path)
+    if s.other is .None { return }
+    s.flip()
+    s.pane.reader.relay(path)
+    s.flip()
+}
+
+priv fn Reader.relay(mut r: Reader, path: str) {
+    if r.page.path != path { return }
+    for i in 0..r.rows.len() { if r.page.note.blocks[r.rows[i].block].kind is .Code { r.rows[i].laid = false } }
+}
+
+fn motion_ns(look: theme.Theme) -> u64 { (std.num.max(look.motion.gentle, 0.0) * 1.0e9).to_u64() }
+
+/// How far a movement of the app is that began at `since`: fast at first, then settling.
+fn settled(since: u64, now: u64, look: theme.Theme, still: bool) -> f32 {
+    let all = motion_ns(look)
+    if still || all == 0 || now >= since + all { return 1.0 }
+    let left = 1.0 - (std.num.max(now, since) - since).to_f32() / all.to_f32()
+    1.0 - left * left * left
+}
+
+priv fn Pane.moves(p: Pane, now: u64, look: theme.Theme) -> bool {
+    let all = motion_ns(look)
+    if p.reveal is .Some(q) && now < q.since + all { return true }
+    let at = p.reader.list.shown()
+    for i in at.first..std.num.min(at.end, p.reader.rows.len()) { if p.reader.rows[i].extra.old is .Some(_) && now < p.reader.rows[i].extra.since + all { return true } }
+    false
+}
+
+/// Lets time pass. True when the picture has to be drawn again.
+pub fn State.tick(mut s: State, now: u64) -> bool {
+    // After a pause, such as a sleeping computer, nothing jumps ahead.
+    let dt = if s.now == 0 || now < s.now { 0.0 } else { std.num.min((now - s.now).to_f64() / 1.0e9, 0.1).to_f32() }
+    s.now = now
+    let moved = false
+    for x in mut s.pics.plays { if x.player.advance(dt) { moved = true } }
+    let moves = !s.pics.still && (now < s.rose + motion_ns(s.look) || s.pane.moves(now, s.look) || (s.other is .Some(p) && p.moves(now, s.look)))
+    // One more picture shows the end.
+    let again = moves || s.moving
+    s.moving = moves
+    moved || again
+}
+
+/// Whether the next picture will be another one.
+pub fn State.is_moving(s: State) -> bool {
+    if s.moving { return true }
+    for x in s.pics.plays { if !(x.player.run is .Still) { return true } }
+    false
+}
+
+/// Whether a panel is open that lies over the notes.
+fn State.has_panel(s: State) -> bool { s.quick.on || s.find.on || s.git.on || s.ask.on is .Some(_) }
+
+/// How clear the open panel is. It never begins at nothing: Blood gives the keyboard only to what can be seen, and
+/// letters typed right after Ctrl+O must arrive.
+fn State.risen(s: State) -> f32 { 0.1 + 0.9 * settled(s.rose, s.now, s.look, s.pics.still) }
+
+// Notes in steps.
+
+/// A line that Obsidian does not show. What follows it is the next step.
+fn is_step_mark(b: note.Block) -> bool {
+    if !(b.kind is .Para) || b.text.plain.len() > 40 { return false }
+    let t = b.text.plain.trim()
+    t.starts_with("%%") && t.ends_with("%%") && t.len() > 4 && std.text.lower(t[2..t.len() - 2].trim()) == "step"
+}
+
+fn State.act_on_reveal(mut s: State, act: RevealAct) {
+    let most = s.pane.reader.steps
+    if act is .End || (act is .Toggle && s.pane.reveal is .Some(_)) {
+        s.pane.reveal = .None
+        return
+    }
+    if act is .Toggle {
+        if most == 0 {
+            s.notice = "This note has no steps. A line %% step %% between two paragraphs makes one; Obsidian hides it."
+            return
+        }
+        s.stop_writing()
+        s.pane.reveal = .Some(Reveal { since: s.now })
+        let _ = s.pane.reader.list.scroll_to(0)
+        return
+    }
+    let q = s.pane.reveal ?? return
+    if act is .Next && q.step < most { q = Reveal { step: q.step + 1, since: s.now } }
+    if act is .Back && q.step > 0 { q = Reveal { step: q.step - 1, since: 0 } }
+    s.pane.reveal = .Some(q)
+    s.pane.reader.show_step(q.step)
+}
+
+/// Scrolls just far enough to show a step.
+priv fn Reader.show_step(mut r: Reader, step: u64) {
+    let (from, to) = (r.rows.len(), 0u64)
+    for i in 0..r.rows.len() {
+        if r.rows[i].step != step { continue }
+        from = std.num.min(from, i)
+        to = i
+    }
+    if from > to { return }
+    let top = r.list.rows.top(from)
+    let bottom = r.list.rows.top(to) + r.list.rows.height(to)
+    let now = r.list.offset()
+    let gap = ui.engine.units(48.0)
+    if bottom + gap > now + r.list.view { now = bottom + gap - r.list.view }
+    if top < now { now = top }
+    let _ = r.list.scroll_to(std.num.max(now, 0))
+}
+
+/// How much of a row is seen while its note is shown in steps.
+fn seen_in_steps(p: Pane, row: u64, s: State) -> f32 {
+    let q = p.reveal ?? return 1.0
+    if row >= p.reader.rows.len() { return 1.0 }
+    if is_step_mark(p.reader.page.note.blocks[p.reader.rows[row].block]) || p.reader.rows[row].step > q.step { return 0.0 }
+    if p.reader.rows[row].step == q.step && q.step > 0 { settled(q.since, s.now, s.look, s.pics.still) } else { 1.0 }
+}
+
+// The buttons.
+
+/// Back, play, on, a timeline with one mark for each step, and what this step is called.
+fn draw_player(key: PlayKey, count: u64, title: str, closes: bool, at: ui.Rect, s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let p = s.pics.play_of(key) ?? motion_steps.Player { count }
+    p.count = count
+    let here = p.step()
+    let name = "play${key.nth}-${key.part}"
+    let h = at.h - 8.0
+    let track = std.num.clamp(at.w * 0.28, 80.0, look.space.track)
+    let left = at.x + 150.0
+    let said = if title.is_empty() { "Step ${here + 1} of $count" } else { "Step ${here + 1} of $count: $title" }
+    // A node of its own: what is painted after another node does not show.
+    let words = ui.Rect { x: left + track + 16.0, y: at.y, w: std.num.max(at.w - track - 172.0 - if closes { 60.0 } else { 0.0 }, 20.0), h: at.h }
+    v.stack("$name-said", around(words)) { mut v =>
+        v.stack("on", within(words, ui.StyleId.none())) { mut v =>
+            say_at(s.kind.kit.cut(said, look.text.comment.size, .Body, words.w - 4.0), ui.Rect { x: 0.0, y: 0.0, w: words.w, h: words.h }, look.text.comment.size, c.text, .Body, mut v)
+        }
+    }
+    draw_quiet("$name-back", "‹", ui.Rect { x: at.x + 6.0, y: at.y + 4.0, w: 30.0, h }, here > 0, look, mut v, .Play { key: key.clone(), count, act: .Step { back: true } })
+    draw_quiet("$name-run", if p.run is .Play { "Pause" } else { "Play" }, ui.Rect { x: at.x + 38.0, y: at.y + 4.0, w: 54.0, h }, true, look, mut v, .Play { key: key.clone(), count, act: .Toggle })
+    draw_quiet("$name-on", "›", ui.Rect { x: at.x + 94.0, y: at.y + 4.0, w: 30.0, h }, here + 1 < count, look, mut v, .Play { key: key.clone(), count, act: .Step { back: false } })
+    let spot = ui.Rect { x: left, y: at.y, w: track, h: at.h }
+    let knob = look.space.dot * 2.0
+    let way = track - knob
+    let share = p.share()
+    let held = s.pics.held is .Some(k) && k == key
+    v.stack("$name-line", around(spot)) { mut v =>
+        v.stack("on", within(spot, ui.StyleId.none())) { mut v =>
+            let mid = spot.h / 2.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: knob / 2.0, y: mid - 1.0, w: way, h: 2.0 }, fill: rgb(c.strong_rule) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: knob / 2.0, y: mid - 1.0, w: way * share, h: 2.0 }, fill: rgb(c.blue) })
+            for i in 0..std.num.min(count, 60) {
+                let x = knob / 2.0 + way * i.to_f32() / std.num.max(count - 1, 1).to_f32()
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 1.0, y: mid - 5.0, w: 2.0, h: 10.0 }, fill: rgb(if i <= here { c.blue } else { c.strong_rule }) })
+            }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: way * share, y: mid - knob / 2.0, w: knob, h: knob }, fill: rgb(if held { c.text } else { c.blue }), radius: knob / 2.0 })
+        }
+        v.on_input() { move e =>
+            let to = (e.x - knob / 2.0) / std.num.max(way, 1.0)
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Play { key: key.clone(), count, act: .Drag { share: to } })
+                .Move => if held { .Send(.Play { key: key.clone(), count, act: .Drag { share: to } }) } else { .Pass }
+                .Up { .. } | .Cancel => if held { .Send(.Play { key: key.clone(), count, act: .Drop }) } else { .Pass }
+                _ => .Pass
+            }
+        }
+    }
+    if closes { draw_quiet("$name-close", "Close", ui.Rect { x: at.x + at.w - 60.0, y: at.y + 4.0, w: 54.0, h }, false, look, mut v, .Play { key: key.clone(), count, act: .Close }) }
+}

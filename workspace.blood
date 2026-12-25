@@ -7,7 +7,7 @@ Workspace {
         "lib/diff_note",
         "lib/draw",
         "lib/index",
-        "lib/note",
+        "lib/motion_steps", "lib/note",
         "lib/repo",
         "lib/rich",
         "lib/runner",

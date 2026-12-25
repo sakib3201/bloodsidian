@@ -5,7 +5,7 @@ fn is_diff(b: note.Block) -> bool { b.kind is .Code && (b.info == "diff" || b.in
 fn is_ref(b: note.Block) -> bool { b.kind is .Code && b.info == "ref" }
 
 /// How the user looks at one block for now. `nth` counts the code blocks of the note.
-pub struct Glance { path: str, nth: u64, view: Option<diff_note.View> = .None, before: bool = false, step: u64 = 0, open: Vec<u64> = [] }
+pub struct Glance { path: str, nth: u64, view: Option<diff_note.View> = .None, before: bool = false, open: Vec<u64> = [] }
 
 /// A `ref` block that was on show, and the code it points at.
 pub struct Seen { path: str, nth: u64, src: str, found: Option<coderef.Found> = .None, looked: u64 = 0 }
@@ -23,16 +23,16 @@ pub struct Half { number: Option<u64>, old: Option<u64>, sort: diff_note.Sort, t
 /// One line of the box: code on one or two sides, a comment, a heading, or lines that are folded.
 pub struct DiffItem { y: f32, h: f32, name: str = "", halves: Vec<Option<Half>> = [], words: Option<(note.Text, rich.Placed)> = .None, head: bool = false, fold: Option<u64> = .None }
 
+/// One step of a change.
+pub struct DiffPage { title: str = "", count: str = "", items: Vec<DiffItem> = [], h: f32 = 0.0 }
+
 pub struct DiffPanel {
+    path: str = ""
     nth: u64 = 0
     title: str = ""
-    count: str = ""
     view: diff_note.View = .Column
     before: bool = false
-    step: u64 = 0
-    steps: u64 = 1
-    step_title: str = ""
-    items: Vec<DiffItem> = []
+    pages: Vec<DiffPage> = []
     /// How wide the numbers are; 0 without numbers.
     numbers: f32 = 0.0
     h: f32 = 0.0
@@ -81,38 +81,52 @@ priv fn lay_half(l: diff_note.Line, after: bool, lang: str, room: f32, kind: Typ
     Half { number: if after { l.new } else { l.old }, old: l.old, sort: l.sort, text, placed, words: l.words.clone() }
 }
 
-/// Lays out one step of a change in a box as wide as `width`.
+/// Lays out a change in a box as wide as `width`. All steps get the height of the tallest, so that nothing below moves.
 fn lay_change(c: diff_note.Change, g: Glance, width: f32, kind: Type, look: theme.Theme) -> DiffPanel needs { Ruler } {
-    let at = std.num.min(g.step, c.steps.len() - 1)
-    let step = c.steps[at].clone()
-    let out = DiffPanel { nth: g.nth, view: g.view ?? c.view, before: g.before, step: at, steps: c.steps.len(), step_title: step.title.clone() }
+    let out = DiffPanel { path: g.path.clone(), nth: g.nth, view: g.view ?? c.view, before: g.before }
     let path = c.path.clone()
-    let (one_file, files) = ("", 0u64)
-    for l in step.lines { if l.sort is .File { files += 1; one_file = l.text.clone() } }
-    if path.is_empty() && files == 1 { path = one_file }
+    let names: Vec<str> = []
+    let most: u64 = 0
+    for step in c.steps {
+        for l in step.lines {
+            if l.sort is .File && !names.contains(l.text) { names.push(l.text.clone()) }
+            most = std.num.max(most, std.num.max(l.old ?? 0, l.new ?? 0))
+        }
+    }
+    if path.is_empty() && names.len() == 1 { path = names[0].clone() }
     out.title = if path.is_empty() { "Change" } else { path.clone() }
     if !c.commit.is_empty() { out.title = "${out.title} in ${c.commit}" }
-    out.count = "+${step.count(.Added)} −${step.count(.Removed)}"
-    let most: u64 = 0
-    for l in step.lines { most = std.num.max(most, std.num.max(l.old ?? 0, l.new ?? 0)) }
     let adv = kind.kit.width("0", look.text.diff.size, .Code)
     if most > 0 { out.numbers = "$most".len().to_f32() * adv + 14.0 }
-    let sides: f32 = if out.view is .Sides { 2.0 } else { 1.0 }
+    for at in 0..c.steps.len() {
+        let page = lay_step(c.steps[at], at, out, g, language_of(path), names.len(), width, kind, look)
+        out.h = std.num.max(out.h, page.h)
+        out.pages.push(page)
+    }
+    out.h += look.space.diff_head * if c.steps.len() > 1 { 2.0 } else { 1.0 }
+    out
+}
+
+/// The fold that starts at line `i` of a step, as a number of its own.
+priv fn fold_id(step: u64, i: u64) -> u64 { step * 1000000 + i }
+
+priv fn lay_step(step: diff_note.Step, at: u64, d: DiffPanel, g: Glance, first_lang: str, files: u64, width: f32, kind: Type, look: theme.Theme) -> DiffPage needs { Ruler } {
+    let out = DiffPage { title: step.title.clone(), count: "+${step.count(.Added)} −${step.count(.Removed)}" }
+    let sides: f32 = if d.view is .Sides { 2.0 } else { 1.0 }
     // Numbers, a sign, the code.
     let column = width / sides
-    let numbers = out.numbers * if out.view is .Column { 2.0 } else { 1.0 }
+    let numbers = d.numbers * if d.view is .Column { 2.0 } else { 1.0 }
     let room = std.num.max(column - numbers - look.space.diff_sign - 10.0, 60.0)
-    let y = look.space.diff_head
-    if at + 1 <= c.steps.len() && c.steps.len() > 1 { y += look.space.diff_head }
-    let lang = language_of(path)
+    let y = 0.0f32
+    let lang = first_lang.clone()
     let hidden = folds(step.lines)
     let i: u64 = 0
     let words = rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }
     while i < step.lines.len() {
-        let fold = hidden.find({ f => f.0 == i && !g.open.contains(i) })
+        let fold = hidden.find({ f => f.0 == i && !g.open.contains(fold_id(at, i)) })
         if fold is .Some(f) {
             let h = look.text.diff.line
-            out.items.push(DiffItem { y, h, fold: .Some(i), words: .Some(lay_words("${f.1 - f.0} unchanged lines", words, width - 24.0, kind)) })
+            out.items.push(DiffItem { y, h, fold: .Some(fold_id(at, i)), words: .Some(lay_words("${f.1 - f.0} unchanged lines", words, width - 24.0, kind)) })
             y += h
             i = f.1
             continue
@@ -134,7 +148,7 @@ fn lay_change(c: diff_note.Change, g: Glance, width: f32, kind: Type, look: them
             continue
         }
         let end = i + 1
-        if out.view is .Sides && l.sort is .Removed {
+        if d.view is .Sides && l.sort is .Removed {
             // Removed lines stand beside the ones that took their place.
             while end < step.lines.len() && step.lines[end].sort is .Removed { end += 1 }
             let mid = end
@@ -152,12 +166,12 @@ fn lay_change(c: diff_note.Change, g: Glance, width: f32, kind: Type, look: them
                 for n in notes { if !n.is_empty() { y += out.add_comment(n, y, width, kind, look) } }
             }
         } else {
-            let shown = match out.view { .Column => true, .Sides => true, .One => l.sort is .Same || (l.sort is .Removed) == g.before }
+            let shown = match d.view { .Column => true, .Sides => true, .One => l.sort is .Same || (l.sort is .Removed) == g.before }
             if shown {
-                let half = lay_half(l, !(l.sort is .Removed) && !(out.view is .One && g.before), lang, room, kind, look)
+                let half = lay_half(l, !(l.sort is .Removed) && !(d.view is .One && g.before), lang, room, kind, look)
                 let h = half.placed.height()
                 let halves: Vec<Option<Half>> = []
-                if out.view is .Sides {
+                if d.view is .Sides {
                     let left = lay_half(l, false, lang, room, kind, look)
                     halves.push(if l.sort is .Added { .None } else { .Some(left) })
                 }
@@ -181,7 +195,7 @@ priv fn lay_words(text: str, set: rich.Setting, room: f32, kind: Type) -> (note.
 }
 
 /// Adds a comment and returns its height.
-priv fn DiffPanel.add_comment(mut d: DiffPanel, text: str, y: f32, width: f32, kind: Type, look: theme.Theme) -> f32 needs { Ruler } {
+priv fn DiffPage.add_comment(mut d: DiffPage, text: str, y: f32, width: f32, kind: Type, look: theme.Theme) -> f32 needs { Ruler } {
     let (t, p) = lay_words(text, rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }, width - look.space.comment - 24.0, kind)
     let h = p.height() + 16.0
     d.items.push(DiffItem { y, h, words: .Some((t, p)) })
@@ -218,7 +232,7 @@ fn lay_diff(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, look
     let out = lay_change(c, g, width, kind, look)
     out.title = title
     out.live = true
-    if old == code { out.count = "" }
+    if old == code { for one in mut out.pages { one.count = "" } }
     if r.code.is_empty() || !said.is_empty() { out.fresh = coderef.write(r.file, from, code) }
     out.said = said
     .Some(out)
@@ -263,7 +277,7 @@ const LOOK_AGAIN_NS: u64 = 3_000_000_000
 // What the user does with it.
 
 @derive(Copy, Eq, Show)
-pub enum DiffAct { View { view: diff_note.View }, Before, Step { back: bool }, Open { at: u64 }, Remember }
+pub enum DiffAct { View { view: diff_note.View }, Before, Open { at: u64 }, Remember }
 
 fn State.act_on_diff(mut s: State, row: u64, act: DiffAct) {
     if row >= s.pane.reader.rows.len() { return }
@@ -279,10 +293,6 @@ fn State.act_on_diff(mut s: State, row: u64, act: DiffAct) {
     match act {
         .View { view } => { g.view = .Some(view) }
         .Before => { g.before = !g.before }
-        .Step { back } => {
-            if back { if d.step > 0 { g.step = d.step - 1 } } else if d.step + 1 < d.steps { g.step = d.step + 1 }
-            g.open = []
-        }
         .Open { at } => g.open.push(at)
         .Remember => ()
     }
@@ -312,7 +322,7 @@ fn Draft.rewrite(mut d: Draft, start: u64, was: str, text: str) -> bool {
 /// A quiet button in the head of a box.
 fn draw_quiet(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let c = look.color
-    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
     v.stack(key, around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
             let _ = v.paint_text(label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
@@ -322,7 +332,7 @@ fn draw_quiet(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mu
 }
 
 /// Text on one line at a place.
-priv fn say_at(text: str, at: ui.Rect, size: f32, ink: u32, face: rich.Face, mut v: ui.View<Msg>) {
+fn say_at(text: str, at: ui.Rect, size: f32, ink: u32, face: rich.Face, mut v: ui.View<Msg>) {
     let mark = mark_at(at.x, at.w, theme.TextSize { size, line: at.h }, rgb(ink), face)
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { y: at.y + mark.at.y, ..mark.at }, ..mark })
 }
@@ -346,67 +356,34 @@ priv fn draw_changed(h: Half, x: f32, y: f32, adv: f32, look: theme.Theme, mut v
     }
 }
 
+/// The step on show and the one it moves to.
+fn DiffPanel.moment(d: DiffPanel, s: State) -> motion_steps.Moment {
+    let m = s.pics.moment(PlayKey { path: d.path.clone(), nth: d.nth }, d.pages.len())
+    let last = std.num.max(d.pages.len(), 1) - 1
+    motion_steps.Moment { from: std.num.min(m.from, last), to: std.num.min(m.to, last), share: m.share }
+}
+
 fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mut v: ui.View<Msg>) {
     let look = s.look
     let c = look.color
     let sp = look.space
     let head = sp.diff_head
+    let m = d.moment(s)
+    let now = if m.share >= 0.5 { m.to } else { m.from }
+    let page = d.pages.get_cloned(now) ?? DiffPage {}
     let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(c.code_ground), radius: sp.corner })
     // The head: what it is, and the buttons.
     let buttons: f32 = if d.live { if d.fresh.is_empty() || !s.may_edit { 0.0 } else { 160.0 } } else { 190.0 + if d.view is .One { 70.0 } else { 0.0 } }
     let name = s.kind.kit.cut(d.title, look.text.small.size, .Bold, at.w - buttons - 110.0)
     let wide = s.kind.kit.width(name, look.text.small.size, .Bold)
     say_at(name, ui.Rect { x: at.x + 12.0, y: at.y, w: wide + 8.0, h: head }, look.text.small.size, c.text, .Bold, mut v)
-    let more = if d.said.is_empty() { d.count.clone() } else if d.count.is_empty() { d.said.clone() } else { "${d.said}  ${d.count}" }
+    let more = if d.said.is_empty() { page.count.clone() } else if page.count.is_empty() { d.said.clone() } else { "${d.said}  ${page.count}" }
     say_at(more, ui.Rect { x: at.x + wide + 26.0, y: at.y, w: std.num.max(at.w - wide - buttons - 30.0, 20.0), h: head }, look.text.small.size, if d.said.is_empty() { c.muted } else { c.link }, .Body, mut v)
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x, y: at.y + head - sp.rule, w: at.w, h: sp.rule }, fill: rgb(c.rule) })
-    if d.steps > 1 {
-        let title = if d.step_title.is_empty() { "Step ${d.step + 1} of ${d.steps}" } else { "Step ${d.step + 1} of ${d.steps}: ${d.step_title}" }
-        say_at(title, ui.Rect { x: at.x + 84.0, y: at.y + head, w: at.w - 96.0, h: head }, look.text.comment.size, c.text, .Body, mut v)
-    }
-    let adv = s.kind.kit.width("0", look.text.diff.size, .Code)
-    let sides = if d.view is .Sides { 2u64 } else { 1u64 }
-    let column = at.w / sides.to_f32()
-    let set = code_setting(look)
-    let small = rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }
-    for it in d.items {
-        let y = at.y + it.y
-        if y + it.h < view.0 { continue }
-        if y > view.1 { break }
-        if it.words is .Some((text, placed)) {
-            let x = if it.fold is .Some(_) || it.head { at.x + 12.0 } else { at.x + sp.comment }
-            if it.fold is .None && !it.head {
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: y + 3.0, w: at.w - sp.comment - 2.0, h: it.h - 6.0 }, fill: rgb(c.panel), radius: sp.corner })
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: y + 3.0, w: sp.quote_bar, h: it.h - 6.0 }, fill: rgb(c.blue) })
-            }
-            let ink = if it.head || it.fold is .Some(_) { c.muted } else { c.text }
-            paint_runs(placed, text, Pen { x, y: y + (it.h - placed.height()) / 2.0, top: view.0, bottom: view.1, ink }, small, s.kind, look, mut v)
-            continue
-        }
-        for n in 0..it.halves.len() {
-            let left = at.x + n.to_f32() * column
-            let .Some(h) = it.halves[n].clone() else { continue }
-            if ground_of(h.sort, look) is .Some(fill) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y, w: column, h: it.h }, fill: rgb(fill) }) }
-            let x = left
-            if d.numbers > 0.0 {
-                let line = look.text.diff.line
-                let all: Vec<Option<u64>> = if d.view is .Column { [h.old, if h.sort is .Removed { .None } else { h.number }] } else { [h.number] }
-                for one in all {
-                    if one is .Some(k) {
-                        let mark = mark_to(x, d.numbers - 6.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Code, .Right)
-                        let _ = v.paint_text("$k", ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
-                    }
-                    x += d.numbers
-                }
-            }
-            let sign = match h.sort { .Added => "+", .Removed => "−", _ => "" }
-            if !sign.is_empty() { say_at(sign, ui.Rect { x: x + 5.0, y, w: 14.0, h: look.text.diff.line }, look.text.diff.size, if h.sort is .Added { c.added } else { c.removed }, .Code, mut v) }
-            x += sp.diff_sign
-            draw_changed(h, x, y, adv, look, mut v)
-            paint_runs(h.placed, h.text, Pen { x, y, top: view.0, bottom: view.1, ink: c.text }, set, s.kind, look, mut v)
-        }
-    }
-    if sides == 2 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x + column, y: at.y + head, w: sp.rule, h: at.h - head }, fill: rgb(c.rule) }) }
+    let from = at.y + head * if d.pages.len() > 1 { 2.0 } else { 1.0 }
+    if d.view is .Sides { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x + at.w / 2.0, y: from, w: sp.rule, h: at.y + at.h - from }, fill: rgb(c.rule) }) }
+    if m.from == m.to { for it in page.items { if !draw_item(d, it, .None, 1.0, from + it.y, at, s, view, mut v) { break } } }
+    else { draw_between(d, m, from, at, s, view, mut v) }
     // Buttons last: what is painted after a node does not show.
     let right = at.x + at.w - 6.0
     let bh = head - 8.0
@@ -419,16 +396,89 @@ fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mu
     draw_quiet("column", "Column", ui.Rect { x, y: at.y + 4.0, w: 62.0, h: bh }, d.view is .Column, look, mut v, .Diff { row, act: .View { view: .Column } })
     draw_quiet("sides", "Sides", ui.Rect { x: x + 64.0, y: at.y + 4.0, w: 56.0, h: bh }, d.view is .Sides, look, mut v, .Diff { row, act: .View { view: .Sides } })
     draw_quiet("one", "One", ui.Rect { x: x + 122.0, y: at.y + 4.0, w: 52.0, h: bh }, d.view is .One, look, mut v, .Diff { row, act: .View { view: .One } })
-    if d.steps > 1 {
-        draw_quiet("back", "‹", ui.Rect { x: at.x + 8.0, y: at.y + head + 4.0, w: 32.0, h: bh }, d.step > 0, look, mut v, .Diff { row, act: .Step { back: true } })
-        draw_quiet("next", "›", ui.Rect { x: at.x + 42.0, y: at.y + head + 4.0, w: 32.0, h: bh }, d.step + 1 < d.steps, look, mut v, .Diff { row, act: .Step { back: false } })
-    }
-    for i in 0..d.items.len() {
-        let it = d.items.get_view(i) ?? break
-        let y = at.y + it.y
+    if d.pages.len() > 1 { draw_player(PlayKey { path: d.path.clone(), nth: d.nth }, d.pages.len(), page.title, false, ui.Rect { y: at.y + head, h: head, ..at }, s, mut v) }
+    for i in 0..page.items.len() {
+        let it = page.items.get_view(i) ?? break
+        let y = from + it.y
         if it.fold is .Some(n) && y + it.h >= view.0 && y <= view.1 {
             let spot = ui.Rect { x: at.x, y, w: at.w, h: it.h }
             v.stack("f$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Diff { row, act: .Open { at: n } }) } }
         }
     }
+}
+
+/// On the way from one step to the next: lines that both have slide, the others fade.
+priv fn draw_between(d: DiffPanel, m: motion_steps.Moment, from: f32, at: ui.Rect, s: State, view: (f32, f32), mut v: ui.View<Msg>) {
+    let a = d.pages.get_view(m.from) ?? return
+    let b = d.pages.get_view(m.to) ?? return
+    let was: std.Map<str, u64> = std.Map.new()
+    for i in 0..a.items.len() { if !a.items[i].name.is_empty() { was.insert(a.items[i].name.clone(), i) } }
+    let stays: std.Map<str, bool> = std.Map.new()
+    for it in b.items { if was.contains(it.name) { stays.insert(it.name.clone(), true) } }
+    let full = ui.Box { h: .Fill }
+    // What goes is gone before the new lines are clear, so that they are never read together.
+    let gone = v.style(ui.Style { opacity: std.num.clamp(1.0 - m.share * 1.6, 0.0, 1.0) })
+    let fresh = v.style(ui.Style { opacity: std.num.clamp(m.share * 1.6 - 0.6, 0.0, 1.0) })
+    v.stack("gone", ui.Box { style: gone, ..full }) { mut v =>
+        for it in a.items { if !stays.contains(it.name) { let _ = draw_item(d, it, .None, 1.0, from + it.y, at, s, view, mut v) } }
+    }
+    v.stack("stays", full) { mut v =>
+        for it in b.items {
+            let i = was.get_cloned(it.name) ?? continue
+            let old = a.items.get_view(i) ?? continue
+            let _ = draw_item(d, it, .Some(old.to_owned()), m.share, from + draw.mix(old.y, it.y, m.share), at, s, view, mut v)
+        }
+    }
+    v.stack("fresh", ui.Box { style: fresh, ..full }) { mut v =>
+        for it in b.items { if !was.contains(it.name) { let _ = draw_item(d, it, .None, 1.0, from + it.y, at, s, view, mut v) } }
+    }
+}
+
+/// Draws one line of the box at `y`. `old` is the same line in the step before, whose colours it is leaving.
+/// False when it and all that follows lie below the visible part.
+priv fn draw_item(d: DiffPanel, it: DiffItem, old: Option<DiffItem>, share: f32, y: f32, at: ui.Rect, s: State, view: (f32, f32), mut v: ui.View<Msg>) -> bool {
+    if y + it.h < view.0 { return true }
+    if y > view.1 { return false }
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    if it.words is .Some((text, placed)) {
+        let x = if it.fold is .Some(_) || it.head { at.x + 12.0 } else { at.x + sp.comment }
+        if it.fold is .None && !it.head {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: y + 3.0, w: at.w - sp.comment - 2.0, h: it.h - 6.0 }, fill: rgb(c.panel), radius: sp.corner })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: y + 3.0, w: sp.quote_bar, h: it.h - 6.0 }, fill: rgb(c.blue) })
+        }
+        let ink = if it.head || it.fold is .Some(_) { c.muted } else { c.text }
+        let small = rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }
+        paint_runs(placed, text, Pen { x, y: y + (it.h - placed.height()) / 2.0, top: view.0, bottom: view.1, ink }, small, s.kind, look, mut v)
+        return true
+    }
+    let adv = s.kind.kit.width("0", look.text.diff.size, .Code)
+    let column = at.w / it.halves.len().to_f32()
+    for n in 0..it.halves.len() {
+        let left = at.x + n.to_f32() * column
+        let .Some(h) = it.halves[n].clone() else { continue }
+        let ground = ui.Rect { x: left, y, w: column, h: it.h }
+        let before: Option<u32> = match old { .Some(o) => match o.halves.get_cloned(n) { .Some(.Some(q)) => ground_of(q.sort, look), _ => .None }, .None => .None }
+        if before is .Some(fill) && share < 1.0 { let _ = v.paint_rect(ui.PaintRect { at: ground, fill: ui.Color.from_rgb(fill, 1.0 - share) }) }
+        if ground_of(h.sort, look) is .Some(fill) { let _ = v.paint_rect(ui.PaintRect { at: ground, fill: ui.Color.from_rgb(fill, share) }) }
+        let x = left
+        if d.numbers > 0.0 {
+            let line = look.text.diff.line
+            let all: Vec<Option<u64>> = if d.view is .Column { [h.old, if h.sort is .Removed { .None } else { h.number }] } else { [h.number] }
+            for one in all {
+                if one is .Some(k) {
+                    let mark = mark_to(x, d.numbers - 6.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Code, .Right)
+                    let _ = v.paint_text("$k", ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+                }
+                x += d.numbers
+            }
+        }
+        let sign = match h.sort { .Added => "+", .Removed => "−", _ => "" }
+        if !sign.is_empty() && share >= 0.5 { say_at(sign, ui.Rect { x: x + 5.0, y, w: 14.0, h: look.text.diff.line }, look.text.diff.size, if h.sort is .Added { c.added } else { c.removed }, .Code, mut v) }
+        x += sp.diff_sign
+        if share >= 0.5 { draw_changed(h, x, y, adv, look, mut v) }
+        paint_runs(h.placed, h.text, Pen { x, y, top: view.0, bottom: view.1, ink: c.text }, code_setting(look), s.kind, look, mut v)
+    }
+    true
 }

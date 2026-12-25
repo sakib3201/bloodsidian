@@ -245,11 +245,11 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
     let w = std.num.min(sp.git, s.width * 0.9)
     let side = (s.width - w) / 2.0
     let inner = w - 2.0 * sp.quick_pad
-    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
     v.col("git", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.1 }, style: veil }) { mut v =>
         let box = v.style(ui.Style {
             pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
-            fade_enter: true, enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+            enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
             let line = look.text.hit.line
@@ -295,7 +295,7 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
 /// The same button on the ground of a panel.
 priv fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let c = look.color
-    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(if on { c.chosen } else { c.panel })), hover_bg: .Some(rgb(c.chosen)) })
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(if on { c.chosen } else { c.panel })), hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
     v.stack(key, around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
             let _ = v.paint_text(label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
@@ -312,7 +312,7 @@ priv fn draw_git_row(g: Git, i: u64, w: f32, look: theme.Theme, kind: Type, mut 
     let c = look.color
     let size = look.text.hit
     let chosen = !(g.part is .Changes) && i == g.chosen
-    let style = v.style(ui.Style { radius: look.space.row_corner, bg: if chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: if chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
     v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
         let faint = theme.TextSize { size: look.text.small.size, line: size.line }
         match g.part {

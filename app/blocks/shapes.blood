@@ -171,6 +171,44 @@ fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v
     }
 }
 
+/// The picture as it is at this moment: a flowchart that is being built, or a chart on the way to new numbers.
+fn moving_picture(row: Row, d: draw.Drawing, page: Page, s: State) -> draw.Drawing {
+    if !row.extra.stages.is_empty() {
+        let key = PlayKey { path: page.path.clone(), nth: nth_code(page.note, row.block) }
+        if s.pics.play_of(key) is .None { return d.clone() }
+        let m = s.pics.moment(key, stage_count(row.extra.stages))
+        return draw.built(d, row.extra.stages, m.from, m.to, m.share)
+    }
+    if row.extra.old is .Some(was) {
+        let share = settled(row.extra.since, s.now, s.look, s.pics.still)
+        if share < 1.0 { return draw.tween(was, d, share) }
+    }
+    d.clone()
+}
+
+/// Whether a button fits beside a picture.
+fn has_room_beside(wide: f32, room: f32) -> bool { wide + 80.0 <= room }
+
+fn stage_count(stages: Vec<u64>) -> u64 {
+    let most: u64 = 0
+    for n in stages { most = std.num.max(most, n) }
+    most + 1
+}
+
+/// The button that builds a flowchart along its arrows, and the timeline once it was clicked.
+fn draw_building(row: Row, page: Page, at: ui.Rect, wide: f32, s: State, mut v: ui.View<Msg>) {
+    let key = PlayKey { path: page.path.clone(), nth: nth_code(page.note, row.block) }
+    let count = stage_count(row.extra.stages)
+    if count < 2 { return }
+    if s.pics.play_of(key) is .Some(_) {
+        draw_player(key, count, "", true, ui.Rect { x: at.x, y: at.y + at.h, w: at.w, h: s.look.space.diff_head }, s, mut v)
+        return
+    }
+    let beside = has_room_beside(wide, at.w)
+    let x = if beside { wide + 8.0 } else { 0.0 }
+    draw_quiet("build", "Play", ui.Rect { x: at.x + x, y: at.y + if !beside { at.h + 4.0 } else if s.may_edit { 28.0 } else { 0.0 }, w: 72.0, h: 26.0 }, false, s.look, mut v, .Play { key, count, act: .Toggle })
+}
+
 /// A picture over the whole window. A click or Escape closes it.
 fn draw_large(s: State, d: draw.Drawing, mut v: ui.View<Msg>) {
     let look = s.look

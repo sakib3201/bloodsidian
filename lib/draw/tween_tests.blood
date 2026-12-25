@@ -1,0 +1,32 @@
+namespace draw
+
+priv fn plain_box(name: str, x: f32) -> Shape { Shape { name: name.clone(), form: .Box { at: Area { x, w: 10.0, h: 10.0 }, fill: ink(0xffffff), border: Pen { ink: Ink {} }, corner: 0.0 } } }
+priv fn at_x(s: Shape) -> f32 { if s.form is .Box { at, .. } { at.x } else { -1.0 } }
+priv fn seen(s: Shape) -> f32 { if s.form is .Box { fill, .. } { fill.alpha } else { -1.0 } }
+
+test "shapes with the same name move, others fade" {
+    let a = Drawing { w: 100.0, h: 10.0, shapes: [plain_box("kept", 0.0), plain_box("old", 50.0)] }
+    let b = Drawing { w: 100.0, h: 20.0, shapes: [plain_box("new", 80.0), plain_box("kept", 40.0)] }
+    let m = tween(a, b, 0.25)
+    assert m.shapes.len() == 3 && m.shapes[0].name == "old" && seen(m.shapes[0]) == 0.75
+    assert m.shapes[1].name == "new" && seen(m.shapes[1]) == 0.25
+    assert at_x(m.shapes[2]) == 10.0 && seen(m.shapes[2]) == 1.0
+    assert tween(a, b, 0.0) == a && tween(a, b, 1.0) == b
+    assert mix_ink(ink(0x000000), ink(0xff8000), 0.5).rgb == 0x804000
+}
+
+test "a flowchart is built along its arrows, also a ring" {
+    let k = Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }
+    let .Ok(d) = flowchart("flowchart LR\nA[One] --> B[Two]\nB --> C[Three]\nB --> D[Four]\nC --> A", 900.0, k) else { assert false; return }
+    let at = stages(d)
+    assert at.len() == d.shapes.len()
+    for i in 0..at.len() {
+        if d.shapes[i].name.starts_with("node A") { assert at[i] == 0 }
+        if d.shapes[i].name.starts_with("node B") || d.shapes[i].name.starts_with("arrow A to B") { assert at[i] == 1 }
+        if d.shapes[i].name.starts_with("node D") || d.shapes[i].name.starts_with("arrow C to A") { assert at[i] == 2 }
+    }
+    assert built(d, at, 2, 2, 0.0) == d
+    let first = built(d, at, 0, 0, 0.0)
+    assert first.shapes.len() < d.shapes.len() && !first.shapes.is_empty()
+    assert stages(Drawing {}).is_empty()
+}

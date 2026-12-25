@@ -110,7 +110,12 @@ pub fn Note.read_chart(n: Note, at: u64) -> Result<Chart, Problem> {
         }
     }
     if at == 0 { return .Err(Problem { why: "A chart needs a table just above it." }) }
-    let table = n.blocks.get_view(at - 1) ?? return .Err(Problem { why: "A chart needs a table just above it." })
+    let table = n.blocks.get_cloned(at - 1) ?? return .Err(Problem { why: "A chart needs a table just above it." })
+    // While the cursor is in the table, it stands there as it is written.
+    if table.kind is .Raw { .. } {
+        let written = read(table.text.plain)
+        for q in written.blocks { if q.kind is .Table { .. } { table.kind = q.kind; table.cells = q.cells.clone() } }
+    }
     let .Table { cols } = table.kind else { return .Err(Problem { why: "A chart needs a table just above it." }) }
     if table.group != b.group { return .Err(Problem { why: "A chart needs a table just above it." }) }
     let names_at: u64 = 0

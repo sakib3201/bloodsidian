@@ -1,0 +1,56 @@
+namespace motion_steps
+
+priv fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.01 }
+
+test "it plays to the end and stops there" {
+    let p = Player { count: 3 }
+    p.toggle()
+    let seen: Vec<u64> = []
+    for _ in 0..1000 {
+        if !p.advance(0.016) { break }
+        let m = p.moment(false)
+        if m.from == m.to && !seen.contains(m.from) { seen.push(m.from) }
+    }
+    assert seen == [0, 1, 2] && p.run is .Still && p.step() == 2
+    // Again from the start.
+    p.toggle()
+    assert p.t == 0.0 && p.run is .Play
+}
+
+test "going back shows the same moments as going on" {
+    let on = Player { count: 3 }
+    on.go(.On, false)
+    let there: Vec<f32> = []
+    while on.advance(0.1) { there.push(on.moment(false).share) }
+    assert on.step() == 1 && on.moment(false) == Moment { from: 1, to: 1, share: 0.0 }
+    let back = on
+    back.go(.Back, false)
+    let _ = back.advance(0.3)
+    assert close(back.moment(false).share, 0.5) && back.moment(false).from == 0
+    while back.advance(0.1) {}
+    assert back.step() == 0 && back.t == 0.0
+}
+
+test "keys pressed on the way are not lost" {
+    let p = Player { count: 5 }
+    for _ in 0..3 {
+        p.go(.On, false)
+        let _ = p.advance(0.05)
+    }
+    assert p.step() == 3
+    p.go(.Back, false)
+    assert p.step() == 2
+    for _ in 0..9 { p.go(.On, false) }
+    assert p.step() == 4
+}
+
+test "without motion there is never a half step" {
+    let p = Player { count: 3 }
+    p.toggle()
+    while p.advance(0.05) { assert p.moment(true).share == 0.0 }
+    p.drag(0.4)
+    assert p.moment(true).share == 0.0
+    p.drag(0.0)
+    p.go(.On, true)
+    assert p.run is .Still && p.step() == 1
+}

@@ -28,17 +28,17 @@ test "a change is folded, and shown in three ways" {
         let row = row_of(s, "diff")
         let d = change_in(s, "diff")
         // The fold, three lines, two changed ones and the comment.
-        assert d.items.len() == 7 && d.items[0].fold == .Some(1) && d.count == "+1 −1" && d.title == "a.py"
+        assert d.pages[0].items.len() == 7 && d.pages[0].items[0].fold == .Some(1) && d.pages[0].count == "+1 −1" && d.title == "a.py"
         ask_for(mut s, .Diff { row, act: .Open { at: 1 } })
-        assert change_in(s, "diff").items.len() == 14
+        assert change_in(s, "diff").pages[0].items.len() == 14
         ask_for(mut s, .Diff { row, act: .View { view: .Sides } })
         let two = change_in(s, "diff")
-        assert two.view is .Sides && two.items.len() == 13 && two.items[11].halves.len() == 2
+        assert two.view is .Sides && two.pages[0].items.len() == 13 && two.pages[0].items[11].halves.len() == 2
         ask_for(mut s, .Diff { row, act: .View { view: .One } })
         let after = change_in(s, "diff")
         ask_for(mut s, .Diff { row, act: .Before })
         let before = change_in(s, "diff")
-        assert after.items.len() == 13 && before.items.len() == 12
+        assert after.pages[0].items.len() == 13 && before.pages[0].items.len() == 12
         // Only the look changed, not the note.
         assert text_of(s, "dev.md") == DEV_NOTE
     }

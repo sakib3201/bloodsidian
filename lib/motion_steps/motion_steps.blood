@@ -1,0 +1,110 @@
+/// Plays steps: rests on each, moves to the next, stops at the last. Any moment is worked out from the time alone, so
+/// going back is as exact as going on.
+namespace motion_steps
+
+/// How long a step stays, and how long the way to the next one takes, in seconds.
+pub const REST: f32 = 1.6
+pub const MOVE: f32 = 0.6
+const PERIOD: f32 = 2.2
+
+@derive(Copy, Eq, Show)
+pub enum Run {
+    Still, Play
+    /// On the way to one step. `end` is the moment where it arrives.
+    To { end: f32 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Player { count: u64, t: f32 = 0.0, run: Run = .Still }
+
+/// Between two steps, or on one when `from` and `to` are the same. `share` is how far the way is done, already eased.
+@derive(Copy, Eq, Show)
+pub struct Moment { from: u64, to: u64, share: f32 }
+
+/// The time from the first step to the last.
+pub fn Player.length(p: Player) -> f32 { if p.count < 2 { 0.0 } else { (p.count - 1).to_f32() * PERIOD } }
+
+priv fn step_at(t: f32) -> u64 { std.num.max((t + 0.001) / PERIOD, 0.0).to_u64() }
+
+/// What to show now. Without motion it is always one whole step.
+pub fn Player.moment(p: Player, still: bool) -> Moment {
+    let last = std.num.max(p.count, 1) - 1
+    let n = std.num.min(step_at(p.t), last)
+    let into = (p.t - n.to_f32() * PERIOD - REST) / MOVE
+    if n == last || into <= 0.0 { return Moment { from: n, to: n, share: 0.0 } }
+    // Without motion the next step is there as soon as the way begins.
+    if still { return Moment { from: n + 1, to: n + 1, share: 0.0 } }
+    let x = std.num.min(into, 1.0)
+    Moment { from: n, to: n + 1, share: x * x * (3.0 - 2.0 * x) }
+}
+
+/// The step that is on show, or that is being moved to.
+pub fn Player.step(p: Player) -> u64 {
+    if p.run is .To { end } { return std.num.min(step_at(end), std.num.max(p.count, 1) - 1) }
+    let m = p.moment(false)
+    if m.share >= 0.5 { m.to } else { m.from }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Way { On, Back }
+
+/// One step on or back. Pressed again on the way, it finishes that way at once and begins the next.
+pub fn Player.go(mut p: Player, way: Way, still: bool) {
+    let back = way is .Back
+    let here = p.step()
+    if if back { here == 0 } else { here + 1 >= p.count } {
+        p.t = here.to_f32() * PERIOD
+        p.run = .Still
+        return
+    }
+    let want = if back { here - 1 } else { here + 1 }
+    let arrive = want.to_f32() * PERIOD
+    if still {
+        p.t = arrive
+        p.run = .Still
+    } else if back {
+        p.t = here.to_f32() * PERIOD
+        p.run = .To { end: arrive + REST }
+    } else {
+        p.t = arrive - MOVE
+        p.run = .To { end: arrive }
+    }
+}
+
+/// Plays from here, or from the start when it was at the end. Stops when it plays.
+pub fn Player.toggle(mut p: Player) {
+    if !(p.run is .Still) { p.run = .Still; return }
+    if p.t + 0.001 >= p.length() { p.t = 0.0 }
+    p.run = .Play
+}
+
+/// The timeline was dragged to a share of its way.
+pub fn Player.drag(mut p: Player, share: f32) {
+    p.t = std.num.clamp(share, 0.0, 1.0) * p.length()
+    p.run = .Still
+}
+
+pub fn Player.share(p: Player) -> f32 { if p.length() <= 0.0 { 0.0 } else { p.t / p.length() } }
+
+/// Lets `dt` seconds pass. True when something changed.
+pub fn Player.advance(mut p: Player, dt: f32) -> bool {
+    match p.run {
+        .Still => return false
+        .Play => {
+            p.t += dt
+            if p.t >= p.length() {
+                p.t = p.length()
+                p.run = .Still
+            }
+        }
+        .To { end } => {
+            let left = end - p.t
+            if std.f32.abs(left) <= dt {
+                // On the way back the step before is reached where the way to this one began.
+                p.t = step_at(end).to_f32() * PERIOD
+                p.run = .Still
+            } else { p.t += if left > 0.0 { dt } else { -dt } }
+        }
+    }
+    true
+}
