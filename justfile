@@ -32,17 +32,19 @@ build:
     @test -x "$BLOOD_CC" || { echo "Run 'just setup' first."; exit 1; }
     mkdir -p bin
     blood build bloodsidian.main -o ./bin/bloodsidian
+    blood build bloodsidian_mcp.main -o ./bin/bloodsidian-mcp
 
 # Run all tests, a few packages at a time
 test:
-    @printf '%s\n' app lib/draw lib/index lib/note lib/rich lib/save lib/state lib/theme lib/vault \
+    @printf '%s\n' app lib/bridge lib/draw lib/index lib/note lib/rich lib/save lib/script lib/state lib/theme lib/vault \
         | xargs -P 3 -I{} sh -c 'out=$(blood test {} 2>&1) && echo "{}: $(echo "$out" | tail -1)" || { echo "{}: FAILED"; echo "$out"; exit 1; }'
 
 # Type check and lint everything we wrote, and check that only lib/save writes notes
 check:
     tools/write-places.sh
     blood check app/
-    blood lint app/ lib/
+    blood check mcp/
+    blood lint app/ lib/ mcp/
 
 # Copy Blood packages into pkg/, or check the copies with --verify
 vendor *ARGS:
@@ -59,6 +61,10 @@ open-all VAULT="testdata/vault": build
 # Run the window loop off screen while files change, and check saving and reopening
 try-loop: build
     tools/try-loop.sh
+
+# Let an agent's program work in the app, off screen, on a copy of the sample vault
+try-agent: build
+    python3 tools/try-agent.py
 
 # Build a graphics library that reserves less memory (needs Rust, takes minutes)
 light-graphics:

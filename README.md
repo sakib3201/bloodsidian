@@ -59,6 +59,24 @@ title: Harvest in kilograms
 
 Formulas are written as `$a^2$` in text or between `$$` lines. A price such as $5 stays text.
 
+## Script blocks
+
+A `psycho` block is a small JavaScript program with sliders, choices, tables, charts and drawings. It runs without files or
+network and is stopped after one second. Moving a control changes nothing in the note; "Save as default" writes the values
+into the first lines of the block. `skills/bloodsidian/SKILL.md` lists the functions, with examples.
+
+````md
+```psycho
+const years = slider("Years", {min: 1, max: 40, value: 10})
+text("In", years, "years")
+```
+````
+
+## Agents
+
+Claude Code and OpenCode can read and change the open note from your terminal: see `skills/bloodsidian/README.md`. A thin blue
+line marks what an agent wrote, and Ctrl+Z takes it back.
+
 ## Write
 
 Writing is new, so for now try it on a copy: `just try-edit ~/path/to/notes` copies the folder to `.cache/try-vault` and

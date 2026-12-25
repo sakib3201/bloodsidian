@@ -19,14 +19,20 @@
   - `just shot out.png "Home.md" --find beans` draws the search; `--show split|props|property|found` the rest of slice 4.
   - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
   - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
-  - `just vendor NAME` copies a Blood package into `pkg/`; `just vendor --verify` checks that none was changed.
+  - `just vendor NAME` copies a Blood package into `pkg/` (`psychoscript` comes from its own repository); `just vendor --verify` checks that none was changed.
+  - `just try-agent` lets a pretended agent work in the off-screen app through `bin/bloodsidian-mcp`. Run it after
+    changing `lib/bridge`, `mcp/` or `app/agent.blood`.
 - **Layout:** `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `draw`, `index`,
-  `state`, `save`); `app/` holds the window.
+  `state`, `save`, `script`, `bridge`); `app/` holds the window; `mcp/` is the program agents start.
   Colours and sizes come from `lib/theme` only.
 - **Pictures:** `lib/draw` turns a Mermaid block, a table with a `chart` block or a formula into a `Drawing`: a list of
   named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
   drawn returns a `Trouble` with a line number, never a half picture. `--show large|told` draws an enlarged picture or a
   chart's numbers; `just open-all` counts what is drawn per kind.
+- **Script blocks:** `lib/script` alone runs scripts, with Psychoscript, under limits, on a thread of its own. The prelude is
+  one line, so that line numbers hold. Moving a control never changes the file; "Save as default" writes `//=` lines.
+- **Agents:** a request goes from `mcp/` over the socket in `lib/bridge` to `app/agent.blood`, which answers between frames.
+  A change names the version it was made for, is one undo step, and gets a mark. Agents can never run code blocks.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.

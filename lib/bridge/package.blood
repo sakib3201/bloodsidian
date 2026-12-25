@@ -1,0 +1,7 @@
+/// The socket through which agents in a terminal reach the open app. It passes messages on, and decides nothing.
+Package {
+    name: "bridge"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    caps: [.Clock, .Env, .Fs, .Net]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Random, .Process, .Stdio, .Scheduler]
+}

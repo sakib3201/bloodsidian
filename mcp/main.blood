@@ -1,0 +1,114 @@
+/// The MCP server: one JSON-RPC message per line. It answers the revision of 2026-07-28, where each request stands for
+/// itself, and the older ones, which begin with `initialize`.
+namespace bloodsidian_mcp
+
+const VERSION: str = "0.1.0"
+const MODERN: str = "2026-07-28"
+const OLDER: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+const UNSUPPORTED: i64 = -32022
+const BAD_REQUEST: i64 = -32600
+const BAD_PARAMS: i64 = -32602
+const NO_METHOD: i64 = -32601
+const NOT_JSON: i64 = -32700
+
+priv fn field(line: str, name: str) -> Option<str> fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(line)
+    let c = std.json.Cursor.new(bytes.view_of())
+    while c.next_field()? is .Some(f) {
+        if f.key_str()? == name { return .Some(std.text.from_utf8_slice(f.value.raw()?) ?? "") }
+    }
+    .None
+}
+
+priv fn text_field(line: str, name: str) -> Option<str> fails { std.json.Bad } {
+    match field(line, name)? {
+        .Some(raw) => if raw.starts_with("\"") { .Some(std.json.decode<str>(raw)?) } else { .None }
+        .None => .None
+    }
+}
+
+priv fn refuse(id: str, code: i64, message: str, data: str) -> Option<str> {
+    let more = if data.is_empty() { "" } else { ",\"data\":$data" }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}$more}}")
+}
+
+/// A result. The newer revision wants two more fields.
+priv fn done(id: str, modern: bool, fields: str) -> Option<str> {
+    let more = if modern { ",\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":${info()}}" } else { "" }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$fields$more}}")
+}
+
+priv fn info() -> str { "{\"name\":\"bloodsidian\",\"version\":\"$VERSION\"}" }
+
+/// The answer to one line, or nothing for a notification.
+fn answer(line: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Clock } {
+    try {
+        let method: str = text_field(line, "method")? ?? return refuse("null", BAD_REQUEST, "A request needs a method.", "")
+        let id: str = field(line, "id")? ?? return .None
+        let params = field(line, "params")? ?? "{}"
+        let meta = field(params, "_meta")? ?? "{}"
+        let wants = text_field(meta, "io.modelcontextprotocol/protocolVersion")?
+        let modern = wants is .Some(_)
+        if wants is .Some(v) && v != MODERN {
+            return refuse(id, UNSUPPORTED, "This version of the protocol is not supported.", "{\"supported\":[\"$MODERN\"],\"requested\":${std.json.encode(v)}}")
+        }
+        let cached = if modern { ",\"ttlMs\":3600000,\"cacheScope\":\"public\"" } else { "" }
+        match method {
+            "server/discover" => done(id, true, "\"supportedVersions\":[\"$MODERN\"],\"capabilities\":{\"tools\":{}},\"instructions\":${std.json.encode(ABOUT)},\"ttlMs\":3600000,\"cacheScope\":\"public\"")
+            "initialize" => {
+                let asked = text_field(params, "protocolVersion")? ?? ""
+                let use = OLDER[0].clone()
+                for o in OLDER { if o == asked { use = o.clone() } }
+                done(id, false, "\"protocolVersion\":\"$use\",\"capabilities\":{\"tools\":{}},\"serverInfo\":${info()},\"instructions\":${std.json.encode(ABOUT)}")
+            }
+            "ping" => done(id, modern, "")
+            "tools/list" => done(id, modern, "\"tools\":${tools_json()}$cached")
+            "tools/call" => {
+                let name = text_field(params, "name")? ?? ""
+                if !tools().any({ t => t.name == name }) { return refuse(id, BAD_PARAMS, "There is no tool called $name.", "") }
+                let (said, bad) = call(name, field(params, "arguments")? ?? "{}")
+                done(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(said)}}],\"isError\":$bad")
+            }
+            _ => refuse(id, NO_METHOD, "There is no method $method.", "")
+        }
+    } catch { std.json.Bad { .. } => refuse("null", NOT_JSON, "This is not a JSON-RPC message.", "") }
+}
+
+/// Runs a tool. The second part of the answer is true when it did not work.
+priv fn call(name: str, args: str) -> (str, bool) needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Clock } {
+    if name == "check_script" {
+        let src = (try { text_field(args, "script")? } catch { std.json.Bad { .. } => .None }) ?? return ("check_script needs the script.", true)
+        return match script.run(src, [], script.Limits {}) { .Ok(parts) => (tell_parts(parts), false), .Err(t) => (t.text(), true) }
+    }
+    let place = bridge.place() ?? return ("XDG_RUNTIME_DIR is not set, so Bloodsidian cannot be reached.", true)
+    match bridge.ask(place, name, args, 12000) {
+        .Ok(json) => (json, false)
+        .Err(t) => (if t.data.is_empty() { t.message } else { "${t.message}\n${t.data}" }, true)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let waiting: Vec<u8> = []
+        let more = std.bytes.Bytes.new()
+        loop {
+            more.clear()
+            let n = try { std.sys.Stdio.read_in(mut more)? } catch { std.sys.IoError { .. } => return 1 }
+            if n == 0 { return 0 }
+            for b in more.view_of() {
+                if b != '\n' {
+                    waiting.push(b)
+                    continue
+                }
+                let line = std.text.from_utf8_lossy(waiting.view_of()).trim()
+                waiting.clear()
+                if line.is_empty() { continue }
+                if answer(line) is .Some(said) {
+                    try { std.sys.Stdio.write_out(std.bytes.of_str("$said\n").view_of())? } catch { std.sys.IoError { .. } => return 1 }
+                }
+            }
+            if waiting.len() > bridge.LARGEST { return 1 }
+        }
+    }
+}

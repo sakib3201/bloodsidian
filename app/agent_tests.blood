@@ -1,0 +1,119 @@
+/// What agents may do, and script blocks in notes.
+namespace bloodsidian
+
+priv const AGENT_PLAN: str = "---\na: 1\n---\n# Plan\n\nThe green fox.\n\n- one\n- two\n\n## Later\n\n```psycho\n//= \"Years\": 3\nconst y = slider(\"Years\", {min: 1, max: 9, value: 5})\ntext(y * 2)\n```\n"
+
+priv fn agent_desk(may_edit: bool) -> State needs { std.sys.Fs, vault.Files, Ruler, Board } {
+    put("/a/plan.md", AGENT_PLAN)
+    put("/a/other.md", "# Other\n")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/a", vault.list_all("/a"), move kind, 1400.0, 800.0)
+    s.may_edit = may_edit
+    s.open("plan.md", "", false)
+    beat(mut s)
+    s
+}
+
+priv fn plan_version(s: State) -> str { version_of(s.drafts[s.draft_at("plan.md") ?? 0].text()) }
+
+priv fn ask_agent(mut s: State, method: str, params: str) -> str needs { vault.Files, Ruler, Board } {
+    let said = match s.answer_agent(method, params) { .Ok(j) => j, .Err(t) => "refused ${t.code}: ${t.message} ${t.data}" }
+    beat(mut s)
+    said
+}
+
+test "an agent adds a block, and one undo takes back only that" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = agent_desk(true)
+        ask_for(mut s, .Edit { op: .Begin })
+        ask_for(mut s, .Edit { op: .Go { way: .Top, extend: false, word: false } })
+        ask_for(mut s, .Edit { op: .Type { text: "Mine. " } })
+        ask_for(mut s, .Edit { op: .Leave })
+        let was = text_of(s, "plan.md")
+        let v = plan_version(s)
+        assert ask_agent(mut s, "insert_block", "{\"text\":\"A new line.\",\"version\":\"$v\",\"after_text\":\"green fox\"}").contains("\"line\":")
+        let now = text_of(s, "plan.md")
+        assert now == was.replace("fox.\n\n- one", "fox.\n\nA new line.\n\n- one")
+        let b = s.pane.reader.page.note.blocks[2].clone()
+        assert b.text.plain == "A new line." && s.is_by_agent("plan.md", b)
+        assert !s.is_by_agent("plan.md", s.pane.reader.page.note.blocks[1])
+        // The same version again: the note is another one now.
+        let again = ask_agent(mut s, "insert_block", "{\"text\":\"Twice.\",\"version\":\"$v\"}")
+        assert again.starts_with("refused -32001") && again.contains("A new line.")
+        assert text_of(s, "plan.md") == now
+        assert s.drafts[0].agent_was_last()
+        ask_for(mut s, .Edit { op: .Undo })
+        assert text_of(s, "plan.md") == was && s.drafts[0].marked.is_empty() && !s.drafts[0].agent_was_last()
+    }
+}
+
+test "an agent replaces the selection, or a text that is there once" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = agent_desk(true)
+        assert ask_agent(mut s, "replace_selection", "{\"text\":\"x\",\"version\":\"${plan_version(s)}\"}").contains("selected nothing")
+        assert ask_agent(mut s, "replace_selection", "{\"text\":\"x\",\"old_text\":\"e\",\"version\":\"${plan_version(s)}\"}").contains("more than once")
+        assert ask_agent(mut s, "replace_selection", "{\"text\":\"red\",\"old_text\":\"green\",\"version\":\"${plan_version(s)}\"}").contains("version")
+        assert text_of(s, "plan.md") == AGENT_PLAN.replace("green", "red")
+        ask_for(mut s, .Edit { op: .Begin })
+        ask_for(mut s, .Edit { op: .Go { way: .Top, extend: false, word: false } })
+        ask_for(mut s, .Edit { op: .Go { way: .End, extend: true, word: false } })
+        assert ask_agent(mut s, "get_context", "{}").contains("\"selection\":\"# Plan\"")
+        assert ask_agent(mut s, "replace_selection", "{\"text\":\"# Big plan\",\"version\":\"${plan_version(s)}\"}").contains("version")
+        assert text_of(s, "plan.md").contains("\n# Big plan\n\nThe red")
+    }
+}
+
+test "an agent reads and opens only notes of this vault" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/secret.md", "secret")
+        let s = agent_desk(false)
+        assert ask_agent(mut s, "read_note", "{}").contains("green fox")
+        assert ask_agent(mut s, "read_note", "{\"path\":\"other.md\"}").contains("# Other")
+        for path in ["../secret.md", "/secret.md", "missing.md", ""] {
+            assert ask_agent(mut s, "read_note", "{\"path\":\"$path\"}").starts_with("refused")
+            assert ask_agent(mut s, "open_note", "{\"path\":\"$path\"}").starts_with("refused")
+        }
+        assert ask_agent(mut s, "open_note", "{\"path\":\"other.md\"}").contains("opened")
+        assert s.path() == "other.md" && ask_agent(mut s, "get_context", "{}").contains("\"note\":\"other.md\"")
+        // Opened for reading only.
+        assert ask_agent(mut s, "insert_block", "{\"text\":\"x\",\"version\":\"1\"}").contains("reading only")
+        assert ask_agent(mut s, "delete_note", "{\"path\":\"other.md\"}").starts_with("refused -32601")
+        assert ask_agent(mut s, "insert_block", "not json").starts_with("refused")
+    }
+}
+
+/// Runs what waits to run, as the thread for scripts would.
+priv fn play_scripts(mut s: State) needs { vault.Files, Ruler, Board, std.sys.Clock } {
+    let jobs = s.pics.script_jobs()
+    for j in jobs { s.script_done(run_script(j)) }
+    beat(mut s)
+}
+
+priv fn script_row(s: State) -> u64 {
+    for i in 0..s.pane.reader.rows.len() { if is_script(s.pane.reader.page.note.blocks[s.pane.reader.rows[i].block]) { return i } }
+    0
+}
+
+priv fn words_shown(s: State) -> str {
+    for p in s.pics.lives[0].parts { if p is .Text { text } { return text.clone() } }
+    ""
+}
+
+test "a control runs the script again, and the file changes only when asked" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard, std.sys.Clock.Test } {
+        let s = agent_desk(true)
+        play_scripts(mut s)
+        let row = script_row(s)
+        assert words_shown(s) == "6" && s.pane.reader.rows[row].extra.panel is .Some(_)
+        ask_for(mut s, .Slide { row, item: 0, share: 1.0 })
+        assert words_shown(s) == "6"
+        play_scripts(mut s)
+        assert words_shown(s) == "18" && text_of(s, "plan.md") == AGENT_PLAN
+        ask_for(mut s, .KeepValues { row })
+        assert text_of(s, "plan.md") == AGENT_PLAN.replace("\"Years\": 3", "\"Years\": 9")
+        play_scripts(mut s)
+        assert words_shown(s) == "18"
+        ask_for(mut s, .Edit { op: .Undo })
+        assert text_of(s, "plan.md") == AGENT_PLAN
+    }
+}

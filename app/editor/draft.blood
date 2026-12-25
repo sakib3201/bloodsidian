@@ -35,6 +35,10 @@ pub struct Draft {
     clash: Option<Clash> = .None
     /// Why the last save failed.
     trouble: str = ""
+    /// What agents wrote, while nobody changed it since.
+    marked: Vec<(u64, u64)> = []
+    /// The undo steps that are an agent's.
+    priv agents: Vec<u64> = []
     priv defined: bool
     priv trail: Vec<Trail> = []
     priv undone: Vec<Trail> = []
@@ -87,6 +91,12 @@ priv fn Draft.follow(mut d: Draft, delta: ui.doc.EditDelta) {
     d.note.reread(src, c, d.defined)
     d.defined = src.contains("]:")
     d.wish_x = .None
+    let kept: Vec<(u64, u64)> = []
+    for (from, to) in d.marked {
+        if delta.at >= to { kept.push((from, to)) }
+        else if delta.at + delta.deleted_len <= from { kept.push((from - delta.deleted_len + delta.inserted_len, to - delta.deleted_len + delta.inserted_len)) }
+    }
+    d.marked = move kept
 }
 
 /// Every change goes through here: `from..to` becomes `text`, and the cursor goes behind it.
@@ -139,7 +149,7 @@ pub fn Draft.redo(mut d: Draft) {
 }
 
 /// The line ending this file uses.
-priv fn Draft.line_break(d: Draft) -> str { if d.doc.text().contains("\r\n") { "\r\n" } else { "\n" } }
+fn Draft.line_break(d: Draft) -> str { if d.doc.text().contains("\r\n") { "\r\n" } else { "\n" } }
 
 pub fn Draft.type_text(mut d: Draft, text: str) {
     if text.is_empty() { return }
@@ -417,6 +427,31 @@ pub fn Draft.set_prop(mut d: Draft, at: u64, name: str, text: str) -> bool {
     d.trail[d.trail.len() - 1].after = d.sel
     true
 }
+
+/// Where `at` is after `from..to` became `n` bytes.
+priv fn place_after(at: u64, from: u64, to: u64, n: u64) -> u64 { if at <= from { at } else if at >= to { at - (to - from) + n } else { from + n } }
+
+/// Replaces `from..to` as a step of its own for undo, and keeps the cursor at its words.
+pub fn Draft.swap(mut d: Draft, from: u64, to: u64, text: str) {
+    let was = d.sel
+    d.begin(.Nothing)
+    d.put(from, to, text)
+    if d.trail.is_empty() { return }
+    let n = text.len()
+    d.sel = ui.doc.Selection { anchor: place_after(was.anchor, from, to, n), caret: place_after(was.caret, from, to, n) }
+    d.trail[d.trail.len() - 1].after = d.sel
+    d.doing = .Nothing
+}
+
+/// The same for an agent. What it wrote is marked.
+pub fn Draft.agent_swap(mut d: Draft, from: u64, to: u64, text: str) {
+    d.swap(from, to, text)
+    d.agents.push(d.group)
+    d.marked.push((from, from + text.len()))
+}
+
+/// Whether the last change was an agent's, so that undo takes back only that.
+pub fn Draft.agent_was_last(d: Draft) -> bool { !d.trail.is_empty() && d.agents.contains(d.trail[d.trail.len() - 1].group) }
 
 /// The part of the text that is shown as it is written while the cursor is at `d.sel`: the cursor's piece, or its
 /// empty line. A line begun under a piece belongs to it.

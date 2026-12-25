@@ -1,0 +1,9 @@
+/// `bloodsidian-mcp`: lets agents such as Claude Code and OpenCode work in the open app. It speaks MCP on its standard
+/// input and output, and passes the work on to the app's socket. It reads no notes and starts no programs.
+Package {
+    name: "bloodsidian_mcp"
+    version: "0.1.0"
+    entry: "bloodsidian_mcp.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [Dep { name: "bridge", caps: [.Clock, .Env, .Fs, .Net], allow_ffi: true }, Dep { name: "script", caps: [.Clock] }]
+}

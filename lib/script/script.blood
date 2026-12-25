@@ -1,0 +1,241 @@
+/// Script blocks: runs one, and tells which controls and results it shows.
+///
+///     ```psycho
+///     //= "Years": 12
+///     const years = slider("Years", {min: 1, max: 40, value: 10})
+///     text("After", years, "years")
+///     ```
+namespace script
+
+/// A control or a result, in the order of the script.
+@derive(Eq)
+pub enum Part {
+    Slider { name: str, low: f64, high: f64, step: f64, value: f64, unit: str }
+    Number { name: str, low: f64, high: f64, step: f64, value: f64, unit: str }
+    Choice { name: str, options: Vec<str>, value: str }
+    Toggle { name: str, on: bool }
+    /// How often it was clicked.
+    Button { name: str, count: f64 }
+    Text { text: str }
+    Table { cols: u64, cells: Vec<str>, right: Vec<bool> }
+    Chart { chart: note.Chart }
+    /// Shapes in one or more steps. A shape with the same name in two steps moves from one to the other.
+    Shapes { w: f32, h: f32, steps: Vec<Vec<Figure>> }
+}
+
+@derive(Copy, Eq)
+pub enum Form { Box, Line, Circle, Text }
+
+/// One shape of a script. `at` holds what its form needs: a box' corner and size, a line's ends, a circle's middle and
+/// radius, or a text's place and size.
+@derive(Eq)
+pub struct Figure { name: str, form: Form, at: [f32; 4], color: str, fill: str, width: f32, corner: f32, text: str }
+
+/// Why a script did not run to its end. `line` counts from 1 in the block; 0 means all of it.
+@derive(Eq, Show)
+pub struct Trouble { line: u64 = 0, why: str }
+
+pub fn Trouble.text(t: Trouble) -> str { if t.line == 0 { t.why.clone() } else { "Line ${t.line}: ${t.why}" } }
+
+/// A control's name and its value as JSON.
+@derive(Eq, Show)
+pub struct Setting { name: str, value: str }
+
+/// How much one run may take.
+@derive(Copy)
+pub struct Limits { millis: u64 = 1000, memory: u64 = 67108864, output: u64 = 2097152, source: u64 = 131072 }
+
+/// A number as JSON, the way a person writes it: 9 and not 9.0.
+pub fn number_text(v: f64) -> str {
+    let all = std.json.encode(v)
+    if all.ends_with(".0") { all[0..all.len() - 2].clone() } else { all }
+}
+
+const MARK: str = "//="
+
+/// The values saved in the first lines of a block.
+pub fn saved_values(src: str) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for line in src.split("\n") {
+        let text = line.trim()
+        if !text.starts_with(MARK) { break }
+        let rest = text[MARK.len()..text.len()].clone()
+        if read_setting("{${rest}}") is .Some(one) { out.push(move one) }
+    }
+    out
+}
+
+priv fn read_setting(object: str) -> Option<Setting> {
+    try {
+        let bytes = std.bytes.of_str(object)
+        let c = std.json.Cursor.new(bytes.view_of())
+        let f = c.next_field()? ?? return .None
+        let raw = std.text.from_utf8_slice(f.value.raw()?) ?? return .None
+        .Some(Setting { name: f.key_str()?, value: raw.clone() })
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// How many bytes at the start of a block hold saved values.
+pub fn saved_length(src: str) -> u64 {
+    let at: u64 = 0
+    for line in src.split("\n") {
+        if !line.trim().starts_with(MARK) { break }
+        at += line.len() + 1
+    }
+    std.num.min(at, src.len())
+}
+
+/// The first lines that save these values.
+pub fn write_values(all: Vec<Setting>) -> str {
+    let out: str = ""
+    for s in all { out.push("$MARK ${std.json.encode(s.name)}: ${s.value}\n") }
+    out
+}
+
+/// `more` over `base`, in the order of `base`.
+pub fn merge(base: Vec<Setting>, more: Vec<Setting>) -> Vec<Setting> {
+    let out = base.clone()
+    for m in more {
+        let at = out.find_index() { s => s.name == m.name }
+        match at {
+            .Some(i) => { out[i] = m.clone() }
+            .None => out.push(m.clone())
+        }
+    }
+    out
+}
+
+/// Runs a script. It can reach nothing but the functions in `prelude`, and is stopped at the limits.
+pub fn run(src: str, values: Vec<Setting>, limits: Limits) -> Result<Vec<Part>, Trouble> needs { std.sys.Clock } {
+    if src.len() > limits.source { return .Err(Trouble { why: "This script is too long." }) }
+    let object: str = "{"
+    let all = merge(saved_values(src), values)
+    for i in 0..all.len() { object.push("${if i > 0 { "," } else { "" }}${std.json.encode(all[i].name)}:${all[i].value}") }
+    object.push("}")
+    let spec = ps.run_spec_default()
+    spec.limits = ps.Limits {
+        timeout_ms: .Some(limits.millis), slice_ms: .None, max_array_length: .Some(1000000), max_source_bytes: .Some(limits.source * 2 + 65536)
+        max_value_depth: .Some(64), max_heap_bytes: .Some(limits.memory), max_output_bytes: .Some(limits.output), max_result_bytes: .Some(limits.output)
+    }
+    let code = "${prelude(object)}\n$src\n})();return JSON.stringify(__parts);"
+    let lines = src.split("\n").len()
+    let outcome = provide { ps.NoHost, ps.InternalSecrets } { ps.run_pure(spec, ps.Script { name: "block", code }) }
+    match outcome.result {
+        .Failed { error } => .Err(trouble_of(error, lines))
+        .Done { value } => {
+            let text = value.text() ?? return .Err(Trouble { why: "The script gave no answer." })
+            try { .Ok(read_parts(text)?) } catch { std.json.Bad { .. } => .Err(Trouble { why: "The script gave an answer that cannot be read." }) }
+        }
+    }
+}
+
+priv fn trouble_of(e: ps.RunError, lines: u64) -> Trouble {
+    if e.kind == "TimeoutExceeded" { return Trouble { why: "The script took too long and was stopped. Is there a loop without an end?" } }
+    let why = e.message.split("\n")[0].clone()
+    for lead in ["Error: ", "SyntaxError: "] { why = (why.strip_prefix(lead) ?? why).clone() }
+    if why.contains("Code must be plain JavaScript") { why = why[0..why.find(" Code must be plain") ?? why.len()].clone() }
+    if why.is_empty() { why = e.kind.clone() }
+    // Names of the script's own start as they are written there.
+    if std.text.is_ascii_alnum(why.byte(0)) { why = "${std.text.upper(why[0..1].clone())}${why[1..why.len()]}" }
+    if !why.ends_with(".") { why.push(".") }
+    // The prelude is line 1. An error in it is about a call: the stack below the message names the line.
+    let line = e.line.to_u64()
+    if line < 2 { line = line_in_stack(e.message) }
+    let at = if line >= 2 { std.num.min(line - 1, lines) } else { 0 }
+    Trouble { line: at, why }
+}
+
+/// The first place in a stack that is in the block and not in the prelude.
+priv fn line_in_stack(message: str) -> u64 {
+    for l in message.split("\n") {
+        let from = l.find("block:") ?? continue
+        let n: u64 = 0
+        let i = from + 6
+        while i < l.len() && std.text.is_ascii_digit(l.byte(i)) {
+            n = n * 10 + (l.byte(i) - '0').to_u64()
+            i += 1
+        }
+        if n > 1 { return n }
+    }
+    0
+}
+
+priv fn strings(list: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let c = list
+    let out: Vec<str> = []
+    while c.next_elem()? is .Some(e) { out.push(e.as_str()?) }
+    out
+}
+
+priv fn read_parts(text: str) -> Vec<Part> fails { std.json.Bad } {
+    let out: Vec<Part> = []
+    let bytes = std.bytes.of_str(text)
+    let all = std.json.Cursor.new(bytes.view_of())
+    while all.next_elem()? is .Some(c) {
+        let name = c.str_or("name", "")?
+        let kind = c.str_or("kind", "")?
+        match kind {
+            "slider" | "number" => {
+                let (low, high, step) = (c.f64_or("min", 0.0)?, c.f64_or("max", 0.0)?, c.f64_or("step", 1.0)?)
+                let (value, unit) = (c.f64_or("value", 0.0)?, c.str_or("unit", "")?)
+                out.push(if kind == "slider" { .Slider { name, low, high, step, value, unit } } else { .Number { name, low, high, step, value, unit } })
+            }
+            "choice" => out.push(.Choice { name, options: strings(c.field("options")?)?, value: c.str_or("value", "")? })
+            "toggle" => out.push(.Toggle { name, on: c.bool_or("value", false)? })
+            "button" => out.push(.Button { name, count: c.f64_or("value", 0.0)? })
+            "text" => out.push(.Text { text: c.str_or("text", "")? })
+            "table" => {
+                let right: Vec<bool> = []
+                let r = c.field("right")?
+                while r.next_elem()? is .Some(e) { right.push(e.as_bool()?) }
+                out.push(.Table { cols: c.u64_or("cols", 1)?, cells: strings(c.field("cells")?)?, right })
+            }
+            "chart" => out.push(.Chart { chart: read_chart(c)? })
+            "shapes" => {
+                let steps: Vec<Vec<Figure>> = []
+                let s = c.field("steps")?
+                while s.next_elem()? is .Some(one) {
+                    let figures: Vec<Figure> = []
+                    let each = one
+                    while each.next_elem()? is .Some(f) { figures.push(read_figure(f)?) }
+                    steps.push(move figures)
+                }
+                out.push(.Shapes { w: c.f64_or("w", 1.0)?.to_f32(), h: c.f64_or("h", 1.0)?.to_f32(), steps })
+            }
+            _ => ()
+        }
+    }
+    out
+}
+
+priv fn read_chart(c: std.json.Cursor) -> note.Chart fails { std.json.Bad } {
+    let kind = c.str_or("type", "bar")?
+    let shape: note.Shape = match kind { "line" => .Line, "area" => .Area, "points" => .Points, _ => .Bar }
+    let series: Vec<note.Series> = []
+    let all = c.field("series")?
+    while all.next_elem()? is .Some(s) {
+        let values: Vec<Option<f64>> = []
+        let each = s.field("values")?
+        while each.next_elem()? is .Some(v) { values.push(if v.kind()? is .Null { .None } else { .Some(v.as_f64()?) }) }
+        series.push(note.Series { name: s.str_or("name", "")?, shape, values })
+    }
+    note.Chart {
+        title: c.str_or("title", "")?, x_title: c.str_or("xTitle", "")?, y_title: c.str_or("yTitle", "")?, names: strings(c.field("names")?)?
+        series, pie: kind == "pie", sideways: c.bool_or("sideways", false)?
+    }
+}
+
+priv fn read_figure(c: std.json.Cursor) -> Figure fails { std.json.Bad } {
+    let at: [f32; 4] = [0.0; 4]
+    let each = c.field("at")?
+    let i: u64 = 0
+    while each.next_elem()? is .Some(v) {
+        if i < 4 { at[i] = v.as_f64()?.to_f32() }
+        i += 1
+    }
+    let form: Form = match c.str_or("form", "")? { "box" => .Box, "line" => .Line, "circle" => .Circle, _ => .Text }
+    Figure {
+        name: c.str_or("name", "")?, form, at, color: c.str_or("color", "text")?, fill: c.str_or("fill", "")?
+        width: c.f64_or("width", 1.5)?.to_f32(), corner: c.f64_or("corner", 0.0)?.to_f32(), text: c.str_or("text", "")?
+    }
+}

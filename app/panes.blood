@@ -17,6 +17,8 @@ pub struct Pane {
     found: Option<(u64, u64)> = .None
     /// The row and the part of a picture that the pointer is over.
     pointed: Option<(u64, u64)> = .None
+    /// The row and the item of a slider that is held.
+    sliding: Option<(u64, u64)> = .None
 }
 
 /// The path of the open note, or nothing.
@@ -110,7 +112,7 @@ fn State.divide(mut s: State, x: f32) {
 /// A message that came from one side. Scrolling with the wheel works without moving the keyboard there.
 fn State.update_side(mut s: State, right: bool, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.other is .None || s.right == right { return update(mut s, move msg, move cmds) }
-    if msg is .ScrollNote { .. } | .Over { .. } | .Point { .. } | .Unpoint {
+    if msg is .ScrollNote { .. } | .Over { .. } | .Point { .. } | .Unpoint | .Slide { .. } | .SlideEnd | .Control { .. } {
         s.flip()
         let out = update(mut s, move msg, move cmds)
         s.flip()
@@ -134,6 +136,7 @@ priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
             v.row("work", ui.Box { h: .Fill }) { mut v =>
                 let gap = s.note_side()
                 v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v =>
+                    draw_agent_marks(s, p, gap, mut v)
                     if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, mut v) }
                 }
                 v.on_input() { move e => note_input(s, p, e, gap) }

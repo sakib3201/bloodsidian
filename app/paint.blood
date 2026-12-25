@@ -251,6 +251,8 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
             }
             line_y += q.height()
         }
+    } else if row.extra.panel is .Some(q) {
+        draw_panel(q, at, ui.Rect { x, y, w, h: q.h }, b, s, p, (top, bottom), mut v)
     } else if row.extra.picture is .Some(d) {
         draw_glow(r, at, look, mut v)
         draw_picture(d, at, ui.Rect { x, y, w: d.w, h: d.h }, s, p, mut v)
@@ -356,6 +358,21 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
 priv fn draw_glow(r: Reader, row: u64, look: theme.Theme, mut v: ui.View<Msg>) {
     for m in r.glow { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.selection) }) } }
     if r.caret is .Some(m) && m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
+}
+
+/// The bars beside what agents wrote. They stand left of the text, where the rows themselves cannot draw.
+fn draw_agent_marks(s: State, p: Pane, gap: f32, mut v: ui.View<Msg>) {
+    let i = s.draft_at(p.reader.page.path) ?? return
+    if s.drafts[i].marked.is_empty() || !p.reader.message.is_empty() { return }
+    let r = p.reader
+    let shown = r.list.shown()
+    for n in shown.first..std.num.min(shown.end, r.rows.len()) {
+        let row = r.rows.get_view(n) ?? break
+        let b = r.page.note.blocks.get_view(row.block) ?? break
+        if !row.laid || r.page.note.is_embedded(b) || !s.is_by_agent(r.page.path, b) { continue }
+        let top = ui.engine.points(r.list.rows.top(n) - r.list.offset())
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: gap - s.look.space.agent_gap, y: top + row.above, w: s.look.space.quote_bar, h: row.pad_top + row.tall }, fill: ui.Color.from_rgb(s.look.color.blue, 0.55) })
+    }
 }
 
 pub fn draw_reader(s: State, p: Pane, mut v: ui.View<Msg>) {

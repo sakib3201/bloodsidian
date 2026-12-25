@@ -1,0 +1,556 @@
+/// Script blocks in a note: their controls and results, and running them in the background.
+namespace bloodsidian
+
+fn is_script(b: note.Block) -> bool { b.kind is .Code && b.info == "psycho" }
+
+/// A script block that was on show. `nth` counts the script blocks of its note.
+pub struct Live {
+    path: str
+    nth: u64
+    src: str
+    /// Values of controls that were moved. They are not in the file.
+    values: Vec<script.Setting> = []
+    /// What the last run that worked shows. It stays until the next one is ready.
+    parts: Vec<script.Part> = []
+    trouble: str = ""
+    ran: bool = false
+    /// It has to run, or runs already.
+    stale: bool = true
+    sent: bool = false
+}
+
+pub struct ScriptJob { path: str, nth: u64, src: str, values: Vec<script.Setting> }
+pub struct ScriptDone { path: str, nth: u64, src: str, result: Result<Vec<script.Part>, script.Trouble> }
+
+/// How many script blocks keep what they show.
+const LIVES: u64 = 60
+
+fn Pictures.live_at(p: Pictures, path: str, nth: u64) -> Option<u64> { p.lives.find_index() { l => l.nth == nth && l.path == path } }
+
+/// Asks for a run of this block, unless it ran already.
+priv fn Pictures.want_script(mut p: Pictures, path: str, nth: u64, src: str) {
+    let at = p.live_at(path, nth)
+    if at is .Some(i) {
+        if p.lives[i].src != src {
+            p.lives[i].src = src.clone()
+            p.lives[i].stale = true
+        }
+        return
+    }
+    if p.lives.len() >= LIVES { p.lives.retain() { l => l.sent || l.path == path } }
+    p.lives.push(Live { path: path.clone(), nth, src: src.clone() })
+}
+
+/// The runs to start now. Each block runs once at a time, always with its newest values.
+pub fn Pictures.script_jobs(mut p: Pictures) -> Vec<ScriptJob> {
+    let out: Vec<ScriptJob> = []
+    for l in mut p.lives {
+        if !l.stale || l.sent { continue }
+        l.stale = false
+        l.sent = true
+        out.push(ScriptJob { path: l.path.clone(), nth: l.nth, src: l.src.clone(), values: l.values.clone() })
+    }
+    out
+}
+
+pub fn run_script(job: ScriptJob) -> ScriptDone needs { std.sys.Clock } {
+    ScriptDone { path: job.path.clone(), nth: job.nth, src: job.src.clone(), result: script.run(job.src, job.values, script.Limits {}) }
+}
+
+/// Runs on its own thread: one script after another until the channel closes.
+pub fn run_scripts(jobs: std.sync.Channel<ScriptJob>, done: std.sync.Channel<ScriptDone>) needs { std.sys.Clock } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if done.send(run_script(job)) is .Err(_) { return }
+    }
+}
+
+priv fn script.Part.control(p: script.Part) -> str {
+    match p { .Slider { name, .. } | .Number { name, .. } | .Choice { name, .. } | .Toggle { name, .. } | .Button { name, .. } => name.clone(), _ => "" }
+}
+
+/// The control with `value` in it, to show before the script has run with it.
+priv fn with_value(p: script.Part, value: str) -> script.Part {
+    let n = try { std.num.parse_f64(value)? } catch { std.Malformed { .. } => 0.0 }
+    match p.clone() {
+        .Slider { name, low, high, step, unit, .. } => .Slider { name, low, high, step, value: n, unit }
+        .Number { name, low, high, step, unit, .. } => .Number { name, low, high, step, value: n, unit }
+        .Choice { name, options, .. } => .Choice { name, options, value: std.json.decode<str>(value) ?? "" }
+        .Toggle { name, .. } => .Toggle { name, on: value == "true" }
+        .Button { name, .. } => .Button { name, count: n }
+        other => other
+    }
+}
+
+/// Takes in what a run gave.
+pub fn State.script_done(mut s: State, move d: ScriptDone) {
+    let i = s.pics.live_at(d.path, d.nth) ?? return
+    s.pics.lives[i].sent = false
+    if s.pics.lives[i].src != d.src { return }
+    s.pics.lives[i].ran = true
+    match move d.result {
+        .Ok(parts) => {
+            s.pics.lives[i].parts = move parts
+            s.pics.lives[i].trouble = ""
+            // A control that went on moving stays where it is.
+            let values = s.pics.lives[i].values.clone()
+            let moved = s.pics.lives[i].stale
+            for p in mut s.pics.lives[i].parts {
+                let name = p.control()
+                if name.is_empty() { continue }
+                for v in values { if v.name == name && moved { p = with_value(p, v.value) } }
+            }
+        }
+        .Err(t) => { s.pics.lives[i].trouble = t.text() }
+    }
+    s.script_changed(d.path)
+}
+
+/// Lays the script blocks of this note out again, on both sides.
+fn State.script_changed(mut s: State, path: str) {
+    s.pane.reader.script_changed(path)
+    if s.other is .None { return }
+    s.flip()
+    s.pane.reader.script_changed(path)
+    s.flip()
+}
+
+priv fn Reader.script_changed(mut r: Reader, path: str) {
+    if r.page.path != path { return }
+    for i in 0..r.rows.len() { if is_script(r.page.note.blocks[r.rows[i].block]) { r.rows[i].laid = false } }
+}
+
+/// Which script block of the note this is.
+priv fn nth_script(n: note.Note, block: u64) -> u64 {
+    let nth: u64 = 0
+    for i in 0..block { if is_script(n.blocks[i]) { nth += 1 } }
+    nth
+}
+
+/// Asks for the scripts near the visible part.
+pub fn Reader.want_scripts(r: Reader, mut pics: Pictures) {
+    let at = r.list.shown()
+    for i in at.first..std.num.min(at.end, r.rows.len()) {
+        let b = r.page.note.blocks.get_view(r.rows[i].block) ?? continue
+        if is_script(b) { pics.want_script(r.page.path, nth_script(r.page.note, r.rows[i].block), b.text.plain) }
+    }
+}
+
+// The layout of a block.
+
+/// One line of a script block's box, at `y` from its top.
+pub struct PanelItem {
+    y: f32
+    h: f32
+    /// Which part it shows.
+    part: u64
+    texts: Vec<note.Text> = []
+    placed: Vec<rich.Placed> = []
+    cols: Vec<f32> = []
+    head: bool = false
+    picture: Option<draw.Drawing> = .None
+    /// Where each option of a choice is.
+    spots: Vec<ui.Rect> = []
+}
+
+pub struct Panel { nth: u64 = 0, items: Vec<PanelItem> = [], h: f32 = 0.0, said: str = "", said_at: f32 = 0.0, said_text: Option<rich.Placed> = .None }
+
+/// How wide the name of a control may be, and where the control starts.
+priv fn control_x(room: f32, look: theme.Theme) -> f32 { std.num.min(look.space.control_name, room * 0.35) }
+
+/// A colour a script may name, or the one of the text.
+priv fn script_ink(name: str, look: theme.Theme) -> draw.Ink {
+    let c = look.color
+    draw.ink(match name {
+        "blue" => c.blue
+        "muted" => c.muted
+        "ground" => c.ground
+        "panel" => c.panel
+        "line" => c.strong_rule
+        "orange" => c.series[1]
+        "green" => c.series[2]
+        "yellow" => c.series[3]
+        "pink" => c.series[4]
+        _ => c.text
+    })
+}
+
+/// One step of a script's shapes as a picture.
+fn figures(all: Vec<script.Figure>, w: f32, h: f32, kind: Type, look: theme.Theme) -> draw.Drawing {
+    let d = draw.Drawing { w, h }
+    for f in all {
+        let ink = script_ink(f.color, look)
+        let fill = if f.fill.is_empty() { draw.Ink {} } else { script_ink(f.fill, look) }
+        let pen = draw.Pen { ink, width: f.width }
+        match f.form {
+            .Box => d.add(f.name, .Box { at: draw.Area { x: f.at[0], y: f.at[1], w: f.at[2], h: f.at[3] }, fill, border: pen, corner: f.corner })
+            .Line => d.line(f.name, draw.Pt { x: f.at[0], y: f.at[1] }, draw.Pt { x: f.at[2], y: f.at[3] }, pen)
+            // A box with corners as round as it is wide.
+            .Circle => d.add(f.name, .Box { at: draw.Area { x: f.at[0] - f.at[2], y: f.at[1] - f.at[2], w: 2.0 * f.at[2], h: 2.0 * f.at[2] }, fill, border: pen, corner: f.at[2] })
+            .Text => {
+                let size = std.num.clamp(f.at[2], 6.0, 60.0)
+                d.add(f.name, .Label { at: draw.Area { x: f.at[0], y: f.at[1] - size * 0.7, w: kind.kit.width(f.text, size, .Body), h: size * 1.4 }, text: f.text.clone(), size, face: .Body, side: .Left, ink })
+            }
+        }
+    }
+    d
+}
+
+/// Whether two parts belong close together.
+priv fn is_control(p: script.Part) -> bool { p is .Slider { .. } | .Number { .. } | .Choice { .. } | .Toggle { .. } | .Button { .. } }
+
+fn lay_panel(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, look: theme.Theme) -> Panel needs { Ruler } {
+    let nth = nth_script(page.note, block)
+    let out = Panel { nth }
+    let pad = look.space.code_pad
+    let room = std.num.max(width - 2.0 * pad, 80.0)
+    let line = look.text.control.line
+    let y = pad
+    let live = pics.live_at(page.path, nth)
+    if live is .Some(at) {
+        let l = pics.lives.get_view(at) ?? return out
+        for i in 0..l.parts.len() {
+            let p = l.parts.get_view(i) ?? break
+            if i > 0 { y += if is_control(p) && is_control(l.parts[i - 1]) { look.space.tight } else { look.space.block * 0.7 } }
+            match p {
+                .Slider { .. } | .Number { .. } | .Toggle { .. } | .Button { .. } => {
+                    out.items.push(PanelItem { y, h: line, part: i })
+                    y += line
+                }
+                .Choice { options, .. } => {
+                    let spots: Vec<ui.Rect> = []
+                    let from = control_x(room, look)
+                    let (x, down) = (from, 0.0f32)
+                    for o in options {
+                        let w = std.num.min(kind.kit.width(o, look.text.control.size, .Body) + 26.0, room - from)
+                        if x > from && x + w > room {
+                            x = from
+                            down += line
+                        }
+                        spots.push(ui.Rect { x, y: down + 3.0, w, h: line - 6.0 })
+                        x += w + 6.0
+                    }
+                    out.items.push(PanelItem { y, h: down + line, part: i, spots })
+                    y += down + line
+                }
+                .Text { text } => {
+                    let t = note.Text { plain: text.clone() }
+                    let q = place(t, rich.Setting { size: look.text.table, inline_code: look.text.inline_code }, room, kind)
+                    let h = q.height()
+                    out.items.push(PanelItem { y, h, part: i, texts: [t], placed: [q] })
+                    y += h
+                }
+                .Table { cols, cells, right } => {
+                    let texts = [note.Text { plain: c.clone() } for c in cells]
+                    let aligns = [if r { note.Align.Right } else { note.Align.Left } for r in right]
+                    let b = note.Block { kind: .Table { cols }, start: 0, end: 0, cells: move texts, aligns: move aligns }
+                    let edges: Vec<f32> = []
+                    for row in 0..b.cells.len() / std.num.max(cols, 1) {
+                        let laid = lay_table_row(b, row, edges, room, pics, kind, look)
+                        edges = laid.1.clone()
+                        let h = laid.2
+                        out.items.push(PanelItem { y, h, part: i, texts: [b.cells[row * cols + c].clone() for c in 0..cols], placed: laid.0.clone(), cols: laid.1.clone(), head: row == 0 })
+                        y += h
+                    }
+                }
+                .Chart { chart } => {
+                    match draw.chart(chart, room, kind.kit) {
+                        .Ok(d) => {
+                            let h = d.h
+                            out.items.push(PanelItem { y, h, part: i, picture: .Some(d) })
+                            y += h
+                        }
+                        .Err(t) => {
+                            let text = note.Text { plain: t.text() }
+                            let q = place(text, why_setting(look), room, kind)
+                            let h = q.height()
+                            out.items.push(PanelItem { y, h, part: i, texts: [text], placed: [q] })
+                            y += h
+                        }
+                    }
+                }
+                .Shapes { w, h, steps } => {
+                    let d = figures(steps[steps.len() - 1], w, h, kind, look)
+                    if d.w > room { d = d.scaled(room / d.w) }
+                    let tall = d.h
+                    out.items.push(PanelItem { y, h: tall, part: i, picture: .Some(d) })
+                    y += tall
+                }
+            }
+        }
+        out.said = if !l.trouble.is_empty() { l.trouble.clone() } else if !l.ran { "Running…" } else if l.parts.is_empty() { "This script shows nothing yet." } else { "" }
+    } else { out.said = "Running…" }
+    if !out.said.is_empty() {
+        if !out.items.is_empty() { y += look.space.block * 0.7 }
+        let q = place(note.Text { plain: out.said.clone() }, why_setting(look), room, kind)
+        out.said_at = y
+        y += q.height()
+        out.said_text = .Some(q)
+    }
+    out.h = y + pad
+    out
+}
+
+// What the user does with it.
+
+/// The live block that row `row` shows, and one of its controls.
+priv fn State.control_at(s: State, row: u64, item: u64) -> Option<(u64, u64)> {
+    if row >= s.pane.reader.rows.len() { return .None }
+    let one: Option<Panel> = s.pane.reader.rows[row].extra.panel.clone()
+    let .Some(p) = one else { return .None }
+    if item >= p.items.len() { return .None }
+    let live = s.pics.live_at(s.pane.reader.page.path, p.nth) ?? return .None
+    .Some((live, p.items[item].part))
+}
+
+/// Gives a control a new value, as JSON, and runs its script again.
+priv fn State.set_control(mut s: State, live: u64, part: u64, value: str) {
+    if part >= s.pics.lives[live].parts.len() { return }
+    let name = s.pics.lives[live].parts[part].control()
+    if name.is_empty() { return }
+    let shown = with_value(s.pics.lives[live].parts[part], value)
+    s.pics.lives[live].parts[part] = move shown
+    s.pics.lives[live].values = script.merge(s.pics.lives[live].values, [script.Setting { name, value: value.clone() }])
+    s.pics.lives[live].stale = true
+}
+
+/// A number the way it was meant: without the dust that adding small steps leaves.
+fn tidy(v: f64, step: f64) -> f64 {
+    let places: f64 = 1.0
+    while places < 1.0e9 && std.f64.abs(step * places - std.f64.round(step * places)) > 1.0e-6 { places *= 10.0 }
+    std.f64.round(v * places) / places
+}
+
+/// The slider in row `row` was put at `share` of its way.
+fn State.slide(mut s: State, row: u64, item: u64, share: f32) {
+    let (live, part) = s.control_at(row, item) ?? return
+    let .Slider { low, high, step, value, .. } = s.pics.lives[live].parts[part].clone() else { return }
+    let to = low + std.f64.round((high - low) * std.num.clamp(share, 0.0, 1.0).to_f64() / step) * step
+    let fresh = tidy(std.num.min(to, high), step)
+    if fresh != value { s.set_control(live, part, script.number_text(fresh)) }
+}
+
+/// A click on a control: a toggle turns over, a button counts, a choice takes option `at`, a number goes one step.
+fn State.click_control(mut s: State, row: u64, item: u64, at: u64) {
+    let (live, part) = s.control_at(row, item) ?? return
+    match s.pics.lives[live].parts[part].clone() {
+        .Toggle { on, .. } => s.set_control(live, part, if on { "false" } else { "true" })
+        .Button { count, .. } => s.set_control(live, part, script.number_text(count + 1.0))
+        .Choice { options, value, .. } => { if at < options.len() && options[at] != value { s.set_control(live, part, std.json.encode(options[at])) } }
+        .Number { low, high, step, value, .. } => {
+            let to = tidy(std.num.clamp(value + (if at == 0 { -step } else { step }), low, high), step)
+            if to != value { s.set_control(live, part, script.number_text(to)) }
+        }
+        _ => ()
+    }
+}
+
+/// Asks for a number to type.
+fn State.ask_number(mut s: State, row: u64, item: u64) -> bool {
+    let (live, part) = s.control_at(row, item) ?? return false
+    let .Number { name, value, .. } = s.pics.lives[live].parts[part].clone() else { return false }
+    s.quick.on = false
+    s.find.on = false
+    s.ask(.Number { path: s.pics.lives[live].path.clone(), nth: s.pics.lives[live].nth, name })
+    s.ask.text = draw.full_number(value).replace(",", "")
+    true
+}
+
+/// Takes the number that was typed. False when it is none.
+fn State.take_number(mut s: State, path: str, nth: u64, name: str, text: str) -> bool {
+    let live = s.pics.live_at(path, nth) ?? return true
+    let n = try { std.num.parse_f64(text.trim().replace(",", ""))? } catch { std.Malformed { .. } => return false }
+    if !std.f64.is_finite(n) { return false }
+    for i in 0..s.pics.lives[live].parts.len() {
+        if s.pics.lives[live].parts[i] is .Number { name: own, low, high, .. } && own == name {
+            s.set_control(live, i, script.number_text(std.num.clamp(n, low, high)))
+            return true
+        }
+    }
+    true
+}
+
+/// Whether the script still has this control, and it is one whose value can be saved.
+priv fn keeps(parts: Vec<script.Part>, name: str) -> bool {
+    for p in parts { if !(p is .Button { .. }) && p.control() == name { return true } }
+    false
+}
+
+/// The values of the controls that differ from what the block says.
+priv fn unsaved(l: Live) -> bool {
+    let known = script.saved_values(l.src)
+    for v in l.values {
+        let same = false
+        for k in known { if k == v { same = true } }
+        if !same && keeps(l.parts, v.name) { return true }
+    }
+    false
+}
+
+/// Asks to write the values of the controls into the block.
+fn State.keep_values(mut s: State, row: u64) {
+    let (live, _) = s.control_at(row, 0) ?? return
+    let b = s.pane.reader.page.note.blocks[s.pane.reader.rows[row].block].clone()
+    let l = s.pics.lives[live].parts.clone()
+    let values = script.saved_values(s.pics.lives[live].src)
+    // Only what the script still asks for, and never how often a button was clicked.
+    for v in s.pics.lives[live].values {
+        if keeps(l, v.name) { values = script.merge(values, [v.clone()]) }
+    }
+    s.add_op(.KeepValues { start: b.start, values })
+}
+
+/// Writes values into the first lines of the script block that starts at `start`. Nothing else changes.
+fn Draft.keep_values(mut d: Draft, start: u64, values: Vec<script.Setting>) -> bool {
+    let found = d.note.blocks.find_index() { b => b.start == start && is_script(b) }
+    let .Some(i) = found else { return false }
+    let b = d.note.blocks[i].clone()
+    // In a list or a quote every line has signs of its own in front.
+    if b.depth > 0 || b.quote > 0 || b.group is .Some(_) { return false }
+    let src = d.doc.to_str()
+    let from = note.next_line(src, b.start)
+    if from <= b.start || from > b.end { return false }
+    let old = script.saved_length(src[from..b.end].clone())
+    let fresh = script.write_values(values).replace("\n", d.line_break())
+    if src[from..from + old] != fresh { d.swap(from, from + old, fresh) }
+    true
+}
+
+// Drawing.
+
+/// A small button with a border.
+priv fn draw_push(key: str, label: str, at: ui.Rect, chosen: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let c = look.color
+    let style = v.style(ui.Style {
+        radius: look.space.row_corner, bg: .Some(rgb(if chosen { c.blue } else { c.panel })), border_w: look.space.rule, border: .Some(rgb(if chosen { c.blue } else { c.strong_rule }))
+        hover_bg: .Some(rgb(if chosen { c.blue } else { c.rule })), transition: .Curve(gentle(look)), animate: true
+    })
+    let size = theme.TextSize { size: look.text.control.size, line: at.h }
+    v.stack(key, around(at)) { mut v =>
+        v.stack("on", within(at, style)) { mut v =>
+            let _ = v.paint_text(label, mark_to(4.0, at.w - 8.0, size, rgb(if chosen { c.on_blue } else { c.text }), .Body, .Center))
+            v.on_click(move msg)
+        }
+    }
+}
+
+priv fn draw_slider(row: u64, item: u64, at: ui.Rect, share: f32, held: bool, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let knob = look.space.knob
+    v.stack("slide$item", around(at)) { mut v =>
+        v.stack("on", within(at, ui.StyleId.none())) { mut v =>
+            let mid = at.h / 2.0
+            let bar = look.space.track_line
+            let way = at.w - knob
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: knob / 2.0, y: mid - bar / 2.0, w: way, h: bar }, fill: rgb(c.rule), radius: bar / 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: knob / 2.0, y: mid - bar / 2.0, w: way * share, h: bar }, fill: rgb(c.blue), radius: bar / 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: way * share, y: mid - knob / 2.0, w: knob, h: knob }, fill: rgb(if held { c.text } else { c.blue }), radius: knob / 2.0 })
+        }
+        v.on_input() { move e =>
+            let to = (e.x - knob / 2.0) / (at.w - knob)
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Slide { row, item, share: to })
+                .Move => if held { .Send(.Slide { row, item, share: to }) } else { .Pass }
+                .Up { .. } | .Cancel => if held { .Send(.SlideEnd) } else { .Pass }
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// Draws the box of a script block at `at`.
+fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pane, view: (f32, f32), mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let pad = look.space.code_pad
+    let room = at.w - 2.0 * pad
+    let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(c.code_ground), radius: look.space.corner })
+    let ink = Pen { x: at.x + pad, y: 0.0, top: view.0, bottom: view.1, ink: c.text }
+    if p.said_text is .Some(q) { paint_runs(q, note.Text { plain: p.said.clone() }, Pen { y: at.y + p.said_at, ink: c.muted, ..ink }, why_setting(look), s.kind, look, mut v) }
+    let live = s.pics.live_at(pane.reader.page.path, p.nth) ?? return
+    let l = s.pics.lives.get_view(live) ?? return
+    let from = control_x(room, look)
+    let size = look.text.control
+    // Text first: what is painted after a node does not show.
+    for i in 0..p.items.len() {
+        let it = p.items.get_view(i) ?? break
+        let y = at.y + it.y
+        if y > view.1 || y + it.h < view.0 { continue }
+        if !it.cols.is_empty() {
+            for n in 0..it.placed.len() {
+                paint_runs(it.placed[n], it.texts[n], Pen { x: ink.x + it.cols[n] + look.space.cell_x, y: y + look.space.cell_y, ink: if it.head { c.muted } else { c.text }, ..ink }, rich.Setting { size: look.text.table, bold: it.head, inline_code: look.text.inline_code }, s.kind, look, mut v)
+            }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: ink.x, y: y + it.h - look.space.rule, w: it.cols[it.cols.len() - 1], h: look.space.rule }, fill: rgb(if it.head { c.strong_rule } else { c.rule }) })
+        } else if it.placed.len() == 1 {
+            paint_runs(it.placed[0], it.texts[0], Pen { y, ..ink }, rich.Setting { size: look.text.table, inline_code: look.text.inline_code }, s.kind, look, mut v)
+        }
+        let part = l.parts.get_cloned(it.part) ?? continue
+        let (name, said) = match part {
+            .Slider { name, value, unit, .. } => (name.clone(), "${draw.full_number(value)}${unit_of(unit)}")
+            .Number { name, .. } | .Choice { name, .. } | .Toggle { name, .. } => (name.clone(), "")
+            _ => ("", "")
+        }
+        if !name.is_empty() {
+            let mark = mark_at(ink.x, from - 10.0, size, rgb(c.text), .Body)
+            let _ = v.paint_text(s.kind.kit.cut(name, size.size, .Body, from - 12.0), ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+        }
+        if !said.is_empty() {
+            let track = std.num.min(look.space.track, room - from - 90.0)
+            let mark = mark_at(ink.x + from + track + 14.0, room - from - track - 14.0, size, rgb(c.muted), .Body)
+            let _ = v.paint_text(said, ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+        }
+    }
+    for i in 0..p.items.len() {
+        let it = p.items.get_view(i) ?? break
+        let y = at.y + it.y
+        if y > view.1 || y + it.h < view.0 { continue }
+        if it.picture is .Some(d) {
+            let spot = ui.Rect { x: ink.x, y, w: d.w, h: d.h }
+            v.stack("d$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => draw_shapes(d, s.kind, mut v) } }
+            continue
+        }
+        let x = ink.x + from
+        match l.parts.get_cloned(it.part) ?? continue {
+            .Slider { low, high, value, .. } => {
+                let track = std.num.min(look.space.track, room - from - 90.0)
+                draw_slider(row, i, ui.Rect { x, y, w: track, h: it.h }, std.num.clamp((value - low) / (high - low), 0.0, 1.0).to_f32(), pane.sliding == .Some((row, i)), look, mut v)
+            }
+            .Number { value, unit, .. } => {
+                draw_push("less$i", "−", ui.Rect { x, y: y + 3.0, w: 30.0, h: it.h - 6.0 }, false, look, mut v, .Control { row, item: i, at: 0 })
+                draw_push("ask$i", "${draw.full_number(value)}${unit_of(unit)}", ui.Rect { x: x + 34.0, y: y + 3.0, w: 110.0, h: it.h - 6.0 }, false, look, mut v, .AskNumber { row, item: i })
+                draw_push("more$i", "+", ui.Rect { x: x + 148.0, y: y + 3.0, w: 30.0, h: it.h - 6.0 }, false, look, mut v, .Control { row, item: i, at: 1 })
+            }
+            .Choice { options, value, .. } => {
+                for n in 0..std.num.min(options.len(), it.spots.len()) {
+                    let o = it.spots[n]
+                    let label = s.kind.kit.cut(options[n], size.size, .Body, o.w - 8.0)
+                    draw_push("o$i-$n", label, ui.Rect { x: ink.x + o.x, y: y + o.y, w: o.w, h: o.h }, options[n] == value, look, mut v, .Control { row, item: i, at: n })
+                }
+            }
+            .Toggle { on, .. } => {
+                let w: f32 = 44.0
+                draw_push("t$i", if on { "On" } else { "Off" }, ui.Rect { x, y: y + 3.0, w, h: it.h - 6.0 }, on, look, mut v, .Control { row, item: i, at: 0 })
+            }
+            .Button { name, .. } => {
+                let w = std.num.min(s.kind.kit.width(name, size.size, .Body) + 32.0, room)
+                draw_push("b$i", s.kind.kit.cut(name, size.size, .Body, w - 10.0), ui.Rect { x: ink.x, y: y + 3.0, w, h: it.h - 6.0 }, false, look, mut v, .Control { row, item: i, at: 0 })
+            }
+            _ => ()
+        }
+    }
+    let may = s.may_edit && b.depth == 0 && b.quote == 0 && b.group is .None && l.ran && unsaved(l)
+    if may {
+        let w: f32 = 118.0
+        let spot = ui.Rect { x: at.x + at.w - w - 4.0, y: at.y + 4.0, w, h: 26.0 }
+        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
+        v.stack("keep", around(spot)) { mut v =>
+            v.stack("on", within(spot, style)) { mut v =>
+                let _ = v.paint_text("Save as default", mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: spot.h }, rgb(c.muted), .Body, .Center))
+                v.on_click(.KeepValues { row })
+            }
+        }
+    }
+}
+
+/// `%` and `°` stand close to the number, words do not.
+priv fn unit_of(unit: str) -> str { if unit.is_empty() || unit == "%" || unit == "°" { unit.clone() } else { " $unit" } }

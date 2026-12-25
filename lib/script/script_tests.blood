@@ -1,0 +1,81 @@
+namespace script
+
+priv const INTEREST: str = "//= \"Years\": 12\nconst years = slider(\"Years\", {min: 1, max: 40, value: 10})\nconst rate = number(\"Rate\", {value: 5, unit: \"%\"})\nlet money = 1000\nconst all = []\nfor (let i = 0; i < years; i++) { money *= 1 + rate / 100; all.push(money) }\ntext(\"After\", years, \"years:\", money.toFixed(2))\nchart({type: \"line\", x: all.map((_, i) => i + 1), y: all})"
+
+priv fn go(src: str, values: Vec<Setting>) -> Result<Vec<Part>, Trouble> needs { std.sys.Clock } {
+    run(src, values, Limits { millis: 300 })
+}
+
+priv fn why(src: str) -> str needs { std.sys.Clock } { match go(src, []) { .Ok(_) => "it ran", .Err(t) => t.text() } }
+
+test "a script shows controls and results" {
+    provide { std.sys.Host } {
+        let .Ok(parts) = go(INTEREST, []) else { assert why(INTEREST) == ""; return }
+        assert parts.len() == 4
+        assert parts[0] == .Slider { name: "Years", low: 1.0, high: 40.0, step: 1.0, value: 12.0, unit: "" }
+        assert parts[2] == .Text { text: "After 12 years: 1795.86" }
+        let .Chart { chart } = parts[3] else { assert false; return }
+        assert chart.names.len() == 12 && chart.series[0].shape is .Line
+    }
+}
+
+test "a moved control counts more than the saved value, and stays within its ends" {
+    provide { std.sys.Host } {
+        let .Ok(parts) = go(INTEREST, [Setting { name: "Years", value: "2" }]) else { assert false; return }
+        assert parts[2] == .Text { text: "After 2 years: 1102.50" }
+        let .Ok(wild) = go(INTEREST, [Setting { name: "Years", value: "900" }]) else { assert false; return }
+        let .Slider { value, .. } = wild[0] else { assert false; return }
+        assert value == 40.0
+    }
+}
+
+test "saved values are the first lines, and only those change" {
+    provide { std.sys.Host } {
+        assert saved_values(INTEREST) == [Setting { name: "Years", value: "12" }]
+        let more = merge(saved_values(INTEREST), [Setting { name: "Years", value: "3" }, Setting { name: "a \"b\"", value: "true" }])
+        let fresh = "${write_values(more)}${INTEREST[saved_length(INTEREST)..INTEREST.len()]}"
+        assert fresh.starts_with("//= \"Years\": 3\n//= \"a \\\"b\\\"\": true\nconst years")
+        assert saved_values(fresh) == more
+        assert saved_length("text(1)") == 0
+    }
+}
+
+test "limits stop every script that goes too far" {
+    provide { std.sys.Host } {
+        let from = std.perf.now_ns()
+        assert why("while (true) {}").contains("took too long")
+        assert why("const a = []; while (true) a.push('x'.repeat(100000) + a.length)") != "it ran"
+        assert why("const f = () => f(); f()").contains("call stack")
+        assert why("text('a'.repeat(1e9))") != "it ran"
+        assert why("for (;;) { try { while (true) {} } catch (e) {} }").contains("took too long")
+        // Four times the limit, and some room for a busy computer.
+        assert std.perf.now_ns() - from < 8_000_000_000
+    }
+}
+
+test "a script reaches no files, programs or network" {
+    provide { std.sys.Host } {
+        for name in ["fetch", "process", "Deno", "require('fs')", "require('child_process')", "XMLHttpRequest", "WebSocket", "setTimeout"] {
+            assert why("$name; text('reached')") != "it ran"
+        }
+        assert why("import fs from 'fs'") != "it ran"
+    }
+}
+
+test "mistakes are told with their line" {
+    provide { std.sys.Host } {
+        assert why("text(1)\nlet x = ;") == "Line 2: Unexpected ';' in an expression."
+        assert why("text(1)\n\nslider(\"Years\", {min: 5, max: 1})") == "Line 3: Max of Years must be larger than min."
+        assert why("toggle(\"A\")\ntoggle(\"A\")") == "Line 2: Two controls are called \"A\"."
+        assert why("text(a)").starts_with("Line 1: ")
+        assert why("chart({type: 'cake', x: [1], y: [1]})").contains("must be one of")
+    }
+}
+
+test "shapes have names and steps" {
+    provide { std.sys.Host } {
+        let .Ok(parts) = go("shapes({width: 100, height: 50, steps: [[{name: 'a', box: [0, 0, 10, 10], fill: 'blue'}], [{name: 'a', box: [50, 0, 10, 10]}, {text: 'hi', at: [5, 5]}]]})", []) else { assert false; return }
+        let .Shapes { steps, .. } = parts[0] else { assert false; return }
+        assert steps.len() == 2 && steps[0][0].name == "a" && steps[1][0].at[0] == 50.0 && steps[1][1].text == "hi"
+    }
+}
