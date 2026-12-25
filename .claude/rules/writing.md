@@ -1,0 +1,27 @@
+---
+paths:
+  - "app/editor/**"
+  - "app/{state,files,rename,conflict,history,properties,find_here,browser}.blood"
+  - "lib/save/**"
+  - "lib/index/**"
+  - "lib/state/**"
+  - "lib/vault/**"
+  - "lib/note/**"
+---
+
+# Changing notes
+
+- **Writing:** the file's text is the only truth. Every change replaces one range of bytes in a `Draft`
+  (`app/editor/draft.blood`); never rebuild a note from its blocks. Without `--edit` the app only reads. Until Sakib
+  says otherwise, `--edit` is only for a copy: `just try-edit`. Never use it on the real vault, also not with `--check`.
+- **Who may write:** `lib/save/save.blood` alone changes notes. It compares, swaps and checks, and never replaces a
+  version it has not seen. `lib/state/saved.blood` writes only the app's state in `~/.local/state/bloodsidian/`, and
+  `app/browser.blood` alone may start a program. The app reads the vault only through `vault.Files`. `just check` fails
+  on anything else. Run `just torture` after changing drafts, saving or watching.
+- **Names and links:** `lib/index/moves.blood` decides which links must change after a move, `app/rename.blood` changes them, through
+  the draft of a note that is open or through `lib/save`, and takes them back. `just torture` renames as well.
+- **Obsidian's settings:** `lib/vault/settings.blood` reads `.obsidian/`, and nothing writes there. `lib/note/template.blood` knows the
+  date signs. `State.open_diary` makes daily and weekly notes.
+- **Copied pictures:** `Clip` in `app/browser.blood` starts `wl-paste` on a thread of its own, until Blood can do it (its issue 171).
+- **Find in the note:** `app/find_here.blood`. `--show here|newprop` draws the bar and the box for a new property.
+- Run `just torture` after changing drafts, saving, renaming or watching.
