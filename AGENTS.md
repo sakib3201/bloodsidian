@@ -17,7 +17,7 @@ A light note app for Linux in Blood. Notes are plain Markdown files that belong 
   `slice/…`), and merge it back into `develop` with `--no-ff` once its checks pass and Sakib has approved the work.
 - **`main` is what is released.** It changes only when Sakib asks for a release (skill `release`), or for an urgent fix they
   want there at once; that fix is then merged into `develop` too.
-- Push only when Sakib asks. Never force a push. Delete a branch once it is merged.
+- Sakib may push to `main` at any time. Agents push only when Sakib asks. Never force a push. Delete a branch once it is merged.
 - Where the playbook in the vault says "merge to `main`", read `develop`.
 
 ## Commands
