@@ -1,0 +1,49 @@
+namespace index
+
+priv fn shelf() -> Library {
+    let l = Library {}
+    l.put("Garden plan.md", "# Garden\n\nBeans on the south WALL.\nWater the beans, then water again.\n", ["garden/beds"])
+    l.put("work/Log.md", "The wall was painted\non Monday é\n", ["work"])
+    l.put("work/Wall.md", "nothing", [])
+    l
+}
+
+priv fn hits_of(l: Library, text: str) -> Vec<str> { [h.path.clone() for h in l.search(read_query(text))] }
+
+test "a query is read" {
+    assert read_query("Two words \"Exact Words\" path:Work tag:#a/b path:\"my notes\"") == Query { words: ["two", "words", "exact words"], paths: ["work", "my notes"], tags: ["a/b"] }
+    assert read_query("  \"\" tag: ").is_empty() && read_query("\"open").words == ["open"]
+}
+
+test "all words must be there, in any case, in the name or the text" {
+    let l = shelf()
+    // A name counts more than text.
+    assert hits_of(l, "wall") == ["work/Wall.md", "Garden plan.md", "work/Log.md"]
+    assert hits_of(l, "wall beans") == ["Garden plan.md"]
+    assert hits_of(l, "\"the south\"") == ["Garden plan.md"] && hits_of(l, "\"south the\"").is_empty()
+    assert hits_of(l, "wall path:work") == ["work/Wall.md", "work/Log.md"]
+    assert hits_of(l, "tag:garden") == ["Garden plan.md"] && hits_of(l, "tag:gard").is_empty()
+    assert hits_of(l, "").is_empty()
+}
+
+test "matching lines say where they are" {
+    let h = shelf().search(read_query("water beans"))[0].clone()
+    assert h.total == 4 && h.lines.len() == 2
+    assert h.lines[0] == HitLine { at: 10, line: 3, text: "Beans on the south WALL.", marks: [(0, 5)] }
+    assert h.lines[1].line == 4 && h.lines[1].marks == [(0, 5), (10, 15), (22, 27)]
+}
+
+test "long lines are cut around the match, never inside a letter" {
+    let l = Library {}
+    l.put("a.md", "${"é".repeat(400)} needle ${"é".repeat(400)}", [])
+    let line = l.search(read_query("needle"))[0].lines[0].clone()
+    assert line.text.starts_with("…") && line.text.ends_with("…") && line.text[line.marks[0].0..line.marks[0].1] == "needle"
+}
+
+test "notes come and go" {
+    let l = shelf()
+    assert l.keep(["work/Log.md", "new.md"]) == ["new.md"]
+    assert l.docs.len() == 1
+    l.put("work/Log.md", "changed", [])
+    assert l.docs.len() == 1 && hits_of(l, "painted").is_empty() && hits_of(l, "changed") == ["work/Log.md"]
+}
