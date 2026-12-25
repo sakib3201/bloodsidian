@@ -1,0 +1,118 @@
+/// Two versions of a note: the one that was typed here, and the one another program wrote. The user chooses.
+namespace bloodsidian
+
+@derive(Copy, Eq, Show)
+pub enum Choice { Mine, Theirs, Both }
+
+/// A line of a version, and whether the other one lacks it.
+@derive(Eq, Show)
+pub struct SideLine { text: str, own: bool }
+
+/// Both versions from a little before they first differ until a little after they last do.
+pub fn compare(mine: str, theirs: str, around: u64) -> (Vec<SideLine>, Vec<SideLine>) {
+    let (a, b) = (mine.split("\n"), theirs.split("\n"))
+    let least = std.num.min(a.len(), b.len())
+    let head: u64 = 0
+    while head < least && a[head] == b[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < least - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    (part_of(a, head, a.len() - tail, around), part_of(b, head, b.len() - tail, around))
+}
+
+priv fn part_of(lines: Vec<str>, from: u64, to: u64, around: u64) -> Vec<SideLine> {
+    let out: Vec<SideLine> = []
+    for i in from - std.num.min(from, around)..std.num.min(to + around, lines.len()) {
+        out.push(SideLine { text: lines[i].replace("\t", "    ").replace("\r", ""), own: i >= from && i < to })
+    }
+    out
+}
+
+/// The choice was made.
+fn State.settle(mut s: State, choice: Choice) {
+    let i = s.open_draft() ?? return
+    let .Some(c) = s.drafts[i].clash.clone() else { return }
+    let path = s.drafts[i].path.clone()
+    match choice {
+        .Mine => match c.theirs {
+            // The other version is what gets replaced, so it goes to the backups.
+            .Some(text) => {
+                s.drafts[i].disk = text
+                s.drafts[i].clash = .None
+                s.drafts[i].keep = true
+                s.drafts[i].due_ns = 1
+            }
+            .None => s.jobs.push(.Restore { path })
+        }
+        .Theirs => s.jobs.push(.Take { path, beside: false })
+        .Both => s.jobs.push(.Take { path, beside: true })
+    }
+}
+
+/// The conflict of the note on show.
+pub fn State.open_clash(s: State) -> Option<Clash> {
+    let i = s.open_draft() ?? return .None
+    s.drafts[i].clash.clone()
+}
+
+/// Shown in place of the note until the user has chosen.
+pub fn draw_conflict(s: State, c: Clash, mut v: ui.View<Msg>) {
+    let look = s.look
+    let i = s.open_draft() ?? return
+    let gone = c.theirs is .None
+    let (mine, theirs) = compare(s.drafts[i].doc.to_str(), c.theirs ?? "", 3)
+    let w = s.note_width()
+    let half = (w - look.space.sidebar_pad) / 2.0
+    v.col("conflict", ui.Box { h: .Fill, pad: ui.Insets { top: look.space.note_top } }) { mut v =>
+        v.stack("title", ui.Box { h: .Fixed(look.text.heading3.line) }) { mut v =>
+            let _ = v.paint_text(if gone { "Another program deleted this note" } else { "Another program changed this note" }, mark_at(0.0, w, look.text.heading3, rgb(look.color.text), .Bold))
+        }
+        v.stack("why", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
+            let _ = v.paint_text("You typed in it at the same time. Nothing is saved until you choose. The other version is kept as a backup.", mark_at(0.0, w, look.text.small, rgb(look.color.muted), .Body))
+        }
+        v.row("choices", ui.Box { h: .Fixed(look.text.hit.line + look.space.sidebar_pad), gap: look.space.sidebar_pad }) { mut v =>
+            draw_choice("mine", "Keep mine", "1", look, mut v, .Settle { choice: .Mine })
+            draw_choice("theirs", if gone { "Let it go" } else { "Use the other" }, "2", look, mut v, .Settle { choice: .Theirs })
+            if !gone { draw_choice("both", "Keep both notes", "3", look, mut v, .Settle { choice: .Both }) }
+        }
+        v.row("sides", ui.Box { h: .Fill, gap: look.space.sidebar_pad }) { mut v =>
+            draw_side("a", "Yours", mine, half, look.color.added, look.color.added_ground, look, mut v)
+            if !gone { draw_side("b", "The other", theirs, half, look.color.link, look.color.chosen, look, mut v) }
+        }
+    }
+}
+
+priv fn draw_choice(key: str, label: str, digit: str, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let c = look.color
+    let w: f32 = 190.0
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.panel)), hover_bg: .Some(rgb(c.chosen)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)) })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(look.text.hit.line), style }) { mut v =>
+        let _ = v.paint_text(label, mark_at(12.0, w - 70.0, look.text.hit, rgb(c.text), .Body))
+        let size = theme.TextSize { size: look.text.small.size, line: look.text.hit.line }
+        let _ = v.paint_text("Ctrl+$digit", mark_to(w - 70.0, 58.0, size, rgb(c.muted), .Body, .Right))
+        v.on_click(move msg)
+    }
+}
+
+/// How many lines of a version are shown at most.
+const SIDE_LINES: u64 = 400
+
+priv fn draw_side(key: str, name: str, lines: Vec<SideLine>, w: f32, ink: u32, ground: u32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let size = look.text.code
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        v.stack("name", ui.Box { h: .Fixed(look.text.small.line) }) { mut v => let _ = v.paint_text(name, mark_at(0.0, w, look.text.small, rgb(ink), .Bold)) }
+        v.scroll("lines", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            for i in 0..std.num.min(lines.len(), SIDE_LINES) {
+                // A long line continues below.
+                let letters = std.num.max(((w - 16.0) / (size.size * 0.6)).to_u64(), 10)
+                let rows = std.text.char_count(lines[i].text) / letters + 1
+                let h = size.line * rows.to_f32()
+                v.stack("l$i", ui.Box { h: .Fixed(h) }) { mut v =>
+                    if lines[i].own { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h }, fill: rgb(ground) }) }
+                    if rows == 1 { let _ = v.paint_text(lines[i].text, mark_at(8.0, w - 16.0, size, rgb(look.color.text), .Code)) } else {
+                        let _ = v.paint_text(lines[i].text, ui.PaintText { at: ui.Rect { x: 8.0, y: 0.0, w: w - 16.0, h }, color: rgb(look.color.text), font: font(.Code, size.size) })
+                    }
+                }
+            }
+        }
+    }
+}

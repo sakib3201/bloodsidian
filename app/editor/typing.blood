@@ -23,6 +23,10 @@ pub enum Op {
     Undo
     Redo
     Tick { start: u64 }
+    /// Takes one of the names on offer.
+    PutName { hit: u64 }
+    StepName { down: bool }
+    NoNames
     Begin
     Leave
     /// Save at once: Ctrl+S, or the note lost the keyboard.
@@ -51,6 +55,8 @@ pub struct Press { held: bool = false, x: f32 = 0.0, y: f32 = 0.0, moved: bool =
 pub fn note_field() -> ui.Id { ui.key("root").child("app").child("main").child("work").child("reader") }
 
 fn note_input(s: State, e: ui.InputEvent, gap: f32) -> ui.Reply<Msg> {
+    // Until the user has chosen a version, nothing more is typed.
+    if s.open_clash() is .Some(_) { return .Pass }
     match e.kind {
         .Wheel { dy, .. } => .Send(.ScrollNote { dy })
         .Down { button: .Left, clicks } => if s.may_edit { .Send(.Edit { op: .Press { x: e.x - gap, y: e.y, clicks, extend: e.mods.shift } }) } else { .Pass }
@@ -58,8 +64,24 @@ fn note_input(s: State, e: ui.InputEvent, gap: f32) -> ui.Reply<Msg> {
         .Up { .. } | .Cancel => if s.press.held { .Send(.Edit { op: .Release }) } else { .Pass }
         .Blur => if s.may_edit { .Send(.Edit { op: .Save }) } else { .Pass }
         .Text { text } => if s.editing { .Send(.Edit { op: .Type { text: text.clone() } }) } else { .Pass }
-        .Key { key, .. } => if s.editing { match op_for(key, e.mods) { .Some(op) => .Send(.Edit { op }), .None => .Pass } } else { .Pass }
+        .Key { key, .. } => if s.editing { match key_op(s, key, e.mods) { .Some(op) => .Send(.Edit { op }), .None => .Pass } } else { .Pass }
         _ => .Pass
+    }
+}
+
+fn key_op(s: State, key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
+    if name_op(s, key, m) is .Some(op) { .Some(op.clone()) } else { op_for(key, m) }
+}
+
+/// The keys that names on offer take for themselves.
+priv fn name_op(s: State, key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
+    if !s.names.on || m.cmd || m.opt || m.shift { return .None }
+    match key {
+        .Up => .Some(.StepName { down: false })
+        .Down => .Some(.StepName { down: true })
+        .Enter | .Tab => .Some(.PutName { hit: s.names.list.chosen })
+        .Escape => .Some(.NoNames)
+        _ => .None
     }
 }
 
@@ -114,6 +136,7 @@ fn State.open_draft(s: State) -> Option<u64> { if s.may_edit { s.draft_at(s.read
 fn State.stop_writing(mut s: State) {
     s.editing = false
     s.press = Press {}
+    s.names.on = false
     if s.open_draft() is .Some(i) { s.drafts[i].due_ns = 1 }
 }
 
@@ -268,7 +291,12 @@ const STILL: f32 = 4.0
 
 priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, Board } {
     let rev = s.drafts[i].doc.rev()
+    let offers = op is .Type { .. } || op is .Erase { .. }
+    if !offers && !(op is .PutName { .. } || op is .StepName { .. } || op is .Save || op is .Release) { s.names.on = false }
     match op {
+        .PutName { hit } => s.put_name(i, hit)
+        .StepName { down } => s.names.list.step(down)
+        .NoNames => ()
         .Press { x, y, clicks, extend } => {
             s.lay_draft(i)
             let at = s.byte_under(i, x, y)
@@ -354,6 +382,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         s.touched = true
         s.copied = .None
     }
+    if offers { s.offer_names(i) }
 }
 
 priv fn State.go(mut s: State, i: u64, way: Way, extend: bool, word: bool) needs { vault.Files, Ruler } {
@@ -407,6 +436,9 @@ fn Draft.over_gap(d: Draft, at: u64, back: bool) -> u64 {
         }
     }
 }
+
+/// Saves what was typed without waiting for the pause.
+pub fn State.save_soon(mut s: State) { for d in mut s.drafts { if d.is_dirty() { d.due_ns = 1 } } }
 
 /// The notes to save now. `all` also takes those that were typed in just now.
 pub fn State.take_saves(mut s: State, all: bool) -> Vec<SaveJob> {

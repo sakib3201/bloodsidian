@@ -62,7 +62,7 @@ priv fn read_only() -> Outcome { .Failed { why: "this vault is open for reading 
 
 priv fn say_why(kind: std.sys.IoKind) -> str {
     match kind {
-        .NotFound => "the folder no longer exists"
+        .NotFound => "the folder does not exist"
         .Denied => "you do not have permission"
         .Exists => "a file with this name exists"
         .Invalid => "this name cannot be used"

@@ -164,8 +164,8 @@ priv fn draw_diff_lines(p: rich.Placed, b: note.Block, x: f32, y: f32, w: f32, t
 }
 
 /// Two boxes, one in the other, that put something at `at` over what was painted.
-priv fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y } } }
-priv fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
+fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y } } }
+fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
 
 /// Makes the links in some text clickable.
 priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {

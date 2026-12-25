@@ -49,6 +49,24 @@ fn sized(args: Args, saved: state.Saved) -> state.Saved {
     out
 }
 
+/// Brings up a box for a picture.
+priv fn show_box(mut s: State, name: str) {
+    let i = s.open_draft() ?? return
+    match name {
+        "new" => s.ask(.New)
+        "rename" => s.ask(.Rename { path: s.path() })
+        "delete" => s.ask(.Delete { path: s.path() })
+        "names" => s.add_op(.Type { text: "[[wa" })
+        "selection" => for _ in 0..3 { s.add_op(.Go { way: .Down, extend: true, word: false }) }
+        "conflict" => {
+            let was = s.drafts[i].doc.to_str()
+            s.drafts[i].type_text("My own words, typed here. ")
+            let _ = s.drafts[i].hear(.Some(was.replace("on the", "along the").replace("the ", "their ")))
+        }
+        _ => ()
+    }
+}
+
 /// Draws the app once, off screen, and writes a PNG.
 priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let saved = sized(args, state.Saved {})
@@ -72,6 +90,8 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys
     let scene = ui.Scene.new<Msg>(saved.width, saved.height)
     scene.prefer(.Instant)
     if args.quick is .Some(text) { s.search(text) }
+    show_box(mut s, args.show)
+    let _ = ready(mut s, sh)
     let kind = scene.step_host_with(s, mut sh, draw)
     let _ = sh.present_offscreen(mut scene, kind, false)
     sh.screenshot(args.shot)
@@ -125,7 +145,7 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     true
 }
 
-priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, Browser } {
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, save.Notes, Browser } {
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { w.prefer(.Instant) }
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
@@ -157,6 +177,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.reader.picture_changed(path)
             w.invalidate()
         }
+        if s.run_jobs() { w.invalidate() }
         if ready(mut s, sh) {
             w.invalidate()
             let keep = s.reader.pictures()
@@ -191,7 +212,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
         // Changes on disk and pictures arrive between events, so never wait long.
         let wait: u64 = if w.wants_frame() { 8 } else { 50 }
+        for i in 0..into.len() { into[i].kind = 0u32 }
         open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
+        // The user went to another window: save at once.
+        for i in 0..into.len() { if into[i].kind == ui.engine.EV_BLUR { s.save_soon() } }
     }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
     if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }

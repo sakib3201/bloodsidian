@@ -1,0 +1,83 @@
+/// The names of notes, offered while a link is typed.
+namespace bloodsidian
+
+/// `from` is the byte after `[[`.
+pub struct Names { on: bool = false, from: u64 = 0, list: Quick = Quick {} }
+
+/// How many bytes a name being typed may have.
+const NAME_MAX: u64 = 100
+
+/// Where the name being typed at the cursor starts: just after `[[`, on the same line.
+pub fn Draft.link_start(d: Draft) -> Option<u64> {
+    if d.has_selection() || d.in_code() { return .None }
+    let src = d.text()
+    let at = d.sel.caret
+    let (line, _) = note.line_around(src, at)
+    let i = at
+    while i > line + 1 && at - i <= NAME_MAX {
+        let c = src.byte(i - 1)
+        if c == ']' || c == '|' || c == '#' { return .None }
+        if c == '[' { return if src.byte(i - 2) == '[' { .Some(i) } else { .None } }
+        i -= 1
+    }
+    .None
+}
+
+/// Offers names after something was typed.
+fn State.offer_names(mut s: State, i: u64) {
+    let .Some(from) = s.drafts[i].link_start() else {
+        s.names.on = false
+        return
+    }
+    let text = s.drafts[i].text()[from..s.drafts[i].sel.caret].clone()
+    let here = s.path()
+    let notes = [p.clone() for p in s.notes() if p != here]
+    s.names.from = from
+    s.names.list.search(text, notes, s.recent)
+    s.names.on = !s.names.list.hits.is_empty()
+}
+
+/// Puts the chosen name in the text and closes the link.
+fn State.put_name(mut s: State, i: u64, hit: u64) {
+    if !s.names.on { return }
+    s.names.on = false
+    let from = s.names.from
+    let path = s.names.list.hits.get_cloned(hit) ?? return
+    let at = s.drafts[i].sel.caret
+    if from > at { return }
+    let title = file_title(path)
+    // The short name, unless it leads to another note.
+    let name = if s.lib.path_for(title, s.drafts[i].path) is .Some(p) && p == path { title } else { path[0..path.len() - 3].clone() }
+    let closed = s.drafts[i].text()[at..].starts_with("]]")
+    s.drafts[i].go(from, false)
+    s.drafts[i].go(if closed { at + 2 } else { at }, true)
+    s.drafts[i].paste("$name]]")
+}
+
+/// The names, under the cursor or above it.
+pub fn draw_names(s: State, n: Names, mut v: ui.View<Msg>) {
+    let .Some(m) = s.reader.caret else { return }
+    let look = s.look
+    let c = look.color
+    let line = look.text.section.line
+    let h = line * n.list.hits.len().to_f32() + 2.0 * look.space.quick_pad
+    let w = std.num.min(look.space.quick * 0.66, s.note_width())
+    let top = ui.engine.points(s.reader.list.rows.top(m.row) - s.reader.list.offset()) + m.at.y
+    let y = if top + m.at.h + h > s.note_view() && top > h { top - h } else { top + m.at.h }
+    let x = std.num.min(m.at.x, s.note_width() - w)
+    v.stack("names", around(ui.Rect { x: x + s.side_width() + s.note_side(), y: y + look.space.tabs, w, h })) { mut v =>
+        let style = v.style(ui.Style { pad: ui.Insets.all(look.space.quick_pad), radius: look.space.row_corner, bg: .Some(rgb(c.panel)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)) })
+        v.col("list", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
+            for i in 0..n.list.hits.len() {
+                let row = v.style(ui.Style { radius: look.space.row_corner, bg: if i == n.list.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
+                v.stack("n$i", ui.Box { h: .Fixed(line), style: row }) { mut v =>
+                    let room = w - 2.0 * look.space.quick_pad
+                    let _ = v.paint_text(file_title(n.list.hits[i]), mark_at(8.0, room * 0.6, look.text.section, rgb(c.text), .Body))
+                    let size = theme.TextSize { size: look.text.small.size, line }
+                    let _ = v.paint_text(std.path.parent(n.list.hits[i]) ?? "", mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
+                    v.on_click(.Edit { op: .PutName { hit: i } })
+                }
+            }
+        }
+    }
+}
