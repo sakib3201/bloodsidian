@@ -1,0 +1,497 @@
+/// A note that can be changed: its text, the cursor, undo, and what is known about the file.
+namespace bloodsidian
+
+/// What an edit was, so that undo takes back whole words and not letters.
+@derive(Copy, Eq)
+priv enum Doing { Nothing, Typing, Erasing }
+
+/// One entry for each entry in the document's own history. Edits with the same `group` are undone together.
+@derive(Copy)
+priv struct Trail { group: u64, before: ui.doc.Selection, after: ui.doc.Selection }
+
+/// Another program changed the note while it was being written. `theirs` is nothing when the note is gone.
+@derive(Eq, Show)
+pub struct Clash { theirs: Option<str> }
+
+pub struct Draft {
+    path: str
+    doc: ui.doc.Document
+    /// The text as it was read. It always fits `doc`.
+    note: note.Note
+    sel: ui.doc.Selection = ui.doc.Selection {}
+    /// Where the cursor would like to be when it moves up and down.
+    wish_x: Option<f32> = .None
+    /// What the file says, as far as is known.
+    disk: str
+    /// The text that is being saved at the moment, on another thread.
+    sending: Option<str> = .None
+    /// When to save, in the clock's time. 0 is never.
+    due_ns: u64 = 0
+    /// The file's version came from another program, or was not backed up for a while.
+    keep: bool = true
+    kept_ns: u64 = 0
+    clash: Option<Clash> = .None
+    /// Why the last save failed.
+    trouble: str = ""
+    priv defined: bool
+    priv trail: Vec<Trail> = []
+    priv undone: Vec<Trail> = []
+    priv group: u64 = 0
+    priv doing: Doing = .Nothing
+}
+
+/// How far back undo goes.
+const UNDO: ui.doc.HistoryLimit = ui.doc.HistoryLimit { edits: 20000, bytes: 16 * 1024 * 1024 }
+
+/// Save after this long without typing.
+const PAUSE_NS: u64 = 800_000_000
+
+/// A failed save is tried again after this long.
+const RETRY_NS: u64 = 5_000_000_000
+
+/// A long session gets a dated backup this often.
+const KEEP_NS: u64 = 300_000_000_000
+
+pub fn Draft.new(path: str, src: str) -> Draft {
+    let n = note.read(src)
+    Draft { path: path.clone(), sel: ui.doc.Selection { anchor: n.front, caret: n.front }, note: move n, defined: src.contains("]:"), disk: src.clone(), doc: ui.doc.Document.new(src.clone(), UNDO) }
+}
+
+pub fn Draft.text(d: Draft) -> view str from { d } { d.doc.text() }
+
+pub fn Draft.is_dirty(d: Draft) -> bool { d.doc.text() != d.disk }
+
+/// Whether the tab should say that something is not on disk.
+pub fn Draft.needs_care(d: Draft) -> bool { d.clash is .Some(_) || !d.trouble.is_empty() }
+
+pub fn Draft.low(d: Draft) -> u64 { std.num.min(d.sel.anchor, d.sel.caret) }
+pub fn Draft.high(d: Draft) -> u64 { std.num.max(d.sel.anchor, d.sel.caret) }
+
+pub fn Draft.has_selection(d: Draft) -> bool { d.sel.anchor != d.sel.caret }
+
+pub fn Draft.selected(d: Draft) -> str { d.doc.text()[d.low()..d.high()].clone() }
+
+/// Puts the cursor at `at`, or the nearest letter before it. The frontmatter is out of reach.
+pub fn Draft.go(mut d: Draft, at: u64, extend: bool) {
+    let to = ui.doc.boundary(d.doc.text(), std.num.max(at, d.note.front), .Before)
+    d.sel = ui.doc.Selection { anchor: if extend { d.sel.anchor } else { to }, caret: to }
+    d.doing = .Nothing
+}
+
+/// Takes the note's text again after the document changed.
+priv fn Draft.follow(mut d: Draft, delta: ui.doc.EditDelta) {
+    let c = note.Change { at: delta.at, deleted: delta.deleted_len, inserted: delta.inserted_len }
+    let src = d.doc.to_str()
+    d.note.reread(src, c, d.defined)
+    d.defined = src.contains("]:")
+    d.wish_x = .None
+}
+
+/// Every change goes through here: `from..to` becomes `text`, and the cursor goes behind it.
+priv fn Draft.put(mut d: Draft, from: u64, to: u64, text: str) {
+    let before = d.sel
+    let delta = d.doc.apply(d.doc.rev(), .Replace { selection: ui.doc.Selection { anchor: from, caret: to }, text: text.clone() }) ?? return
+    d.follow(delta)
+    let at = delta.at + delta.inserted_len
+    d.sel = ui.doc.Selection { anchor: at, caret: at }
+    d.trail.push(Trail { group: d.group, before, after: d.sel })
+    d.undone = []
+}
+
+/// Starts a new step for undo, unless the same kind of edit goes on.
+priv fn Draft.begin(mut d: Draft, doing: Doing) {
+    if doing is .Nothing || d.doing != doing { d.group += 1 }
+    d.doing = doing
+}
+
+pub fn Draft.undo(mut d: Draft) {
+    d.doing = .Nothing
+    if d.trail.is_empty() { return }
+    let group = d.trail[d.trail.len() - 1].group
+    while !d.trail.is_empty() && d.trail[d.trail.len() - 1].group == group {
+        let last = d.trail[d.trail.len() - 1]
+        let .Some(delta) = d.doc.apply(d.doc.rev(), .Undo) else {
+            // The document forgot its oldest edits.
+            d.trail = []
+            return
+        }
+        d.trail.truncate(d.trail.len() - 1)
+        d.follow(delta)
+        d.sel = last.before
+        d.undone.push(last)
+    }
+}
+
+pub fn Draft.redo(mut d: Draft) {
+    d.doing = .Nothing
+    if d.undone.is_empty() { return }
+    let group = d.undone[d.undone.len() - 1].group
+    while !d.undone.is_empty() && d.undone[d.undone.len() - 1].group == group {
+        let next = d.undone[d.undone.len() - 1]
+        let delta = d.doc.apply(d.doc.rev(), .Redo) ?? return
+        d.undone.truncate(d.undone.len() - 1)
+        d.follow(delta)
+        d.sel = next.after
+        d.trail.push(next)
+    }
+}
+
+/// The line ending this file uses.
+priv fn Draft.line_break(d: Draft) -> str { if d.doc.text().contains("\r\n") { "\r\n" } else { "\n" } }
+
+pub fn Draft.type_text(mut d: Draft, text: str) {
+    if text.is_empty() { return }
+    let (from, to) = (d.low(), d.high())
+    let src = d.doc.text()
+    // A new word is a new step.
+    let new_word = text != " " && from > 0 && (src.byte(from - 1) == ' ' || src.byte(from - 1) == '\n')
+    d.begin(if from != to || text.len() > 4 { .Nothing } else { .Typing })
+    if new_word { d.group += 1 }
+    d.put(from, to, text)
+}
+
+/// Pasted text gets this file's line endings.
+pub fn Draft.paste(mut d: Draft, text: str) {
+    if text.is_empty() { return }
+    d.begin(.Nothing)
+    let plain = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u{0}", "")
+    let end = d.line_break()
+    d.put(d.low(), d.high(), if end == "\n" { plain } else { plain.replace("\n", end) })
+}
+
+pub fn Draft.cut(mut d: Draft) {
+    if !d.has_selection() { return }
+    d.begin(.Nothing)
+    d.put(d.low(), d.high(), "")
+}
+
+/// Moves by one letter, or by a word.
+pub fn Draft.beside(d: Draft, at: u64, back: bool, word: bool) -> u64 {
+    let src = d.doc.text()
+    if back && at <= d.note.front { return d.note.front }
+    if !word {
+        if back { return ui.doc.boundary(src, at - 1, .Before) }
+        return ui.doc.boundary(src, std.num.min(at + 1, src.len()), .After)
+    }
+    let i = at
+    if back {
+        while i > d.note.front && !is_word(src.byte(i - 1)) { i -= 1 }
+        while i > d.note.front && is_word(src.byte(i - 1)) { i -= 1 }
+    } else {
+        while i < src.len() && !is_word(src.byte(i)) { i += 1 }
+        while i < src.len() && is_word(src.byte(i)) { i += 1 }
+    }
+    i
+}
+
+/// Letters beyond English count as parts of words.
+priv fn is_word(c: u8) -> bool { c >= 128 || std.text.is_ascii_alnum(c) || c == '_' }
+
+/// The word around `at`.
+pub fn Draft.word_at(d: Draft, at: u64) -> (u64, u64) {
+    let src = d.doc.text()
+    let from = at
+    while from > d.note.front && is_word(src.byte(from - 1)) { from -= 1 }
+    let to = at
+    while to < src.len() && is_word(src.byte(to)) { to += 1 }
+    (from, to)
+}
+
+/// What kind the last or first block of a piece is.
+priv fn Draft.kind_of(d: Draft, piece: u64, last: bool) -> Option<note.Kind> {
+    let from = d.note.pieces[piece].block
+    let to = if piece + 1 < d.note.pieces.len() { d.note.pieces[piece + 1].block } else { d.note.blocks.len() }
+    if from >= to { return .None }
+    .Some(d.note.blocks[if last { to - 1 } else { from }].kind)
+}
+
+/// Whether the text of piece `next` may go on the last line of the piece before it.
+priv fn Draft.may_join(d: Draft, next: u64) -> bool {
+    let above = d.kind_of(next - 1, true)
+    let below = d.kind_of(next, false)
+    let first = d.note.blocks[std.num.min(d.note.pieces[next].block, d.note.blocks.len() - 1)].clone()
+    let plain = first.marker is .None && first.group is .None
+    plain && (above is .Some(.Para) || above is .Some(.Heading { .. })) && below is .Some(.Para)
+}
+
+pub fn Draft.erase(mut d: Draft, back: bool, word: bool) {
+    if d.has_selection() {
+        d.cut()
+        return
+    }
+    let at = d.sel.caret
+    // At the border of a piece, the gap goes as a whole: what is seen as one gap should not take two keys.
+    let border: Option<u64> = .None
+    if d.note.piece_at(at) is .Ok(p) {
+        if back && p > 0 && at == d.note.pieces[p].start { border = .Some(p) }
+        if !back && p + 1 < d.note.pieces.len() && at == d.note.pieces[p].end { border = .Some(p + 1) }
+    }
+    if border is .Some(next) {
+        let gap = (d.note.pieces[next - 1].end, d.note.pieces[next].start)
+        if d.may_join(next) {
+            d.begin(.Nothing)
+            d.put(gap.0, gap.1, "")
+        } else { d.go(if back { gap.0 } else { gap.1 }, false) }
+        return
+    }
+    let to = d.beside(at, back, word)
+    if to == at { return }
+    d.begin(if word { .Nothing } else { .Erasing })
+    d.put(std.num.min(at, to), std.num.max(at, to), "")
+}
+
+/// Whether the cursor is in code, where lists and links mean nothing.
+pub fn Draft.in_code(d: Draft) -> bool {
+    let p = match d.note.piece_at(d.sel.caret) { .Ok(p) => p, .Err(_) => return false }
+    d.kind_of(p, false) is .Some(.Code) && d.kind_of(p, true) is .Some(.Code)
+}
+
+/// What starts a list item: where its sign is, how long it is with the space after it, and what the next item gets.
+priv struct Sign { quote: u64, end: u64, next: str }
+
+/// Reads the quote signs, the list sign and the task box a line starts with.
+priv fn sign_of(line: view str) -> Sign {
+    let i: u64 = 0
+    while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == '\t' || line.byte(i) == '>') { i += 1 }
+    let quote = i
+    let lead = line[0..i].clone()
+    if !lead.contains(">") && i == line.len() { return Sign { quote, end: i, next: lead } }
+    let j = i
+    while j < line.len() && std.text.is_ascii_digit(line.byte(j)) { j += 1 }
+    let c: u8 = if j < line.len() { line.byte(j) } else { ' ' }
+    let spaced = j + 1 < line.len() && line.byte(j + 1) == ' '
+    let next = lead
+    if spaced && j == i && (c == '-' || c == '*' || c == '+') {
+        i = j + 2
+        next.push(line[j..j + 2].clone())
+        if i + 4 <= line.len() && line.byte(i) == '[' && line.byte(i + 2) == ']' && line.byte(i + 3) == ' ' {
+            i += 4
+            next.push("[ ] ")
+        }
+    } else if spaced && j > i && j - i < 9 && (c == '.' || c == ')') {
+        let n = try { std.num.parse_u64(line[i..j].clone())? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        next.push("${n + 1}${line[j..j + 2]}")
+        i = j + 2
+    }
+    Sign { quote, end: i, next }
+}
+
+/// Enter: a new line that goes on with the list, quote or indentation. On an empty item it ends the list.
+pub fn Draft.enter(mut d: Draft) {
+    d.begin(.Nothing)
+    let end = d.line_break()
+    if d.has_selection() { d.put(d.low(), d.high(), "") }
+    let at = d.sel.caret
+    let (from, to) = note.line_around(d.doc.text(), at)
+    let line = d.doc.text()[from..to].clone()
+    if d.in_code() {
+        let n: u64 = 0
+        while from + n < at && (line.byte(n) == ' ' || line.byte(n) == '\t') { n += 1 }
+        d.put(at, at, "$end${line[0..n]}")
+        return
+    }
+    let sign = sign_of(line)
+    if sign.end == 0 || at < from + sign.end {
+        d.put(at, at, end)
+        return
+    }
+    if line[sign.end..].trim_view().is_empty() && !line.trim_view().is_empty() {
+        // An empty item first loses its own sign, then the quote around it.
+        let keep = if sign.end > sign.quote && line[0..sign.quote].contains(">") { sign.quote } else { 0 }
+        d.put(from + keep, to, "")
+        return
+    }
+    d.put(at, at, "$end${sign.next}")
+}
+
+/// Tab and Shift+Tab: moves the chosen list items in or out. Elsewhere Tab is spaces.
+pub fn Draft.indent(mut d: Draft, back: bool) {
+    let (low, high, was) = (d.low(), d.high(), d.sel)
+    let line = note.line_around(d.doc.text(), low)
+    let first = d.doc.text()[line.0..line.1].clone()
+    let item = sign_of(first)
+    if !back && low == high && item.end == item.quote {
+        d.type_text("    ")
+        return
+    }
+    d.begin(.Nothing)
+    let step = if item.end - item.quote == 3 { "   " } else { "  " }
+    let at = line.0
+    let (a, b) = (was.anchor, was.caret)
+    let stop = high
+    loop {
+        let (from, to) = note.line_around(d.doc.text(), at)
+        if back {
+            let n: u64 = 0
+            if from < to && d.doc.text().byte(from) == '\t' { n = 1 } else {
+                while n < step.len() && from + n < to && d.doc.text().byte(from + n) == ' ' { n += 1 }
+            }
+            if n > 0 {
+                d.put(from, from + n, "")
+                a = moved_back(a, from, n)
+                b = moved_back(b, from, n)
+                stop = moved_back(stop, from, n)
+            }
+        } else if from < to {
+            d.put(from, from, step)
+            if a >= from { a += step.len() }
+            if b >= from { b += step.len() }
+            stop += step.len()
+        }
+        let next = note.next_line(d.doc.text(), at)
+        if next >= stop || next == at { break }
+        at = next
+    }
+    d.sel = ui.doc.Selection { anchor: a, caret: b }
+}
+
+priv fn moved_back(at: u64, from: u64, n: u64) -> u64 { if at <= from { at } else { std.num.max(at - std.num.min(n, at), from) } }
+
+/// Ctrl+B and Ctrl+I: puts `sign` around the selection, or takes it away.
+pub fn Draft.wrap(mut d: Draft, sign: str) {
+    let (from, to, n) = (d.low(), d.high(), sign.len())
+    let src = d.doc.text()
+    d.begin(.Nothing)
+    if from == to {
+        if surrounded(src, from, sign) {
+            // Nothing was written between the signs, so they go.
+            d.put(from - n, from + n, "")
+        } else if to + n <= src.len() && src[to..].starts_with(sign) { d.go(to + n, false) } else {
+            d.put(from, to, "$sign$sign")
+            d.sel = ui.doc.Selection { anchor: from + n, caret: from + n }
+        }
+        return
+    }
+    let words = src[from..to].clone()
+    if from >= n && src[to..].starts_with(sign) && ends_in(src, from, sign) {
+        d.put(from - n, to + n, words)
+        d.sel = ui.doc.Selection { anchor: from - n, caret: to - n }
+    } else if words.len() > 2 * n && words.starts_with(sign) && words.ends_with(sign) {
+        d.put(from, to, words[n..words.len() - n].clone())
+        d.sel = ui.doc.Selection { anchor: from, caret: to - 2 * n }
+    } else {
+        d.put(from, to, "$sign$words$sign")
+        d.sel = ui.doc.Selection { anchor: from + n, caret: to + n }
+    }
+}
+
+/// Whether `sign` ends at `at`, and is not a part of a longer one.
+priv fn ends_in(src: view str, at: u64, sign: str) -> bool {
+    let n = sign.len()
+    if at < n || !src.is_char_boundary(at - n) || src[at - n..at] != sign { return false }
+    n > 1 || at < 2 || src.byte(at - 2) != src.byte(at - 1)
+}
+
+priv fn surrounded(src: view str, at: u64, sign: str) -> bool { ends_in(src, at, sign) && src[at..].starts_with(sign) }
+
+/// Ticks a task or takes the tick away. Exactly one letter changes, and the cursor stays.
+pub fn Draft.tick(mut d: Draft, block: u64) {
+    let b = d.note.blocks.get_view(block) ?? return
+    let at = b.task_mark(d.doc.text()) ?? return
+    let was = d.sel
+    let on = d.doc.text().byte(at) != ' '
+    d.begin(.Nothing)
+    d.put(at, at + 1, if on { " " } else { "x" })
+    d.sel = was
+}
+
+/// The part of the text that is shown as it is written while the cursor is at `d.sel`: the cursor's piece, or its
+/// empty line. A line begun under a piece belongs to it.
+pub fn Draft.raw_range(d: Draft) -> (u64, u64) {
+    let src = d.doc.text()
+    // While text is chosen, the place where that began stays as it was.
+    let at = if d.has_selection() { d.sel.anchor } else { d.sel.caret }
+    let (from, to) = note.line_around(src, at)
+    match d.note.piece_at(at) {
+        .Ok(p) => (d.note.pieces[p].start, std.num.max(d.note.pieces[p].end, to))
+        .Err(p) => {
+            if p > 0 && from > 0 && note.line_around(src, from - 1).0 <= d.note.pieces[p - 1].end && note.next_line(src, d.note.pieces[p - 1].end) == from {
+                (d.note.pieces[p - 1].start, to)
+            } else { (from, to) }
+        }
+    }
+}
+
+// What is on disk.
+
+/// What a look at the file means for the draft.
+@derive(Copy, Eq, Show)
+pub enum News { Nothing, Newer, Clashing }
+
+/// Compares with what the file says now, `theirs`, or nothing when it is gone. `Newer` means that nothing was
+/// typed and the text should be taken over with `replace_all`.
+pub fn Draft.hear(mut d: Draft, theirs: Option<str>) -> News {
+    match theirs {
+        .Some(t) => {
+            if d.sending is .Some(s) && s == t { return .Nothing }
+            if t == d.disk {
+                d.clash = .None
+                return .Nothing
+            }
+            if d.doc.text() == t {
+                d.disk = t.clone()
+                d.clash = .None
+                d.keep = true
+                return .Nothing
+            }
+            if !d.is_dirty() && d.sending is .None && d.clash is .None { return .Newer }
+            d.clash = .Some(Clash { theirs: .Some(t.clone()) })
+        }
+        .None => { d.clash = .Some(Clash { theirs: .None }) }
+    }
+    .Clashing
+}
+
+/// Takes over a text from outside. The cursor stays with the words it was at, and undo starts afresh.
+pub fn Draft.replace_all(mut d: Draft, text: str) {
+    let old = d.doc.to_str()
+    let same: u64 = 0
+    let least = std.num.min(old.len(), text.len())
+    while same < least && old.byte(same) == text.byte(same) { same += 1 }
+    let tail: u64 = 0
+    while tail < least - same && old.byte(old.len() - 1 - tail) == text.byte(text.len() - 1 - tail) { tail += 1 }
+    let at = d.sel.caret
+    let to = if at <= same { at } else if at >= old.len() - tail { text.len() - (old.len() - at) } else { same }
+    let fresh = Draft.new(d.path, text)
+    fresh.go(to, false)
+    d = move fresh
+}
+
+/// Something was changed: save it after a pause.
+pub fn Draft.touch(mut d: Draft, now: u64) { d.due_ns = if d.is_dirty() || d.sending is .Some(_) { now + PAUSE_NS } else { 0 } }
+
+/// The text to save, when it is time.
+pub fn Draft.take_save(mut d: Draft, now: u64, at_once: bool) -> Option<SaveJob> {
+    if d.sending is .Some(_) || d.clash is .Some(_) || !(at_once || (d.due_ns > 0 && now >= d.due_ns)) { return .None }
+    d.due_ns = 0
+    if !d.is_dirty() { return .None }
+    let keep = d.keep || now >= d.kept_ns + KEEP_NS
+    let text = d.doc.to_str()
+    d.sending = .Some(text.clone())
+    .Some(SaveJob { path: d.path.clone(), base: d.disk.clone(), text, keep })
+}
+
+/// Takes in how a save went.
+pub fn Draft.saved(mut d: Draft, job: SaveJob, outcome: save.Outcome, now: u64) {
+    d.sending = .None
+    match outcome {
+        .Done => {
+            d.disk = job.text.clone()
+            d.trouble = ""
+            if job.keep {
+                d.keep = false
+                d.kept_ns = now
+            }
+            if d.is_dirty() && d.due_ns == 0 { d.due_ns = now + PAUSE_NS }
+        }
+        .Changed { theirs } => { if d.hear(theirs) is .Newer { d.clash = .Some(Clash { theirs: theirs.clone() }) } }
+        .Failed { why } => {
+            d.trouble = why.clone()
+            d.due_ns = now + RETRY_NS
+        }
+    }
+}
+
+/// A text to write, and the version it replaces.
+@derive(Eq, Show)
+pub struct SaveJob { path: str, base: str, text: str, keep: bool }

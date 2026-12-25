@@ -1,0 +1,171 @@
+/// Typing, without a window.
+namespace bloodsidian
+
+/// A draft with the cursor where `|` stands, or a selection between two of them.
+priv fn at_bar(text: str) -> Draft {
+    let parts = text.split("|")
+    let d = Draft.new("n.md", text.replace("|", ""))
+    d.go(parts[0].len(), false)
+    if parts.len() > 2 { d.go(parts[0].len() + parts[1].len(), true) }
+    d
+}
+
+priv fn bars(d: Draft) -> str {
+    let s = d.text()
+    let (a, b) = (d.low(), d.high())
+    if a == b { "${s[0..a]}|${s[a..]}" } else { "${s[0..a]}|${s[a..b]}|${s[b..]}" }
+}
+
+priv fn after_enter(text: str) -> str {
+    let d = at_bar(text)
+    d.enter()
+    assert d.note == note.read(d.doc.to_str())
+    bars(d)
+}
+
+test "Enter goes on with lists, tasks, numbers and quotes, and ends them on an empty item" {
+    assert after_enter("- a|") == "- a\n- |"
+    assert after_enter("- a\n- |") == "- a\n|"
+    assert after_enter("  - [x] a|b") == "  - [x] a\n  - [ ] |b"
+    assert after_enter("9. a|") == "9. a\n10. |"
+    assert after_enter("> q|") == "> q\n> |"
+    assert after_enter("> - q\n> - |") == "> - q\n> |"
+    assert after_enter("> q\n> |") == "> q\n|"
+    assert after_enter("word|") == "word\n|"
+    assert after_enter("|- a") == "\n|- a"
+    assert after_enter("a|b\r\nc") == "a\r\n|b\r\nc"
+    assert after_enter("```\n  - x|\n```") == "```\n  - x\n  |\n```"
+    assert after_enter("one |two| three") == "one \n| three"
+}
+
+priv fn after_erase(text: str, back: bool) -> str {
+    let d = at_bar(text)
+    d.erase(back, false)
+    bars(d)
+}
+
+test "Backspace and Delete join paragraphs, and never damage a table or code" {
+    assert after_erase("one\n\n|two", true) == "one|two"
+    assert after_erase("one|\n\n\ntwo", false) == "one|two"
+    assert after_erase("# one\n\n|two", true) == "# one|two"
+    assert after_erase("```\nx\n```\n\n|two", true) == "```\nx\n```|\n\ntwo"
+    assert after_erase("one|\n\n- a", false) == "one\n\n|- a"
+    assert after_erase("one\n|", true) == "one|"
+    assert after_erase("é|", true) == "|"
+    assert after_erase("a\r\n|b", true) == "a|b"
+    assert after_erase("|a", true) == "|a" && after_erase("a|", false) == "a|"
+    assert after_erase("a |b c| d", true) == "a | d"
+    let d = at_bar("one two|")
+    d.erase(true, true)
+    assert bars(d) == "one |"
+}
+
+test "undo takes back words, and goes back to the start" {
+    let d = at_bar("start|")
+    for c in [" ", "o", "n", "e", " ", "t", "w", "o"] { d.type_text(c) }
+    d.undo()
+    assert bars(d) == "start one |"
+    d.undo()
+    d.redo()
+    d.redo()
+    assert bars(d) == "start one two|"
+    d.enter()
+    d.wrap("**")
+    d.type_text("x")
+    while !d.trail.is_empty() { d.undo() }
+    assert d.text() == "start" && !d.is_dirty()
+    while !d.undone.is_empty() { d.redo() }
+    assert d.text() == "start one two\n**x**"
+    assert d.note == note.read(d.doc.to_str())
+}
+
+priv fn after_wrap(text: str, sign: str) -> str {
+    let d = at_bar(text)
+    d.wrap(sign)
+    bars(d)
+}
+
+test "bold and italic go on and off" {
+    assert after_wrap("a |b| c", "**") == "a **|b|** c"
+    assert after_wrap("a **|b|** c", "**") == "a |b| c"
+    assert after_wrap("a |**b**| c", "**") == "a |b| c"
+    assert after_wrap("a **|b|** c", "*") == "a ***|b|*** c"
+    assert after_wrap("a | c", "**") == "a **|** c"
+    assert after_wrap("a **|** c", "**") == "a | c"
+    assert after_wrap("a **b|** c", "**") == "a **b**| c"
+}
+
+priv fn after_tab(text: str, back: bool) -> str {
+    let d = at_bar(text)
+    d.indent(back)
+    bars(d)
+}
+
+test "Tab moves list items in and out" {
+    assert after_tab("- a\n- b|", false) == "- a\n  - b|"
+    assert after_tab("- a\n  - b|", true) == "- a\n- b|"
+    assert after_tab("- a|\n- b|\n- c", false) == "  - a|\n  - b|\n- c"
+    assert after_tab("\t- a|", true) == "- a|"
+    assert after_tab("x|", false) == "x    |"
+    assert after_tab("x|", true) == "x|"
+}
+
+test "a tick changes one letter" {
+    let d = at_bar("- [ ] a\n- [x] b|")
+    d.tick(0)
+    d.tick(1)
+    assert bars(d) == "- [x] a\n- [ ] b|"
+    d.undo()
+    assert d.text() == "- [x] a\n- [x] b"
+}
+
+priv fn raw_part(text: str) -> str {
+    let d = at_bar(text)
+    let (a, b) = d.raw_range()
+    d.text()[a..b].clone()
+}
+
+test "one piece is shown as it is written" {
+    assert raw_part("one\n\ntw|o\nx\n\n3") == "two\nx"
+    assert raw_part("one\n|") == "one\n"
+    assert raw_part("one\n\n|") == ""
+    assert raw_part("one\n\n|\n\ntwo") == ""
+    assert raw_part("|") == ""
+    assert raw_part("- a\n- b\n|\n\nx") == "- a\n- b\n"
+    assert raw_part("---\na: 1\n---\n|text") == "text"
+}
+
+test "news from the disk" {
+    let d = at_bar("one\n\ntwo|")
+    assert d.hear(.Some("one\n\ntwo")) is .Nothing
+    assert d.hear(.Some("new\n\none\n\ntwo")) is .Newer
+    d.replace_all("new\n\none\n\ntwo")
+    assert bars(d) == "new\n\none\n\ntwo|" && !d.is_dirty()
+    d.type_text("!")
+    d.touch(0)
+    assert d.take_save(1, false) is .None
+    let .Some(job) = d.take_save(PAUSE_NS, false) else { assert false; return }
+    assert job.base == "new\n\none\n\ntwo" && job.keep
+    // Its own save comes back through the watcher, before and after the answer.
+    assert d.hear(.Some(job.text)) is .Nothing
+    d.type_text("?")
+    d.saved(job, .Done, PAUSE_NS)
+    assert d.is_dirty() && d.hear(.Some(job.text)) is .Nothing && d.clash is .None
+    assert d.hear(.Some("theirs")) is .Clashing && d.take_save(9 * PAUSE_NS, true) is .None
+    // They took it back.
+    assert d.hear(.Some(job.text)) is .Nothing && d.clash is .None
+    assert d.hear(.None) is .Clashing
+}
+
+test "a failed save is tried again" {
+    let d = at_bar("a|")
+    d.type_text("b")
+    d.touch(0)
+    let .Some(job) = d.take_save(0, true) else { assert false; return }
+    d.saved(job, .Failed { why: "the disk is full" }, 0)
+    assert d.needs_care() && d.take_save(PAUSE_NS, false) is .None
+    let .Some(again) = d.take_save(RETRY_NS, false) else { assert false; return }
+    assert again == job
+    d.saved(again, .Done, RETRY_NS)
+    assert !d.needs_care() && !d.is_dirty()
+}
