@@ -12,7 +12,7 @@ fn props_height(count: u64, open: bool, look: theme.Theme) -> f32 {
 }
 
 /// How wide a word is, roughly.
-priv fn width_of(text: str, size: f32, s: State) -> f32 { rich.plain_width(text, .Body, s.kind.adv) * size }
+priv fn width_of(text: str, size: f32, s: State) -> f32 { rich.plain_width(text, .Body, s.kind.kit.adv) * size }
 
 /// Draws them at `y`, the top of the note.
 pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {

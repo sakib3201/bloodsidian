@@ -1,0 +1,168 @@
+/// The shapes every picture in a note is made of: flowcharts, charts and formulas.
+namespace draw
+
+/// A point. `x` grows to the right and `y` downwards, from the picture's corner.
+@derive(Copy, Eq, Show)
+pub struct Pt { x: f32 = 0.0, y: f32 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Area { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
+
+pub fn Area.right(a: Area) -> f32 { a.x + a.w }
+pub fn Area.bottom(a: Area) -> f32 { a.y + a.h }
+pub fn Area.holds(a: Area, x: f32, y: f32) -> bool { x >= a.x && x < a.right() && y >= a.y && y < a.bottom() }
+pub fn Area.meets(a: Area, b: Area) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+
+/// A colour as 0xRRGGBB, and how much of it is seen.
+@derive(Copy, Eq, Show)
+pub struct Ink { rgb: u32 = 0, alpha: f32 = 0.0 }
+
+pub fn ink(rgb: u32) -> Ink { Ink { rgb, alpha: 1.0 } }
+
+/// How a line is drawn. With a `dash`, it is cut into pieces of that length and gaps as long.
+@derive(Copy, Eq, Show)
+pub struct Pen { ink: Ink, width: f32 = 1.0, dash: f32 = 0.0, round: bool = true }
+
+/// One corner-to-corner piece of a filled area. The sides that touch another piece are `inner` and stay sharp:
+/// 1 for `a` to `b`, 2 for `b` to `c`, 4 for `c` to `a`.
+@derive(Copy, Eq, Show)
+pub struct Tri { a: Pt, b: Pt, c: Pt, inner: u32 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Center, Right }
+
+@derive(Eq, Show)
+pub enum Form {
+    Box { at: Area, fill: Ink, border: Pen, corner: f32 }
+    Line { a: Pt, b: Pt, pen: Pen }
+    /// A curve from `a` to `b` that bends towards `by`.
+    Curve { a: Pt, by: Pt, b: Pt, pen: Pen }
+    /// A part of a circle. Angles are in radians, and 0 points to the right. A wide pen makes a slice of a pie.
+    Arc { center: Pt, radius: f32, from: f32, to: f32, pen: Pen }
+    Fill { tris: Vec<Tri>, ink: Ink }
+    /// One line of text in the middle of the area's height.
+    Label { at: Area, text: str, size: f32, face: rich.Face, side: Side, ink: Ink }
+    /// Letters of a formula, which stand on a line at `y`.
+    Glyph { x: f32, y: f32, text: str, size: f32, face: rich.Face, ink: Ink }
+}
+
+/// One thing to draw. `name` says what it stands for, such as `node Beds border 2`. It stays the same when the source
+/// changes a little, so that a later version of a picture can move from the one before.
+@derive(Eq, Show)
+pub struct Shape { name: str, form: Form }
+
+/// A part of a picture that tells more when the pointer is over it.
+@derive(Eq, Show)
+pub struct Spot { at: Area, lines: Vec<str> }
+
+/// A picture. Shapes later in the list cover the earlier ones.
+@derive(Eq, Show)
+pub struct Drawing { w: f32 = 0.0, h: f32 = 0.0, shapes: Vec<Shape> = [], spots: Vec<Spot> = [] }
+
+/// Why something cannot be drawn. `line` counts from 1 in its own code; 0 means all of it.
+@derive(Eq, Show)
+pub struct Trouble { line: u64 = 0, why: str }
+
+/// A message with a capital letter and a full stop.
+fn sentence(words: str) -> str {
+    let plain = words.is_empty() || words.byte(0) >= 128
+    if plain { "$words." } else { "${std.text.upper(words[0..1].clone())}${words[1..words.len()]}." }
+}
+
+pub fn Trouble.text(t: Trouble) -> str { if t.line == 0 { t.why.clone() } else { "Line ${t.line}: ${t.why}" } }
+
+pub fn Drawing.add(mut d: Drawing, name: str, move form: Form) { d.shapes.push(Shape { name: name.clone(), form: move form }) }
+
+pub fn Drawing.fill_box(mut d: Drawing, name: str, at: Area, fill: Ink, corner: f32) {
+    d.add(name, .Box { at, fill, border: Pen { ink: Ink {}, width: 0.0 }, corner })
+}
+
+pub fn Drawing.line(mut d: Drawing, name: str, a: Pt, b: Pt, pen: Pen) { d.add(name, .Line { a, b, pen }) }
+
+/// How many strokes and triangles one canvas of Blood's can hold.
+pub const MAX_STROKES: u64 = 256
+pub const MAX_TRIS: u64 = 128
+
+/// Shapes that are drawn together: from `from` up to `to`. Strokes and areas need a `canvas`; boxes and text do not.
+@derive(Copy, Eq, Show)
+pub struct Layer { from: u64, to: u64, canvas: bool }
+
+/// Cuts the shapes into layers, in order, so that no canvas gets more than it can hold.
+pub fn layers(shapes: Vec<Shape>) -> Vec<Layer> {
+    let out: Vec<Layer> = []
+    let (strokes, tris) = (0u64, 0u64)
+    for i in 0..shapes.len() {
+        let s = shapes.get_view(i) ?? break
+        let (canvas, more_strokes, more_tris) = match s.form {
+            .Line { .. } | .Curve { .. } | .Arc { .. } => (true, 1u64, 0u64)
+            .Fill { tris: all, .. } => (true, 0u64, all.len())
+            .Box { .. } | .Label { .. } | .Glyph { .. } => (false, 0u64, 0u64)
+        }
+        let n = out.len()
+        let fits = n > 0 && out[n - 1].canvas == canvas && strokes + more_strokes <= MAX_STROKES && tris + more_tris <= MAX_TRIS
+        if fits {
+            out[n - 1].to = i + 1
+            strokes += more_strokes
+            tris += more_tris
+        } else {
+            out.push(Layer { from: i, to: i + 1, canvas })
+            strokes = more_strokes
+            tris = more_tris
+        }
+    }
+    out
+}
+
+/// Adds a filled area, in parts that each fit on one canvas.
+pub fn Drawing.fill(mut d: Drawing, name: str, tris: Vec<Tri>, ink: Ink) {
+    let at: u64 = 0
+    while at < tris.len() {
+        let end = std.num.min(at + MAX_TRIS, tris.len())
+        let part = [tris[i] for i in at..end]
+        d.add("$name part ${at / MAX_TRIS}", .Fill { tris: part, ink })
+        at = end
+    }
+}
+
+priv fn Pt.by(p: Pt, f: f32) -> Pt { Pt { x: p.x * f, y: p.y * f } }
+priv fn Area.by(a: Area, f: f32) -> Area { Area { x: a.x * f, y: a.y * f, w: a.w * f, h: a.h * f } }
+priv fn Pen.by(p: Pen, f: f32) -> Pen { Pen { width: p.width * f, dash: p.dash * f, ..p } }
+
+/// The same picture `f` times as large.
+pub fn Drawing.scaled(d: Drawing, f: f32) -> Drawing {
+    let out = Drawing { w: d.w * f, h: d.h * f, spots: [Spot { at: s.at.by(f), lines: s.lines.clone() } for s in d.spots] }
+    for s in d.shapes {
+        out.add(s.name, match s.form {
+            .Box { at, fill, border, corner } => .Box { at: at.by(f), fill, border: border.by(f), corner: corner * f }
+            .Line { a, b, pen } => .Line { a: a.by(f), b: b.by(f), pen: pen.by(f) }
+            .Curve { a, by, b, pen } => .Curve { a: a.by(f), by: by.by(f), b: b.by(f), pen: pen.by(f) }
+            .Arc { center, radius, from, to, pen } => .Arc { center: center.by(f), radius: radius * f, from, to, pen: pen.by(f) }
+            .Fill { tris, ink: color } => .Fill { tris: [Tri { a: t.a.by(f), b: t.b.by(f), c: t.c.by(f), inner: t.inner } for t in tris], ink: color }
+            .Label { at, text, size, face, side, ink: color } => .Label { at: at.by(f), text: text.clone(), size: size * f, face, side, ink: color }
+            .Glyph { x, y, text, size, face, ink: color } => .Glyph { x: x * f, y: y * f, text: text.clone(), size: size * f, face, ink: color }
+        })
+    }
+    out
+}
+
+/// The spot under a point, if there is one.
+pub fn Drawing.spot_at(d: Drawing, x: f32, y: f32) -> Option<u64> { d.spots.find_index() { s => s.at.holds(x, y) } }
+
+/// What a picture is made with: how wide letters are, and the look.
+pub struct Kit { adv: rich.Advances, look: theme.Theme }
+
+/// How wide a line of text is. Real letters stand a little closer, so text always fits.
+pub fn Kit.width(k: Kit, text: str, size: f32, face: rich.Face) -> f32 { rich.plain_width(text, face, k.adv) * size }
+
+/// Cuts text that is too long, and shows that something is missing.
+pub fn Kit.cut(k: Kit, text: str, size: f32, face: rich.Face, room: f32) -> str {
+    if k.width(text, size, face) <= room { return text.clone() }
+    let end = text.len()
+    while end > 0 {
+        end -= 1
+        while end > 0 && !text.is_char_boundary(end) { end -= 1 }
+        let part = "${text[0..end].trim_end_view()}…"
+        if k.width(part, size, face) <= room { return part }
+    }
+    "…"
+}

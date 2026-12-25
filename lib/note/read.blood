@@ -91,7 +91,8 @@ priv struct Shown { start: u64, end: u64, target: str, label: str, info: str }
 
 priv fn next_of(s: view str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
 
-/// The next `![[target]]` or `![label](address)` at or after `from`, outside inline code.
+/// The next `![[target]]`, `![label](address)` or `$$formula$$` on lines of its own at or after `from`, outside inline
+/// code.
 priv fn next_shown(s: view str, from: u64) -> Option<Shown> {
     let i = from
     while i < s.len() {
@@ -102,6 +103,13 @@ priv fn next_shown(s: view str, from: u64) -> Option<Shown> {
             while i + n < s.len() && s.byte(i + n) == '`' { n += 1 }
             let ticks = s[i..i + n].clone()
             i = match next_of(s, ticks, i + n) { .Some(e) => e + n, .None => i + n }
+            continue
+        }
+        if c == '$' {
+            let .Some((a, z, e)) = formula_at(s, i) else { i += 1; continue }
+            let alone = a == i + 2 && s[line_start(s, i)..i].trim_view().is_empty() && s[e..line_stop(s, e)].trim_view().is_empty()
+            if alone { return .Some(Shown { start: i, end: e, target: "", label: s[a..z].trim(), info: "math" }) }
+            i = e
             continue
         }
         if c != '!' || i + 1 >= s.len() || s.byte(i + 1) != '[' { i += 1; continue }
@@ -130,6 +138,14 @@ priv fn next_shown(s: view str, from: u64) -> Option<Shown> {
     }
     .None
 }
+
+priv fn line_start(s: view str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && s.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+priv fn line_stop(s: view str, at: u64) -> u64 { next_of(s, "\n", at) ?? s.len() }
 
 /// `[!warning]- Title`: the type, whether it folds, whether it starts open, and where the title starts.
 priv fn callout_head(line: view str) -> Option<(str, bool, bool, u64)> {
@@ -196,10 +212,15 @@ priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlin
             r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight }, piece(b, span, src, at, stop, end))
         }
         let .Some(s) = shown else { break }
+        at = s.end
+        if s.target.is_empty() {
+            r.put(Block { kind: .Code, start: 0, end: 0, text: Text { plain: s.label }, info: s.info, tight }, piece(b, span, src, s.start, s.end, end))
+            if whole[at..end].trim_view().is_empty() { break }
+            continue
+        }
         let label = if s.label.is_empty() || s.label == s.info { s.target.clone() } else { s.label.clone() }
         let link = Inline { start: 0, end: label.len(), link: .Note { target: s.target.clone() } }
         r.put(Block { kind: .Embed, start: 0, end: 0, text: Text { plain: label, marks: [link] }, target: s.target, info: s.info, tight }, piece(b, span, src, s.start, s.end, end))
-        at = s.end
         if whole[at..end].trim_view().is_empty() { break }
     }
     if !id.is_empty() && r.blocks.len() > first { r.blocks[first].id = id }

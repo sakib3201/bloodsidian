@@ -134,6 +134,24 @@ priv fn time_search(mut s: State) needs { std.sys.Stdio, vault.Files } {
     report("search in ten times as much", move ten)
 }
 
+/// Counts the diagrams, charts and formulas of the open note: how many of each kind there are, and how many are drawn.
+priv fn count_pictures(s: State, path: str, mut all: std.Map<str, (u64, u64)>, mut why: Vec<str>) {
+    for row in s.pane.reader.rows {
+        let b = s.pane.reader.page.note.blocks.get_view(row.block) ?? continue
+        if !draws_picture(b) || s.pane.reader.page.note.is_embedded(b) { continue }
+        let kind = b.info.clone()
+        if b.info == "mermaid" { for l in b.text.plain.split("\n") { if !l.trim().is_empty() { kind = l.trim().split(" ")[0].clone(); break } } }
+        let (n, drawn) = all.get_cloned(kind) ?? (0, 0)
+        let shown = false
+        if row.extra.picture is .Some(d) {
+            shown = d.w <= std.num.max(row.room, 120.0) + 1.0
+            if !shown { why.push("$path: a $kind is wider than the note") }
+        }
+        all.insert(kind.clone(), (n + 1, drawn + if shown { 1 } else { 0 }))
+        if row.extra.why is .Some((text, _)) { why.push("$path: ${text.plain}") }
+    }
+}
+
 /// Lines that reach past the note's right side.
 priv fn wide_lines(s: State) -> u64 {
     let n: u64 = 0
@@ -173,6 +191,8 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     let refused: u64 = 0
     let (wide, pictures, embeds) = (0u64, 0u64, 0u64)
     let gaps: Vec<str> = []
+    let drawn: std.Map<str, (u64, u64)> = std.Map.new()
+    let undrawn: Vec<str> = []
     let longest: u64 = 0
     let most: u64 = 0
     for i in 0..s.tree.entries.len() {
@@ -200,6 +220,7 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
         // Lay out the rest as well, to find notes that crash further down.
         provide { Ruler.Window(sh.host_handle()) } { s.pane.reader.lay_all(s.pics, s.kind, s.look) }
         let path = s.tree.entries[i].path.clone()
+        count_pictures(s, path, mut drawn, mut undrawn)
         let over = wide_lines(s)
         if over > 0 { say("  $path: $over lines too wide") }
         wide += over
@@ -208,6 +229,11 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
         find_gaps(s.pane.reader.page.note, path, mut gaps)
     }
     say("$pictures pictures and $embeds embedded notes shown, $wide lines too wide")
+    for kind in drawn.keys() {
+        let (n, good) = drawn.get_cloned(kind) ?? (0, 0)
+        say("$kind: $good of $n drawn")
+    }
+    for line in undrawn { say("  $line") }
     if !gaps.is_empty() { say("${gaps.len()} links and embeds without a file:") }
     for g in gaps { say("  $g") }
     let names = ["Folder ${i % 90}/Note about subject ${i * 7919 % 10000}" for i in 0..10000]

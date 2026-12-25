@@ -1,0 +1,38 @@
+namespace note
+
+priv const SALES: str = "| Month | Sales | Costs | Note |\n|---|--:|--:|---|\n| Jan | 1,200 | $$800 | ok |\n| Feb | - | 950 | |\n| Mar | -30.5 | 12 % | x |\n\n"
+
+priv fn chart_of(block: str) -> Result<Chart, Problem> { read("$SALES```chart\n$block\n```\n").read_chart(1) }
+
+test "a chart takes its numbers from the table above" {
+    let .Ok(c) = chart_of("type: line\nx: month\ny: Sales, costs\ntitle: Half: one") else { assert false; return }
+    assert c.names == ["Jan", "Feb", "Mar"] && c.title == "Half: one"
+    assert c.series == [
+        Series { name: "Sales", shape: .Line, values: [.Some(1200.0), .None, .Some(-30.5)] }
+        Series { name: "Costs", shape: .Line, values: [.Some(800.0), .Some(950.0), .Some(12.0)] }
+    ]
+    // Without names it takes the first column and every column with numbers.
+    let .Ok(d) = chart_of("") else { assert false; return }
+    assert [s.name.clone() for s in d.series] == ["Sales", "Costs"]
+}
+
+test "changing a cell changes the chart" {
+    let note = read("${SALES.replace("950", "951")}```chart\ntype: bar\n```\n")
+    let .Ok(c) = note.read_chart(1) else { assert false; return }
+    assert c.series[1].values[1] == .Some(951.0)
+}
+
+test "mistakes are named with their line" {
+    assert chart_of("type: bar\ny: Sale") == .Err(Problem { line: 2, why: "The table has no column “Sale”. It has: Month, Sales, Costs, Note." })
+    assert chart_of("type: donut") == .Err(Problem { line: 1, why: "“donut” is no chart type. Use bar, line, area, points or pie." })
+    assert chart_of("y: Note") == .Err(Problem { line: 1, why: "The column “Note” has no numbers." })
+    assert chart_of("type: pie\ny: Sales, Costs") is .Err(_)
+    assert chart_of("bar") is .Err(_)
+    assert read("words\n\n```chart\ntype: bar\n```\n").read_chart(1) == .Err(Problem { why: "A chart needs a table just above it." })
+    assert read("```chart\n```\n").read_chart(0) is .Err(_)
+}
+
+test "numbers are read as people write them" {
+    assert read_number(" 1,234.5 ") == .Some(1234.5) && read_number("−4") == .Some(-4.0) && read_number("€ 7") == .Some(7.0)
+    assert read_number("12 ms") == .None && read_number("") == .None && read_number("-") == .None && read_number("1-2") == .None
+}

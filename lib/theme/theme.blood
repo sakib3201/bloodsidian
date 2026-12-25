@@ -27,6 +27,8 @@ pub struct Colors {
     added_ground: u32 = 0x16271b
     removed: u32 = 0xf0716f
     removed_ground: u32 = 0x30191b
+    /// Charts with more than one row of numbers use these, always in this order. Checked for colour-blind readers.
+    series: [u32; 6] = [0x6b93ff, 0xd95926, 0x199e70, 0xc98500, 0xd55181, 0x008300]
 }
 
 /// A text size and its line height, in points.
@@ -52,6 +54,9 @@ pub struct Texts {
     hit: TextSize = TextSize { size: 15.0, line: 36.0 }
     /// A line found by a search, and a property.
     found: TextSize = TextSize { size: 15.0, line: 30.0 }
+    /// Numbers and names in charts, and a chart's title.
+    chart: TextSize = TextSize { size: 13.5, line: 20.0 }
+    chart_title: TextSize = TextSize { size: 17.0, line: 28.0 }
     /// Inline code, as a share of the text around it.
     inline_code: f32 = 0.86
 }
@@ -113,6 +118,9 @@ pub struct Spaces {
     find: f32 = 900.0
     /// The names of properties.
     prop: f32 = 170.0
+    /// The widest a chart gets, and how high its plot is.
+    chart: f32 = 860.0
+    plot: f32 = 280.0
     /// How far quick open moves while it appears.
     quick_drop: f32 = 6.0
     corner: f32 = 4.0

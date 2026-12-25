@@ -3,7 +3,9 @@ ansi
 color
 fuzzy
 image
+math/tex
 md
+mermaid
 svg
 syntax
 ui

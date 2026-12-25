@@ -1,8 +1,9 @@
 /// What a note is made of once it has been read.
 namespace note
 
+/// How a stretch of text looks. `math` is a formula: the text is its TeX source.
 @derive(Copy, Eq, Show)
-pub struct Style { bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false, mark: bool = false }
+pub struct Style { bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false, mark: bool = false, math: bool = false }
 
 /// What a stretch of code is, for its colour.
 @derive(Copy, Eq, Show)
@@ -54,7 +55,8 @@ pub struct Block {
     aligns: Vec<Align> = []
     /// What an embed shows: a link target or an address.
     target: str = ""
-    /// The word after a code fence, such as `go`, or the width given for an image.
+    /// The word after a code fence, such as `go`, or the width given for an image. A formula between `$$` is code of
+    /// the kind `math`.
     info: str = ""
     marker: Marker = .None
     /// How many lists and quotes the block is in.

@@ -1,0 +1,28 @@
+namespace note
+
+/// The formulas in a text.
+priv fn formulas(src: str) -> Vec<str> {
+    let t = read(src).blocks[0].text.clone()
+    [t.plain[m.start..m.end].clone() for m in t.marks if m.style.math]
+}
+
+test "formulas in a line keep their source, whatever is in it" {
+    assert formulas("So $$a_1 * b_1 * c$$ is") == ["a_1 * b_1 * c"]
+    assert formulas("a **$$x\\,dx$$** and $$[[y]]==z==$$ `$$no$$`") == ["x\\,dx", "[[y]]==z=="]
+    assert formulas("two $$a$$$$b$$") == []
+    assert formulas("$$a$$, $$b$$.") == ["a", "b"]
+}
+
+test "prices and shell names stay text" {
+    for s in ["prices like $$5 and $$6 stay", "from $$5-$$6 on", "$$HOME/$$PATH", "US$$5 or A$$", "\\$$a$$", "$$ a $$", "cost $$5.", "a$$b$$c"] { assert formulas(s) == [] }
+}
+
+test "a formula on lines of its own is a block" {
+    let src = "Before\n$$$$\n\\int_0^1 x\\,dx\n$$$$\nafter\n\n> $$$$y$$$$\n"
+    let n = read(src)
+    assert [b.kind for b in n.blocks] == [Kind.Para, .Code, .Para, .Code]
+    assert n.blocks[1].info == "math" && n.blocks[1].text.plain == "\\int_0^1 x\\,dx" && n.blocks[3].text.plain == "y"
+    // Its letters are found in the file.
+    let places = n.blocks[1].trace(src, 0)
+    assert places[0] == (src.find("\\int") ?? 0)
+}

@@ -1,0 +1,7 @@
+/// Turns diagrams, charts and formulas into a list of simple shapes. It never touches the window.
+Package {
+    name: "draw"
+    version: "0.1.0"
+    deps: [Dep { name: "note" }, Dep { name: "rich" }, Dep { name: "theme" }, Dep { name: "mermaid" }, Dep { name: "color" }, Dep { name: "math.tex" }]
+    caps: []
+}

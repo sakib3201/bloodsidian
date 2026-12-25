@@ -2,30 +2,42 @@ namespace rich
 
 /// The fonts the app loads, in the order of `Face.index`.
 @derive(Copy, Eq, Show)
-pub enum Face { Body, Bold, Italic, BoldItalic, Code, CodeItalic }
+pub enum Face { Body, Bold, Italic, BoldItalic, Code, CodeItalic, Math }
 
-pub fn Face.index(f: Face) -> u64 { match f { .Body => 0, .Bold => 1, .Italic => 2, .BoldItalic => 3, .Code => 4, .CodeItalic => 5 } }
+pub fn Face.index(f: Face) -> u64 { match f { .Body => 0, .Bold => 1, .Italic => 2, .BoldItalic => 3, .Code => 4, .CodeItalic => 5, .Math => 6 } }
 
-pub const FACES: u64 = 6
+pub const FACES: u64 = 7
 
 /// How wide each letter is, per point of text size, for each face. Lines are broken with these.
 /// Real text is a little narrower, since letters move closer together, so runs are measured again afterwards.
-pub struct Advances { tables: Vec<Vec<f32>> }
+pub struct Advances {
+    tables: Vec<Vec<f32>>
+    /// The signs of formulas that lie beyond the tables.
+    signs: std.Map<u32, f32> = std.Map.new()
+}
+
+/// Where the signs of formulas are: Greek, arrows, operators, brackets and slanted letters.
+const SIGNS: [(u32, u32); 9] = [(0x370, 0x3ff), (0x2010, 0x2060), (0x2100, 0x214f), (0x2190, 0x21ff), (0x2200, 0x22ff), (0x2308, 0x230b), (0x27e8, 0x27e9), (0x2a00, 0x2a10), (0x1d400, 0x1d7ff)]
 
 const TABLE: u64 = 0x250
 
 /// `width` answers how wide one letter is at one point of text size.
 pub fn Advances.new(width: |Face, str| -> f32 from { width }) -> Advances {
     let tables: Vec<Vec<f32>> = []
-    for f in [Face.Body, Face.Bold, Face.Italic, Face.BoldItalic, Face.Code, Face.CodeItalic] {
+    for f in [Face.Body, Face.Bold, Face.Italic, Face.BoldItalic, Face.Code, Face.CodeItalic, Face.Math] {
         let t: Vec<f32> = []
         for c in 0..TABLE {
             t.push(if c < 32 || (c >= 127 && c < 160) { 0.0 } else { width(f, std.text.from_scalar(c.to_u32())) })
         }
         tables.push(move t)
     }
-    Advances { tables: move tables }
+    let signs: std.Map<u32, f32> = std.Map.new()
+    for (from, to) in SIGNS { for c in from..=to { signs.insert(c, width(Face.Math, std.text.from_scalar(c))) } }
+    Advances { tables: move tables, signs: move signs }
 }
+
+/// How wide one letter of a formula is, at one point of text size.
+pub fn Advances.sign(a: Advances, c: u32) -> f32 { if c.to_u64() < TABLE { a.tables[Face.Math.index()][c.to_u64()] } else { a.signs.get_cloned(c) ?? 0.6 } }
 
 /// Every letter `per_point` wide. For tests.
 pub fn Advances.fixed(per_point: f32) -> Advances { Advances.new() { _, _ => per_point } }
@@ -76,9 +88,23 @@ priv fn face_of(set: Setting, s: note.Style, tone: note.Tone) -> Face {
 }
 
 @derive(Copy)
-priv struct Piece { face: Face, size: f32, mark: Option<u32> }
+priv struct Piece {
+    face: Face
+    size: f32
+    mark: Option<u32>
+    /// How many bytes of formulas come before it. The layout does not know them.
+    gone: u32 = 0
+}
 
-priv struct Doc { rich: ui.tokens.RichDoc = ui.tokens.RichDoc.new(), pieces: Vec<Piece> = [] }
+priv struct Doc { rich: ui.tokens.RichDoc = ui.tokens.RichDoc.new(), pieces: Vec<Piece> = [], gone: u32 = 0 }
+
+/// Keeps a place for a formula that is `w` wide. Lines never break inside it.
+priv fn Doc.add_formula(mut d: Doc, size: f32, w: f32, mark: u32) {
+    let look = ui.tokens.TextStyle { size: ui.tokens.Pt64.from_f32(size), font: .App(Face.Math.index().to_u8()), wrap: .Words }
+    let .Ok(ix) = d.rich.push_style(look) else { return }
+    let pushed = d.rich.push_atom(ui.tokens.InlineAtom { width: ui.tokens.Pt64.from_f32(w).raw, style_ix: ix }) is .Ok(_)
+    if pushed { d.pieces.push(Piece { face: .Math, size, mark: .Some(mark) }) }
+}
 
 priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, tone: note.Tone, mark: Option<u32>) {
     if text.is_empty() { return }
@@ -89,17 +115,23 @@ priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, tone: no
     }
     let .Ok(ix) = d.rich.push_style(look) else { return }
     let pushed = d.rich.push_text(text, ix) is .Ok(_)
-    if pushed { d.pieces.push(Piece { face, size, mark }) }
+    if pushed { d.pieces.push(Piece { face, size, mark, gone: d.gone }) }
 }
 
-/// Breaks `text` into lines at most `width` wide.
-pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances) -> Placed {
+/// Breaks `text` into lines at most `width` wide. `formulas` holds the width of each mark that is a formula; one that
+/// has none is shown as its source.
+pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances, formulas: Vec<f32> = []) -> Placed {
     let doc = Doc {}
     let at: u64 = 0
     for i in 0..text.marks.len() {
         let m = text.marks.get_view(i) ?? continue
         doc.add(set, text.plain[at..m.start].clone(), note.Style {}, .Plain, .None)
-        doc.add(set, text.plain[m.start..m.end].clone(), m.style, m.tone, .Some(i.to_u32()))
+        let wide = if m.style.math { formulas.get_cloned(i) ?? 0.0 } else { 0.0 }
+        if wide > 0.0 {
+            doc.add_formula(set.size.size, std.num.min(wide, width), i.to_u32())
+            doc.gone += (m.end - m.start).to_u32()
+        }
+        else { doc.add(set, text.plain[m.start..m.end].clone(), if m.style.math { note.Style { code: true } } else { m.style }, m.tone, .Some(i.to_u32())) }
         at = m.end
     }
     doc.add(set, text.plain[at..text.plain.len()].clone(), note.Style {}, .Plain, .None)
@@ -111,7 +143,9 @@ pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances) -> Placed
         let piece = doc.pieces[r.item_ix.to_u64()]
         let x = ui.tokens.Pt64.from_raw(r.x).to_f32()
         let w = ui.tokens.Pt64.from_raw(r.width).to_f32()
-        p.runs.push(Run { x, w, line: r.line, start: r.byte_start, end: r.byte_start + r.byte_len, size: piece.size, face: piece.face, mark: piece.mark })
+        // A formula has no letters in the layout, so its place in the text comes from its mark.
+        let (start, end) = if r.is_atom && piece.mark is .Some(m) { (text.marks[m.to_u64()].start.to_u32(), text.marks[m.to_u64()].end.to_u32()) } else { (r.byte_start + piece.gone, r.byte_start + r.byte_len + piece.gone) }
+        p.runs.push(Run { x, w, line: r.line, start, end, size: piece.size, face: piece.face, mark: piece.mark })
         p.width = std.num.max(p.width, x + w)
     }
     p
@@ -128,7 +162,7 @@ pub fn Placed.settle(mut p: Placed, text: note.Text, width: |str, f32, Face| -> 
             x = 0.0
         }
         r.x = x
-        r.w = width(text.plain[r.start.to_u64()..r.end.to_u64()].clone(), r.size, r.face)
+        if !(r.face is .Math) { r.w = width(text.plain[r.start.to_u64()..r.end.to_u64()].clone(), r.size, r.face) }
         x += r.w
         p.width = std.num.max(p.width, x)
     }

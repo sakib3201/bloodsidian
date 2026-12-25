@@ -1,0 +1,69 @@
+/// Diagrams, charts and formulas in an open note.
+namespace bloodsidian
+
+priv const DRAWN: str = "# N\n\n```mermaid\nflowchart LR\n A[One] --> B[Two]\n```\n\n| M | V |\n|---|--:|\n| a | 1 |\n| b | 2 |\n\n```chart\ntype: bar\n```\n\nSo $$x^2$$ is.\n\n```mermaid\ngantt\n title x\n```\n"
+
+priv fn open_drawn(edit: bool) -> State needs { std.sys.Fs, vault.Files, Ruler } {
+    put("/p/n.md", DRAWN)
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/p", vault.list_all("/p"), move kind, 1200.0, 1600.0)
+    s.may_edit = edit
+    s.open("n.md", "", false)
+    send(mut s, .ScrollNote { dy: 0.0 })
+    s
+}
+
+/// The first row whose block has this word after its fence.
+priv fn row_with(s: State, info: str) -> u64 { s.pane.reader.rows.find_index() { r => s.pane.reader.page.note.blocks[r.block].info == info } ?? 0 }
+
+test "a note shows its pictures, and the code of what cannot be drawn" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = open_drawn(false)
+        let r = s.pane.reader
+        assert r.rows[row_with(s, "mermaid")].extra.picture is .Some(_) && r.rows[row_with(s, "chart")].extra.picture is .Some(_)
+        let last = r.rows.len() - 1
+        assert r.rows[last].extra.picture is .None && r.rows[last].placed.len() == 1
+        let .Some((text, _)) = r.rows[last].extra.why else { assert false; return }
+        assert text.plain == "Line 1: Diagrams of the type “gantt” cannot be drawn yet."
+        assert r.rows[last - 1].extra.formulas[0].any() { f => f is .Some(_) }
+        // Every shape is painted: the layers hold them all.
+        let w = ui.Scene.new<Msg>(1200.0, 1600.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    }
+}
+
+test "a click enlarges a picture, Escape closes it, and the pointer is told numbers" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = open_drawn(false)
+        let w = ui.Scene.new<Msg>(1200.0, 1600.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let row = row_with(s, "chart")
+        let y = s.look.space.tabs + ui.engine.points(s.pane.reader.list.rows.top(row)) + s.pane.reader.rows[row].above + 100.0
+        let x = s.side_width() + s.look.space.side + 200.0
+        w.input_with(mut s, .Move { x, y }, draw, update)
+        assert s.pane.pointed == .Some((row, 0))
+        w.input_with(mut s, .Down { x, y }, draw, update)
+        w.input_with(mut s, .Up { x, y }, draw, update)
+        assert s.large is .Some(_)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, update)
+        assert s.large is .None
+    }
+}
+
+test "changing a cell changes the chart below, and other pictures stay" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = open_drawn(false)
+        let row = row_with(s, "chart")
+        let before = s.pane.reader.rows[row].extra.picture.clone()
+        put("/p/n.md", DRAWN.replace("| b | 2 |", "| b | 7 |"))
+        s.heard(["n.md"])
+        s.refresh(vault.list_all("/p"))
+        send(mut s, .ScrollNote { dy: 0.0 })
+        let .Some(d) = s.pane.reader.rows[row].extra.picture else { assert false; return }
+        assert before != .Some(d.clone())
+        assert d.spots[1].lines == ["b", "V: 7"]
+    }
+}

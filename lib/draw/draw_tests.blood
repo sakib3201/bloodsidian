@@ -1,0 +1,181 @@
+namespace draw
+
+priv fn kit() -> Kit { Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() } }
+
+priv fn good(move r: Result<Drawing, Trouble>) -> Drawing {
+    match r {
+        .Ok(d) => d
+        .Err(t) => { assert t.text() == ""; Drawing {} }
+    }
+}
+
+priv fn trouble(r: Result<Drawing, Trouble>) -> str { match r { .Ok(_) => "", .Err(t) => t.text() } }
+
+priv fn names(d: Drawing) -> Vec<str> { [s.name.clone() for s in d.shapes] }
+
+priv fn words(d: Drawing) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in d.shapes { if s.form is .Label { text, .. } { out.push(text.clone()) } }
+    out
+}
+
+/// No shape reaches out of the picture, and no text is wider than its place.
+priv fn fits(d: Drawing) -> bool {
+    let k = kit()
+    for s in d.shapes {
+        match s.form {
+            .Box { at, .. } => { if at.x < -3.0 || at.right() > d.w + 3.0 || at.y < -3.0 || at.bottom() > d.h + 3.0 { return false } }
+            .Label { at, text, size, face, .. } => { if at.x < -3.0 || at.right() > d.w + 3.0 || at.bottom() > d.h + 3.0 || k.width(text, size, face) > at.w + 1.0 { return false } }
+            _ => ()
+        }
+    }
+    true
+}
+
+test "no shape is lost when a picture needs more than one canvas" {
+    let d = Drawing { w: 100.0, h: 100.0 }
+    for i in 0..700 {
+        d.line("l$i", Pt {}, Pt { x: 1.0, y: 1.0 }, Pen { ink: ink(1) })
+        if i % 300 == 299 { d.fill_box("b$i", Area {}, ink(1), 0.0) }
+    }
+    d.fill("f", [Tri { a: Pt {}, b: Pt {}, c: Pt {} } for _ in 0..300], ink(1))
+    let all = layers(d.shapes)
+    let next: u64 = 0
+    let tris: u64 = 0
+    for l in all {
+        assert l.from == next && l.to > l.from
+        next = l.to
+        let (strokes, here) = (0u64, 0u64)
+        for i in l.from..l.to {
+            match d.shapes[i].form { .Fill { tris: t, .. } => { here += t.len() }, .Line { .. } => { strokes += 1 }, _ => { assert !l.canvas } }
+        }
+        assert strokes <= MAX_STROKES && here <= MAX_TRIS
+        tris += here
+    }
+    assert next == d.shapes.len() && tris == 300
+}
+
+test "a flowchart has its boxes, arrows and words" {
+    let d = good(mermaid_picture("flowchart LR\n  A[Seed] -->|grows into| B{Plant}\n  B --> C[(Shed)]:::key", 900.0, kit()))
+    for n in ["node A", "node B line 0", "node C line 0", "arrow A to B line 0", "arrow A to B tip 0 part 0", "node A text 0", "arrow A to B text 0"] {
+        if !names(d).contains(n) { assert n == "missing" }
+    }
+    assert words(d).contains("grows into") && words(d).contains("Shed")
+    assert d.w <= 900.0 && d.h > 20.0
+}
+
+test "names stay when the source changes a little" {
+    let a = names(good(mermaid_picture("flowchart TD\n A[One] --> B[Two]\n B --> C[Three]", 900.0, kit())))
+    let b = names(good(mermaid_picture("flowchart TD\n Z[New] --> A\n A[Changed] --> B[Two]\n B --> C[Three]", 900.0, kit())))
+    for n in a { if !b.contains(n) { assert n == "kept" } }
+    let c = names(good(mermaid_picture("pie\n \"x\" : 1\n \"y\" : 2", 900.0, kit())))
+    let e = names(good(mermaid_picture("pie\n \"w\" : 5\n \"x\" : 1\n \"y\" : 3", 900.0, kit())))
+    for n in c { assert e.contains(n) }
+    // Every name is there once.
+    let seen: std.Map<str, bool> = std.Map.new()
+    for n in b { if seen.contains(n) { assert n == "once" }; seen.insert(n.clone(), true) }
+}
+
+test "Mermaid's charts are read with their titles, ranges and missing parts" {
+    let x = good(mermaid_picture("%% note\nxychart-beta\n  title \"Beds, all\"\n  x-axis [jan, \"feb, mar\", apr]\n  y-axis \"Beans\" 0 --> 50\n  bar [5, 20, 45]\n  line [4, 10.5, 30]", 900.0, kit()))
+    assert words(x).contains("Beds, all") && words(x).contains("feb, mar") && words(x).contains("Beans") && words(x).contains("50")
+    assert x.spots.len() == 3 && x.spots[1].lines == ["feb, mar", "20", "10.5"] && fits(x)
+    assert !words(x).contains("60")
+    let lying = good(mermaid_picture("xychart-beta horizontal\n x-axis [one, two]\n bar [-3, 12000]", 600.0, kit()))
+    assert words(lying).contains("12,000") && words(lying).contains("-3") && fits(lying)
+    assert fits(good(mermaid_picture("xychart-beta\n x-axis 0 --> 10\n line [1, 2, 3]", 200.0, kit())))
+    let p = good(mermaid_picture("pie showData title Beds\n \"beans\" : 3\n \"herbs: all\" : 1", 900.0, kit()))
+    assert words(p).contains("75 %  (3)") && words(p).contains("herbs: all") && fits(p)
+    let q = good(mermaid_picture("quadrantChart\n title T\n x-axis Low --> High\n y-axis \"Few hands\" --> Many\n quadrant-1 Do it\n Beans: [0.8, 0.9]\n Peas: [0.8, 0.88]\n Far right: [1, 0.1]", 700.0, kit()))
+    for n in ["Do it", "Beans", "Peas", "Far right", "Few hands", "High"] { if !words(q).contains(n) { assert n == "missing" } }
+    assert fits(q) && q.spots.len() == 3
+}
+
+test "what cannot be drawn says why, with the line" {
+    assert trouble(mermaid_picture("sequenceDiagram\n A->>B: hi", 900.0, kit())) == "Line 1: Diagrams of the type “sequenceDiagram” cannot be drawn yet."
+    assert trouble(mermaid_picture("xychart-beta\n bar [1, two]", 900.0, kit())) == "Line 2: “two” is not a number."
+    assert trouble(mermaid_picture("pie\n beans 3", 900.0, kit())).starts_with("Line 2: ")
+    assert trouble(mermaid_picture("flowchart TD\n A --> B\n A -->", 900.0, kit())).starts_with("Line 3: ")
+    assert trouble(mermaid_picture("quadrantChart\n A: [2, 0]", 900.0, kit())) == "Line 2: Places go from 0 to 1."
+    assert trouble(mermaid_picture("  \n", 900.0, kit())) == "This diagram is empty."
+    assert trouble(mermaid_picture("xychart-beta\n title x", 900.0, kit())) != ""
+    assert trouble(math_picture("a +\n\\frac{1", 900.0, kit())).starts_with("Line 2: ")
+}
+
+test "axes have readable steps and hold every number" {
+    assert scale_for(0.0, 97.0, 5) == Scale { low: 0.0, high: 100.0, step: 20.0 }
+    assert scale_for(3.0, 3.0, 5).high > 3.0
+    assert short_number(12000.0) == "12K" && short_number(9999.0) == "9,999" && short_number(-1500000.0) == "-1.5M" && full_number(1234567.5) == "1,234,567.5"
+    assert full_number(0.0) == "0" && full_number(0.05) == "0.05"
+}
+
+test "axes hold their numbers for any ends" (seed: u64) {
+    let (a, b) = ((seed % 200001).to_f64() - 100000.0, (seed / 200001 % 200001).to_f64() - 100000.0)
+    let (low, high) = (std.f64.min(a, b) / 7.0, std.f64.max(a, b) / 7.0)
+    let s = scale_for(low, high, 5)
+    assert s.low <= low + 1.0e-6 && s.high >= high - 1.0e-6 && s.count() >= 2 && s.count() <= 9
+}
+
+test "missing numbers break a line, and negative ones hang below zero" {
+    let c = note.Chart { names: ["a", "b", "c", "d"], series: [note.Series { name: "n", shape: .Line, values: [.Some(1.0), .None, .Some(-2.0), .Some(3.0)] }] }
+    let d = good(chart(c, 600.0, kit()))
+    assert names(d).filter() { n => n.starts_with("line ") } == ["line n to d"]
+    assert d.spots[1].lines == ["b", "n: no number"]
+    let bars = note.Chart { names: ["a", "b"], series: [note.Series { shape: .Bar, values: [.Some(2.0), .Some(-2.0)] }] }
+    let (up, down) = (box_of(good(chart(bars, 600.0, kit())), "bar  a"), box_of(good(chart(bars, 600.0, kit())), "bar  b"))
+    assert std.f32.abs(up.bottom() - down.y) < 0.1 && std.f32.abs(up.h - down.h) < 0.1
+}
+
+priv fn box_of(d: Drawing, name: str) -> Area {
+    for s in d.shapes { if s.name == name && s.form is .Box { at, .. } { return at } }
+    Area {}
+}
+
+test "a pie with many slices keeps the largest and adds up the rest" {
+    let c = note.Chart { pie: true, names: ["n$i" for i in 0..9], series: [note.Series { values: [.Some(i.to_f64()) for i in 0..9] }] }
+    let d = good(chart(c, 600.0, kit()))
+    assert words(d).contains("3 others") && names(d).filter() { n => n.starts_with("slice ") }.len() == 6
+}
+
+test "charts fit at any width" (seed: u64) {
+    let (w, many) = ((60 + seed % 1540).to_f32(), 1 + seed / 1540 % 60)
+    for shape in [note.Shape.Bar, .Line, .Area, .Points] {
+        let c = note.Chart {
+            title: "A long title for a chart", y_title: "Something per year", x_title: "Years"
+            names: ["A name with words $i" for i in 0..many]
+            series: [note.Series { name: "row $s", shape, values: [.Some((i * 37 % 11).to_f64() * 1000.0) for i in 0..many] } for s in 0..2]
+        }
+        assert fits(good(chart(c, w, kit())))
+        c.sideways = true
+        assert fits(good(chart(c, w, kit())))
+    }
+}
+
+test "a formula is placed, and larger when asked" {
+    let small = good(math_picture("\\frac{a}{b} + \\sqrt{x^2}", 900.0, kit()))
+    assert small.shapes.len() >= 8 && small.w > 20.0 && small.h > 20.0
+    let big = small.scaled(2.0)
+    assert big.w == 2.0 * small.w && big.shapes.len() == small.shapes.len()
+    assert good(math_picture("a+b+c+d+e+f+g+h+i+j+k", 60.0, kit())).w <= 60.5
+}
+
+test "a flowchart never gets wider than the note" {
+    let src = "flowchart TD\n R{What is it?}"
+    for i in 0..9 { src.push("\n R -->|kind $i| L$i[A box with several words $i]") }
+    for room in [200.0f32, 500.0, 900.0] {
+        let d = good(mermaid_picture(src, room, kit()))
+        assert d.w <= room + 0.5 && fits(d)
+    }
+    // No arrow runs behind a box it does not belong to: they go level into their ends.
+    let wide = good(mermaid_picture(src, 900.0, kit()))
+    let (along, tips) = (0u64, 0u64)
+    for s in wide.shapes {
+        if s.name.ends_with(" along") { along += 1 }
+        if s.name.ends_with(" tip part 0") { tips += 1 }
+    }
+    assert along >= 8 && tips == 9
+    // Turned to the right, nine boxes stand below each other and their words stay large.
+    let size: f32 = 0.0
+    for s in good(mermaid_picture(src, 900.0, kit())).shapes { if s.form is .Label { size: tall, .. } { size = std.f32.max(size, tall) } }
+    assert size > 14.0
+}

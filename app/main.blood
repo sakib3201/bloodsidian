@@ -67,6 +67,16 @@ priv fn show_box(mut s: State, name: str) {
             s.split()
             return
         }
+        "large" | "told" => {
+            // The first picture on show, or the first with numbers to tell.
+            for i in 0..s.pane.reader.rows.len() {
+                let .Some(d) = s.pane.reader.rows[i].extra.picture else { continue }
+                if name == "told" && d.spots.is_empty() { continue }
+                if name == "told" { s.pane.pointed = .Some((i, d.spots.len() / 2)) } else { s.large = .Some(d.clone()) }
+                break
+            }
+            return
+        }
         _ => ()
     }
     let i = s.open_draft() ?? return

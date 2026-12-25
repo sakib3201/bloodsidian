@@ -11,7 +11,7 @@ const NOTE: str = "# Title\n\nThe first **bold** paragraph.\n\nSecond paragraph\
 priv fn desk(text: str) -> State needs { std.sys.Fs, vault.Files } {
     put("/e/n.md", text)
     put("/e/other.md", "Other")
-    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
     let s = State.new("/e", vault.list_all("/e"), move kind, 1200.0, 800.0)
     s.may_edit = true
     s.open("n.md", "", false)

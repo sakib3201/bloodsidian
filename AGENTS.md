@@ -20,9 +20,13 @@
   - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
   - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
   - `just vendor NAME` copies a Blood package into `pkg/`; `just vendor --verify` checks that none was changed.
-- **Layout:** `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `index`,
+- **Layout:** `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `draw`, `index`,
   `state`, `save`); `app/` holds the window.
   Colours and sizes come from `lib/theme` only.
+- **Pictures:** `lib/draw` turns a Mermaid block, a table with a `chart` block or a formula into a `Drawing`: a list of
+  named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
+  drawn returns a `Trouble` with a line number, never a half picture. `--show large|told` draws an enlarged picture or a
+  chart's numbers; `just open-all` counts what is drawn per kind.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.

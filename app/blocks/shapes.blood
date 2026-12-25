@@ -1,0 +1,189 @@
+/// Pictures made of shapes: diagrams, charts and formulas.
+namespace bloodsidian
+
+/// Whether this block is shown as a picture, if it can be drawn.
+fn draws_picture(b: note.Block) -> bool { b.kind is .Code && (b.info == "mermaid" || b.info == "chart" || b.info == "math") }
+
+fn is_chart(b: note.Block) -> bool { b.kind is .Code && b.info == "chart" }
+
+/// How the line looks that says why there is no picture.
+fn why_setting(look: theme.Theme) -> rich.Setting { rich.Setting { size: look.text.found, inline_code: look.text.inline_code } }
+
+/// The picture for block `at`, or why there is none.
+fn picture_of(n: note.Note, at: u64, room: f32, kit: draw.Kit) -> Result<draw.Drawing, draw.Trouble> {
+    if at >= n.blocks.len() { return .Err(draw.Trouble { why: "There is nothing here." }) }
+    let b = n.blocks[at].clone()
+    match b.info {
+        "mermaid" => draw.mermaid_picture(b.text.plain, room, kit)
+        "math" => draw.math_picture(b.text.plain, room, kit)
+        _ => match n.read_chart(at) {
+            .Ok(c) => draw.chart(c, room, kit)
+            .Err(p) => .Err(draw.Trouble { line: p.line, why: p.why })
+        }
+    }
+}
+
+priv fn color_of(i: draw.Ink) -> ui.Color { ui.Color.from_rgb(i.rgb, i.alpha) }
+
+priv fn stroke_of(p: draw.Pen) -> ui.canvas.StrokeStyle {
+    let dashed = p.dash > 0.0
+    ui.canvas.StrokeStyle {
+        width: p.width, ink: color_of(p.ink), dash_period: if dashed { p.dash } else { 0.0 }, dash_duty: if dashed { 0.55 } else { 1.0 }
+        caps: if dashed { ui.CAP_DASH } else if p.round { ui.CAP_ROUND } else { 0u32 }
+    }
+}
+
+priv fn point(p: draw.Pt) -> ui.canvas.Pt { ui.canvas.Pt { x: p.x, y: p.y } }
+
+/// Paints one stroke or area. Boxes and words are painted without a canvas.
+priv fn stroke_shape(s: draw.Shape, mut ctx: ui.canvas.Ctx) {
+    match s.form {
+        .Line { a, b, pen } => ctx.line(point(a), point(b), stroke_of(pen))
+        .Curve { a, by, b, pen } => ctx.quad_bezier(point(a), point(by), point(b), stroke_of(pen))
+        .Arc { center, radius, from, to, pen } => ctx.arc(point(center), radius, from, to, stroke_of(pen))
+        // Inner sides stay sharp, so that no seam shows between two pieces.
+        .Fill { tris, ink } => for t in tris { ctx.tri_solid(point(t.a), point(t.b), point(t.c), color_of(ink), t.inner * 8) }
+        .Box { .. } | .Label { .. } | .Glyph { .. } => ()
+    }
+}
+
+/// Puts one line of letters on a baseline.
+priv fn paint_glyph(text: str, x: f32, y: f32, size: f32, face: rich.Face, color: ui.Color, kind: Type, mut v: ui.View<Msg>) {
+    // Its middle lies where the font wants it. A box with room for two lines would draw from the top.
+    let h = size * 1.2
+    let w = kind.kit.width(text, size, face) + size
+    let at = ui.Rect { x, y: y - kind.rise[face.index()] * size - h / 2.0, w, h }
+    let _ = v.paint_text(text, ui.PaintText { at, color, font: font(face, size) })
+}
+
+priv fn paint_shape(s: draw.Shape, kind: Type, mut v: ui.View<Msg>) {
+    match s.form {
+        .Box { at, fill, border, corner } => {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x, y: at.y, w: at.w, h: at.h }, fill: color_of(fill), radius: corner, border_w: border.width, border_color: color_of(border.ink) })
+        }
+        .Label { at, text, size, face, side, ink } => {
+            let how: ui.TextAlign = match side { .Left => .Left, .Center => .Center, .Right => .Right }
+            // Two more points than measured, so that rounding never cuts the last letter.
+            let box = ui.Rect { x: at.x - (if side is .Center { 1.0 } else if side is .Right { 2.0 } else { 0.0 }), y: at.y, w: at.w + 2.0, h: at.h }
+            let _ = v.paint_text(text, ui.PaintText { at: box, color: color_of(ink), font: ui.Font.aligned(size, slot(face), how) })
+        }
+        .Glyph { x, y, text, size, face, ink } => paint_glyph(text, x, y, size, face, color_of(ink), kind, mut v)
+        .Line { .. } | .Curve { .. } | .Arc { .. } | .Fill { .. } => ()
+    }
+}
+
+/// A formula in a line of text. `base` is the line its letters stand on.
+fn paint_formula(f: draw.Formula, x: f32, base: f32, color: u32, kind: Type, mut v: ui.View<Msg>) {
+    let y = base - f.base
+    for s in f.drawing.shapes {
+        match s.form {
+            .Glyph { x: gx, y: gy, text, size, face, .. } => paint_glyph(text, x + gx, y + gy, size, face, rgb(color), kind, mut v)
+            .Box { at, .. } => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x + at.x, y: y + at.y, w: at.w, h: at.h }, fill: rgb(color) }) }
+            _ => ()
+        }
+    }
+}
+
+/// Paints all shapes of a picture into a node of its size. Each layer is a node, because a canvas covers what its own
+/// parent paints.
+fn draw_shapes(d: draw.Drawing, kind: Type, mut v: ui.View<Msg>) {
+    let all = draw.layers(d.shapes)
+    for i in 0..all.len() {
+        let l = all[i]
+        if l.canvas {
+            v.canvas_static("c$i", ui.Size { w: d.w, h: d.h }) { mut ctx => for n in l.from..l.to { stroke_shape(d.shapes[n], mut ctx) } }
+        } else {
+            v.stack("p$i", within(ui.Rect { w: d.w, h: d.h, ..ui.Rect.zero() }, ui.StyleId.none())) { mut v =>
+                for n in l.from..l.to { paint_shape(d.shapes[n], kind, mut v) }
+            }
+        }
+    }
+}
+
+/// What the pointer is told about a part of a picture.
+priv fn draw_told(d: draw.Drawing, spot: draw.Spot, s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let size = look.text.chart
+    let w: f32 = 0.0
+    for l in spot.lines { w = std.num.max(w, s.kind.kit.width(l, size.size, .Bold)) }
+    w = std.num.min(w + 22.0, std.num.max(d.w, 120.0))
+    let h = spot.lines.len().to_f32() * size.line + 12.0
+    // Beside the part it is about, on the side with more room.
+    let right = spot.at.right() + 8.0
+    let x = if right + w <= d.w { right } else { std.num.max(spot.at.x - w - 8.0, 0.0) }
+    let at = ui.Rect { x, y: std.num.max(std.num.min(spot.at.y, d.h - h), 0.0), w, h }
+    v.stack("told", around(at)) { mut v =>
+        v.stack("on", within(at, ui.StyleId.none())) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h }, fill: rgb(c.panel), radius: look.space.corner, border_w: look.space.rule, border_color: rgb(c.strong_rule) })
+            for i in 0..spot.lines.len() {
+                let mark = mark_at(11.0, w - 12.0, size, rgb(if i == 0 { c.text } else { c.muted }), if i == 0 { .Bold } else { .Body })
+                let _ = v.paint_text(spot.lines[i], ui.PaintText { at: ui.Rect { y: 6.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
+            }
+        }
+    }
+}
+
+/// Draws the picture of row `row` at `at`. A click enlarges it; where notes are written, a click goes to its source and
+/// a button enlarges.
+fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v: ui.View<Msg>) {
+    let look = s.look
+    let chosen: Option<draw.Spot> = match p.pointed { .Some((r, n)) => if r == row { d.spots.get_cloned(n) } else { .None }, .None => .None }
+    let edits = s.may_edit
+    let is_formula = d.shapes.all() { x => x.form is .Glyph | .Box }
+    let listens = !d.spots.is_empty()
+    v.stack("shapes", around(at)) { mut v =>
+        v.stack("on", within(at, ui.StyleId.none())) { mut v =>
+            if chosen is .Some(spot) {
+                v.stack("ground", within(ui.Rect { x: 0.0, y: 0.0, w: d.w, h: d.h }, ui.StyleId.none())) { mut v =>
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: spot.at.x, y: spot.at.y, w: spot.at.w, h: spot.at.h }, fill: rgb(look.color.panel), radius: look.space.row_corner })
+                }
+            }
+            draw_shapes(d, s.kind, mut v)
+            if chosen is .Some(spot) { draw_told(d, spot, s, mut v) }
+        }
+        // It belongs to the node that was just closed, so its points count from the picture's corner.
+        if !is_formula {
+            v.on_input() { move e =>
+                match e.kind {
+                    .Move => if listens { .Send(.Point { row, x: e.x, y: e.y }) } else { .Pass }
+                    .Leave => if listens { .Send(.Unpoint) } else { .Pass }
+                    .Down { button: .Left, .. } => if edits { .Pass } else { .Take }
+                    .Up { button: .Left } => if edits { .Pass } else { .Send(.Enlarge { row }) }
+                    _ => .Pass
+                }
+            }
+        }
+    }
+    if edits && !is_formula {
+        // Beside the picture, or on its corner when it fills the note.
+        let room = if p.reader.rows.get_view(row) is .Some(r) { r.room } else { at.w }
+        let x = if at.w + 80.0 <= room { at.w + 8.0 } else { std.num.max(at.w - 72.0, 0.0) }
+        let spot = ui.Rect { x: at.x + x, y: at.y, w: 72.0, h: 26.0 }
+        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.ground)), hover_bg: .Some(rgb(look.color.panel)) })
+        let size = theme.TextSize { size: look.text.small.size, line: spot.h }
+        v.stack("enlarge", around(spot)) { mut v =>
+            v.stack("on", within(spot, style)) { mut v =>
+                let _ = v.paint_text("Enlarge", mark_to(0.0, spot.w, size, rgb(look.color.muted), .Body, .Center))
+                v.on_click(.Enlarge { row })
+            }
+        }
+    }
+}
+
+/// A picture over the whole window. A click or Escape closes it.
+fn draw_large(s: State, d: draw.Drawing, mut v: ui.View<Msg>) {
+    let look = s.look
+    let room = look.space.side_narrow
+    let fit = std.num.min((s.width - 2.0 * room) / std.num.max(d.w, 1.0), (s.height - 2.0 * room) / std.num.max(d.h, 1.0))
+    // Larger than this, the letters look odd beside the rest of the app.
+    let big = d.scaled(std.num.min(fit, 2.5))
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(rgb(look.color.ground)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
+    let at = ui.Rect { x: (s.width - big.w) / 2.0, y: (s.height - big.h) / 2.0, w: big.w, h: big.h }
+    v.stack("large", ui.Box { h: .Fill, style: veil }) { mut v =>
+        v.stack("at", around(at)) { mut v =>
+            v.stack("on", within(at, ui.StyleId.none())) { mut v => draw_shapes(big, s.kind, mut v) }
+        }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Shrink), .Wheel { .. } => .Take, _ => .Pass } }
+}
