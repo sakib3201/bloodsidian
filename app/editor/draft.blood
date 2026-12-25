@@ -401,6 +401,23 @@ pub fn Draft.tick(mut d: Draft, block: u64) {
     d.sel = was
 }
 
+/// Gives property `at`, which must be called `name`, a new value. Only the bytes of the value change, and the cursor
+/// stays at its words. False when there is no such property, or it cannot have this value.
+pub fn Draft.set_prop(mut d: Draft, at: u64, name: str, text: str) -> bool {
+    let src = d.doc.to_str()
+    let p = note.read_props(src, d.note.front).get_cloned(at) ?? return false
+    if p.name != name { return false }
+    let fresh = match p.write(src, text) { .Ok(t) => t, .Err(_) => return false }
+    if fresh == src[p.start..p.end] { return true }
+    let was = d.sel
+    d.begin(.Nothing)
+    d.put(p.start, p.end, fresh)
+    let gone = p.end - p.start
+    d.sel = ui.doc.Selection { anchor: was.anchor - gone + fresh.len(), caret: was.caret - gone + fresh.len() }
+    d.trail[d.trail.len() - 1].after = d.sel
+    true
+}
+
 /// The part of the text that is shown as it is written while the cursor is at `d.sel`: the cursor's piece, or its
 /// empty line. A line begun under a piece belongs to it.
 pub fn Draft.raw_range(d: Draft) -> (u64, u64) {

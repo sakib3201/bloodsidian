@@ -34,7 +34,7 @@ test "a new note is made, written and saved" {
             assert s.ask.trouble.contains("already")
             tell(mut s, .AskType { text: "Fresh idea" })
             tell(mut s, .AskEnter)
-            assert s.ask.on is .None && s.path() == "Fresh idea.md" && s.editing
+            assert s.ask.on is .None && s.path() == "Fresh idea.md" && s.pane.editing
             type_in(mut s, "Hello")
             assert on_disk("/e/Fresh idea.md") is .Some(t) && t == ""
             s.save_soon()
@@ -62,7 +62,7 @@ test "renaming saves first, and keeps the text, the undo and the tabs" {
             tell(mut s, .AskEnter)
             assert s.path() == "m.md" && on_disk("/e/n.md") is .None
             assert on_disk("/e/m.md") is .Some(t) && t == "My One"
-            assert s.reader.page.path == "m.md" && s.reader.message.is_empty()
+            assert s.pane.reader.page.path == "m.md" && s.pane.reader.message.is_empty()
             tell(mut s, .Edit { op: .Undo })
             assert draft_text(s) == "One"
         }
@@ -82,7 +82,7 @@ test "a deleted note lies in the trash and its tab closes" {
             tell(mut s, .Ask { question: .Delete { path: "n.md" } })
             tell(mut s, .AskEnter)
             assert on_disk("/e/n.md") is .None && on_disk("/e/.trash/n.md") is .Some(t) && t == "One"
-            assert s.tabs.len() == 1 && s.path() == "other.md" && s.reader.page.path == "other.md"
+            assert s.pane.tabs.len() == 1 && s.path() == "other.md" && s.pane.reader.page.path == "other.md"
         }
     }
 }
@@ -132,7 +132,7 @@ test "a note that another program deleted can come back" {
                 assert s.open_clash() is .Some(_)
                 tell(mut s, .Settle { choice })
                 if choice is .Mine { assert on_disk("/e/n.md") is .Some(t) && t == "Mine One" && s.open_clash() is .None }
-                else { assert on_disk("/e/n.md") is .None && s.tabs.is_empty() && all_text("/b").contains("Mine One") }
+                else { assert on_disk("/e/n.md") is .None && s.pane.tabs.is_empty() && all_text("/b").contains("Mine One") }
             }
         }
     }

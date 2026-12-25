@@ -1,0 +1,158 @@
+/// One or two sides of the window. Each has tabs, a history and a place of its own; what is typed is shared by both.
+namespace bloodsidian
+
+pub struct Pane {
+    reader: Reader
+    tabs: Vec<Tab> = []
+    active: u64 = 0
+    /// Reading files is left to the window loop.
+    wanted: Option<Goal> = .None
+    /// The code block that was just copied.
+    copied: Option<u64> = .None
+    /// The cursor is in the note.
+    editing: bool = false
+    shown: Shown = Shown {}
+    press: Press = Press {}
+    /// The words that a search led to, as bytes of the file.
+    found: Option<(u64, u64)> = .None
+}
+
+/// The path of the open note, or nothing.
+pub fn Pane.path(p: Pane) -> str { if p.active < p.tabs.len() { p.tabs[p.active].path.clone() } else { "" } }
+
+/// The path of the note on the side without the keyboard.
+pub fn State.other_path(s: State) -> str { match s.other { .Some(p) => p.path(), .None => "" } }
+
+/// Makes the other side the one that `State` works on. The keyboard does not move.
+fn State.flip(mut s: State) {
+    let taken: Option<Pane> = .None
+    std.mem.swap(mut taken, mut s.other)
+    let .Some(p) = move taken else { return }
+    std.mem.swap(mut p, mut s.pane)
+    s.other = .Some(move p)
+    s.right = !s.right
+}
+
+/// Gives the keyboard to a side. Writing on the other one stops.
+pub fn State.turn_to(mut s: State, right: bool) {
+    if s.other is .None || s.right == right { return }
+    let _ = s.keep_reading()
+    s.stop_writing()
+    s.flip()
+    s.touched = true
+}
+
+/// Opens a second side that shows the same note at the same place, or closes the side with the keyboard.
+fn State.split(mut s: State) {
+    if s.other is .Some(_) {
+        s.close_side()
+        return
+    }
+    if s.path().is_empty() { return }
+    let here = s.keep_reading()
+    s.stop_writing()
+    let fresh = Pane { reader: Reader.say(""), tabs: [Tab { path: here.path.clone() }], wanted: .Some(Goal { path: here.path.clone(), spot: .Some(here.spot) }) }
+    s.other = .Some(move fresh)
+    s.flip()
+    s.touched = true
+}
+
+/// Closes the side with the keyboard.
+fn State.close_side(mut s: State) {
+    if s.other is .None { return }
+    let _ = s.keep_reading()
+    s.stop_writing()
+    // Of what was still to be done there, only what was typed counts.
+    let gone = s.right
+    s.ops.retain() { w => w.right != gone || w.op.is_writing() }
+    for w in mut s.ops { w.right = false }
+    s.flip()
+    s.other = .None
+    s.right = false
+    s.touched = true
+}
+
+/// Shows on the other side what was typed on this one.
+pub fn State.keep_step(mut s: State) needs { vault.Files } {
+    if s.other is .None { return }
+    s.flip()
+    if s.open_draft() is .Some(i) { s.show_draft(i, false) }
+    s.flip()
+}
+
+/// The pictures on both sides.
+pub fn State.pictures(s: State) -> Vec<str> {
+    let out = s.pane.reader.pictures()
+    if s.other is .Some(o) { for p in o.reader.pictures() { if !out.contains(p) { out.push(p.clone()) } } }
+    out
+}
+
+pub fn State.picture_changed(mut s: State, path: str) {
+    s.pane.reader.picture_changed(path)
+    if s.other is .None { return }
+    s.flip()
+    s.pane.reader.picture_changed(path)
+    s.flip()
+}
+
+/// How narrow a side may get.
+const PANE_MIN: f32 = 240.0
+
+fn State.divide(mut s: State, x: f32) {
+    let room = s.width - s.side_width() - s.look.space.grip
+    if room < 2.0 * PANE_MIN { return }
+    s.share = std.num.clamp(x - s.side_width(), PANE_MIN, room - PANE_MIN) / room
+    s.touched = true
+}
+
+/// A message that came from one side. Scrolling with the wheel works without moving the keyboard there.
+fn State.update_side(mut s: State, right: bool, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.other is .None || s.right == right { return update(mut s, move msg, move cmds) }
+    if msg is .ScrollNote { .. } || msg is .Over { .. } {
+        s.flip()
+        let out = update(mut s, move msg, move cmds)
+        s.flip()
+        return out
+    }
+    s.turn_to(right)
+    update(mut s, move msg, move cmds)
+}
+
+/// The key of a side in the window's tree of parts.
+priv fn side_key(right: bool) -> str { if right { "second" } else { "first" } }
+
+/// The part of the window that takes the keyboard for the note.
+pub fn State.note_field(s: State) -> ui.Id { ui.key("root").child("app").child("main").child(side_key(s.right)).child("pane").child("work").child("reader") }
+
+priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
+    let (_, w) = s.pane_box(right)
+    v.scope(side_key(right), { move msg => Msg.At { right, msg: std.Box.new(move msg) } }) { mut v =>
+        v.col("pane", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            draw_tabs(s, p, right, mut v)
+            v.row("work", ui.Box { h: .Fill }) { mut v =>
+                let gap = s.note_side()
+                v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v =>
+                    if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, mut v) }
+                }
+                v.on_input() { move e => note_input(s, p, e, gap) }
+                if s.shows_sections() { draw_sections(s, mut v) }
+            }
+        }
+    }
+}
+
+pub fn draw_panes(s: State, mut v: ui.View<Msg>) {
+    let sp = s.look.space
+    v.row("main", ui.Box { h: .Fill }) { mut v =>
+        let .Some(o) = s.other else {
+            draw_pane(s, s.pane, false, mut v)
+            return
+        }
+        if s.right { draw_pane(s, o, false, mut v) } else { draw_pane(s, s.pane, false, mut v) }
+        v.stack("divider", ui.Box { w: .Fixed(sp.grip), h: .Fill }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: sp.grip - sp.rule, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
+        }
+        v.on_drag() { e => .Some(.Divide { x: e.x }) }
+        if s.right { draw_pane(s, s.pane, true, mut v) } else { draw_pane(s, o, true, mut v) }
+    }
+}

@@ -1,14 +1,14 @@
 namespace index
 
-priv fn shelf() -> Library {
-    let l = Library {}
+priv fn shelf() -> Books {
+    let l = Books {}
     l.put("Garden plan.md", "# Garden\n\nBeans on the south WALL.\nWater the beans, then water again.\n", ["garden/beds"])
     l.put("work/Log.md", "The wall was painted\non Monday é\n", ["work"])
     l.put("work/Wall.md", "nothing", [])
     l
 }
 
-priv fn hits_of(l: Library, text: str) -> Vec<str> { [h.path.clone() for h in l.search(read_query(text))] }
+priv fn hits_of(l: Books, text: str) -> Vec<str> { [h.path.clone() for h in l.search(read_query(text))] }
 
 test "a query is read" {
     assert read_query("Two words \"Exact Words\" path:Work tag:#a/b path:\"my notes\"") == Query { words: ["two", "words", "exact words"], paths: ["work", "my notes"], tags: ["a/b"] }
@@ -34,7 +34,7 @@ test "matching lines say where they are" {
 }
 
 test "long lines are cut around the match, never inside a letter" {
-    let l = Library {}
+    let l = Books {}
     l.put("a.md", "${"é".repeat(400)} needle ${"é".repeat(400)}", [])
     let line = l.search(read_query("needle"))[0].lines[0].clone()
     assert line.text.starts_with("…") && line.text.ends_with("…") && line.text[line.marks[0].0..line.marks[0].1] == "needle"
@@ -45,5 +45,10 @@ test "notes come and go" {
     assert l.keep(["work/Log.md", "new.md"]) == ["new.md"]
     assert l.docs.len() == 1
     l.put("work/Log.md", "changed", [])
+    let all = shelf()
+    all.drop("work")
+    assert all.docs.len() == 1
+    all.drop("")
+    assert all.docs.is_empty()
     assert l.docs.len() == 1 && hits_of(l, "painted").is_empty() && hits_of(l, "changed") == ["work/Log.md"]
 }

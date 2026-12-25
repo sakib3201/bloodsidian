@@ -1,0 +1,274 @@
+/// The box that searches the text of all notes.
+namespace bloodsidian
+
+/// A row of the results: a note, or a line in it.
+@derive(Copy, Eq, Show)
+pub struct FindRow { hit: u64, line: Option<u64> = .None }
+
+pub struct Find {
+    on: bool = false
+    text: str = ""
+    hits: Vec<index.Hit> = []
+    rows: Vec<FindRow> = []
+    /// The lines on show, laid out. They have the same places as `rows`.
+    placed: Vec<Option<rich.Placed>> = []
+    chosen: u64 = 0
+    /// The first row on show.
+    top: u64 = 0
+    /// Something was typed, or notes were read, since the last search.
+    stale: bool = false
+    /// Notes may have come, gone or changed since the last look.
+    check: bool = true
+    unread: Vec<str> = []
+}
+
+/// How much is read from disk between two frames, in bytes.
+const READ_AT_ONCE: u64 = 1024 * 1024
+
+/// Where the keyboard goes when the search appears.
+pub fn find_field() -> ui.Id { ui.key("root").child("find").child("box").child("input").child("field") }
+
+/// How many rows of results fit into the window.
+fn State.find_rows(s: State) -> u64 {
+    let room = s.height * 0.8 - s.look.text.field.line - s.look.text.small.line - 2.0 * s.look.space.quick_pad
+    std.num.max((std.num.max(room, 0.0) / s.look.text.found.line).to_u64(), 3)
+}
+
+fn State.find_width(s: State) -> f32 { std.num.min(s.look.space.find, s.width * 0.9) }
+
+/// These notes changed on disk. An empty path stands for all of them.
+pub fn State.heard(mut s: State, paths: Vec<str>) {
+    for p in paths { s.books.drop(p) }
+    s.find.check = true
+}
+
+/// A row can be chosen when it leads to a place: a line, or a note that was found without one.
+priv fn Find.may_choose(f: Find, row: u64) -> bool { f.rows[row].line is .Some(_) || f.hits[f.rows[row].hit].lines.is_empty() }
+
+pub fn Find.step(mut f: Find, down: bool, shown: u64) {
+    let i = f.chosen
+    loop {
+        if down { if i + 1 >= f.rows.len() { return } } else if i == 0 {
+            f.top = 0
+            return
+        }
+        i = if down { i + 1 } else { i - 1 }
+        if f.may_choose(i) { break }
+    }
+    f.chosen = i
+    // The name of the note stays on show above its first line.
+    let first = if i > 0 && f.rows[i - 1].line is .None { i - 1 } else { i }
+    if first < f.top { f.top = first }
+    if i >= f.top + shown { f.top = i + 1 - shown }
+}
+
+pub fn Find.scroll(mut f: Find, dy: f32, shown: u64) {
+    let last = f.rows.len() - std.num.min(shown, f.rows.len())
+    let by = std.num.max((std.f32.abs(dy) / 30.0).to_u64(), 1)
+    f.top = if dy > 0.0 { std.num.min(f.top + by, last) } else { f.top - std.num.min(by, f.top) }
+}
+
+/// Reads notes that are not known yet, a part of them for each frame. True when there are more.
+fn State.read_books(mut s: State) -> bool needs { vault.Files } {
+    if s.find.check {
+        s.find.check = false
+        s.find.unread = s.books.keep(s.notes())
+        s.find.stale = true
+    }
+    let size: u64 = 0
+    while size < READ_AT_ONCE && !s.find.unread.is_empty() {
+        let path = s.find.unread[s.find.unread.len() - 1].clone()
+        s.find.unread.truncate(s.find.unread.len() - 1)
+        // A note that cannot be read can still be found by its name.
+        let text = match vault.read_note(s.lib.root, path) { .Ok(t) => t, .Err(_) => "" }
+        size += text.len() + 1000
+        s.books.put(path, text, note.tags_of(text, note.front_end(text)))
+        s.find.stale = true
+    }
+    !s.find.unread.is_empty()
+}
+
+/// Brings the results up to date before a frame. Of several letters typed since the last one, only the last counts.
+/// True when another frame is needed.
+pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
+    if !s.find.on { return false }
+    let more = s.read_books()
+    if s.find.stale {
+        s.find.stale = false
+        // What was typed and is not saved yet counts as well, and what was undone no longer does.
+        for d in s.drafts {
+            let text = d.doc.to_str()
+            if s.books.has(d.path, text) is .Some(same) && !same { s.books.put(d.path, text, note.tags_of(text, d.note.front)) }
+        }
+        s.find.hits = s.books.search(index.read_query(s.find.text))
+        s.find.rows = []
+        s.find.placed = []
+        for h in 0..s.find.hits.len() {
+            s.find.rows.push(FindRow { hit: h })
+            for l in 0..s.find.hits[h].lines.len() { s.find.rows.push(FindRow { hit: h, line: .Some(l) }) }
+        }
+        for _ in s.find.rows { s.find.placed.push(.None) }
+        s.find.top = 0
+        s.find.chosen = 0
+        while s.find.chosen < s.find.rows.len() && !s.find.may_choose(s.find.chosen) { s.find.chosen += 1 }
+    }
+    let end = std.num.min(s.find.top + s.find_rows(), s.find.rows.len())
+    let room = s.find_width()
+    for i in s.find.top..end {
+        let row = s.find.rows[i]
+        if s.find.placed[i] is .Some(_) { continue }
+        let .Some(l) = row.line else { continue }
+        s.find.placed[i] = .Some(place(found_text(s.find.hits[row.hit].lines[l]), found_setting(s.look), room - 90.0, s.kind))
+    }
+    more
+}
+
+priv fn found_text(l: index.HitLine) -> note.Text {
+    note.Text { plain: l.text.clone(), marks: [note.Inline { start: m.0, end: m.1, style: note.Style { bold: true } } for m in l.marks] }
+}
+
+priv fn found_setting(look: theme.Theme) -> rich.Setting { rich.Setting { size: look.text.found, inline_code: look.text.inline_code } }
+
+/// Opens what a row leads to.
+fn State.pick_found(mut s: State, row: u64) {
+    s.find.on = false
+    if row >= s.find.rows.len() { return }
+    let r = s.find.rows[row]
+    let path = s.find.hits[r.hit].path.clone()
+    if s.tree.find(path) is .None { return }
+    let line: Option<u64> = if r.line is .None && !s.find.hits[r.hit].lines.is_empty() { .Some(0) } else { r.line }
+    s.stop_writing()
+    s.open(path, "", false)
+    let .Some(l) = line else { return }
+    let hit = s.find.hits[r.hit].lines[l].clone()
+    let long = if hit.marks.is_empty() { 0 } else { hit.marks[0].1 - hit.marks[0].0 }
+    s.pane.wanted = .Some(Goal { path, found: .Some((hit.at, hit.at + long)) })
+}
+
+/// The text of a note as it is shown.
+priv fn State.source_of(s: State, path: str) -> Option<str> {
+    if s.may_edit && s.draft_at(path) is .Some(i) { return .Some(s.drafts[i].doc.to_str()) }
+    for d in s.books.docs { if d.path == path { return .Some(d.text.clone()) } }
+    .None
+}
+
+/// Shows the words at `from` to `to` of the open note, a little below the top.
+fn State.show_found(mut s: State, from: u64, to: u64) {
+    let view = s.note_view()
+    let src = s.source_of(s.pane.reader.page.path) ?? return
+    if to > src.len() { return }
+    if from < s.pane.reader.page.note.front {
+        // It is in the properties.
+        s.props = true
+        s.pane.reader.set_props(s.pane.reader.props.clone(), true, s.look, view)
+        s.pane.reader.goal = .None
+        let _ = s.pane.reader.list.scroll_to(0)
+        return
+    }
+    let found: Option<u64> = .None
+    for i in 0..s.pane.reader.page.note.blocks.len() {
+        let b = s.pane.reader.page.note.blocks.get_view(i) ?? break
+        if b.start <= from && !s.pane.reader.page.note.is_embedded(b) { found = .Some(i) }
+    }
+    let block = found ?? return
+    s.pane.reader.unfold_to(block, view, s.look)
+    let b = s.pane.reader.page.note.blocks.get_view(block) ?? return
+    let at = if b.kind is .Table { .. } {
+        // The line of signs under the head is no row.
+        let line = if b.start < from { src[b.start..from].count("\n") } else { 0 }
+        line - std.num.min(line, 1)
+    } else if b.kind is .Embed || b.kind is .Rule { 0 } else { note.find_in_text(b.trace(src, 0), from) }
+    s.pane.reader.goal = .Some(state.Spot.new(s.pane.reader.prints, block, at, -view * 0.25))
+    s.pane.found = .Some((from, to))
+}
+
+/// Puts a ground behind the words that a search led to.
+fn State.mark_found(mut s: State) needs { Ruler } {
+    let .Some((from, to)) = s.pane.found else { return }
+    let src = s.source_of(s.pane.reader.page.path) ?? return
+    if to > src.len() || s.pane.reader.rows.is_empty() { return }
+    s.pane.reader.mark_range(src, from, to, s.pics, s.kind, s.look)
+}
+
+pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let w = s.find_width()
+    let inner = w - 2.0 * sp.quick_pad
+    let side = (s.width - w) / 2.0
+    let veil = v.style(ui.Style {
+        overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), fade_enter: true, transition: .Curve(gentle(look)), animate: true
+    })
+    v.col("find", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.08 }, style: veil }) { mut v =>
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            fade_enter: true, enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+            let size = look.text.field
+            let h = size.size * 1.5
+            v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
+                v.field("field", "Search in all notes", f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .FindType { text } }
+                v.on_key(.Up, ui.Mods {}, .FindStep { down: false })
+                v.on_key(.Down, ui.Mods {}, .FindStep { down: true })
+                v.on_key(.Enter, ui.Mods {}, .FindEnter)
+                v.on_key(.Escape, ui.Mods {}, .FindClose)
+            }
+            for i in f.top..std.num.min(f.top + s.find_rows(), f.rows.len()) { draw_found(s, f, i, inner, mut v) }
+            v.stack("say", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
+                let _ = v.paint_text(f.summary(), mark_at(12.0, inner - 24.0, look.text.small, rgb(c.muted), .Body))
+            }
+        }
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.FindScroll { dy }), _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.FindClose), .Wheel { .. } => .Take, _ => .Pass } }
+}
+
+/// The line under the results.
+priv fn Find.summary(f: Find) -> str {
+    if index.read_query(f.text).is_empty() { return "Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down." }
+    if !f.unread.is_empty() { return "Reading the notes…" }
+    if f.hits.is_empty() { return "Nothing was found." }
+    let total: u64 = 0
+    let most = false
+    for h in f.hits {
+        total += h.total
+        if h.total >= index.COUNT_MAX { most = true }
+    }
+    let notes = if f.hits.len() == 1 { "1 note" } else { "${f.hits.len()} notes" }
+    if total == 0 { return "$notes." }
+    "${if most { "More than " } else { "" }}$total ${if total == 1 { "match" } else { "matches" }} in $notes."
+}
+
+priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let size = look.text.found
+    let row = f.rows[i]
+    let hit = f.hits[row.hit].clone()
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: if i == f.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
+    let small = theme.TextSize { size: look.text.small.size, line: size.line }
+    v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+        if row.line is .Some(l) {
+            let line = hit.lines[l].clone()
+            let _ = v.paint_text("${line.line}", mark_to(0.0, 52.0, small, rgb(c.muted), .Body, .Right))
+            if f.placed[i] is .Some(p) {
+                let x: f32 = 66.0
+                let (_, end) = p.runs_between(0, 1)
+                for n in 0..end {
+                    let r = p.runs[n]
+                    if r.mark is .Some(_) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x + r.x - 1.0, y: look.space.tight, w: r.w + 2.0, h: size.line - 2.0 * look.space.tight }, fill: rgb(c.selection), radius: look.space.row_corner }) }
+                }
+                // Only the first line is on show.
+                paint_runs(p, found_text(line), Pen { x, y: 0.0, top: 0.0, bottom: 0.0, ink: c.text }, found_setting(look), s.kind, look, mut v)
+            }
+        } else {
+            let folder = std.path.parent(hit.path) ?? ""
+            let _ = v.paint_text(file_title(hit.path), mark_at(12.0, w * 0.6, size, rgb(c.link), .Bold))
+            let _ = v.paint_text(folder, mark_to(w * 0.62, w * 0.38 - 12.0, small, rgb(c.muted), .Body, .Right))
+        }
+        v.on_click(.FindPick { row: i })
+    }
+}

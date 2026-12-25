@@ -14,8 +14,15 @@ pub struct Saved {
     side: f32 = 0.0
     sidebar: bool = true
     sections: bool = false
+    props: bool = false
     tabs: Vec<str> = []
     active: u64 = 0
+    /// The tabs of the side without the keyboard, if the window has two.
+    second: Vec<str> = []
+    second_active: u64 = 0
+    /// Whether the side with the keyboard was the right one, and how much of the room the left one had.
+    right: bool = false
+    share: f32 = 0.5
     folders: Vec<str> = []
     /// Notes in the order they were last open, newest first.
     recent: Vec<str> = []

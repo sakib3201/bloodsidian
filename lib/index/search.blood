@@ -4,7 +4,7 @@ namespace index
 /// A note as the search sees it. `low` is `text` with small letters, byte for byte in the same places.
 pub struct Doc { path: str, text: str, low: str, low_path: str, tags: Vec<str> }
 
-pub struct Library { docs: Vec<Doc> = [] }
+pub struct Books { docs: Vec<Doc> = [] }
 
 /// What to look for. All of it must be in a note. Everything is in small letters.
 @derive(Eq, Show)
@@ -23,7 +23,7 @@ pub const COUNT_MAX: u64 = 100
 const LINES_MAX: u64 = 4
 const NOTES_MAX: u64 = 60
 /// How many bytes of a line are shown.
-const WIDTH: u64 = 180
+const WIDTH: u64 = 120
 
 pub fn Query.is_empty(q: Query) -> bool { q.words.is_empty() && q.paths.is_empty() && q.tags.is_empty() }
 
@@ -56,19 +56,31 @@ pub fn read_query(text: str) -> Query {
 }
 
 /// Puts a note in, or replaces it.
-pub fn Library.put(mut l: Library, path: str, text: str, tags: Vec<str>) {
+pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
     let doc = Doc { path: path.clone(), text: text.clone(), low: std.text.ascii_lower_str(text), low_path: std.text.ascii_lower_str(path), tags: [std.text.lower(t) for t in tags] }
     let known = l.docs.find_index() { d => d.path == path }
     if known is .Some(i) { l.docs[i] = move doc } else { l.docs.push(move doc) }
 }
 
+/// Whether the note at `path` has this text here. Nothing when the note is not known.
+pub fn Books.has(l: Books, path: str, text: str) -> Option<bool> {
+    let i = l.docs.find_index() { d => d.path == path } ?? return .None
+    .Some(l.docs[i].text == text)
+}
+
 /// Forgets all notes that are not in `paths`. Returns those of `paths` that are not known yet.
-pub fn Library.keep(mut l: Library, paths: Vec<str>) -> Vec<str> {
+pub fn Books.keep(mut l: Books, paths: Vec<str>) -> Vec<str> {
     let there: std.Map<str, bool> = std.Map.new()
     for p in paths { there.insert(p.clone(), false) }
     l.docs.retain() { d => there.contains(d.path) }
     for d in l.docs { there.insert(d.path.clone(), true) }
     [p.clone() for p in paths if there.get_cloned(p) is .Some(known) && !known]
+}
+
+/// Forgets a note, or all notes in a folder, or everything when `path` is empty.
+pub fn Books.drop(mut l: Books, path: str) {
+    let inside = "$path/"
+    l.docs.retain() { d => !(path.is_empty() || d.path == path || d.path.starts_with(inside)) }
 }
 
 priv fn next_match(low: str, what: str, from: u64) -> Option<u64> { try { .Some(low.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
@@ -153,7 +165,7 @@ pub fn Doc.match_with(d: Doc, q: Query) -> Option<Hit> {
 }
 
 /// The best notes first: those with the words in their name, then those with most matches.
-pub fn Library.search(l: Library, q: Query) -> Vec<Hit> {
+pub fn Books.search(l: Books, q: Query) -> Vec<Hit> {
     if q.is_empty() { return [] }
     let hits: Vec<Hit> = []
     for d in l.docs { if d.match_with(q) is .Some(h) { hits.push(h.clone()) } }

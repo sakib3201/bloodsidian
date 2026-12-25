@@ -11,7 +11,7 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     if !args.note.is_empty() {
         match s.tree.find(args.note) {
             .Some(_) => s.open(args.note, "", false)
-            .None => { s.reader = Reader.say("There is no note called ${args.note}.") }
+            .None => { s.pane.reader = Reader.say("There is no note called ${args.note}.") }
         }
     }
     s
@@ -25,6 +25,13 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
         let loaded = s.load()
         s.run_ops()
         s.prepare()
+        if s.other is .Some(_) {
+            s.flip()
+            if s.load() { loaded = true }
+            s.prepare()
+            s.flip()
+        }
+        if s.run_find() { loaded = true }
         loaded
     }
 }
@@ -35,7 +42,7 @@ fn load_pictures_now(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, vau
     std.mem.swap(mut jobs, mut s.pics.jobs)
     for path in jobs {
         s.pics.put(load_picture(s.lib.root, path), mut sh)
-        s.reader.picture_changed(path)
+        s.picture_changed(path)
     }
 }
 
@@ -51,11 +58,23 @@ fn sized(args: Args, saved: state.Saved) -> state.Saved {
 
 /// Brings up a box for a picture.
 priv fn show_box(mut s: State, name: str) {
+    match name {
+        "props" => {
+            let _ = update(mut s, .Props, ui.Cmds.new<Msg>())
+            return
+        }
+        "split" => {
+            s.split()
+            return
+        }
+        _ => ()
+    }
     let i = s.open_draft() ?? return
     match name {
         "new" => s.ask(.New)
         "rename" => s.ask(.Rename { path: s.path() })
         "delete" => s.ask(.Delete { path: s.path() })
+        "property" => s.ask(.Property { at: 0, name: "title" })
         "names" => s.add_op(.Type { text: "[[wa" })
         "selection" => for _ in 0..3 { s.add_op(.Go { way: .Down, extend: true, word: false }) }
         "conflict" => {
@@ -82,7 +101,7 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys
     }
     let _ = ready(mut s, sh)
     if args.at is .Some(words) && s.open_draft() is .Some(i) {
-        s.editing = true
+        s.pane.editing = true
         s.drafts[i].go(s.drafts[i].text().find(words) ?? 0, false)
         s.add_op(.NoNames)
         let _ = ready(mut s, sh)
@@ -90,6 +109,12 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys
     let scene = ui.Scene.new<Msg>(saved.width, saved.height)
     scene.prefer(.Instant)
     if args.quick is .Some(text) { s.search(text) }
+    if args.find is .Some(text) {
+        s.find.text = text.clone()
+        s.find.on = true
+        while ready(mut s, sh) {}
+        if args.show == "found" { s.pick_found(s.find.chosen) }
+    }
     show_box(mut s, args.show)
     let _ = ready(mut s, sh)
     let kind = scene.step_host_with(s, mut sh, draw)
@@ -167,7 +192,9 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         while changes.try_recv() is .Ok(path) { burst.add(path, now) }
         if burst.is_due(now) {
-            for path in burst.take() { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } }
+            let paths = burst.take()
+            for path in paths { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } }
+            s.heard(paths)
             refreshes += 1
             s.refresh(vault.list_all(args.root))
             w.invalidate()
@@ -175,7 +202,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         while done.try_recv() is .Ok(d) {
             let path = d.path.clone()
             s.pics.put(move d, mut sh)
-            s.reader.picture_changed(path)
+            s.picture_changed(path)
             w.invalidate()
         }
         // Only without a window, so that it cannot be started on a vault by mistake.
@@ -186,7 +213,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if s.run_jobs() { w.invalidate() }
         if ready(mut s, sh) {
             w.invalidate()
-            let keep = s.reader.pictures()
+            let keep = s.pictures()
             s.pics.keep_only(keep, mut sh)
             if s.path() != shown {
                 shown = s.path()

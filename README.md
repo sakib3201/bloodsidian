@@ -25,6 +25,13 @@ sidebar's edge to resize it.
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W | next tab, previous tab, close tab |
 | Ctrl+\ | hides or shows the sidebar |
 | Ctrl+Shift+O | hides or shows the list of sections |
+| Ctrl+Shift+F | searches the text of all notes; Enter opens the note at the line |
+| Ctrl+Shift+P | hides or shows the properties at the top of notes |
+| Ctrl+Shift+\ | opens a second side with the same note, or closes the side in use |
+| Alt+1, Alt+2 | go to the left or right side |
+
+In the search, all words must be in the note. `"exact words"` must stand together; `path:folder` and `tag:name` narrow it
+down. Drag the line between two sides to resize them.
 
 ## Write
 
@@ -48,7 +55,10 @@ A dot on the tab means that something is not saved yet. When another program cha
 versions and asks. Every version that is replaced goes to `~/.local/state/bloodsidian/backup/`, and a deleted note to
 `.trash/` in the vault.
 
-Not possible yet: changing the properties at the top of a note, and updating links when a note is renamed.
+Click a property to change it: only its value is written, so comments, order and quotes stay. Nested or unusual ones are
+shown as they are and cannot be changed here.
+
+Not possible yet: adding or removing properties, and updating links when a note is renamed.
 
 The app reopens where you stopped reading. It keeps that in `~/.local/state/bloodsidian/`, one file per vault.
 Without `--edit` it writes nowhere else. `--no-motion` turns movement off.
@@ -72,8 +82,8 @@ The plan and task cards are in the Obsidian vault next door; `AGENTS.md` links t
 
 | Path | What it is |
 |---|---|
-| `app/` | the window: tree, reader, editor (`app/editor/`), tabs, quick open, messages |
-| `lib/` | reading and saving files, Markdown, links, line layout, remembered places and the look; none of it needs a window |
+| `app/` | the window: tree, reader, editor (`app/editor/`), tabs, two sides, search, properties, messages |
+| `lib/` | reading and saving files, Markdown, links, properties, search, line layout, remembered places and the look; none of it needs a window |
 | `assets/fonts/` | Inter and JetBrains Mono |
 | `pkg/` | unmodified Blood packages, see `pkg/README.md` |
 | `testdata/` | an invented vault for tests |

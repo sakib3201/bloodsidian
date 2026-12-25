@@ -2,7 +2,7 @@
 namespace note
 
 /// Where the frontmatter ends, or 0. It must start the file with `---` and be closed by another `---`.
-priv fn front_end(src: str) -> u64 {
+pub fn front_end(src: str) -> u64 {
     let start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
     let at = start
     let first = true

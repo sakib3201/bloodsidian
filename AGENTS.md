@@ -16,6 +16,7 @@
     `app/main.blood`, watching or saving.
   - `just shot out.png "Garden plan.md" --edit --at "Beans" --show names` also draws the cursor and the boxes
     (`new`, `rename`, `delete`, `names`, `conflict`, `selection`). `--check --edit` times typing and saves nothing.
+  - `just shot out.png "Home.md" --find beans` draws the search; `--show split|props|property|found` the rest of slice 4.
   - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
   - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
   - `just vendor NAME` copies a Blood package into `pkg/`; `just vendor --verify` checks that none was changed.
@@ -28,7 +29,9 @@
 - **Never edit `pkg/`.** It is an unmodified copy of Blood's packages.
 - **Writing:** the file's text is the only truth. Every change replaces one range of bytes in a `Draft`
   (`app/editor/draft.blood`); never rebuild a note from its blocks. Without `--edit` the app only reads. Until Sakib
-  says otherwise, `--edit` is only for a copy: `just try-edit`. Never use it on the real vault.
+  says otherwise, `--edit` is only for a copy: `just try-edit`. Never use it on the real vault, also not with `--check`.
+- **Two sides:** `State.pane` is always the side with the keyboard, `State.other` the second one. To work on the other one,
+  call `s.flip()`, do it, and flip back. Drafts are shared by both sides; what is typed is an `Op` for one side.
 - **Who may write:** `lib/save/save.blood` alone changes notes. It compares, swaps and checks, and never replaces a
   version it has not seen. `lib/state/saved.blood` writes only the app's state in `~/.local/state/bloodsidian/`, and
   `app/browser.blood` alone may start a program. The app reads the vault only through `vault.Files`. `just check` fails

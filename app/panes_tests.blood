@@ -1,0 +1,206 @@
+/// Two sides, the search in all notes, and properties.
+namespace bloodsidian
+
+const PROPS: str = "---\ntitle: Plan # mine\ndone: false\ntags: [a, b]\nodd:\n  x: 1\n---\n# Plan\n\nThe green fox.\n"
+
+priv fn table() -> State needs { std.sys.Fs, vault.Files } {
+    put("/p/plan.md", PROPS)
+    put("/p/long.md", "${paragraph_lines(80)}\n> [!tip]- Folded\n> a hidden fox\n\n${paragraph_lines(60)}")
+    put("/p/sub/c.md", "See [[plan]].\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| fox | 4 |\n")
+    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/p", vault.list_all("/p"), move kind, 1400.0, 800.0)
+    s.may_edit = true
+    s.open("plan.md", "", false)
+    s
+}
+
+priv fn paragraph_lines(n: u64) -> str {
+    let s = ""
+    for i in 0..n { s.push("Line $i of a long text that goes on.\n\n") }
+    s
+}
+
+/// What the window loop does before a frame.
+priv fn beat(mut s: State) needs { vault.Files, Ruler, Board } {
+    for _ in 0..3 {
+        s.run_ops()
+        let _ = s.load()
+        s.run_ops()
+        s.prepare()
+        if s.other is .Some(_) {
+            s.flip()
+            let _ = s.load()
+            s.prepare()
+            s.flip()
+        }
+        let _ = s.run_find()
+    }
+}
+
+priv fn ask_for(mut s: State, msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, msg.clone(), ui.Cmds.new<Msg>())
+    beat(mut s)
+}
+
+priv fn words_of(p: Pane) -> str { std.text.join([b.text.plain.clone() for b in p.reader.page.note.blocks], "\n") }
+
+priv fn text_of(s: State, path: str) -> str { match s.draft_at(path) { .Some(i) => s.drafts[i].doc.to_str(), .None => "" } }
+
+test "both sides show what is typed in one" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        beat(mut s)
+        ask_for(mut s, .Split)
+        assert s.right && s.path() == "plan.md" && s.other_path() == "plan.md"
+        let (left, right) = (s.pane_box(false), s.pane_box(true))
+        assert left.0 + left.1 < right.0 && right.0 + right.1 == s.width
+        ask_for(mut s, .Edit { op: .Begin })
+        ask_for(mut s, .Edit { op: .Go { way: .Bottom, extend: false, word: false } })
+        ask_for(mut s, .Edit { op: .Type { text: "Typed here" } })
+        assert words_of(s.pane).contains("Typed here")
+        assert s.other is .Some(o) && words_of(o).contains("Typed here") && !o.editing
+        // A click on the other side takes the keyboard there.
+        ask_for(mut s, .At { right: false, msg: std.Box.new(.Edit { op: .Press { x: 5.0, y: 100.0, clicks: 1, extend: false } }) })
+        assert !s.right && s.pane.editing && s.other is .Some(b) && !b.editing
+        // Another note there does not disturb this side.
+        ask_for(mut s, .Side { right: true })
+        s.open("sub/c.md", "", false)
+        beat(mut s)
+        assert s.path() == "sub/c.md" && s.other_path() == "plan.md"
+        ask_for(mut s, .Split)
+        assert s.other is .None && !s.right && s.path() == "plan.md"
+    }
+}
+
+test "the wheel scrolls the side under the pointer, and the keyboard stays" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        s.open("long.md", "", false)
+        beat(mut s)
+        ask_for(mut s, .Split)
+        ask_for(mut s, .At { right: false, msg: std.Box.new(.ScrollNote { dy: 500.0 }) })
+        assert s.right && s.pane.reader.list.offset() == 0
+        assert s.other is .Some(o) && o.reader.list.offset() > 0
+    }
+}
+
+test "two sides come back after closing, and closing the last tab closes a side" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        beat(mut s)
+        ask_for(mut s, .Split)
+        s.open("sub/c.md", "", false)
+        beat(mut s)
+        ask_for(mut s, .Divide { x: 700.0 })
+        let saved = s.to_save()
+        let again = table()
+        again.pane.tabs = []
+        again.restore(saved)
+        beat(mut again)
+        assert again.right && again.path() == "sub/c.md" && again.other_path() == "plan.md" && again.share == s.share
+        assert again.other is .Some(o) && words_of(o).contains("green")
+        ask_for(mut again, .CloseTab)
+        assert again.other is .None && again.path() == "plan.md"
+    }
+}
+
+test "a deleted note leaves both sides" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        s.open("sub/c.md", "", true)
+        beat(mut s)
+        ask_for(mut s, .Split)
+        assert s.other is .Some(o) && o.tabs.len() == 2
+        s.forget("sub/c.md")
+        beat(mut s)
+        assert s.other is .None && s.path() == "plan.md" && s.pane.tabs.len() == 1
+    }
+}
+
+test "the search finds a line and opens the note there" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        beat(mut s)
+        ask_for(mut s, .FindOpen)
+        ask_for(mut s, .FindType { text: "FOX" })
+        assert s.find.hits.len() == 3 && s.find.rows.len() == 6 && s.find.chosen == 1
+        // In a folded callout, far down.
+        ask_for(mut s, .FindType { text: "hidden fox" })
+        ask_for(mut s, .FindEnter)
+        assert !s.find.on && s.path() == "long.md" && !s.pane.reader.folded[0]
+        assert !s.pane.reader.glow.is_empty() && s.pane.reader.list.offset() > 0
+        let mark = s.pane.reader.glow[0]
+        let y = ui.engine.points(s.pane.reader.list.rows.top(mark.row) - s.pane.reader.list.offset()) + mark.at.y
+        assert y > 0.0 && y < s.note_view()
+        // In a table.
+        ask_for(mut s, .FindOpen)
+        ask_for(mut s, .FindType { text: "fox path:sub" })
+        ask_for(mut s, .FindEnter)
+        assert s.path() == "sub/c.md" && s.pane.reader.glow.len() == 1 && s.pane.reader.rows[s.pane.reader.glow[0].row].line == 2
+    }
+}
+
+test "the search knows what was just typed and what changed on disk" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        beat(mut s)
+        ask_for(mut s, .Edit { op: .Begin })
+        ask_for(mut s, .Edit { op: .Type { text: "zebra " } })
+        ask_for(mut s, .FindOpen)
+        ask_for(mut s, .FindType { text: "zebra" })
+        assert s.find.hits.len() == 1
+        put("/p/sub/c.md", "Another zebra")
+        s.heard(["sub/c.md"])
+        beat(mut s)
+        assert s.find.hits.len() == 2
+        ask_for(mut s, .FindType { text: "nothing like this" })
+        assert s.find.hits.is_empty()
+        ask_for(mut s, .FindEnter)
+        assert !s.find.on && s.path() == "plan.md"
+    }
+}
+
+test "the chosen result stays on show" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        for i in 0..40 { put("/p/many/n$i.md", "same words\nsame again") }
+        s.refresh(vault.list_all("/p"))
+        ask_for(mut s, .FindOpen)
+        ask_for(mut s, .FindType { text: "same" })
+        let shown = s.find_rows()
+        for _ in 0..200 {
+            ask_for(mut s, .FindStep { down: true })
+            assert s.find.chosen >= s.find.top && s.find.chosen < s.find.top + shown && s.find.rows[s.find.chosen].line is .Some(_)
+        }
+        assert s.find.chosen == s.find.rows.len() - 1
+        for _ in 0..200 { ask_for(mut s, .FindStep { down: false }) }
+        assert s.find.top == 0 && s.find.chosen == 1
+    }
+}
+
+test "properties change only their own bytes, also with undo" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        beat(mut s)
+        assert [p.name.clone() for p in s.pane.reader.props] == ["title", "done", "tags", "odd"]
+        let closed = s.pane.reader.rows[0].above
+        ask_for(mut s, .Props)
+        assert s.pane.reader.rows[0].above > closed && s.pane.reader.list.offset() == 0
+        ask_for(mut s, .Edit { op: .SetProp { at: 1, name: "done", text: "true" } })
+        assert text_of(s, "plan.md") == PROPS.replace("done: false", "done: true")
+        ask_for(mut s, .Ask { question: .Property { at: 0, name: "title" } })
+        assert s.ask.text == "Plan"
+        ask_for(mut s, .AskType { text: "Big: plan" })
+        ask_for(mut s, .AskEnter)
+        assert s.ask.on is .None && text_of(s, "plan.md") == PROPS.replace("done: false", "done: true").replace("Plan #", "\"Big: plan\" #")
+        // The cursor stays at its words.
+        let i = s.draft_at("plan.md") ?? 0
+        assert text_of(s, "plan.md")[s.drafts[i].sel.caret..].starts_with("# Plan")
+        ask_for(mut s, .Edit { op: .Undo })
+        ask_for(mut s, .Edit { op: .Undo })
+        assert text_of(s, "plan.md") == PROPS
+        // One that is no longer what it was is left alone.
+        ask_for(mut s, .Edit { op: .SetProp { at: 1, name: "other", text: "true" } })
+        assert text_of(s, "plan.md") == PROPS && !s.notice.is_empty()
+    }
+}

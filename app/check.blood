@@ -54,7 +54,7 @@ priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
 
 /// Times typing in the middle of the open note. Nothing is saved, because only the window loop saves.
 priv fn time_typing(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, std.sys.Stdio, vault.Files } {
-    let _ = s.reader.list.scroll_to(s.reader.list.rows.total() / 2)
+    let _ = s.pane.reader.list.scroll_to(s.pane.reader.list.rows.total() / 2)
     let _ = ready(mut s, sh)
     w.invalidate()
     let _ = w.step_host_with(s, mut sh, draw)
@@ -63,7 +63,7 @@ priv fn time_typing(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
     w.input_with(mut s, .Up { x, y }, draw, update)
     let _ = ready(mut s, sh)
     let _ = w.step_host_with(s, mut sh, draw)
-    if !s.editing {
+    if !s.pane.editing {
         say("typing: the click did not reach the text")
         return
     }
@@ -82,16 +82,68 @@ priv fn time_typing(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
     report("typing, per key", move times)
 }
 
+/// Ctrl+E must bring the keyboard to the side that is in use, wherever it is. Nothing is saved here either.
+priv fn try_sides(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.sys.Stdio, vault.Files } {
+    let fine = true
+    for step in 0..3 {
+        // One side, then the right one of two, then the left one.
+        if step == 1 { s.split() } else if step == 2 { s.turn_to(false) }
+        s.stop_writing()
+        for _ in 0..2 {
+            let _ = ready(mut s, sh)
+            w.invalidate()
+            let _ = w.step_host_with(s, mut sh, draw)
+        }
+        w.input_with(mut s, .Key { key: .Char { ch: 'e' }, mods: ui.Mods { cmd: true } }, draw, update)
+        let _ = ready(mut s, sh)
+        w.invalidate()
+        let _ = w.step_host_with(s, mut sh, draw)
+        let word = "side$step"
+        w.input_with(mut s, .Commit { text: word.clone() }, draw, update)
+        let _ = ready(mut s, sh)
+        let there = s.open_draft() is .Some(i) && s.drafts[i].doc.to_str().contains(word)
+        if !there {
+            say("FAILED: typing did not reach side $step")
+            fine = false
+        }
+    }
+    if fine { say("typing reaches one side and both of two") }
+    fine
+}
+
+/// Times the search in all notes, and in ten times as many.
+priv fn time_search(mut s: State) needs { std.sys.Stdio, vault.Files } {
+    let from = std.perf.now_ns()
+    s.find.check = true
+    while s.read_books() {}
+    say("search: ${s.books.docs.len()} notes read in ${ms(std.perf.now_ns() - from)}")
+    let words = ["t", "th", "the", "the plan", "\"in the\"", "zzzz", "path:a the", "tag:plan", "e a i"]
+    let many = index.Books {}
+    for n in 0..10 { for d in s.books.docs { many.docs.push(index.Doc { path: "$n/${d.path}", text: d.text.clone(), low: d.low.clone(), low_path: d.low_path.clone(), tags: d.tags.clone() }) } }
+    let (once, ten): (Vec<u64>, Vec<u64>) = ([], [])
+    for text in words {
+        let q = index.read_query(text)
+        let a = std.perf.now_ns()
+        let _ = s.books.search(q)
+        let b = std.perf.now_ns()
+        let _ = many.search(q)
+        once.push(b - a)
+        ten.push(std.perf.now_ns() - b)
+    }
+    report("search in this vault", move once)
+    report("search in ten times as much", move ten)
+}
+
 /// Lines that reach past the note's right side.
 priv fn wide_lines(s: State) -> u64 {
     let n: u64 = 0
-    for row in s.reader.rows {
-        let b = s.reader.page.note.blocks.get_view(row.block) ?? continue
+    for row in s.pane.reader.rows {
+        let b = s.pane.reader.page.note.blocks.get_view(row.block) ?? continue
         if row.placed.len() != 1 || !b.cells.is_empty() || b.kind is .Embed { continue }
-        let (left, right) = s.reader.sides(b, s.look)
+        let (left, right) = s.pane.reader.sides(b, s.look)
         let pad = if b.kind is .Code { 2.0 * s.look.space.code_pad } else { 0.0 }
         // Blocks nested very deeply keep a little room, whatever the window's width.
-        let room = std.num.max(s.reader.width - left - right, 80.0) - pad
+        let room = std.num.max(s.pane.reader.width - left - right, 80.0) - pad
         if row.placed[0].longest_line(b.text) > room + 0.5 { n += 1 }
     }
     n
@@ -125,7 +177,7 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     let most: u64 = 0
     for i in 0..s.tree.entries.len() {
         if s.tree.entries[i].kind is .Folder { continue }
-        s.wanted = .Some(Goal { path: s.tree.entries[i].path.clone() })
+        s.pane.wanted = .Some(Goal { path: s.tree.entries[i].path.clone() })
         // From the click until the frame is ready for the graphics card.
         let click = std.perf.now_ns()
         let _ = ready(mut s, sh)
@@ -133,27 +185,27 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
         let kind = w.step_host_with(s, mut sh, draw)
         times.push(Timing { entry: i, ns: std.perf.now_ns() - click })
         let _ = sh.present_offscreen(mut w, kind, false)
-        if !s.reader.message.is_empty() {
+        if !s.pane.reader.message.is_empty() {
             refused += 1
-            say("  ${s.tree.entries[i].path}: ${s.reader.message}")
+            say("  ${s.tree.entries[i].path}: ${s.pane.reader.message}")
         }
-        if s.reader.rows.len() > most {
-            most = s.reader.rows.len()
+        if s.pane.reader.rows.len() > most {
+            most = s.pane.reader.rows.len()
             longest = i
         }
         // Every picture must decode or say why not.
-        for path in s.reader.pictures() { s.pics.want(path) }
+        for path in s.pane.reader.pictures() { s.pics.want(path) }
         load_pictures_now(mut s, mut sh)
-        for path in s.reader.pictures() { if s.pics.items.get_view(path) is .Some(.Bad { why }) { say("  ${s.tree.entries[i].path}: picture $path: $why") } }
+        for path in s.pane.reader.pictures() { if s.pics.items.get_view(path) is .Some(.Bad { why }) { say("  ${s.tree.entries[i].path}: picture $path: $why") } }
         // Lay out the rest as well, to find notes that crash further down.
-        provide { Ruler.Window(sh.host_handle()) } { s.reader.lay_all(s.pics, s.kind, s.look) }
+        provide { Ruler.Window(sh.host_handle()) } { s.pane.reader.lay_all(s.pics, s.kind, s.look) }
         let path = s.tree.entries[i].path.clone()
         let over = wide_lines(s)
         if over > 0 { say("  $path: $over lines too wide") }
         wide += over
-        pictures += s.reader.pictures().len()
-        for g in s.reader.page.note.groups { if g.kind is .Embed { embeds += 1 } }
-        find_gaps(s.reader.page.note, path, mut gaps)
+        pictures += s.pane.reader.pictures().len()
+        for g in s.pane.reader.page.note.groups { if g.kind is .Embed { embeds += 1 } }
+        find_gaps(s.pane.reader.page.note, path, mut gaps)
     }
     say("$pictures pictures and $embeds embedded notes shown, $wide lines too wide")
     if !gaps.is_empty() { say("${gaps.len()} links and embeds without a file:") }
@@ -167,21 +219,23 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
         keys.push(std.perf.now_ns() - key)
     }
     report("quick open in 10,000 names, per key", move keys)
+    time_search(mut s)
     if times.is_empty() { return true }
     say("${times.len()} notes opened, $refused without text to show")
     times.sort_by { a, b => std.Ord.cmp(b.ns, a.ns) }
     for t in times[0..std.num.min(times.len(), 5)] { say("  ${ms(t.ns)}  ${s.tree.entries[t.entry].path}") }
     let target = if args.note.is_empty() { s.tree.entries[longest].path.clone() } else { args.note.clone() }
-    s.wanted = .Some(Goal { path: target.clone() })
+    s.pane.wanted = .Some(Goal { path: target.clone() })
     let _ = ready(mut s, sh)
-    say("scrolling $target, ${s.reader.rows.len()} rows")
+    say("scrolling $target, ${s.pane.reader.rows.len()} rows")
     time_scroll(mut s, mut sh, mut w)
     if args.edit {
         s.may_edit = true
-        s.reader = Reader.say("")
+        s.pane.reader = Reader.say("")
         s.open(target, "", true)
         let _ = ready(mut s, sh)
         time_typing(mut s, mut sh, mut w)
+        if !try_sides(mut s, mut sh, mut w) { return false }
     }
     let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return true }
     for line in status.lines() { if line.starts_with("VmHWM") { say("memory at most: ${line[6..line.len()].trim()}") } }
