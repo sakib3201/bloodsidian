@@ -129,6 +129,10 @@ test "Markdown being written shows its signs quietly" {
     assert raw_parts("> see [[n|m]] [a](b)") == "sign(> ) sign([[) link(n|m) sign(]]) sign([) link(a) sign(](b))"
     assert raw_parts("2 * 3 * 4, snake_case_name, 5** ") == ""
     assert raw_parts("é **é") == ""
+    // What closes one thing does not open the next.
+    assert raw_parts("**a**, *b*, ***c***, ~~d~~ e") == "sign(**) bold(a) sign(**) sign(*) italic(b) sign(*) sign(***) bold(c) sign(***) sign(~~) italic(d) sign(~~)"
+    let inner = mark_raw("*a **b***", false)
+    assert inner.len() == 6 && inner[3].style.bold && inner[3].style.italic && inner[5].end == 9
     assert mark_raw("**x**", true).is_empty()
 }
 

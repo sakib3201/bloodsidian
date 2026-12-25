@@ -1,5 +1,6 @@
 /// The command line: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check] [--size 1200x800] [--no-motion]`.
-/// A picture may also show the section list, with `--sections`, or quick open, with `--quick TEXT`.
+/// A picture may also show the section list, with `--sections`, quick open, with `--quick TEXT`,
+/// or with `--edit` the cursor in front of some words, with `--at TEXT`.
 namespace bloodsidian
 
 /// `note` is relative to `root`. With `shot`, a picture is written there and no window opens.
@@ -7,7 +8,7 @@ namespace bloodsidian
 /// With `edit`, notes may be changed; without it the app only reads.
 /// With `check`, the app opens every note and times itself, also without a window.
 @derive(Eq, Show)
-pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, edit: bool = false, still: bool = false, off_screen: u64 = 0, sections: bool = false, quick: Option<str> = .None, w: f32 = 0.0, h: f32 = 0.0 }
+pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, edit: bool = false, still: bool = false, off_screen: u64 = 0, sections: bool = false, quick: Option<str> = .None, at: Option<str> = .None, w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn side(text: str) -> Option<f32> {
     let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
@@ -30,9 +31,9 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
             i += 1
             continue
         }
-        if name != "--shot" && name != "--size" && name != "--note" && name != "--quick" && name != "--off-screen" { return .Err("unknown option $name") }
+        if name != "--shot" && name != "--size" && name != "--note" && name != "--quick" && name != "--at" && name != "--off-screen" { return .Err("unknown option $name") }
         let .Some(value) = args.get_cloned(i + 1) else { return .Err("$name needs a value") }
-        if name == "--shot" { out.shot = value } else if name == "--note" { out.note = value } else if name == "--quick" { out.quick = .Some(value) } else if name == "--off-screen" { out.off_screen = seconds(value) } else {
+        if name == "--shot" { out.shot = value } else if name == "--note" { out.note = value } else if name == "--quick" { out.quick = .Some(value) } else if name == "--at" { out.at = .Some(value) } else if name == "--off-screen" { out.off_screen = seconds(value) } else {
             let parts = value.split("x")
             if parts.len() != 2 { return .Err("--size needs a value such as 1200x800") }
             let .Some(w) = side(parts[0]) else { return .Err("--size takes sides from 100 to 4096") }

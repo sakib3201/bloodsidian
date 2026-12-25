@@ -64,7 +64,9 @@ priv fn shifted(at: u64, c: Change) -> u64 { at + c.inserted - c.deleted }
 /// Reads the note again after `c`. `src` is the new text, and `n` must be what the old text was read as. Only the
 /// pieces around the change are read; the rest is kept. The result is what `read` gives.
 pub fn Note.reread(mut n: Note, src: str, c: Change, defined: bool) {
-    if !n.reread_near(src, c, defined) { n = read(src) }
+    // A change can join blocks, so look a little further before reading it all.
+    for more in 0..4 { if n.reread_near(src, c, defined, more) { return } }
+    n = read(src)
 }
 
 /// Takes everything from `at` on out of `v`, without copying it.
@@ -75,8 +77,8 @@ priv fn cut_tail<T>(mut v: Vec<T>, at: u64) -> Vec<T> {
     out
 }
 
-/// False when the change may reach further than its surroundings.
-priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool) -> bool {
+/// Reads the pieces around the change and `more` after them. False, and nothing done, when it may reach further.
+priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool, more: u64) -> bool {
     // A definition may change any link in the note, and the frontmatter where the note starts.
     if defined || may_define(src) || c.at < n.front + 4 || (n.front == 0 && src.starts_with("---")) || n.pieces.is_empty() { return false }
     // Begin one piece before the change, because the two may join.
@@ -88,6 +90,7 @@ priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool) -> boo
     // Stop after a piece that the change did not touch. If it still starts where it did, all after it is as it was.
     let to = from
     while to < n.pieces.len() && n.pieces[to].start <= c.at + c.deleted { to += 1 }
+    to = std.num.min(to + more, n.pieces.len())
     // Empty lines may belong to a block too, such as code without its closing fence, so read up to the next piece.
     let end = if to + 1 < n.pieces.len() { shifted(n.pieces[to + 1].start, c) } else { src.len() }
     let part = read_from(src[start..end], start)

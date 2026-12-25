@@ -175,7 +175,7 @@ fn Reader.mark_places(mut r: Reader, d: Draft, pics: Pictures, kind: Type, look:
     r.glow = []
     let src = d.text()
     if r.point_of(d.sel.caret, src, pics, kind, look) is .Some(p) {
-        r.caret = .Some(Mark { row: p.row, at: ui.Rect { x: p.x - look.space.caret / 2.0, y: p.y, w: look.space.caret, h: p.h } })
+        r.caret = .Some(Mark { row: p.row, at: ui.Rect { x: std.num.max(p.x - look.space.caret / 2.0, 0.0), y: p.y, w: look.space.caret, h: p.h } })
     }
     if !d.has_selection() { return }
     let (low, high) = (d.low(), d.high())

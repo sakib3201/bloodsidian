@@ -63,6 +63,12 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys
         load_pictures_now(mut s, mut sh)
     }
     let _ = ready(mut s, sh)
+    if args.at is .Some(words) && s.open_draft() is .Some(i) {
+        s.editing = true
+        s.drafts[i].go(s.drafts[i].text().find(words) ?? 0, false)
+        s.add_op(.Release)
+        let _ = ready(mut s, sh)
+    }
     let scene = ui.Scene.new<Msg>(saved.width, saved.height)
     scene.prefer(.Instant)
     if args.quick is .Some(text) { s.search(text) }

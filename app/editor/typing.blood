@@ -193,10 +193,13 @@ pub fn State.run_ops(mut s: State) needs { vault.Files, Ruler, Board } {
     let ops: Vec<(str, Op)> = []
     std.mem.swap(mut ops, mut s.ops)
     let done = false
+    let follow = false
     let here = s.path()
     for (path, op) in move ops {
         let i: Option<u64> = if s.reader.page.path == path { s.open_draft() } else { .None }
         if i is .Some(at) {
+            // Saving, copying and letting go leave the view where it is.
+            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. }) { follow = true }
             s.run_op(at, op)
             done = true
         } else if path == here && s.wanted is .Some(_) { s.ops.push((path, op)) }
@@ -206,7 +209,7 @@ pub fn State.run_ops(mut s: State) needs { vault.Files, Ruler, Board } {
     // Typed just before another note was opened: this one is left, so it is saved at once.
     if s.drafts[i].path != here { s.drafts[i].due_ns = 1 }
     s.lay_draft(i)
-    s.follow_caret(i)
+    if follow { s.follow_caret(i) }
 }
 
 /// Shows the draft as it is now, with its rows laid out. When only the cursor moved to another piece, it stays at
