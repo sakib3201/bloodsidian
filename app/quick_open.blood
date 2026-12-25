@@ -62,6 +62,11 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
                 v.field("field", "Open a note", q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .QuickType { text } }
+                // The field would keep these keys, so it is told what they do here.
+                v.on_key(.Up, ui.Mods {}, .QuickStep { down: false })
+                v.on_key(.Down, ui.Mods {}, .QuickStep { down: true })
+                v.on_key(.Enter, ui.Mods {}, .QuickEnter)
+                v.on_key(.Escape, ui.Mods {}, .QuickClose)
             }
             for i in 0..q.hits.len() { draw_hit(q.hits[i], i, i == q.chosen, w - 2.0 * sp.quick_pad, look, mut v) }
             if q.hits.is_empty() {

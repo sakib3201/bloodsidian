@@ -224,3 +224,28 @@ priv fn link_middle(s: State, words: str) -> (f32, f32) {
     let top = ui.engine.points(s.reader.list.rows.top(1)) + s.reader.rows[1].above
     (s.side_width() + s.look.space.side + r.x + r.w / 2.0, s.look.space.tabs + top + (r.line.to_f32() + 0.5) * p.line)
 }
+
+test "quick open works with the keyboard alone" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = garden()
+        s.open("a.md", "", false)
+        send(mut s, .Top)
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // The field takes the keyboard once its fade has begun.
+        w.input_with(mut s, .Tick { now_ns: 40_000_000 }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Commit { text: "md" }, draw, update)
+        assert s.quick.text == "md"
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let before = s.quick.chosen
+        w.input_with(mut s, .Key { key: .Down }, draw, update)
+        assert s.quick.chosen == before + 1
+        let wanted = s.quick.hits[1].clone()
+        w.input_with(mut s, .Key { key: .Enter }, draw, update)
+        assert !s.quick.on && s.path() == wanted
+    }
+}

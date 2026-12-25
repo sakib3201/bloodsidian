@@ -41,6 +41,14 @@ shot OUT NOTE="Every block.md" *ARGS: build
 open-all VAULT="testdata/vault": build
     tools/open-all.sh {{quote(VAULT)}}
 
+# Run the window loop off screen while files change, and check saving and reopening
+try-loop: build
+    tools/try-loop.sh
+
+# Build a graphics library that reserves less memory (needs Rust, takes minutes)
+light-graphics:
+    tools/light-wgpu.sh
+
 # Time scrolling through a 2,000-block note, without a window
 scroll-measure: build _big-note
     ./bin/bloodsidian bin/big --check --size 1920x1080
