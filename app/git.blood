@@ -84,6 +84,8 @@ fn State.act_on_git(mut s: State, act: GitAct) {
         .Open => {
             s.quick.on = false
             s.find.on = false
+            s.graph.on = false
+            s.looks.on = false
             s.git.on = true
             s.git.part = .Changes
             s.git.ticked = []
@@ -247,6 +249,7 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
     let inner = w - 2.0 * sp.quick_pad
     let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
     v.col("git", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.1 }, style: veil }) { mut v =>
+        draw_keys(s, mut v)
         let box = v.style(ui.Style {
             pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true

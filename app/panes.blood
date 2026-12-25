@@ -107,7 +107,7 @@ const PANE_MIN: f32 = 240.0
 fn State.divide(mut s: State, x: f32) {
     let room = s.width - s.side_width() - s.look.space.grip
     if room < 2.0 * PANE_MIN { return }
-    s.share = std.num.clamp(x - s.side_width(), PANE_MIN, room - PANE_MIN) / room
+    s.share = std.num.clamp(x - (if s.look.layout.sidebar_right { 0.0 } else { s.side_width() }), PANE_MIN, room - PANE_MIN) / room
     s.touched = true
 }
 

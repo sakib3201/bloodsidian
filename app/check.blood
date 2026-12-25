@@ -134,6 +134,35 @@ priv fn time_search(mut s: State) needs { std.sys.Stdio, vault.Files } {
     report("search in ten times as much", move ten)
 }
 
+/// Times reading all links, placing the notes, and moving through the graph.
+priv fn time_graph(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, std.sys.Stdio, vault.Files, std.os.Libc } {
+    s.act_on_graph(.Open)
+    let from = std.perf.now_ns()
+    while s.run_graph() {}
+    let read = std.perf.now_ns()
+    let jobs: Vec<GraphJob> = []
+    std.mem.swap(mut jobs, mut s.graph.jobs)
+    for job in move jobs { s.hear_graph(place_job(job)) }
+    say("graph: ${s.graph.web.paths.len()} notes and ${s.graph.web.ties.len()} links, found in ${ms(read - from)}, placed in ${ms(std.perf.now_ns() - read)}")
+    s.now += 1_000_000_000
+    let cpu: Vec<u64> = []
+    let (x, y) = (s.width / 2.0, s.height / 2.0)
+    let begun = std.perf.now_ns()
+    for f in 0..300 {
+        let start = cpu_ns()
+        if f < 100 { w.input_with(mut s, .Move { x: x + f.to_f32() * 3.0 - 150.0, y }, draw, update) }
+        else if f < 200 { w.input_with(mut s, .Wheel { x, y, dy: if f % 50 < 25 { -40.0 } else { 40.0 } }, draw, update) }
+        else { let _ = update(mut s, .Graph { act: .Pan { x: if f % 40 < 20 { 12.0 } else { -12.0 }, y: 4.0 } }, ui.Cmds.new<Msg>()) }
+        w.invalidate()
+        let kind = w.step_host_with(s, mut sh, draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+        cpu.push(cpu_ns() - start)
+    }
+    report("graph, processor work per frame", move cpu)
+    say("graph: with the graphics chip ${ms((std.perf.now_ns() - begun) / 300)} for each frame")
+    s.act_on_graph(.Close)
+}
+
 /// Counts the diagrams, charts and formulas of the open note: how many of each kind there are, and how many are drawn.
 priv fn count_pictures(s: State, path: str, mut all: std.Map<str, (u64, u64)>, mut why: Vec<str>) {
     for row in s.pane.reader.rows {
@@ -255,6 +284,7 @@ pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
     let _ = ready(mut s, sh)
     say("scrolling $target, ${s.pane.reader.rows.len()} rows")
     time_scroll(mut s, mut sh, mut w)
+    time_graph(mut s, mut sh, mut w)
     if args.edit {
         s.may_edit = true
         s.pane.reader = Reader.say("")

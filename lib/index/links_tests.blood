@@ -1,0 +1,53 @@
+namespace index
+
+test "links are found, and code is left alone" {
+    assert links_in("[[Garden plan]] and [[Kiln notes|the kiln]], ![[Quote#Part]]\n[x](Boat%20notes.md) [w](https://example.org)") == ["Garden plan", "Kiln notes", "Quote", "Boat notes.md"]
+    assert links_in("a `[[no]]` b ``x ` [[no]]`` c [[yes]]\n```\n[[no]]\n```\n[[also]]").len() == 2
+    assert links_in("> ```\n> [[no]]\n> ```\n[[yes]]\n~~~~\n~~~\n[[no]]\n~~~~\n[[too]]") == ["yes", "too"]
+    assert links_in("\\[[no]] [[]] [[open").is_empty()
+    assert links_in("| [[A\\|b]] |") == ["A"]
+    assert links_in("a lone ` and [[yes]]") == ["yes"]
+}
+
+priv fn small() -> Books {
+    let l = Books {}
+    l.put("B.md", "[[A]] [[A]] [[C]] [[B]] [[Nothing]]", [])
+    l.put("A.md", "[[B]]", [])
+    l.put("D.md", "alone", [])
+    l.put("C.md", "", [])
+    l.put("E.md", "[[C]]", [])
+    l
+}
+
+test "a link with an address leads to the note as well" {
+    let l = Books {}
+    l.put("Boat notes.md", "", [])
+    l.put("Home.md", "[x](Boat%20notes.md#Hull) and [y](https://example.org/Boat%20notes.md)", [])
+    let w = l.web(Index.new(["Boat notes.md", "Home.md"]))
+    assert w.ties == [Tie { a: 0, b: 1, count: 1 }]
+}
+
+test "the web counts links both ways, and does not depend on the order of reading" {
+    let l = small()
+    let paths: Vec<str> = ["A.md", "B.md", "C.md", "D.md", "E.md"]
+    let w = l.web(Index.new(paths))
+    assert w.paths == paths
+    assert w.ties == [Tie { a: 0, b: 1, count: 3 }, Tie { a: 1, b: 2, count: 1 }, Tie { a: 2, b: 4, count: 1 }]
+    assert w.near[1] == [0, 2] && w.near[3].is_empty()
+    l.docs.reverse()
+    assert l.web(Index.new(paths)) == w
+    let rev = l.rev
+    l.put("D.md", "[[A]]", [])
+    assert l.rev > rev && l.web(Index.new(paths)).ties.len() == 4
+    l.drop("B.md")
+    assert l.web(Index.new(paths)).paths.len() == 4
+}
+
+test "around a note is only what is near" {
+    let w = small().web(Index.new(["A.md", "B.md", "C.md", "D.md", "E.md"]))
+    let one = w.around("A.md", 1)
+    assert one.paths == ["A.md", "B.md"] && one.ties.len() == 1
+    let two = w.around("A.md", 2)
+    assert two.paths == ["A.md", "B.md", "C.md"] && two.near[2] == [1]
+    assert w.around("D.md", 2).paths == ["D.md"] && w.around("Nothing.md", 2) == Web {}
+}

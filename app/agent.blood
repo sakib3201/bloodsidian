@@ -17,13 +17,23 @@ priv fn line_of(text: str, at: u64) -> u64 {
     n
 }
 
-priv fn refused(why: str) -> Result<str, bridge.Trouble> { .Err(bridge.Trouble { code: bridge.REFUSED, message: why.clone() }) }
+fn refused(why: str) -> Result<str, bridge.Trouble> { .Err(bridge.Trouble { code: bridge.REFUSED, message: why.clone() }) }
 
 priv fn arg(params: str, name: str) -> Option<str> {
     try {
         let bytes = std.bytes.of_str(params)
         let c = std.json.Cursor.new(bytes.view_of())
         while c.next_field()? is .Some(f) { if f.key_str()? == name { return .Some(f.value.as_str()?) } }
+        .None
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// An argument that is no text, as JSON.
+priv fn raw_arg(params: str, name: str) -> Option<str> {
+    try {
+        let bytes = std.bytes.of_str(params)
+        let c = std.json.Cursor.new(bytes.view_of())
+        while c.next_field()? is .Some(f) { if f.key_str()? == name { return .Some(std.text.from_utf8_slice(f.value.raw()?) ?? "") } }
         .None
     } catch { std.json.Bad { .. } => .None }
 }
@@ -50,6 +60,8 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
         }
         "replace_selection" => s.agent_replaces(params)
         "insert_block" => s.agent_inserts(params)
+        "get_look" => .Ok(s.tell_look())
+        "change_look" => s.agent_looks(arg(params, "who") ?? "An agent", raw_arg(params, "changes") ?? "")
         _ => .Err(bridge.Trouble { code: bridge.NO_METHOD, message: "Bloodsidian cannot do $method." })
     }
 }

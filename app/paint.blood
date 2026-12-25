@@ -231,7 +231,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         // The marker of a list item stands outside the box.
         draw_marker(b, r.spans[own].left, y, look, mut v)
     } else { draw_marker(b, x, y, look, mut v) }
-    let here = Pen { x, y, top, bottom, ink: if quoted || is_step_mark(b) || b.kind is .Html { c.muted } else { c.text } }
+    let here = Pen { x, y, top, bottom, ink: if quoted || is_step_mark(b) || b.kind is .Html { c.muted } else if b.kind is .Heading { .. } || (b.kind is .Raw { level, .. } && level > 0) { c.heading } else { c.text } }
     if !(b.kind is .Code || b.kind is .Raw { .. } || row.extra.picture is .Some(_)) { draw_glow(r, at, look, mut v) }
     if b.kind is .Rule {
         rule(x, y, w, c.rule, look, mut v)

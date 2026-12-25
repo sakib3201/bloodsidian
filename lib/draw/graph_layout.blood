@@ -1,0 +1,126 @@
+/// Places the notes of a graph: linked ones near each other, all others apart. The same graph always gives the same picture.
+namespace draw
+
+/// How far apart two linked notes like to be, in points.
+const APART: f32 = 46.0
+/// A group of notes is treated as one when it is this much farther away than it is wide.
+const COARSE: f32 = 1.1
+
+/// A square of the plane, and what is in it. `first` is the first of its four parts, or 0.
+@derive(Copy)
+priv struct Cell { x: f32, y: f32, size: f32, sum_x: f32 = 0.0, sum_y: f32 = 0.0, mass: f32 = 0.0, first: u64 = 0, only: u64 = 0 }
+
+/// Cuts the plane into squares, smaller where there is more.
+priv fn sort_into_cells(at: Vec<Pt>, mut cells: Vec<Cell>) {
+    let (left, top, right, bottom) = (at[0].x, at[0].y, at[0].x, at[0].y)
+    for p in at {
+        left = std.num.min(left, p.x)
+        top = std.num.min(top, p.y)
+        right = std.num.max(right, p.x)
+        bottom = std.num.max(bottom, p.y)
+    }
+    cells.clear()
+    cells.push(Cell { x: left, y: top, size: std.num.max(std.num.max(right - left, bottom - top), 1.0) * 1.001 })
+    for i in 0..at.len() {
+        let p = at[i]
+        let c: u64 = 0
+        let deep: u64 = 0
+        loop {
+            let was = cells[c]
+            cells[c].sum_x += p.x
+            cells[c].sum_y += p.y
+            cells[c].mass += 1.0
+            if was.mass == 0.0 {
+                cells[c].only = i
+                break
+            }
+            // Notes at nearly the same place share a square.
+            if deep > 20 { break }
+            if was.first == 0 {
+                let half = was.size / 2.0
+                let first = cells.len()
+                cells[c].first = first
+                for q in 0u64..4 { cells.push(Cell { x: was.x + (if q % 2 == 1 { half } else { 0.0 }), y: was.y + (if q > 1 { half } else { 0.0 }), size: half }) }
+                let old = at[was.only]
+                let to = first + quarter(cells[c], old)
+                cells[to].sum_x = old.x
+                cells[to].sum_y = old.y
+                cells[to].mass = 1.0
+                cells[to].only = was.only
+            }
+            c = cells[c].first + quarter(cells[c], p)
+            deep += 1
+        }
+    }
+}
+
+priv fn quarter(c: Cell, p: Pt) -> u64 { (if p.x >= c.x + c.size / 2.0 { 1u64 } else { 0u64 }) + (if p.y >= c.y + c.size / 2.0 { 2u64 } else { 0u64 }) }
+
+/// Where each of `count` notes goes. `ties` are pairs of linked notes.
+pub fn place_graph(count: u64, ties: Vec<(u64, u64)>) -> Vec<Pt> {
+    let at: Vec<Pt> = []
+    // They start on a spiral, like the seeds of a sunflower: evenly, and never at the same place.
+    for i in 0..count {
+        let n = i.to_f32()
+        let r = APART * 0.7 * std.f32.sqrt(n + 0.5)
+        at.push(Pt { x: r * std.f32.cos(n * 2.3999632), y: r * std.f32.sin(n * 2.3999632) })
+    }
+    if count < 2 { return at }
+    let degree: Vec<f32> = [0.0 for _ in at]
+    for (a, b) in ties {
+        degree[a] += 1.0
+        degree[b] += 1.0
+    }
+    let rounds: u64 = if count > 3000 { 160 } else if count > 800 { 240 } else { 400 }
+    let push: Vec<Pt> = [Pt {} for _ in at]
+    let cells: Vec<Cell> = []
+    let todo: Vec<u64> = []
+    for round in 0..rounds {
+        // Large steps first, then smaller and smaller ones.
+        let left = 1.0 - round.to_f32() / rounds.to_f32()
+        let step = APART * (0.02 + 1.2 * left * left)
+        sort_into_cells(at, mut cells)
+        for i in 0..count {
+            let p = at[i]
+            let (fx, fy) = (0.0f32, 0.0f32)
+            todo.clear()
+            todo.push(0)
+            while !todo.is_empty() {
+                let n = todo[todo.len() - 1]
+                todo.truncate(todo.len() - 1)
+                let c = cells[n]
+                if c.mass == 0.0 || (c.first == 0 && c.mass == 1.0 && c.only == i) { continue }
+                let dx = p.x - c.sum_x / c.mass
+                let dy = p.y - c.sum_y / c.mass
+                let far = dx * dx + dy * dy
+                if c.first != 0 && c.size * c.size > far * COARSE * COARSE {
+                    for q in 0u64..4 { todo.push(c.first + q) }
+                    continue
+                }
+                let f = APART * APART * c.mass / std.num.max(far, 1.0)
+                fx += dx * f
+                fy += dy * f
+            }
+            // A light pull to the middle keeps notes without links from drifting away.
+            push[i] = Pt { x: fx - p.x * 0.7, y: fy - p.y * 0.7 }
+        }
+        for (a, b) in ties {
+            let (dx, dy) = (at[b].x - at[a].x, at[b].y - at[a].y)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            // Notes with many links pull less with each one, so that they do not crush what is around them.
+            let f = far / APART * 1.5 / std.f32.sqrt(std.num.min(degree[a], degree[b]))
+            push[a].x += dx * f
+            push[a].y += dy * f
+            push[b].x -= dx * f
+            push[b].y -= dy * f
+        }
+        for i in 0..count {
+            let long = std.f32.sqrt(push[i].x * push[i].x + push[i].y * push[i].y)
+            if long < 0.0001 { continue }
+            let go = std.num.min(long * 0.08, step) / long
+            at[i].x += push[i].x * go
+            at[i].y += push[i].y * go
+        }
+    }
+    at
+}

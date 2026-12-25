@@ -43,6 +43,12 @@
   the clock for steps, `lib/draw/tween.blood` what lies between two pictures. `Pictures.still` turns everything off.
   Panels fade with `State.risen`, never with `fade_enter`: Blood gives no keyboard to what is not visible yet.
   `--show playing|played|steps` draws a moment of it; `app/motion_tests.blood` presses keys during every movement.
+- **Graph:** `lib/index/links.blood` finds the links, `lib/draw/graph_layout.blood` places the notes on a thread of its own, always
+  the same way, and `app/graph.blood` draws them. `--show graph|near` draws it; `just open-all` times it.
+- **The look:** `lib/theme/settings.blood` names every setting that may change and refuses what could not be read or used; add new
+  colours and sizes there as well. `app/look.blood` wears, undoes and lists changes; `lib/state/look_file.blood` alone writes
+  `~/.config/bloodsidian/look.json`. Runs without a window touch it only when `XDG_CONFIG_HOME` is set. `--show look` draws the list.
+- **Keys in panels:** a panel that covers the window holds back all other keys, so call `draw_keys` inside each panel.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.

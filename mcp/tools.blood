@@ -7,7 +7,7 @@ struct Arg { name: str, kind: str = "string", about: str, must: bool = false }
 /// `writes` is true for tools that change a note.
 struct Tool { name: str, about: str, args: Vec<Arg> = [], writes: bool = false }
 
-const ABOUT: str = "Bloodsidian is a note app that is open on the user's screen. Start with get_context: it tells which note is open and what the user selected. Notes are Markdown. To change one, give the version you last saw; if the note changed since, nothing is written and you get the new text. Every change shows at once, and the user can undo it with one key. A code block with the language psycho is a small JavaScript program that shows controls, charts and shapes in the note: test it with check_script before you insert it."
+const ABOUT: str = "Bloodsidian is a note app that is open on the user's screen. Start with get_context: it tells which note is open and what the user selected. Notes are Markdown. To change one, give the version you last saw; if the note changed since, nothing is written and you get the new text. Every change shows at once, and the user can undo it with one key. When the user wants the app itself to look different, use get_look and change_look. A code block with the language psycho is a small JavaScript program that shows controls, charts and shapes in the note: test it with check_script before you insert it."
 
 fn tools() -> Vec<Tool> {
     [
@@ -21,6 +21,11 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "insert_block", writes: true, about: "Adds Markdown as its own block to the open note, with empty lines around it."
             args: [Arg { name: "text", about: "The new block, as Markdown.", must: true }, Arg { name: "version", about: "The note's version this change was made for.", must: true }, Arg { name: "after_text", about: "A text that occurs once in the note: the new block goes under the block with this text. Leave it out to insert under the cursor, or at the end when the cursor is not in the note." }]
+        }
+        Tool { name: "get_look", about: "How the app looks: every colour, size, space and part that can be changed, with its value now and what is allowed, and the last changes." }
+        Tool {
+            name: "change_look", writes: true, about: "Changes how the app looks, at once and for all notes. Letters that would be hard to read and hidden parts that the app needs are refused, with the reason. The user can undo it with one key."
+            args: [Arg { name: "changes", kind: "object", about: "The settings to change and their new values, such as {\"color.heading\": \"#ffb38a\", \"layout.sidebar_width\": 230}. null brings back the default. get_look has the names.", must: true }]
         }
         Tool {
             name: "check_script", about: "Runs a script for a psycho block without the app, under the same limits, and tells which controls and results it shows or what is wrong with it."

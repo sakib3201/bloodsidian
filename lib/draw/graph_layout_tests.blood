@@ -1,0 +1,37 @@
+namespace draw
+
+priv fn far(a: Pt, b: Pt) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
+
+test "linked notes are nearer than others, and the picture is always the same" {
+    // Two groups of ten, with one link between them.
+    let ties: Vec<(u64, u64)> = [(0, 10)]
+    for g in [0u64, 10] { for i in 0u64..10 { for j in i + 1..10 { if j - i < 4 { ties.push((g + i, g + j)) } } } }
+    let at = place_graph(22, ties)
+    assert at == place_graph(22, ties)
+    let (near, wide, n, m) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for i in 0u64..10 {
+        for j in i + 1..10 { near += far(at[i], at[j]); n += 1.0 }
+        for j in 10u64..20 { wide += far(at[i], at[j]); m += 1.0 }
+    }
+    assert near / n * 1.4 < wide / m
+    for i in 0..at.len() { for j in i + 1..at.len() { assert far(at[i], at[j]) > 8.0 } }
+    assert place_graph(0, []).is_empty() && place_graph(1, []).len() == 1
+}
+
+test "five thousand notes are placed, none is lost and none lies on another" {
+    let ties: Vec<(u64, u64)> = []
+    let x: u64 = 7
+    for i in 1u64..5000 {
+        for _ in 0..3 {
+            x = (x * 1103515245 + 12345) % 2147483648
+            // Most links go to a few well-known notes, as in a real vault.
+            let to = (x / 65536) % (if x % 3 == 0 { 40 } else { i })
+            if to < i { ties.push((to, i)) }
+        }
+    }
+    let at = place_graph(5000, ties)
+    assert at.len() == 5000
+    let most: f32 = 0.0
+    for p in at { most = std.num.max(most, std.num.max(std.f32.abs(p.x), std.f32.abs(p.y))) }
+    assert most > 500.0 && most < 20000.0
+}

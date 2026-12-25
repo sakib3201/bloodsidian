@@ -286,6 +286,17 @@ priv fn Reader.build_list(mut r: Reader, view: f32, look: theme.Theme) {
     r.list = ui.VList.from(r.rows.len() + 2, 0, heights, [false for _ in heights], view, AHEAD)
 }
 
+/// Lays everything out again for another look. The same words stay at the top.
+fn Reader.dress(mut r: Reader, view: f32, look: theme.Theme) {
+    if r.rows.is_empty() {
+        r.head = props_height(r.props.len(), r.open, look)
+        return
+    }
+    let spot = if r.goal is .Some(g) { g } else { r.spot() }
+    r.build(view, look)
+    r.goal = .Some(spot)
+}
+
 /// Opens or folds a callout. What is at the top of the view stays there.
 pub fn Reader.fold(mut r: Reader, group: u64, view: f32, look: theme.Theme) {
     if group >= r.folded.len() { return }

@@ -1,0 +1,124 @@
+namespace bloodsidian
+
+priv const LOOKS: str = "/home/me/.config/bloodsidian"
+
+/// Looks at the file, whatever the time.
+priv fn tend(mut s: State) needs { state.LookFile, state.Shelf, std.sys.Clock } {
+    s.looks.next = 0
+    let _ = s.tend_look(s.now)
+}
+
+test "a look from an editor is worn at once, and a damaged one changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        let s = moving_desk()
+        tend(mut s)
+        assert s.look == theme.Theme.dark() && !std.sys.Fs.exists(LOOKS)?
+        put("$LOOKS/look.json", "{\"color.heading\": \"#ffb38a\", \"size.body\": 24}")
+        tend(mut s)
+        assert s.look.color.heading == 0xffb38a && s.kind.kit.look == s.look && s.looks.log.steps[0].who == "The file"
+        // Every row is laid out again for the larger letters.
+        beat(mut s)
+        assert s.pane.reader.rows[0].laid
+        for bad in ["{\"color.heading\": ", "{\"color.text\": \"#111111\"}", "{\"layout.hide\": \"sidebar\"}"] {
+            put("$LOOKS/look.json", bad)
+            tend(mut s)
+            assert s.look.color.heading == 0xffb38a && !s.looks.trouble.is_empty() && s.notice.contains("look.json")
+            // Nothing is written over it, and agents have to wait.
+            assert std.sys.Fs.read_text("$LOOKS/look.json")? == bad
+            assert s.answer_agent("change_look", "{\"changes\":{\"size.body\":20}}") is .Err(_)
+        }
+        let _ = update(mut s, .Look { act: .Undo }, ui.Cmds.new<Msg>())
+        tend(mut s)
+        assert s.looks.trouble.is_empty() && std.sys.Fs.read_text("$LOOKS/look.json")?.contains("ffb38a") && s.look.text.body.size == 24.0
+    }
+}
+
+test "an agent changes the look, one key undoes it, and the list outlives the app" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        let s = moving_desk()
+        tend(mut s)
+        s.side = .Some(400.0)
+        assert s.answer_agent("change_look", "{\"who\":\"Claude\",\"changes\":{\"color.heading\":\"#ffb38a\",\"layout.sidebar_width\":230}}") is .Ok(_)
+        assert s.look.color.heading == 0xffb38a && s.side_width() == 230.0 && s.notice.contains("Claude")
+        assert s.answer_agent("change_look", "{\"changes\":{\"color.heading\":null,\"layout.sidebar_side\":\"right\"}}") is .Ok(_)
+        assert s.look.color.heading == 0xe8e8ea && s.pane_box(false).0 == 0.0
+        tend(mut s)
+        assert theme.read_changes(std.sys.Fs.read_text("$LOOKS/look.json")?) is .Ok(l) && l.len() == 2
+        assert s.answer_agent("get_look", "{}") is .Ok(told) && told.contains("\"layout.sidebar_width\",\"now\":\"230\",\"default\":\"292\"") && told.contains("Claude")
+        // What would make the app unusable is refused, and nothing of it is done.
+        for bad in ["{\"color.text\":\"#1a1a1a\",\"size.body\":25}", "{\"layout.hide\":\"tabs\"}", "{\"size.body\":500}", "{\"layout.nothing\":1}", "{}", "7", "{\"size.body\":{}}"] {
+            assert s.answer_agent("change_look", "{\"changes\":$bad}") is .Err(t) && !t.message.is_empty()
+        }
+        assert s.look.text.body.size == 19.0
+        // The app starts again: the look and the list are still there.
+        let later = moving_desk()
+        tend(mut later)
+        assert later.look == s.look && later.looks.log.steps.len() == 2 && later.looks.log.now == 2
+        let undo = Msg.Look { act: .Undo }
+        let _ = update(mut later, move undo, ui.Cmds.new<Msg>())
+        assert later.look.color.heading == 0xffb38a && !later.look.layout.sidebar_right
+        let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
+        assert later.look == theme.Theme.dark()
+        let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
+        assert later.notice.contains("no change")
+        // Any look in the list can be chosen again.
+        let _ = update(mut later, .Look { act: .Pick { row: 0 } }, ui.Cmds.new<Msg>())
+        tend(mut later)
+        assert later.look == s.look && later.looks.log.now == 2
+        // The first window hears of it from the file.
+        let _ = update(mut later, .Look { act: .Plain }, ui.Cmds.new<Msg>())
+        tend(mut later)
+        tend(mut s)
+        assert s.look == theme.Theme.dark() && s.looks.log.steps.len() == 3 && s.looks.log == later.looks.log
+    }
+}
+
+test "the keys that bring back a look work while anything else is open" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        let w = ui.Scene.new<Msg>(1400.0, 1000.0)
+        let shell = ui.FakeShell {}
+        let ctrl_alt = ui.Mods { cmd: true, opt: true }
+        for open in 0u64..6 {
+            let all: Vec<theme.Change> = [theme.Change { name: "size.body", value: "25" }]
+            assert s.change_look("An agent", all) is .Ok(_)
+            let msg: Msg = match open { 0 => .Noted, 1 => .QuickOpen, 2 => .FindOpen, 3 => .Git { act: .Open }, 4 => .Look { act: .Open }, _ => .Graph { act: .Open } }
+            let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ctrl_alt }, draw, update)
+            assert s.look == theme.Theme.dark()
+            assert s.change_look("An agent", all) is .Ok(_)
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Char { ch: '0' }, mods: ctrl_alt }, draw, update)
+            assert s.look == theme.Theme.dark()
+            s.quick.on = false
+            s.find.on = false
+            s.git.on = false
+            s.looks.on = false
+            s.graph.on = false
+        }
+        // Without a text field, only the keys that the panel itself names can reach it.
+        for open in 0u64..4 {
+            let msg: Msg = match open { 0 => .Git { act: .Show { part: .Commits } }, 1 => .Look { act: .Open }, 2 => .Graph { act: .Open }, _ => .Noted }
+            if open == 0 { let _ = update(mut s, .Git { act: .Open }, ui.Cmds.new<Msg>()) }
+            let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+            if open == 3 { s.large = .Some(draw.Drawing { w: 10.0, h: 10.0 }) }
+            assert s.has_panel()
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            if open == 1 {
+                w.input_with(mut s, .Key { key: .Down }, draw, update)
+                assert s.looks.chosen == 1
+            }
+            if open == 2 {
+                let was = s.graph.mid.x
+                w.input_with(mut s, .Key { key: .Right }, draw, update)
+                assert s.graph.mid.x > was
+            }
+            w.input_with(mut s, .Key { key: .Escape }, draw, update)
+            assert !s.has_panel()
+        }
+    }
+}

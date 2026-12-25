@@ -99,7 +99,7 @@ pub fn State.tick(mut s: State, now: u64) -> bool {
     s.now = now
     let moved = false
     for x in mut s.pics.plays { if x.player.advance(dt) { moved = true } }
-    let moves = !s.pics.still && (now < s.rose + motion_ns(s.look) || s.pane.moves(now, s.look) || (s.other is .Some(p) && p.moves(now, s.look)))
+    let moves = !s.pics.still && (now < s.rose + motion_ns(s.look) || (s.graph.on && now < s.graph.since + motion_ns(s.look)) || s.pane.moves(now, s.look) || (s.other is .Some(p) && p.moves(now, s.look)))
     // One more picture shows the end.
     let again = moves || s.moving
     s.moving = moves
@@ -114,7 +114,7 @@ pub fn State.is_moving(s: State) -> bool {
 }
 
 /// Whether a panel is open that lies over the notes.
-fn State.has_panel(s: State) -> bool { s.quick.on || s.find.on || s.git.on || s.ask.on is .Some(_) }
+fn State.has_panel(s: State) -> bool { s.quick.on || s.find.on || s.git.on || s.looks.on || s.graph.on || s.large is .Some(_) || s.ask.on is .Some(_) }
 
 /// How clear the open panel is. It never begins at nothing: Blood gives the keyboard only to what can be seen, and
 /// letters typed right after Ctrl+O must arrive.

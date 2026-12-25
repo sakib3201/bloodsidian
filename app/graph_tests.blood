@@ -1,0 +1,70 @@
+namespace bloodsidian
+
+/// Does what the thread beside the window does.
+priv fn settle_graph(mut s: State) needs { vault.Files } {
+    while s.run_graph() {}
+    let jobs: Vec<GraphJob> = []
+    std.mem.swap(mut jobs, mut s.graph.jobs)
+    for job in move jobs { s.hear_graph(place_job(job)) }
+}
+
+priv fn do_graph(mut s: State, act: GraphAct) needs { vault.Files } {
+    let _ = update(mut s, .Graph { act }, ui.Cmds.new<Msg>())
+    settle_graph(mut s)
+}
+
+test "the graph shows all notes, zooms around the pointer, and a click opens a note" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        put("/m/one.md", "[[two]] and [[moving]]")
+        put("/m/two.md", "alone")
+        s.refresh(vault.list_all("/m"))
+        do_graph(mut s, .Open)
+        let n = s.graph.web.paths.len()
+        assert n == s.lib.notes && s.graph.at.len() == n && s.graph.web.ties.len() >= 2
+        let i = s.graph.web.paths.find_index() { p => p == "two.md" } ?? 0
+        let p = s.graph_point(i, 1.0)
+        do_graph(mut s, .Zoom { x: p.x, y: p.y, by: 1.5 })
+        let q = s.graph_point(i, 1.0)
+        assert std.f32.abs(p.x - q.x) < 0.1 && std.f32.abs(p.y - q.y) < 0.1
+        do_graph(mut s, .Move { x: p.x + 1.0, y: p.y })
+        assert s.graph.over == .Some(i)
+        // Dragging moves everything, and is no click.
+        do_graph(mut s, .Down { x: p.x, y: p.y })
+        do_graph(mut s, .Move { x: p.x + 40.0, y: p.y + 20.0 })
+        do_graph(mut s, .Up)
+        assert s.graph.on
+        let moved = s.graph_point(i, 1.0)
+        assert std.f32.abs(moved.x - p.x - 40.0) < 0.1 && std.f32.abs(moved.y - p.y - 20.0) < 0.1
+        do_graph(mut s, .Down { x: moved.x, y: moved.y })
+        do_graph(mut s, .Up)
+        assert !s.graph.on && s.path() == "two.md"
+    }
+}
+
+test "the graph follows changed notes, and can show only what is near" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        put("/m/one.md", "[[two]]")
+        put("/m/two.md", "alone")
+        s.refresh(vault.list_all("/m"))
+        s.open("one.md", "", false)
+        beat(mut s)
+        do_graph(mut s, .Open)
+        do_graph(mut s, .Near)
+        assert s.graph.web.paths == ["one.md", "two.md"]
+        let ties = s.graph.web.ties.len()
+        put("/m/two.md", "[[moving]]")
+        s.heard(["two.md"])
+        settle_graph(mut s)
+        assert s.graph.web.ties.len() == ties + 1 && s.graph.web.paths.len() == 3
+        // A change without a new link places nothing again.
+        let id = s.graph.id
+        put("/m/two.md", "[[moving]] and words")
+        s.heard(["two.md"])
+        settle_graph(mut s)
+        assert s.graph.id == id
+        do_graph(mut s, .Near)
+        assert s.graph.web.paths.len() == s.lib.notes
+    }
+}

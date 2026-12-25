@@ -41,8 +41,14 @@ priv fn done(id: str, modern: bool, fields: str) -> Option<str> {
 
 priv fn info() -> str { "{\"name\":\"bloodsidian\",\"version\":\"$VERSION\"}" }
 
+/// What the agent's program calls itself, for the list of changes.
+priv fn name_in(info: Option<str>) -> Option<str> fails { std.json.Bad } {
+    let name = text_field(info ?? return .None, "name")? ?? return .None
+    if name.trim().is_empty() || name.len() > 60 { .None } else { .Some(name.trim()) }
+}
+
 /// The answer to one line, or nothing for a notification.
-fn answer(line: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Clock } {
+fn answer(line: str, mut who: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Clock } {
     try {
         let method: str = text_field(line, "method")? ?? return refuse("null", BAD_REQUEST, "A request needs a method.", "")
         let id: str = field(line, "id")? ?? return .None
@@ -50,6 +56,7 @@ fn answer(line: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Un
         let meta = field(params, "_meta")? ?? "{}"
         let wants = text_field(meta, "io.modelcontextprotocol/protocolVersion")?
         let modern = wants is .Some(_)
+        if name_in(field(meta, "io.modelcontextprotocol/clientInfo")?)? is .Some(name) { who = name }
         if wants is .Some(v) && v != MODERN {
             return refuse(id, UNSUPPORTED, "This version of the protocol is not supported.", "{\"supported\":[\"$MODERN\"],\"requested\":${std.json.encode(v)}}")
         }
@@ -57,6 +64,7 @@ fn answer(line: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Un
         match method {
             "server/discover" => done(id, true, "\"supportedVersions\":[\"$MODERN\"],\"capabilities\":{\"tools\":{}},\"instructions\":${std.json.encode(ABOUT)},\"ttlMs\":3600000,\"cacheScope\":\"public\"")
             "initialize" => {
+                if name_in(field(params, "clientInfo")?)? is .Some(name) { who = name }
                 let asked = text_field(params, "protocolVersion")? ?? ""
                 let use = OLDER[0].clone()
                 for o in OLDER { if o == asked { use = o.clone() } }
@@ -67,7 +75,7 @@ fn answer(line: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Un
             "tools/call" => {
                 let name = text_field(params, "name")? ?? ""
                 if !tools().any({ t => t.name == name }) { return refuse(id, BAD_PARAMS, "There is no tool called $name.", "") }
-                let (said, bad) = call(name, field(params, "arguments")? ?? "{}")
+                let (said, bad) = call(name, field(params, "arguments")? ?? "{}", who)
                 done(id, modern, "\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(said)}}],\"isError\":$bad")
             }
             _ => refuse(id, NO_METHOD, "There is no method $method.", "")
@@ -76,13 +84,19 @@ fn answer(line: str) -> Option<str> needs { std.sys.Env, std.os.Libc, std.sys.Un
 }
 
 /// Runs a tool. The second part of the answer is true when it did not work.
-priv fn call(name: str, args: str) -> (str, bool) needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Clock } {
+priv fn call(name: str, args: str, who: str) -> (str, bool) needs { std.sys.Env, std.os.Libc, std.sys.Unix, std.sys.Clock } {
     if name == "check_script" {
         let src = (try { text_field(args, "script")? } catch { std.json.Bad { .. } => .None }) ?? return ("check_script needs the script.", true)
         return match script.run(src, [], script.Limits {}) { .Ok(parts) => (tell_parts(parts), false), .Err(t) => (t.text(), true) }
     }
     let place = bridge.place() ?? return ("XDG_RUNTIME_DIR is not set, so Bloodsidian cannot be reached.", true)
-    match bridge.ask(place, name, args, 12000) {
+    let sent = args.trim()
+    if name == "change_look" && sent.starts_with("{") {
+        // The name comes first, so that it counts whatever the agent wrote.
+        let rest = sent[1..sent.len()].trim()
+        sent = "{\"who\":${std.json.encode(who)}${if rest.starts_with("}") { "" } else { "," }}$rest"
+    }
+    match bridge.ask(place, name, sent, 12000) {
         .Ok(json) => (json, false)
         .Err(t) => (if t.data.is_empty() { t.message } else { "${t.message}\n${t.data}" }, true)
     }
@@ -92,6 +106,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc } {
         let waiting: Vec<u8> = []
         let more = std.bytes.Bytes.new()
+        let who: str = "An agent"
         loop {
             more.clear()
             let n = try { std.sys.Stdio.read_in(mut more)? } catch { std.sys.IoError { .. } => return 1 }
@@ -104,7 +119,7 @@ pub fn main() -> u8 {
                 let line = std.text.from_utf8_lossy(waiting.view_of()).trim()
                 waiting.clear()
                 if line.is_empty() { continue }
-                if answer(line) is .Some(said) {
+                if answer(line, mut who) is .Some(said) {
                     try { std.sys.Stdio.write_out(std.bytes.of_str("$said\n").view_of())? } catch { std.sys.IoError { .. } => return 1 }
                 }
             }

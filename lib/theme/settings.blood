@@ -1,0 +1,377 @@
+/// The settings of the look that a file, a person or an agent may change, by name, and the rules that keep it usable.
+namespace theme
+
+/// One changed setting. Colours are written as `#rrggbb`.
+@derive(Eq, Show)
+pub struct Change { name: str, value: str }
+
+@derive(Eq, Show)
+pub enum Kind {
+    Color
+    Number { low: f32, high: f32 }
+    /// One of these words, or with `many` any of them with commas between.
+    Words { all: Vec<str>, many: bool }
+}
+
+@derive(Eq, Show)
+pub struct Setting { name: str, kind: Kind, about: str }
+
+/// The buttons that may be hidden.
+const HIDEABLE: [str; 3] = ["quick-open", "sections", "step-by-step"]
+/// Parts that must stay, so that the app can always be used.
+const ESSENTIAL: [str; 8] = ["note", "text", "tabs", "sidebar", "messages", "questions", "conflicts", "cursor"]
+
+priv fn color(name: str, about: str) -> Setting { Setting { name: name.clone(), kind: .Color, about: about.clone() } }
+priv fn number(name: str, low: f32, high: f32, about: str) -> Setting { Setting { name: name.clone(), kind: .Number { low, high }, about: about.clone() } }
+
+/// Everything that may be changed.
+pub fn settings() -> Vec<Setting> {
+    [
+        color("color.ground", "behind the notes")
+        color("color.panel", "boxes, menus and callouts")
+        color("color.code_ground", "behind code")
+        color("color.rule", "thin lines")
+        color("color.strong_rule", "borders")
+        color("color.text", "letters")
+        color("color.heading", "headings in notes")
+        color("color.muted", "less important letters")
+        color("color.blue", "the accent: the open note, the cursor, buttons that are on")
+        color("color.on_blue", "letters on the accent")
+        color("color.link", "links")
+        color("color.chosen", "the chosen row in lists")
+        color("color.selection", "behind selected text")
+        color("color.code_type", "in code: type")
+        color("color.code_keyword", "in code: keyword")
+        color("color.code_quoted", "in code: quoted")
+        color("color.code_comment", "in code: comment")
+        color("color.added", "in code: added")
+        color("color.added_ground", "in code: added ground")
+        color("color.removed", "in code: removed")
+        color("color.removed_ground", "in code: removed ground")
+        color("color.added_word", "in code: added word")
+        color("color.removed_word", "in code: removed word")
+        number("size.body", 12.0, 32.0, "the text of notes")
+        number("size.title", 18.0, 64.0, "the first heading")
+        number("size.heading2", 14.0, 48.0, "second headings")
+        number("size.heading3", 12.0, 40.0, "smaller headings")
+        number("size.table", 11.0, 28.0, "tables")
+        number("size.code", 10.0, 26.0, "code blocks")
+        number("size.diff", 10.0, 24.0, "code changes")
+        number("size.comment", 10.0, 24.0, "comments in code changes")
+        number("size.sidebar", 11.0, 18.0, "the tree of notes")
+        number("size.tab", 11.0, 18.0, "tabs")
+        number("size.vault", 11.0, 20.0, "the vault's name")
+        number("size.small", 10.5, 16.0, "small buttons")
+        number("size.section", 11.0, 18.0, "the list of sections")
+        number("size.field", 13.0, 22.0, "text you type in boxes")
+        number("size.hit", 12.0, 19.0, "rows of lists in boxes")
+        number("size.found", 12.0, 19.0, "lines found by a search")
+        number("size.chart", 10.0, 16.0, "numbers in charts")
+        number("line.body", 16.0, 60.0, "the height of a line of text")
+        number("line.code", 13.0, 50.0, "the height of a line of code")
+        number("space.block", 4.0, 60.0, "between paragraphs")
+        number("space.heading2_above", 8.0, 120.0, "above second headings")
+        number("space.heading3_above", 6.0, 90.0, "above smaller headings")
+        number("space.list_indent", 16.0, 60.0, "how far lists are moved in")
+        number("space.quote_indent", 12.0, 60.0, "how far quotes are moved in")
+        number("space.corner", 0.0, 16.0, "how round pictures and small boxes are")
+        number("space.row_corner", 0.0, 12.0, "how round rows and buttons are")
+        number("space.quick_corner", 0.0, 24.0, "how round large boxes are")
+        number("layout.sidebar_width", 160.0, 480.0, "how wide the sidebar is; dragging its edge changes only your window")
+        number("layout.sections_width", 160.0, 400.0, "how wide the list of sections is")
+        number("layout.note_side", 16.0, 200.0, "the empty space left and right of a note")
+        number("motion.time", 0.0, 0.5, "how long movements take, in seconds")
+        Setting { name: "layout.sidebar_side", kind: .Words { all: ["left", "right"], many: false }, about: "on which side the sidebar is" }
+        Setting { name: "layout.hide", kind: .Words { all: [h.clone() for h in HIDEABLE], many: true }, about: "buttons that are not shown; their keys still work" }
+    ]
+}
+
+priv fn hex(rgb: u32) -> str {
+    let out: str = "#"
+    for i in 0u32..6 { let n = ((rgb >> (20 - 4 * i)) & 15).to_u64(); out.push("0123456789abcdef"[n..n + 1].clone()) }
+    out
+}
+
+priv fn color_from(text: str) -> Option<u32> {
+    if text.len() != 7 || text.byte(0) != '#' { return .None }
+    let n: u32 = 0
+    for i in 1..7 {
+        let c = text.byte(i)
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        n = n * 16 + d.to_u32()
+    }
+    .Some(n)
+}
+
+/// At most two digits after the point, and none that say nothing.
+priv fn plain(n: f32) -> str {
+    let s = std.text.fmt_f32_fixed(n, 2)
+    while s.ends_with("0") { s = s[0..s.len() - 1].clone() }
+    if s.ends_with(".") { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+priv fn TextSize.sized(t: TextSize, size: f32, grows: bool) -> TextSize { TextSize { size, line: if grows { (t.line * size / t.size + 0.5).floor() } else { t.line } } }
+
+/// The value of a setting as it is written in the file.
+pub fn Theme.value(t: Theme, name: str) -> str {
+    match name {
+        "color.ground" => hex(t.color.ground)
+        "color.panel" => hex(t.color.panel)
+        "color.code_ground" => hex(t.color.code_ground)
+        "color.rule" => hex(t.color.rule)
+        "color.strong_rule" => hex(t.color.strong_rule)
+        "color.text" => hex(t.color.text)
+        "color.heading" => hex(t.color.heading)
+        "color.muted" => hex(t.color.muted)
+        "color.blue" => hex(t.color.blue)
+        "color.on_blue" => hex(t.color.on_blue)
+        "color.link" => hex(t.color.link)
+        "color.chosen" => hex(t.color.chosen)
+        "color.selection" => hex(t.color.selection)
+        "color.code_type" => hex(t.color.code_type)
+        "color.code_keyword" => hex(t.color.code_keyword)
+        "color.code_quoted" => hex(t.color.code_quoted)
+        "color.code_comment" => hex(t.color.code_comment)
+        "color.added" => hex(t.color.added)
+        "color.added_ground" => hex(t.color.added_ground)
+        "color.removed" => hex(t.color.removed)
+        "color.removed_ground" => hex(t.color.removed_ground)
+        "color.added_word" => hex(t.color.added_word)
+        "color.removed_word" => hex(t.color.removed_word)
+        "size.body" => plain(t.text.body.size)
+        "size.title" => plain(t.text.title.size)
+        "size.heading2" => plain(t.text.heading2.size)
+        "size.heading3" => plain(t.text.heading3.size)
+        "size.table" => plain(t.text.table.size)
+        "size.code" => plain(t.text.code.size)
+        "size.diff" => plain(t.text.diff.size)
+        "size.comment" => plain(t.text.comment.size)
+        "size.sidebar" => plain(t.text.sidebar.size)
+        "size.tab" => plain(t.text.tab.size)
+        "size.vault" => plain(t.text.vault.size)
+        "size.small" => plain(t.text.small.size)
+        "size.section" => plain(t.text.section.size)
+        "size.field" => plain(t.text.field.size)
+        "size.hit" => plain(t.text.hit.size)
+        "size.found" => plain(t.text.found.size)
+        "size.chart" => plain(t.text.chart.size)
+        "line.body" => plain(t.text.body.line)
+        "line.code" => plain(t.text.code.line)
+        "space.block" => plain(t.space.block)
+        "space.heading2_above" => plain(t.space.heading2_above)
+        "space.heading3_above" => plain(t.space.heading3_above)
+        "space.list_indent" => plain(t.space.list_indent)
+        "space.quote_indent" => plain(t.space.quote_indent)
+        "space.corner" => plain(t.space.corner)
+        "space.row_corner" => plain(t.space.row_corner)
+        "space.quick_corner" => plain(t.space.quick_corner)
+        "layout.sidebar_width" => plain(t.space.sidebar)
+        "layout.sections_width" => plain(t.space.sections)
+        "layout.note_side" => plain(t.space.side)
+        "motion.time" => plain(t.motion.gentle)
+        "layout.sidebar_side" => if t.layout.sidebar_right { "right" } else { "left" }
+        "layout.hide" => std.text.join(t.layout.hidden, ", ")
+        _ => ""
+    }
+}
+
+priv fn Theme.put_color(mut t: Theme, name: str, c: u32) {
+    match name {
+        "color.ground" => { t.color.ground = c }
+        "color.panel" => { t.color.panel = c }
+        "color.code_ground" => { t.color.code_ground = c }
+        "color.rule" => { t.color.rule = c }
+        "color.strong_rule" => { t.color.strong_rule = c }
+        "color.text" => { t.color.text = c }
+        "color.heading" => { t.color.heading = c }
+        "color.muted" => { t.color.muted = c }
+        "color.blue" => { t.color.blue = c }
+        "color.on_blue" => { t.color.on_blue = c }
+        "color.link" => { t.color.link = c }
+        "color.chosen" => { t.color.chosen = c }
+        "color.selection" => { t.color.selection = c }
+        "color.code_type" => { t.color.code_type = c }
+        "color.code_keyword" => { t.color.code_keyword = c }
+        "color.code_quoted" => { t.color.code_quoted = c }
+        "color.code_comment" => { t.color.code_comment = c }
+        "color.added" => { t.color.added = c }
+        "color.added_ground" => { t.color.added_ground = c }
+        "color.removed" => { t.color.removed = c }
+        "color.removed_ground" => { t.color.removed_ground = c }
+        "color.added_word" => { t.color.added_word = c }
+        "color.removed_word" => { t.color.removed_word = c }
+        _ => ()
+    }
+}
+
+priv fn Theme.put_number(mut t: Theme, name: str, n: f32) {
+    match name {
+        "size.body" => { t.text.body = t.text.body.sized(n, true) }
+        "size.title" => { t.text.title = t.text.title.sized(n, true) }
+        "size.heading2" => { t.text.heading2 = t.text.heading2.sized(n, true) }
+        "size.heading3" => { t.text.heading3 = t.text.heading3.sized(n, true) }
+        "size.table" => { t.text.table = t.text.table.sized(n, true) }
+        "size.code" => { t.text.code = t.text.code.sized(n, true) }
+        "size.diff" => { t.text.diff = t.text.diff.sized(n, true) }
+        "size.comment" => { t.text.comment = t.text.comment.sized(n, true) }
+        "size.sidebar" => { t.text.sidebar = t.text.sidebar.sized(n, false) }
+        "size.tab" => { t.text.tab = t.text.tab.sized(n, false) }
+        "size.vault" => { t.text.vault = t.text.vault.sized(n, false) }
+        "size.small" => { t.text.small = t.text.small.sized(n, false) }
+        "size.section" => { t.text.section = t.text.section.sized(n, false) }
+        "size.field" => { t.text.field = t.text.field.sized(n, false) }
+        "size.hit" => { t.text.hit = t.text.hit.sized(n, false) }
+        "size.found" => { t.text.found = t.text.found.sized(n, false) }
+        "size.chart" => { t.text.chart = t.text.chart.sized(n, false) }
+        "line.body" => { t.text.body.line = n }
+        "line.code" => { t.text.code.line = n }
+        "space.block" => { t.space.block = n }
+        "space.heading2_above" => { t.space.heading2_above = n }
+        "space.heading3_above" => { t.space.heading3_above = n }
+        "space.list_indent" => { t.space.list_indent = n }
+        "space.quote_indent" => { t.space.quote_indent = n }
+        "space.corner" => { t.space.corner = n }
+        "space.row_corner" => { t.space.row_corner = n }
+        "space.quick_corner" => { t.space.quick_corner = n }
+        "layout.sidebar_width" => { t.space.sidebar = n
+            t.space.sidebar_narrow = std.num.min(n, t.space.sidebar_narrow)
+        }
+        "layout.sections_width" => { t.space.sections = n }
+        "layout.note_side" => { t.space.side = n
+            t.space.side_narrow = std.num.min(n, t.space.side_narrow)
+        }
+        "motion.time" => { t.motion.gentle = n }
+        _ => ()
+    }
+}
+
+/// Puts one setting in, or says why not.
+priv fn Theme.put(mut t: Theme, c: Change) -> Option<str> {
+    let all = settings()
+    let s = all.find() { s => s.name == c.name } ?? return .Some("There is no setting called ${c.name}.")
+    match s.kind {
+        .Color => match color_from(c.value) {
+            .Some(rgb) => t.put_color(c.name, rgb)
+            .None => return .Some("${c.name} needs a colour such as #ffb38a, not ${c.value}.")
+        }
+        .Number { low, high } => {
+            let n = try { std.num.parse_f32(c.value)? } catch { std.Malformed { .. } => return .Some("${c.name} needs a number, not ${c.value}.") }
+            if !(n >= low && n <= high) { return .Some("${c.name} must be from ${plain(low)} to ${plain(high)}, not ${c.value}.") }
+            t.put_number(c.name, n)
+        }
+        .Words { all: words, many } => {
+            let picked: Vec<str> = []
+            for part in c.value.split(",") {
+                let w = std.text.lower(part.trim())
+                if w.is_empty() { continue }
+                if many && ESSENTIAL.any({ e => e == w }) { return .Some("The $w cannot be hidden, because the app needs it. These can: ${std.text.join(words, ", ")}.") }
+                if !words.contains(w) { return .Some("${c.name} knows these words: ${std.text.join(words, ", ")}. It does not know $w.") }
+                if !picked.contains(w) { picked.push(w) }
+            }
+            if many { t.layout.hidden = move picked } else if picked.len() == 1 { t.layout.sidebar_right = picked[0] == "right" } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
+        }
+    }
+    .None
+}
+
+/// How strongly a colour shines, from 0 to 1, as the web's rules for readable text count it.
+priv fn shine(rgb: u32) -> f32 {
+    0.2126 * channel(((rgb >> 16) & 255).to_f32() / 255.0) + 0.7152 * channel(((rgb >> 8) & 255).to_f32() / 255.0) + 0.0722 * channel((rgb & 255).to_f32() / 255.0)
+}
+
+priv fn channel(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) } }
+
+/// From 1, the same, to 21, black on white.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (x, y) = (shine(a), shine(b))
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+/// What cannot be read or found with this look, or nothing.
+pub fn Theme.trouble(t: Theme) -> Option<str> {
+    let c = t.color
+    let grounds: Vec<(str, u32)> = [("color.ground", c.ground), ("color.panel", c.panel), ("color.code_ground", c.code_ground), ("color.chosen", c.chosen), ("color.selection", c.selection)]
+    let pairs: Vec<(str, u32, str, u32, f32)> = []
+    for (name, g) in grounds { pairs.push(("color.text", c.text, name.clone(), g, 4.5)) }
+    for (name, g) in grounds[0..4] { pairs.push(("color.muted", c.muted, name.clone(), g, 4.5)) }
+    for (name, g) in grounds[0..3] { pairs.push(("color.link", c.link, name.clone(), g, 4.5)) }
+    for (name, ink) in [("color.heading", c.heading), ("color.added", c.added), ("color.removed", c.removed)] { pairs.push((name.clone(), ink, "color.ground", c.ground, 4.5)) }
+    for (name, ink) in [("color.code_type", c.code_type), ("color.code_keyword", c.code_keyword), ("color.code_quoted", c.code_quoted), ("color.code_comment", c.code_comment)] { pairs.push((name.clone(), ink, "color.code_ground", c.code_ground, 4.5)) }
+    for (name, ink) in [("color.added_ground", c.added_ground), ("color.removed_ground", c.removed_ground), ("color.added_word", c.added_word), ("color.removed_word", c.removed_word)] { pairs.push(("color.text", c.text, name.clone(), ink, 4.5)) }
+    pairs.push(("color.on_blue", c.on_blue, "color.blue", c.blue, 4.5))
+    pairs.push(("color.blue", c.blue, "color.ground", c.ground, 3.0))
+    pairs.push(("color.selection", c.selection, "color.ground", c.ground, 1.3))
+    pairs.push(("color.strong_rule", c.strong_rule, "color.ground", c.ground, 1.5))
+    for i in 0..6 { pairs.push(("The colour ${i + 1} of charts", c.series[i], "color.ground", c.ground, 2.6)) }
+    for (a, ink, b, ground, least) in pairs {
+        let have = contrast(ink, ground)
+        if have < least { return .Some("$a on $b would be hard to see: the contrast is ${plain(have)}, and it must be at least ${plain(least)}.") }
+    }
+    for (name, s) in [("body", t.text.body), ("code", t.text.code)] { if s.line < s.size * 1.15 { return .Some("line.$name is too low for size.$name: lines would touch. It must be at least ${plain(s.size * 1.15)}.") } }
+    // A window of 1200 points must keep room for a line of text.
+    let used = t.space.sidebar + t.space.sections + 2.0 * t.space.side
+    if used > 860.0 { return .Some("The sidebar, the sections and the space beside the note would take ${plain(used)} points, which leaves too little for the text. Together they may take 860.") }
+    .None
+}
+
+/// The look with these changes, or what is wrong with them.
+pub fn with_changes(changes: Vec<Change>) -> Result<Theme, str> {
+    let t = Theme.dark()
+    // A size brings its line height along, so line heights come after sizes.
+    for sizes in [true, false] { for c in changes { if c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Err(why) } } }
+    if t.trouble() is .Some(why) { .Err(why) } else { .Ok(t) }
+}
+
+/// Reads the settings in a JSON object. `null` stands for the default, and comes back as an empty value.
+pub fn read_changes(text: str) -> Result<Vec<Change>, str> {
+    let out: Vec<Change> = []
+    if text.trim().is_empty() { return .Ok(out) }
+    let bytes = std.bytes.of_str(text)
+    try {
+        let c = std.json.Cursor.new(bytes.view_of())
+        if !(c.kind()? is .Object) { return .Err("The look must be a JSON object, such as {\"color.heading\": \"#ffb38a\"}.") }
+        while c.next_field()? is .Some(f) {
+            let name = f.key_str()?
+            let value = match f.value.kind()? {
+                .Str => f.value.as_str()?
+                .Number => std.text.from_utf8_slice(f.value.raw()?) ?? ""
+                .Null => ""
+                _ => return .Err("$name needs a word or a number.")
+            }
+            out.retain() { o => o.name != name }
+            out.push(Change { name, value })
+        }
+        let end = text.trim()
+        if !end.ends_with("}") { return .Err("The look has something after its last }.") }
+        .Ok(out)
+    } catch { std.json.Bad { at, .. } => .Err("The look is not valid JSON; line ${1 + text[0..std.num.min(at, text.len())].count("\n")} cannot be read.") }
+}
+
+/// Puts new values into a list of changes. An empty value takes the setting out.
+pub fn merge(old: Vec<Change>, new: Vec<Change>) -> Vec<Change> {
+    let out = old.clone()
+    for n in new {
+        out.retain() { o => o.name != n.name }
+        if !n.value.trim().is_empty() { out.push(n.clone()) }
+    }
+    out
+}
+
+/// The file's text: only what differs from the default, one setting on each line.
+pub fn write_changes(changes: Vec<Change>) -> str {
+    if changes.is_empty() { return "{}\n" }
+    let numbers = [s.name.clone() for s in settings() if s.kind is .Number { .. }]
+    let lines = ["  ${std.json.encode(c.name)}: ${if numbers.contains(c.name) { c.value.clone() } else { std.json.encode(c.value) }}" for c in changes]
+    "{\n${std.text.join(lines, ",\n")}\n}\n"
+}
+
+/// What differs between two looks, in words.
+pub fn difference(old: Theme, new: Theme) -> str {
+    let parts: Vec<str> = []
+    for s in settings() {
+        let (a, b) = (old.value(s.name), new.value(s.name))
+        if a != b { parts.push("${s.name}: ${if a.is_empty() { "nothing" } else { a }} → ${if b.is_empty() { "nothing" } else { b }}") }
+    }
+    std.text.join(parts, ", ")
+}

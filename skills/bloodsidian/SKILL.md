@@ -1,6 +1,6 @@
 ---
 name: bloodsidian
-description: Work in the note that is open in the Bloodsidian app. Use when the user asks to turn something in a note into a slider, chart, diagram or interactive block, to change or add to the open note, or says "this note" or "what I selected" while Bloodsidian is open.
+description: Work in the note that is open in the Bloodsidian app. Use when the user asks to turn something in a note into a slider, chart, diagram or interactive block, to change or add to the open note, to change how the app looks (colours, sizes, the sidebar), or says "this note" or "what I selected" while Bloodsidian is open.
 ---
 
 # Working in Bloodsidian
@@ -24,6 +24,13 @@ Change as little as possible, and leave the user's words as they are. Never edit
 - Mermaid blocks: flowcharts, pie, xychart and quadrant charts.
 - A table, and under it a `chart` block (`type: line`, `x: Month`, `y: Costs, Income`) that draws the table.
 - `psycho` blocks: small JavaScript programs with controls. Use one when something should move or be tried out.
+
+## How the app looks
+
+"Make the sidebar narrower and the headings warmer": call `get_look`, then `change_look` with all new values at once, such as
+`{"layout.sidebar_width": 230, "color.heading": "#ffb38a"}`. `null` brings back a default. Nothing is changed when the answer
+is a refusal; it tells the contrast or the range that is needed. Tell the user that Ctrl+Alt+Z undoes it. Never write
+`look.json` yourself.
 
 ## Script blocks
 
