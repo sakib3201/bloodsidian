@@ -115,6 +115,28 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process } {
             }
             return
         }
+        "playing" | "played" => {
+            // The first thing that plays, halfway to its second step, or there.
+            for i in 0..s.pane.reader.rows.len() {
+                let e = s.pane.reader.rows[i].extra.clone()
+                let count = if e.diff is .Some(d) { d.pages.len() } else if !e.stages.is_empty() { stage_count(e.stages) } else if e.panel is .Some(p) { p.items.len() } else { 0 }
+                if count < 2 { continue }
+                let block = s.pane.reader.rows[i].block
+                let part = if e.panel is .Some(p) { p.items.len() } else { 0 }
+                if e.panel is .Some(p) { count = std.num.max(p.items[p.items.len() - 1].frames.len(), 2) }
+                let key = PlayKey { path: s.path(), nth: nth_code(s.pane.reader.page.note, block), part }
+                let far = (motion_steps.REST + motion_steps.MOVE * if name == "playing" { 0.6 } else { 1.0 }) / motion_steps.Player { count }.length()
+                s.act_on_play(key, count, .Drag { share: far })
+                break
+            }
+            return
+        }
+        "steps" => {
+            s.act_on_reveal(.Toggle)
+            s.act_on_reveal(.Next)
+            s.now += 1_000_000_000
+            return
+        }
         "large" | "told" => {
             // The first picture on show, or the first with numbers to tell.
             for i in 0..s.pane.reader.rows.len() {
@@ -157,6 +179,8 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     defer sh.close()
     let s = start(args, saved, mut sh)
     s.sections = args.sections
+    // Late enough that everything has finished appearing.
+    s.now = 10_000_000_000
     // A second round, because pictures change the heights.
     for _ in 0..3 {
         let _ = ready(mut s, sh)
@@ -278,7 +302,7 @@ priv struct Workers {
 
 priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, save.Notes, Browser } {
     let w = ui.Scene.new<Msg>(s.width, s.height)
-    if args.still { w.prefer(.Instant) }
+    if args.still { s.pics.still = true }
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let burst = vault.Burst {}
     let save_at: u64 = 0
@@ -291,7 +315,8 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
         s.resize(w.slab.v.vw, w.slab.v.vh)
         let now = std.sys.Clock.now()
-        s.now = now
+        if s.tick(now) { w.invalidate() }
+        w.prefer(if args.still || s.pics.still { .Instant } else { .Full })
         while saved_ones.try_recv() is .Ok(a) {
             s.save_done(a.job, a.outcome)
             w.invalidate()
@@ -362,7 +387,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         let kind = w.step_host_with(s, mut sh, draw)
         if !(kind is .Idle) {
-            let _ = if args.off_screen > 0 { sh.present_offscreen(mut w, kind, false) } else { sh.present(mut w, kind, w.wants_frame()) }
+            let _ = if args.off_screen > 0 { sh.present_offscreen(mut w, kind, false) } else { sh.present(mut w, kind, w.wants_frame() || s.is_moving()) }
             frames += 1
             if first == 0 { first = std.perf.now_ns() - from }
         }
@@ -376,7 +401,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
         // Changes on disk and pictures arrive between events, so never wait long.
-        let wait: u64 = if w.wants_frame() { 8 } else { 50 }
+        let wait: u64 = if w.wants_frame() || s.is_moving() { 8 } else { 50 }
         for e in mut into { e.kind = 0u32 }
         open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
         // The user went to another window: save at once.

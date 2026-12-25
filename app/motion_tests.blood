@@ -1,0 +1,191 @@
+/// Movement: steps, charts that change, notes shown in steps. A key pressed during any of it must work at once.
+namespace bloodsidian
+
+priv const MOVING: str = "# Moving\n\nOne.\n\n%% step %%\n\nTwo.\n\n| Month | Beans |\n|---|--:|\n| May | 12 |\n| June | 35 |\n\n```chart\ntype: bar\n```\n\n%% step %%\n\n```mermaid\nflowchart LR\nA[One] --> B[Two]\nB --> C[Three]\n```\n\n```diff\npath: a.py\n=== Step 1: First\n+one\n+two\n=== Step 2: Then\n one\n+between\n two\n```\n"
+priv const FRAME: u64 = 16_000_000
+
+priv fn moving_desk() -> State needs { std.sys.Fs, vault.Files, Ruler, Board } {
+    put("/m/moving.md", MOVING)
+    put("/m/folder/inner.md", "# Inner\n")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/m", vault.list_all("/m"), move kind, 1400.0, 3000.0)
+    s.may_edit = true
+    s.now = 1_000_000_000
+    s.open("moving.md", "", false)
+    beat(mut s)
+    s
+}
+
+priv fn frames(mut s: State, n: u64) needs { vault.Files, Ruler, Board } {
+    for _ in 0..n {
+        let _ = s.tick(s.now + FRAME)
+        beat(mut s)
+    }
+}
+
+priv fn key_for(s: State, info: str) -> PlayKey {
+    for i in 0..s.pane.reader.page.note.blocks.len() { if s.pane.reader.page.note.blocks[i].info == info { return PlayKey { path: s.path(), nth: nth_code(s.pane.reader.page.note, i) } } }
+    PlayKey { path: "", nth: 0 }
+}
+
+test "a change plays from step to step, and keeps its height" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        let d = change_in(s, "diff")
+        assert d.pages.len() == 2
+        let tall = d.h
+        let key = key_for(s, "diff")
+        ask_for(mut s, .Play { key, count: 2, act: .Toggle })
+        frames(mut s, 110)
+        let m = change_in(s, "diff").moment(s)
+        assert m.from == 0 && m.to == 1 && m.share > 0.0 && s.is_moving()
+        assert change_in(s, "diff").h == tall
+        frames(mut s, 60)
+        assert change_in(s, "diff").moment(s).from == 1 && !s.is_moving()
+        assert text_of(s, "moving.md") == MOVING
+    }
+}
+
+test "a flowchart gets buttons once it plays, and loses them again" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        let row = row_of(s, "mermaid")
+        let tall = s.pane.reader.rows[row].tall
+        let all = s.pane.reader.rows[row].extra.picture.clone() ?? draw.Drawing {}
+        let key = key_for(s, "mermaid")
+        ask_for(mut s, .Play { key: key.clone(), count: 3, act: .Toggle })
+        beat(mut s)
+        assert s.pane.reader.rows[row].tall > tall
+        assert moving_picture(s.pane.reader.rows[row], all, s.pane.reader.page, s).shapes.len() < all.shapes.len()
+        frames(mut s, 300)
+        assert moving_picture(s.pane.reader.rows[row], all, s.pane.reader.page, s) == all
+        ask_for(mut s, .Play { key, count: 3, act: .Close })
+        beat(mut s)
+        assert s.pane.reader.rows[row].tall == tall
+    }
+}
+
+test "a chart moves to its new numbers" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        frames(mut s, 2)
+        ask_for(mut s, .Edit { op: .Begin })
+        let i = s.open_draft() ?? 0
+        let at = MOVING.find("12 |") ?? 0
+        s.drafts[i].go(at, false)
+        ask_for(mut s, .Edit { op: .Type { text: "9" } })
+        beat(mut s)
+        let row = row_of(s, "chart")
+        assert text_of(s, "moving.md").contains("| 912 |")
+        assert s.pane.reader.rows[row].extra.picture is .Some(_)
+        assert s.pane.reader.rows[row].extra.old is .Some(_)
+        let end = s.pane.reader.rows[row].extra.picture.clone() ?? draw.Drawing {}
+        frames(mut s, 3)
+        assert s.is_moving() && moving_picture(s.pane.reader.rows[row], end, s.pane.reader.page, s) != end
+        // Typing goes on while it moves.
+        ask_for(mut s, .Edit { op: .Type { text: "8" } })
+        assert text_of(s, "moving.md").contains("| 9812 |")
+        frames(mut s, 20)
+        let last = s.pane.reader.rows[row].extra.picture.clone() ?? draw.Drawing {}
+        assert !s.is_moving() && moving_picture(s.pane.reader.rows[row], last, s.pane.reader.page, s) == last
+    }
+}
+
+test "a note is shown step by step" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        assert s.pane.reader.steps == 2
+        let last = s.pane.reader.rows.len() - 1
+        assert seen_in_steps(s.pane, last, s) == 1.0
+        ask_for(mut s, .Reveal { act: .Toggle })
+        assert seen_in_steps(s.pane, 0, s) == 1.0 && seen_in_steps(s.pane, last, s) == 0.0
+        ask_for(mut s, .Reveal { act: .Next })
+        frames(mut s, 2)
+        let two = s.pane.reader.rows.find_index() { r => r.step == 1 && s.pane.reader.page.note.blocks[r.block].text.plain == "Two." } ?? 0
+        let half = seen_in_steps(s.pane, two, s)
+        assert half > 0.0 && half < 1.0
+        // Keys on the way go on at once.
+        ask_for(mut s, .Reveal { act: .Next })
+        assert s.pane.reveal is .Some(q) && q.step == 2 && seen_in_steps(s.pane, two, s) == 1.0
+        for _ in 0..5 { ask_for(mut s, .Reveal { act: .Next }) }
+        for _ in 0..2 { ask_for(mut s, .Reveal { act: .Back }) }
+        assert s.pane.reveal is .Some(q) && q.step == 0
+        ask_for(mut s, .Reveal { act: .End })
+        assert s.pane.reveal is .None && text_of(s, "moving.md") == MOVING
+    }
+}
+
+// A frame is drawn between two keys, as the window loop does.
+test "no key is lost during any movement" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        let w = ui.Scene.new<Msg>(1400.0, 3000.0)
+        w.prefer(.Full)
+        let shell = ui.FakeShell {}
+        let ns: u64 = 0
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let ctrl = ui.Mods { cmd: true }
+        // At the start, in the middle and at the end of a movement of 220 ms.
+        for ms in [0u64, 16, 60, 120, 200, 260] {
+            // Quick open appears; letters, arrows and Escape reach it.
+            w.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ctrl }, draw, update)
+            ns = pass(mut w, mut s, mut shell, ns, ms)
+            w.input_with(mut s, .Commit { text: "n" }, draw, update)
+            assert s.quick.text == "n"
+            ns = pass(mut w, mut s, mut shell, ns, ms)
+            w.input_with(mut s, .Key { key: .Escape }, draw, update)
+            assert !s.quick.on
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            // The sidebar goes and comes, and the tree's cursor moves meanwhile.
+            for want in [false, true] {
+                w.input_with(mut s, .Key { key: .Char { ch: '\\' }, mods: ctrl }, draw, update)
+                assert s.sidebar == want
+                ns = pass(mut w, mut s, mut shell, ns, ms)
+            }
+            // A folder opens and closes again.
+            s.tree.cursor = 0
+            w.invalidate()
+            ns = pass(mut w, mut s, mut shell, ns, ms)
+            w.input_with(mut s, .Key { key: .Right }, draw, update)
+            assert s.tree.open_folders() == ["folder"]
+            ns = pass(mut w, mut s, mut shell, ns, ms)
+            w.input_with(mut s, .Key { key: .Left }, draw, update)
+            assert s.tree.open_folders().is_empty()
+            // The note is shown in steps, faster than they appear.
+            w.input_with(mut s, .Key { key: .F { n: 5 } }, draw, update)
+            for step in [1u64, 2] {
+                ns = pass(mut w, mut s, mut shell, ns, ms)
+                w.input_with(mut s, .Key { key: .Right }, draw, update)
+                assert s.pane.reveal is .Some(q) && q.step == step
+            }
+            ns = pass(mut w, mut s, mut shell, ns, ms)
+            w.input_with(mut s, .Key { key: .Escape }, draw, update)
+            assert s.pane.reveal is .None
+            ns = pass(mut w, mut s, mut shell, ns, ms)
+        }
+    }
+}
+
+/// Lets time pass and draws, the way the window loop does.
+priv fn pass(mut w: ui.Scene<Msg>, mut s: State, mut shell: ui.FakeShell, ns: u64, ms: u64) -> u64 needs { vault.Files, Ruler, Board } {
+    let now = ns + ms * 1_000_000
+    if s.tick(s.now + ms * 1_000_000) { w.invalidate() }
+    w.input_with(mut s, .Tick { now_ns: now }, draw, update)
+    beat(mut s)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    now
+}
+
+test "with motion off everything is there at once" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = moving_desk()
+        ask_for(mut s, .Motion)
+        assert s.to_save().still
+        let key = key_for(s, "diff")
+        ask_for(mut s, .Play { key, count: 2, act: .Step { back: false } })
+        assert !s.is_moving() && change_in(s, "diff").moment(s) == motion_steps.Moment { from: 1, to: 1, share: 0.0 }
+        ask_for(mut s, .Reveal { act: .Toggle })
+        ask_for(mut s, .Reveal { act: .Next })
+        for i in 0..s.pane.reader.rows.len() { let see = seen_in_steps(s.pane, i, s); assert see == 0.0 || see == 1.0 }
+    }
+}

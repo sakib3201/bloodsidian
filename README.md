@@ -28,6 +28,8 @@ sidebar's edge to resize it.
 | Ctrl+Shift+F | searches the text of all notes; Enter opens the note at the line |
 | Ctrl+Shift+P | hides or shows the properties at the top of notes |
 | Ctrl+Shift+G | git: commits the files you tick, or puts a commit into the open note; it never pushes |
+| F5 | shows a note step by step: the arrow keys go on and back, Escape ends it |
+| Ctrl+Shift+M | turns all movement off, or on |
 | Ctrl+Shift+\ | opens a second side with the same note, or closes the side in use |
 | Alt+1, Alt+2 | go to the left or right side |
 
@@ -81,6 +83,12 @@ text("In", years, "years")
   only the vault and this repository.
 - `sh`, `python` and `js` blocks have a **Run** button. The first time in a note, and whenever the code is new, the app
   shows the exact command and folder and asks. Code stops after a minute, or with **Stop**. Agents cannot run code.
+
+## Steps
+
+- A `diff` block with steps, a drawing with `steps` from a script, and every flowchart can be played, stepped and dragged.
+- A line `%% step %%` between two paragraphs starts a new step of the note. Obsidian does not show this line.
+- When numbers in a table change, the chart below moves to them.
 
 ## Agents
 

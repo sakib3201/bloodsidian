@@ -18,6 +18,8 @@ pub struct Row {
     placed: Vec<rich.Placed> = []
     /// Where each table column starts, and where the last one ends.
     cols: Vec<f32> = []
+    /// How many step marks stand above it.
+    step: u64 = 0
     extra: Extra = Extra {}
 }
 
@@ -25,6 +27,11 @@ pub struct Row {
 pub struct Extra {
     /// The picture that stands for a diagram, a chart or a formula.
     picture: Option<draw.Drawing> = .None
+    /// The picture it was, while it moves to the new one, and when that began.
+    old: Option<draw.Drawing> = .None
+    since: u64 = 0
+    /// For flowcharts: the step in which each shape appears.
+    stages: Vec<u64> = []
     /// Why there is no picture.
     why: Option<(note.Text, rich.Placed)> = .None
     /// The formulas in each text of the row, in the order of its marks.
@@ -45,6 +52,10 @@ pub struct Span { left: f32 = 0.0, right: f32 = 0.0, first: u64 = 0, last: u64 =
 pub struct Reader {
     page: Page = Page {}
     rows: Vec<Row> = []
+    /// How many step marks the note has.
+    steps: u64 = 0
+    /// The clock, for movements that begin with a new layout.
+    now: u64 = 0
     list: ui.VList
     /// The width the rows were laid out for.
     width: f32 = 0.0
@@ -235,14 +246,16 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
     }
     r.head = props_height(r.props.len(), r.open, look)
     let before: Option<u64> = .None
+    let step: u64 = 0
     for i in 0..r.page.note.blocks.len() {
         let b = r.page.note.blocks.get_view(i) ?? break
+        if is_step_mark(b) { step += 1 }
         if r.hidden(b) { continue }
         let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look) + if before is .None { r.head } else { 0.0 }
         before = .Some(i)
         let lines = if b.kind is .Table { cols } { b.cells.len() / std.num.max(cols, 1) } else { 1 }
         for line in 0..lines {
-            let row = Row { block: i, line, above: if line == 0 { above } else { 0.0 } }
+            let row = Row { block: i, line, step, above: if line == 0 { above } else { 0.0 } }
             let at = b.group
             while at is .Some(g) {
                 if !spans[g].seen {
@@ -257,6 +270,7 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         }
     }
     for g in 0..groups { if spans[g].seen && is_box(r.page.note.groups[g].kind) { rows[spans[g].last].pad_bottom += look.space.box_y } }
+    r.steps = step
     r.rows = move rows
     r.spans = move spans
 }
@@ -292,6 +306,7 @@ fn Reader.sides(r: Reader, b: note.Block, look: theme.Theme) -> (f32, f32) {
 
 priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting {
     let inline_code = look.text.inline_code
+    if is_step_mark(b) { return rich.Setting { size: look.text.comment, inline_code } }
     match b.kind {
         .Heading { level } => rich.Setting { size: look.heading(level), bold: true, inline_code }
         .Title => rich.Setting { size: look.text.body, bold: true, inline_code }
@@ -452,10 +467,16 @@ fn lay_table_row(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pic
 }
 
 /// Lays out a diagram, a chart or a formula. One that cannot be drawn shows its code, and why.
-priv fn lay_picture(n: note.Note, at: u64, room: f32, pics: Pictures, kind: Type, look: theme.Theme) -> Laid needs { Ruler } {
-    let b = n.blocks.get_view(at) ?? return Laid {}
-    match picture_of(n, at, std.num.max(room, 80.0), kind.kit) {
-        .Ok(d) => Laid { height: d.h, extra: Extra { picture: .Some(d) } }
+priv fn lay_picture(page: Page, at: u64, room: f32, pics: Pictures, kind: Type, look: theme.Theme) -> Laid needs { Ruler } {
+    let b = page.note.blocks.get_view(at) ?? return Laid {}
+    match picture_of(page.note, at, std.num.max(room, 80.0), kind.kit) {
+        .Ok(d) => {
+            let stages = if b.info == "mermaid" { draw.stages(d) } else { [] }
+            // The buttons are there only once it plays.
+            let plays = pics.play_of(PlayKey { path: page.path.clone(), nth: nth_code(page.note, at) }) is .Some(_)
+            let below = stage_count(stages) > 1 && (plays || !has_room_beside(d.w, room))
+            Laid { height: d.h + if below { look.space.diff_head } else { 0.0 }, extra: Extra { picture: .Some(d), stages } }
+        }
         .Err(t) => {
             let out = lay(b, 0, [], room, pics, kind, look)
             let set = why_setting(look)
@@ -501,7 +522,7 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     let laid = if changed is .Some(d) { Laid { height: d.h, extra: Extra { diff: .Some(d.clone()) } } } else if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if is_script(b) {
         let p = lay_panel(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look)
         Laid { height: p.h, extra: Extra { panel: .Some(p) } }
-    } else if draws_picture(b) { lay_picture(r.page.note, r.rows[at].block, room, pics, kind, look) }
+    } else if draws_picture(b) { lay_picture(r.page, r.rows[at].block, room, pics, kind, look) }
         else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
     if can_run(b) && run_output(r.page, r.rows[at].block, pics) is .Some((how, said)) {
         let wide = std.num.max(room - 2.0 * look.space.code_pad, 80.0)
@@ -515,6 +536,15 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
             laid.height += p2.height() + look.space.code_pad
             laid.extra.output = .Some((t2, p2))
         }
+    }
+    // New numbers in a chart: it moves there from what is on screen now.
+    if is_chart(b) && r.rows[at].room == room && r.rows[at].extra.picture is .Some(was) && laid.extra.picture is .Some(new) && was == new {
+        laid.extra.old = r.rows[at].extra.old.clone()
+        laid.extra.since = r.rows[at].extra.since
+    } else if is_chart(b) && r.rows[at].room == room && r.rows[at].extra.picture is .Some(was) && laid.extra.picture is .Some(new) && was != new {
+        let share = settled(r.rows[at].extra.since, r.now, look, pics.still)
+        laid.extra.old = .Some(if r.rows[at].extra.old is .Some(older) { draw.tween(older, was, share) } else { was.clone() })
+        laid.extra.since = r.now
     }
     r.rows[at].tall = laid.height
     r.rows[at].room = room

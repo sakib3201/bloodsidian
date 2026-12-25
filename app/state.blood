@@ -36,6 +36,12 @@ pub enum Msg {
     KeepValues { row: u64 }
     /// A button of a code change or of live code.
     Diff { row: u64, act: DiffAct }
+    /// The buttons of something that plays in steps.
+    Play { key: PlayKey, count: u64, act: PlayAct }
+    /// Shows the note step by step.
+    Reveal { act: RevealAct }
+    /// Turns all movement off, or on.
+    Motion
     /// Runs a code block, after asking.
     Run { block: u64 }
     StopRun
@@ -146,6 +152,10 @@ pub struct State {
     notice: str = ""
     /// The clock at the last look, in nanoseconds.
     now: u64 = 0
+    /// Something of the app itself was moving at that look.
+    moving: bool = false
+    /// When the open panel appeared.
+    rose: u64 = 0
     width: f32
     height: f32
     look: theme.Theme = theme.Theme.dark()
@@ -330,6 +340,7 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
     let view = s.note_view()
     s.pane.copied = .None
     s.pane.found = .None
+    if s.pane.reader.page.path != goal.path { s.pane.reveal = .None }
     // A jump inside the open note needs no reading.
     if s.pane.reader.page.path != goal.path || !s.pane.reader.message.is_empty() { s.read_into_reader(goal.path, view) }
     if !s.pane.reader.message.is_empty() { return true }
@@ -418,6 +429,7 @@ priv fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
 pub fn State.prepare(mut s: State) needs { Ruler } {
     let width = s.note_width()
     let view = s.note_view()
+    s.pane.reader.now = s.now
     s.pane.reader.prepare(width, view, s.pics, s.kind, s.look)
     s.mark_draft()
     s.pane.reader.want_pictures(mut s.pics)
@@ -443,7 +455,7 @@ pub fn State.to_save(mut s: State) -> state.Saved {
         if exists.contains(path) && s.readings.get_cloned(path) is .Some(spot) { readings.push(state.Reading { path: path.clone(), spot }) }
     }
     state.Saved {
-        width: s.width, height: s.height, side: s.side ?? 0.0, sidebar: s.sidebar, sections: s.sections, props: s.props
+        width: s.width, height: s.height, side: s.side ?? 0.0, sidebar: s.sidebar, sections: s.sections, props: s.props, still: s.pics.still
         tabs: [t.path.clone() for t in s.pane.tabs], active: s.pane.active, second, second_active, right: s.right, share: s.share, folders: s.tree.open_folders()
         recent: [p.clone() for p in s.recent if exists.contains(p)], readings
     }
@@ -464,6 +476,7 @@ pub fn State.restore(mut s: State, saved: state.Saved) {
     s.sidebar = saved.sidebar
     s.sections = saved.sections
     s.props = saved.props
+    s.pics.still = saved.still
     s.side = if saved.side > 0.0 { .Some(s.side_within(saved.side)) } else { .None }
     s.recent = saved.recent.clone()
     for r in saved.readings { s.readings.insert(r.path.clone(), r.spot) }
@@ -512,6 +525,13 @@ priv fn State.pick(mut s: State, hit: u64) {
 }
 
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let had = s.has_panel()
+    let out = take(mut s, move msg, move cmds)
+    if s.has_panel() && !had { s.rose = s.now }
+    out
+}
+
+priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let view = s.note_view()
     match move msg {
         .Row { row, tab } => {
@@ -585,6 +605,17 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         .SlideEnd => { s.pane.sliding = .None }
         .Control { row, item, at } => s.click_control(row, item, at)
         .Diff { row, act } => s.act_on_diff(row, act)
+        .Play { key, count, act } => s.act_on_play(key, count, act)
+        .Reveal { act } => {
+            let was = s.pane.editing
+            s.act_on_reveal(act)
+            if was && !s.pane.editing { cmds.focus(ui.Id.none()) }
+        }
+        .Motion => {
+            s.pics.still = !s.pics.still
+            s.touched = true
+            s.notice = if s.pics.still { "Movement is off. Ctrl+Shift+M turns it on again." } else { "Movement is on." }
+        }
         .Run { block } => {
             s.want_run(block)
             if s.ask.on is .Some(_) { cmds.focus(ui.Id.none()) }
@@ -787,6 +818,21 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
             if c.theirs is .Some(_) { v.key(.Char { ch: '3' }, ctrl, .Settle { choice: .Both }) }
         }
     }
+    v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
+    v.key(.Char { ch: 'm' }, ctrl_shift, .Motion)
+    v.key(.Char { ch: 'M' }, ctrl_shift, .Motion)
+    if s.pane.reveal is .Some(_) && !s.pane.editing {
+        v.key(.Escape, plain, .Reveal { act: .End })
+        v.key(.Right, plain, .Reveal { act: .Next })
+        v.key(.Down, plain, .Reveal { act: .Next })
+        v.key(.Space, plain, .Reveal { act: .Next })
+        v.key(.PageDown, plain, .Reveal { act: .Next })
+        v.key(.Enter, plain, .Reveal { act: .Next })
+        v.key(.Left, plain, .Reveal { act: .Back })
+        v.key(.Up, plain, .Reveal { act: .Back })
+        v.key(.PageUp, plain, .Reveal { act: .Back })
+        return
+    }
     if !s.notice.is_empty() && !s.pane.editing { v.key(.Escape, plain, .Noted) }
     v.key(.Char { ch: 'p' }, ctrl_shift, .Props)
     v.key(.Char { ch: 'P' }, ctrl_shift, .Props)
@@ -815,7 +861,8 @@ priv fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
     let sp = s.look.space
     let side = s.side_width()
     let inside = side - sp.grip - 2.0 * sp.sidebar_pad
-    v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, pad: ui.Insets.all(sp.sidebar_pad) }) { mut v =>
+    let appears = v.style(ui.Style { fade_enter: true, transition: .Curve(gentle(s.look)), animate: true })
+    v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, pad: ui.Insets.all(sp.sidebar_pad), style: appears }) { mut v =>
         draw_vault_name(s, inside, mut v)
         let here = s.path()
         draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.look, mut v)

@@ -28,6 +28,9 @@ pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// The width of the button that shows a note step by step.
+const STEPS_WIDE: f32 = 96.0
+
 /// How wide each tab is. They all shrink alike when there is no room.
 pub fn tab_width(room: f32, count: u64, look: theme.Theme) -> f32 {
     std.num.clamp(room / std.num.max(count, 1).to_f32() - look.space.tab_gap, 40.0, look.space.tab_max)
@@ -38,7 +41,7 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     let c = look.color
     let sp = look.space
     let tool: f32 = 76.0
-    let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if s.may_show_sections() { tool } else { 0.0 })
+    let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if s.may_show_sections() { tool } else { 0.0 }) - (if p.reader.steps > 0 { STEPS_WIDE } else { 0.0 })
     // Of two sides, only the one with the keyboard shows the blue line.
     let has_keys = s.other is .None || s.right == right
     v.row("tabs", ui.Box { h: .Fixed(sp.tabs), pad: ui.Insets { left: sp.tab_gap, top: sp.tight, right: sp.sidebar_pad } }) { mut v =>
@@ -61,6 +64,10 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if p.reader.steps > 0 {
+            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => "Step by step" }
+            draw_tool("steps", label, STEPS_WIDE, p.reveal is .Some(_), look, mut v, .Reveal { act: .Toggle })
+        }
         if s.may_show_sections() { draw_tool("sections", "Sections", tool, s.sections, look, mut v, .Sections) }
     }
 }
@@ -72,7 +79,7 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
     let all = s.pane.reader.sections()
     let now = s.pane.reader.section_now(all, look)
     let size = look.text.section
-    let pad = v.style(ui.Style { pad: ui.Insets { top: sp.jump, right: sp.sidebar_pad, bottom: sp.jump } })
+    let pad = v.style(ui.Style { pad: ui.Insets { top: sp.jump, right: sp.sidebar_pad, bottom: sp.jump }, fade_enter: true, transition: .Curve(gentle(look)), animate: true })
     v.scroll("sections", ui.Box { w: .Fixed(sp.sections), h: .Fill, style: pad }) { mut v =>
         for i in 0..all.len() {
             let (block, level, name) = all[i].clone()
@@ -109,7 +116,7 @@ pub fn draw_notice(s: State, text: str, mut v: ui.View<Msg>) {
     let w = s.note_width()
     let at = ui.Rect { x: s.pane_box(s.right).0 + s.note_side(), y: s.height - size.line - look.space.sidebar_pad, w, h: size.line }
     v.stack("notice", around(at)) { mut v =>
-        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)) })
+        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
         v.stack("box", within(at, style)) { mut v =>
             let _ = v.paint_text(text, mark_at(12.0, w - 24.0, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
             v.on_click(.Noted)

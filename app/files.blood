@@ -327,7 +327,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
     let side = (s.width - w) / 2.0
     let room = w - 2.0 * sp.quick_pad - 24.0
     let veil = v.style(ui.Style {
-        overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), fade_enter: true, transition: .Curve(gentle(look)), animate: true
+        overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true
     })
     let (title, hint) = match q {
         .New => ("New note", "Enter makes the note. A folder in front, such as Projects/Name, puts it there.")
@@ -340,7 +340,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
     v.col("ask", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
         let box = v.style(ui.Style {
             pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
-            fade_enter: true, enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+            enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
             v.stack("title", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>

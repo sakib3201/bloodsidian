@@ -149,6 +149,8 @@ pub struct PanelItem {
     cols: Vec<f32> = []
     head: bool = false
     picture: Option<draw.Drawing> = .None
+    /// The steps of a drawing that has more than one. The app draws what lies between them; the script does not run again.
+    frames: Vec<draw.Drawing> = []
     /// Where each option of a choice is.
     spots: Vec<ui.Rect> = []
 }
@@ -270,10 +272,13 @@ fn lay_panel(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, loo
                     }
                 }
                 .Shapes { w, h, steps } => {
-                    let d = figures(steps[steps.len() - 1], w, h, kind, look)
-                    if d.w > room { d = d.scaled(room / d.w) }
-                    let tall = d.h
-                    out.items.push(PanelItem { y, h: tall, part: i, picture: .Some(d) })
+                    let frames: Vec<draw.Drawing> = []
+                    for one in steps {
+                        let d = figures(one, w, h, kind, look)
+                        frames.push(if d.w > room { d.scaled(room / d.w) } else { d })
+                    }
+                    let tall = frames[0].h + if frames.len() > 1 { look.space.diff_head } else { 0.0 }
+                    out.items.push(PanelItem { y, h: tall, part: i, picture: .Some(frames[0].clone()), frames: if frames.len() > 1 { move frames } else { [] } })
                     y += tall
                 }
             }
@@ -506,7 +511,13 @@ fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pa
         if y > view.1 || y + it.h < view.0 { continue }
         if it.picture is .Some(d) {
             let spot = ui.Rect { x: ink.x, y, w: d.w, h: d.h }
-            v.stack("d$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => draw_shapes(d, s.kind, mut v) } }
+            let key = PlayKey { path: pane.reader.page.path.clone(), nth: nth_code(pane.reader.page.note, pane.reader.rows[row].block), part: i + 1 }
+            let now = if it.frames.is_empty() { d.clone() } else {
+                let m = s.pics.moment(key, it.frames.len())
+                draw.tween(it.frames[m.from], it.frames[m.to], m.share)
+            }
+            v.stack("d$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => draw_shapes(now, s.kind, mut v) } }
+            if !it.frames.is_empty() { draw_player(key, it.frames.len(), "", false, ui.Rect { x: ink.x - 6.0, y: y + d.h, w: room, h: look.space.diff_head }, s, mut v) }
             continue
         }
         let x = ink.x + from

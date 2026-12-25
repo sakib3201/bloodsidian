@@ -1,0 +1,167 @@
+/// What lies between two pictures, and flowcharts that grow along their arrows. Shapes are the same when their names are.
+namespace draw
+
+pub fn mix(a: f32, b: f32, share: f32) -> f32 { a + (b - a) * share }
+priv fn mix_pt(a: Pt, b: Pt, s: f32) -> Pt { Pt { x: mix(a.x, b.x, s), y: mix(a.y, b.y, s) } }
+priv fn mix_area(a: Area, b: Area, s: f32) -> Area { Area { x: mix(a.x, b.x, s), y: mix(a.y, b.y, s), w: mix(a.w, b.w, s), h: mix(a.h, b.h, s) } }
+
+fn mix_ink(a: Ink, b: Ink, s: f32) -> Ink {
+    if a.alpha <= 0.0 { return Ink { rgb: b.rgb, alpha: b.alpha * s } }
+    if b.alpha <= 0.0 { return Ink { rgb: a.rgb, alpha: a.alpha * (1.0 - s) } }
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let (x, y) = (((a.rgb >> shift) & 255).to_f32(), ((b.rgb >> shift) & 255).to_f32())
+        out = out | (mix(x, y, s) + 0.5).to_u32() << shift
+    }
+    Ink { rgb: out, alpha: mix(a.alpha, b.alpha, s) }
+}
+
+priv fn mix_pen(a: Pen, b: Pen, s: f32) -> Pen { Pen { ink: mix_ink(a.ink, b.ink, s), width: mix(a.width, b.width, s), dash: b.dash, round: b.round } }
+
+/// The same shape, seen only in part.
+pub fn Shape.faded(s: Shape, share: f32) -> Shape {
+    let see = std.num.clamp(share, 0.0, 1.0)
+    Shape { name: s.name.clone(), form: match s.form {
+        .Box { at, fill, border, corner } => .Box { at, fill: fade_ink(fill, see), border: Pen { ink: fade_ink(border.ink, see), ..border }, corner }
+        .Line { a, b, pen } => .Line { a, b, pen: Pen { ink: fade_ink(pen.ink, see), ..pen } }
+        .Curve { a, by, b, pen } => .Curve { a, by, b, pen: Pen { ink: fade_ink(pen.ink, see), ..pen } }
+        .Arc { center, radius, from, to, pen } => .Arc { center, radius, from, to, pen: Pen { ink: fade_ink(pen.ink, see), ..pen } }
+        .Fill { tris, ink: i } => .Fill { tris: tris.clone(), ink: fade_ink(i, see) }
+        .Label { at, text, size, face, side, ink: i } => .Label { at, text: text.clone(), size, face, side, ink: fade_ink(i, see) }
+        .Glyph { x, y, text, size, face, ink: i } => .Glyph { x, y, text: text.clone(), size, face, ink: fade_ink(i, see) }
+    } }
+}
+
+priv fn fade_ink(i: Ink, see: f32) -> Ink { Ink { rgb: i.rgb, alpha: i.alpha * see } }
+
+/// The shape between two of the same kind, or nothing when they are too different.
+priv fn between(a: Form, b: Form, s: f32) -> Option<Form> {
+    match b {
+        .Box { at, fill, border, corner } => if a is .Box { at: at0, fill: fill0, border: border0, corner: corner0 } {
+            .Some(.Box { at: mix_area(at0, at, s), fill: mix_ink(fill0, fill, s), border: mix_pen(border0, border, s), corner: mix(corner0, corner, s) })
+        } else { .None }
+        .Line { a: p, b: q, pen } => if a is .Line { a: p0, b: q0, pen: pen0 } { .Some(.Line { a: mix_pt(p0, p, s), b: mix_pt(q0, q, s), pen: mix_pen(pen0, pen, s) }) } else { .None }
+        .Curve { a: p, by, b: q, pen } => if a is .Curve { a: p0, by: by0, b: q0, pen: pen0 } {
+            .Some(.Curve { a: mix_pt(p0, p, s), by: mix_pt(by0, by, s), b: mix_pt(q0, q, s), pen: mix_pen(pen0, pen, s) })
+        } else { .None }
+        .Arc { center, radius, from, to, pen } => if a is .Arc { center: c0, radius: r0, from: f0, to: t0, pen: pen0 } {
+            .Some(.Arc { center: mix_pt(c0, center, s), radius: mix(r0, radius, s), from: mix(f0, from, s), to: mix(t0, to, s), pen: mix_pen(pen0, pen, s) })
+        } else { .None }
+        .Fill { tris, ink: i } => if a is .Fill { tris: tris0, ink: i0 } {
+            if tris0.len() != tris.len() { return .None }
+            let all: Vec<Tri> = []
+            for n in 0..tris.len() { all.push(Tri { a: mix_pt(tris0[n].a, tris[n].a, s), b: mix_pt(tris0[n].b, tris[n].b, s), c: mix_pt(tris0[n].c, tris[n].c, s), inner: tris[n].inner }) }
+            .Some(.Fill { tris: all, ink: mix_ink(i0, i, s) })
+        } else { .None }
+        .Label { at, text, size, face, side, ink: i } => if a is .Label { at: at0, size: size0, ink: i0, .. } {
+            .Some(.Label { at: mix_area(at0, at, s), text: text.clone(), size: mix(size0, size, s), face, side, ink: mix_ink(i0, i, s) })
+        } else { .None }
+        .Glyph { x, y, text, size, face, ink: i } => if a is .Glyph { x: x0, y: y0, size: size0, ink: i0, .. } {
+            .Some(.Glyph { x: mix(x0, x, s), y: mix(y0, y, s), text: text.clone(), size: mix(size0, size, s), face, ink: mix_ink(i0, i, s) })
+        } else { .None }
+    }
+}
+
+/// The picture on the way from `a` to `b`. Shapes that only one of them has fade.
+pub fn tween(a: Drawing, b: Drawing, share: f32) -> Drawing {
+    if share <= 0.0 { return a.clone() }
+    if share >= 1.0 { return b.clone() }
+    // Several shapes may stand for one thing; they are taken in their order.
+    let known: std.Map<str, Vec<u64>> = std.Map.new()
+    for i in 0..a.shapes.len() {
+        let all = known.get_cloned(a.shapes[i].name) ?? []
+        all.push(i)
+        known.insert(a.shapes[i].name.clone(), all)
+    }
+    let used: Vec<bool> = [false for _ in a.shapes]
+    let kept: Vec<Shape> = []
+    for s in b.shapes {
+        let form: Option<Form> = .None
+        for i in known.get_cloned(s.name) ?? [] {
+            if used[i] { continue }
+            form = between(a.shapes[i].form, s.form, share)
+            if form is .Some(_) { used[i] = true; break }
+        }
+        kept.push(match move form { .Some(f) => Shape { name: s.name.clone(), form: f }, .None => s.faded(share) })
+    }
+    let out = Drawing { w: std.f32.max(a.w, b.w), h: std.f32.max(a.h, b.h), spots: b.spots.clone() }
+    for i in 0..a.shapes.len() { if !used[i] { out.shapes.push(a.shapes[i].faded(1.0 - share)) } }
+    for s in move kept { out.shapes.push(move s) }
+    out
+}
+
+/// The two ends of the arrow a shape belongs to.
+priv fn ends_of(name: str) -> Option<(str, str)> {
+    if !name.starts_with("arrow ") { return .None }
+    let parts = name[6..].clone().split(" to ")
+    if parts.len() < 2 { return .None }
+    .Some((parts[0].clone(), parts[1].split(" ")[0].clone()))
+}
+
+priv fn thing_of(name: str) -> Option<str> {
+    let parts = name.split(" ")
+    if parts.len() > 1 && (parts[0] == "node" || parts[0] == "frame") { .Some(parts[1].clone()) } else { .None }
+}
+
+/// For each shape of a flowchart, the step in which it appears when the chart is built along its arrows: first what no
+/// arrow leads to, then what is one arrow further, and so on. Other pictures give an empty list.
+pub fn stages(d: Drawing) -> Vec<u64> {
+    let arrows: Vec<(str, str)> = []
+    let things: Vec<str> = []
+    for s in d.shapes {
+        if ends_of(s.name) is .Some(e) { if !arrows.contains(e) { arrows.push(e) } }
+        if thing_of(s.name) is .Some(t) { if !things.contains(t) { things.push(t) } }
+    }
+    if arrows.is_empty() || things.is_empty() { return [] }
+    let at: std.Map<str, u64> = std.Map.new()
+    let line: Vec<str> = []
+    for t in things {
+        let led = arrows.any() { e => e.1 == t && e.0 != t }
+        let leads = arrows.any() { e => e.0 == t }
+        if !led && leads {
+            at.insert(t.clone(), 0)
+            line.push(t.clone())
+        }
+    }
+    let i: u64 = 0
+    loop {
+        if i == line.len() {
+            // A ring has no beginning: it begins with its first box.
+            let rest = things.find() { t => !at.contains(t) && arrows.any({ e => e.0 == t }) }
+            let .Some(t) = rest else { break }
+            at.insert(t.clone(), 0)
+            line.push(t.clone())
+        }
+        let here = line[i].clone()
+        let n = at.get_cloned(here) ?? 0
+        for e in arrows {
+            if e.0 == here && !at.contains(e.1) {
+                at.insert(e.1.clone(), n + 1)
+                line.push(e.1.clone())
+            }
+        }
+        i += 1
+    }
+    [match ends_of(s.name) {
+        .Some(e) => std.num.max(at.get_cloned(e.0) ?? 0, at.get_cloned(e.1) ?? 0)
+        .None => match thing_of(s.name) { .Some(t) => if s.name.starts_with("frame ") { 0 } else { at.get_cloned(t) ?? 0 }, .None => 0 }
+    } for s in d.shapes]
+}
+
+/// The flowchart on the way from step `from` to step `to`: arrows grow first, then the boxes they lead to appear.
+pub fn built(d: Drawing, at: Vec<u64>, from: u64, to: u64, share: f32) -> Drawing {
+    let out = Drawing { w: d.w, h: d.h, spots: d.spots.clone() }
+    for i in 0..d.shapes.len() {
+        let s = d.shapes[i].clone()
+        let n = at.get_cloned(i) ?? 0
+        if n <= from { out.shapes.push(s); continue }
+        if n > to || share <= 0.0 { continue }
+        if ends_of(s.name) is .None { out.shapes.push(s.faded(share * 2.0 - 1.0)); continue }
+        let grown = std.num.min(share * 2.0, 1.0)
+        out.shapes.push(match s.form {
+            .Line { a, b, pen } => Shape { name: s.name.clone(), form: .Line { a, b: mix_pt(a, b, grown), pen } }
+            _ => s.faded(share * 2.0 - 0.5)
+        })
+    }
+    out
+}

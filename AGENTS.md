@@ -24,7 +24,8 @@
   - `just try-agent` lets a pretended agent work in the off-screen app through `bin/bloodsidian-mcp`. Run it after
     changing `lib/bridge`, `mcp/` or `app/agent.blood`.
 - **Layout:** `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `draw`, `index`,
-  `state`, `save`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`); `app/` holds the window; `mcp/` is the program agents start.
+  `state`, `save`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`,
+  `motion_steps`); `app/` holds the window; `mcp/` is the program agents start.
   Colours and sizes come from `lib/theme` only.
 - **Pictures:** `lib/draw` turns a Mermaid block, a table with a `chart` block or a formula into a `Drawing`: a list of
   named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
@@ -38,6 +39,10 @@
   `lib/coderef` finds live code; both are drawn by `app/blocks/diff.blood`. `lib/repo` alone starts `git`, and never pushes.
 - **Running code:** only `lib/runner` starts it, only through `State.want_run` after a click, and it asks once per note and
   again for every new text. `tools/write-places.sh` fails if `lib/bridge`, `lib/script`, `mcp/` or `app/agent.blood` can reach it.
+- **Movement:** state changes at once and only the picture follows; `app/player.blood` holds all of it. `lib/motion_steps` is
+  the clock for steps, `lib/draw/tween.blood` what lies between two pictures. `Pictures.still` turns everything off.
+  Panels fade with `State.risen`, never with `fade_enter`: Blood gives no keyboard to what is not visible yet.
+  `--show playing|played|steps` draws a moment of it; `app/motion_tests.blood` presses keys during every movement.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.

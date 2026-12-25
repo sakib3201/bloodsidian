@@ -182,7 +182,7 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
         let mark = text.marks.get_view(m.to_u64()) ?? continue
         if mark.link is .None || mark.link is .Missing { continue }
         let box = ui.Rect { x: at.x + r.x, y: at.y + r.line.to_f32() * p.line, w: r.w, h: p.line }
-        let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(ui.Color.from_rgb(look.color.link, 0.12)) })
+        let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(ui.Color.from_rgb(look.color.link, 0.12)), transition: .Curve(gentle(look)), animate: true })
         v.stack("l$cell-$i", around(box)) { mut v =>
             v.stack("on", within(box, style)) { mut _v => }
             // This belongs to the box that was just closed.
@@ -231,7 +231,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         // The marker of a list item stands outside the box.
         draw_marker(b, r.spans[own].left, y, look, mut v)
     } else { draw_marker(b, x, y, look, mut v) }
-    let here = Pen { x, y, top, bottom, ink: if quoted || b.kind is .Html { c.muted } else { c.text } }
+    let here = Pen { x, y, top, bottom, ink: if quoted || is_step_mark(b) || b.kind is .Html { c.muted } else { c.text } }
     if !(b.kind is .Code || b.kind is .Raw { .. } || row.extra.picture is .Some(_)) { draw_glow(r, at, look, mut v) }
     if b.kind is .Rule {
         rule(x, y, w, c.rule, look, mut v)
@@ -257,7 +257,8 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         draw_panel(q, at, ui.Rect { x, y, w, h: q.h }, b, s, p, (top, bottom), mut v)
     } else if row.extra.picture is .Some(d) {
         draw_glow(r, at, look, mut v)
-        draw_picture(d, at, ui.Rect { x, y, w: d.w, h: d.h }, s, p, mut v)
+        draw_picture(moving_picture(row, d, r.page, s), at, ui.Rect { x, y, w: d.w, h: d.h }, s, p, mut v)
+        if !row.extra.stages.is_empty() { draw_building(row, r.page, ui.Rect { x, y, w, h: d.h }, d.w, s, mut v) }
     } else if b.kind is .Code {
         let pad = sp.code_pad
         let box_h = row.placed[0].height() + 2.0 * pad
@@ -324,7 +325,7 @@ priv fn draw_copy(at: ui.Rect, block: u64, copied: Option<u64>, look: theme.Them
     let c = look.color
     let done = copied is .Some(b) && b == block
     // Its own ground covers a long first line.
-    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
     let size = theme.TextSize { size: look.text.small.size, line: at.h }
     v.stack("copy", around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
@@ -400,8 +401,10 @@ pub fn draw_reader(s: State, p: Pane, mut v: ui.View<Msg>) {
     let at = r.list.shown()
     v.list("note", ui.Box { h: .Fill }, at) { mut v =>
         for i in at.first..at.end {
-            v.stack("b$i", ui.Box { h: .Fixed(ui.engine.points(r.list.rows.height(i))) }) { mut v =>
-                if i < r.rows.len() && r.rows[i].laid { draw_block(r, i, r.rows[i], r.page.note.blocks[r.rows[i].block], s, p, mut v) }
+            let see = seen_in_steps(p, i, s)
+            let style = if see > 0.0 && see < 1.0 { v.style(ui.Style { opacity: see }) } else { ui.StyleId.none() }
+            v.stack("b$i", ui.Box { h: .Fixed(ui.engine.points(r.list.rows.height(i))), style }) { mut v =>
+                if see > 0.0 && i < r.rows.len() && r.rows[i].laid { draw_block(r, i, r.rows[i], r.page.note.blocks[r.rows[i].block], s, p, mut v) }
                 if i == 0 { draw_props(s, r, 0.0, mut v) }
             }
         }

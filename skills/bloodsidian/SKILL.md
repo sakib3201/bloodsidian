@@ -53,6 +53,7 @@ Results appear in the order of the calls.
 | `table([["Name", "Age"], ["Ann", 3]])` | a table; the first row is the head |
 | `chart({type, x, y, title, xTitle, yTitle})` | `type` is bar, line, area, points or pie; `x` a list of names; `y` numbers, or `{Name: numbers}` for up to 6 rows |
 | `shapes({width, height, shapes: [...]})` | drawings: `{box: [x, y, w, h], fill, corner}`, `{line: [x1, y1, x2, y2]}`, `{circle: [x, y, r]}`, `{text: "Hi", at: [x, y], size}` |
+| `shapes({width, height, steps: [[...], [...]]})` | the same in steps, with buttons to play them; a shape with the same `name` in two steps moves |
 
 Every shape may have `name`, `color` and `width` (of its line). Colours are names: `text`, `muted`, `blue`, `orange`, `green`,
 `yellow`, `pink`, `line`, `panel`, `ground`.

@@ -15,6 +15,11 @@ pub struct Pictures { items: std.Map<str, Picture> = std.Map.new(), jobs: Vec<st
     lives: Vec<Live> = []
     /// How the user looks at blocks with changes, and what live code says now.
     glances: Vec<Glance> = []
+    /// What plays in steps, and the timeline that is held.
+    plays: Vec<Play> = []
+    held: Option<PlayKey> = .None
+    /// Nothing moves.
+    still: bool = false
     seen: Vec<Seen> = []
     /// Blocks that ran, and what to start and stop.
     ran: Vec<Ran> = []
