@@ -9,16 +9,16 @@ setup:
     tools/setup.sh
 
 # Build and open the app on a folder of notes
-run VAULT="../sakibs_obsidian": build
+run VAULT="docs/demo-vault": build
     ./bin/bloodsidian {{quote(VAULT)}}
 
 # Write in a copy of a vault: the copy stays in .cache/try-vault, and is made again with `just fresh-copy`
-try-edit VAULT="../sakibs_obsidian": build
+try-edit VAULT="docs/demo-vault": build
     @test -d .cache/try-vault || just fresh-copy {{quote(VAULT)}}
     ./bin/bloodsidian .cache/try-vault --edit
 
 # Copy a vault for writing. The copy that was there is kept beside it, with the time in its name
-fresh-copy VAULT="../sakibs_obsidian":
+fresh-copy VAULT="docs/demo-vault":
     mkdir -p .cache
     @test ! -d .cache/try-vault || mv .cache/try-vault ".cache/try-vault-$(date +%Y%m%d-%H%M%S)"
     cp -r --preserve=mode,timestamps {{quote(VAULT)}} .cache/try-vault
@@ -53,6 +53,10 @@ vendor *ARGS:
 # Draw a note to a PNG without a window: just shot out.png "Every block.md" [--size 1200x800]
 shot OUT NOTE="Every block.md" *ARGS: build
     ./bin/bloodsidian testdata/vault --note {{quote(NOTE)}} --shot {{quote(OUT)}} {{ARGS}}
+
+# Draw the README screenshots from docs/demo-vault without a window
+screenshots: build
+    tools/screenshots.sh
 
 # Open every note of a vault without a window, time it, and prove that nothing changed
 open-all VAULT="testdata/vault": build
