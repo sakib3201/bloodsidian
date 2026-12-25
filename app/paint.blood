@@ -251,6 +251,8 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
             }
             line_y += q.height()
         }
+    } else if row.extra.diff is .Some(q) {
+        draw_diff(q, at, ui.Rect { x, y, w, h: q.h }, s, (top, bottom), mut v)
     } else if row.extra.panel is .Some(q) {
         draw_panel(q, at, ui.Rect { x, y, w, h: q.h }, b, s, p, (top, bottom), mut v)
     } else if row.extra.picture is .Some(d) {
@@ -261,10 +263,19 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         let box_h = row.placed[0].height() + 2.0 * pad
         if row.extra.why is .Some((text, q)) { paint_runs(q, text, Pen { x, y: y + box_h + sp.tight, ink: c.muted, ..here }, why_setting(look), kind, look, mut v) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: box_h }, fill: rgb(c.code_ground), radius: sp.corner })
+        if row.extra.how is .Some((text, q)) {
+            let down = y + box_h + sp.tight
+            paint_runs(q, text, Pen { x: x + pad, y: down, ink: c.muted, ..here }, why_setting(look), kind, look, mut v)
+            if row.extra.output is .Some((said, q2)) {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: down, w: sp.quote_bar, h: q.height() + q2.height() + sp.tight }, fill: rgb(c.strong_rule) })
+                paint_runs(q2, said, Pen { x: x + pad, y: down + q.height() + sp.tight, ..here }, rich.Setting { size: look.text.diff, code: true, inline_code: look.text.inline_code }, kind, look, mut v)
+            }
+        }
         draw_glow(r, at, look, mut v)
         draw_diff_lines(row.placed[0], b, x, y + pad, w, top, bottom, look, mut v)
         paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad, ..here }, set, kind, look, mut v)
         draw_copy(ui.Rect { x: x + w - 60.0, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, p.copied, look, mut v)
+        draw_run(ui.Rect { x: x + w - 114.0, y: y + 2.0, w: 50.0, h: look.text.code.line }, row.block, s, r.page, mut v)
     } else if b.kind is .Table { cols } {
         let line = height - row.pad_bottom - sp.rule
         rule(x, line, row.cols[cols], if row.line == 0 { c.strong_rule } else { c.rule }, look, mut v)

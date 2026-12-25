@@ -27,6 +27,7 @@ sidebar's edge to resize it.
 | Ctrl+Shift+O | hides or shows the list of sections |
 | Ctrl+Shift+F | searches the text of all notes; Enter opens the note at the line |
 | Ctrl+Shift+P | hides or shows the properties at the top of notes |
+| Ctrl+Shift+G | git: commits the files you tick, or puts a commit into the open note; it never pushes |
 | Ctrl+Shift+\ | opens a second side with the same note, or closes the side in use |
 | Alt+1, Alt+2 | go to the left or right side |
 
@@ -71,6 +72,15 @@ const years = slider("Years", {min: 1, max: 40, value: 10})
 text("In", years, "years")
 ```
 ````
+
+## Code changes, live code and running code
+
+- A `diff` block shows a change with line numbers, code colours and your comments between the lines. **Column**, **Sides** and
+  **One** switch the layout. [docs/diff-block.md](docs/diff-block.md) has the format, also for changes in steps.
+- A `ref` block shows lines of a file as they are today, and says when they changed since you wrote the note. It reads
+  only the vault and this repository.
+- `sh`, `python` and `js` blocks have a **Run** button. The first time in a note, and whenever the code is new, the app
+  shows the exact command and folder and asks. Code stops after a minute, or with **Stop**. Agents cannot run code.
 
 ## Agents
 

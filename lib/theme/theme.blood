@@ -27,6 +27,9 @@ pub struct Colors {
     added_ground: u32 = 0x16271b
     removed: u32 = 0xf0716f
     removed_ground: u32 = 0x30191b
+    /// The words that changed in a line.
+    added_word: u32 = 0x23502f
+    removed_word: u32 = 0x632a2d
     /// Charts with more than one row of numbers use these, always in this order. Checked for colour-blind readers.
     series: [u32; 6] = [0x6b93ff, 0xd95926, 0x199e70, 0xc98500, 0xd55181, 0x008300]
 }
@@ -59,6 +62,9 @@ pub struct Texts {
     chart_title: TextSize = TextSize { size: 17.0, line: 28.0 }
     /// Controls of script blocks.
     control: TextSize = TextSize { size: 15.0, line: 36.0 }
+    /// Code with changes, and the comments between its lines.
+    diff: TextSize = TextSize { size: 15.0, line: 24.0 }
+    comment: TextSize = TextSize { size: 15.5, line: 23.0 }
     /// Inline code, as a share of the text around it.
     inline_code: f32 = 0.86
 }
@@ -123,6 +129,12 @@ pub struct Spaces {
     /// The widest a chart gets, and how high its plot is.
     chart: f32 = 860.0
     plot: f32 = 280.0
+    /// Code with changes: the head, the room for a sign, and how far comments are moved in.
+    diff_head: f32 = 34.0
+    diff_sign: f32 = 22.0
+    comment: f32 = 54.0
+    /// The git panel.
+    git: f32 = 760.0
     /// How far left of the text the bar is that marks what an agent wrote.
     agent_gap: f32 = 14.0
     /// In script blocks: the names of controls, how long a slider is, its line, and what is dragged.

@@ -16,14 +16,15 @@
     `app/main.blood`, watching or saving.
   - `just shot out.png "Garden plan.md" --edit --at "Beans" --show names` also draws the cursor and the boxes
     (`new`, `rename`, `delete`, `names`, `conflict`, `selection`). `--check --edit` times typing and saves nothing.
-  - `just shot out.png "Home.md" --find beans` draws the search; `--show split|props|property|found` the rest of slice 4.
+  - `just shot out.png "Home.md" --find beans` draws the search; `--show split|props|property|found` the rest of slice 4;
+    `--show git|commits|run|output` the git panel and running code (nothing really runs).
   - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
   - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
   - `just vendor NAME` copies a Blood package into `pkg/` (`psychoscript` comes from its own repository); `just vendor --verify` checks that none was changed.
   - `just try-agent` lets a pretended agent work in the off-screen app through `bin/bloodsidian-mcp`. Run it after
     changing `lib/bridge`, `mcp/` or `app/agent.blood`.
 - **Layout:** `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `draw`, `index`,
-  `state`, `save`, `script`, `bridge`); `app/` holds the window; `mcp/` is the program agents start.
+  `state`, `save`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`); `app/` holds the window; `mcp/` is the program agents start.
   Colours and sizes come from `lib/theme` only.
 - **Pictures:** `lib/draw` turns a Mermaid block, a table with a `chart` block or a formula into a `Drawing`: a list of
   named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
@@ -33,6 +34,10 @@
   one line, so that line numbers hold. Moving a control never changes the file; "Save as default" writes `//=` lines.
 - **Agents:** a request goes from `mcp/` over the socket in `lib/bridge` to `app/agent.blood`, which answers between frames.
   A change names the version it was made for, is one undo step, and gets a mark. Agents can never run code blocks.
+- **Code in notes:** `docs/diff-block.md` has the formats. `lib/diff_note` reads patches and gives lines stable names for S8;
+  `lib/coderef` finds live code; both are drawn by `app/blocks/diff.blood`. `lib/repo` alone starts `git`, and never pushes.
+- **Running code:** only `lib/runner` starts it, only through `State.want_run` after a click, and it asks once per note and
+  again for every new text. `tools/write-places.sh` fails if `lib/bridge`, `lib/script`, `mcp/` or `app/agent.blood` can reach it.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.

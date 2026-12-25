@@ -1,0 +1,37 @@
+namespace repo
+
+priv fn sh(root: str, line: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("sh")
+    std.sys.arg(mut c, "-c")
+    std.sys.arg(mut c, line)
+    std.sys.in_dir(mut c, root)
+    std.text.from_utf8_lossy(std.sys.run_bytes(c, 1000000)?.stdout.view_of()).trim()
+}
+
+test "only the chosen files are committed" {
+    provide { std.sys.Host } {
+        let root = "/tmp/bloodsidian-repo-${std.perf.now_ns()}"
+        std.sys.Fs.make_dir_all("$root/notes")?
+        sh(root, "git init -q -b main . && git config user.name T && git config user.email t@example.com && git config core.hooksPath /dev/null && git config commit.gpgsign false")?
+        sh(root, "echo one > notes/a.md && echo b > notes/b.md && echo g > notes/gone.md && echo x > other.txt && git add . && git commit -qm first")?
+        sh(root, "echo two >> notes/a.md && echo c >> notes/b.md && rm notes/gone.md && echo n > 'notes/new ü *.md' && echo y >> other.txt && git add notes/b.md")?
+        let vault = "$root/notes"
+        let .Ok(all) = status(vault) else { assert false; return }
+        assert all.len() == 4 && all.contains(Item { path: "new ü *.md", kind: .New }) && all.contains(Item { path: "gone.md", kind: .Gone })
+        assert commit(vault, [], "x") is .Err(_) && commit(vault, all, "  ") is .Err(_)
+        let mine = [i.clone() for i in all if i.path != "b.md"]
+        let .Ok(id) = commit(vault, mine, "note: it's \"done\"\n\nMore.") else { assert false; return }
+        assert status(vault) == .Ok([Item { path: "b.md", kind: .Changed }])
+        assert sh(root, "git diff --cached --name-only")? == "notes/b.md"
+        let .Ok(list) = log(vault, 10) else { assert false; return }
+        assert list.len() == 2 && list[0].id == id && list[0].title == "note: it's \"done\""
+        let .Ok(in_it) = files(vault, id) else { assert false; return }
+        assert in_it.len() == 3 && in_it.contains("notes/a.md")
+        let .Ok(p) = patch(vault, id, "notes/a.md") else { assert false; return }
+        assert p.contains("+two") && !p.contains("gone")
+        assert patch(vault, "--output=/tmp/x", "") is .Err(_)
+        assert sh(root, "git branch --show-current")? == "main"
+        std.sys.Fs.remove_tree(root)?
+        assert status("/proc") is .Err(_)
+    }
+}

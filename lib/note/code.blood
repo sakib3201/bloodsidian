@@ -54,6 +54,13 @@ fn colour_code(mut text: Text, info: str) {
     text.marks = move p.marks
 }
 
+/// A piece of code with its colours. `lang` is a language's name or the ending of a file.
+pub fn coloured(code: str, lang: str) -> Text {
+    let t = Text { plain: code.clone() }
+    colour_code(mut t, lang)
+    t
+}
+
 /// A language that needs only its words, comments and strings.
 priv struct Small { keywords: Vec<str>, types: Vec<str>, hash: bool, raw: bool }
 

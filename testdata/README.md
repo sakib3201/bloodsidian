@@ -28,6 +28,9 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Windows line endings.md` | CR LF must be kept |
 | `Byte order mark.md` | BOM must be kept and not shown |
 | `Scripts.md` | script blocks: every control, an endless loop, a mistake, one in a list |
+| `Code changes.md` | changes in one column, side by side, in steps, with two files, in a list, and an empty one |
+| `Live code.md` | code from a file: the same, changed, moved, without a copy, missing, outside the vault |
+| `Runnable code.md` | blocks that can run, one without an end, one with an error, one that cannot run |
 | `Emoji 🌱 in name.md` | joined emoji, also in the file name |
 | `Other scripts.md` | must not crash |
 | `Very long line.md` | 3,000 words in one line, then 5,000 letters without a space |
@@ -35,7 +38,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `name with  two spaces & (symbols) #1.md` | odd file name |
 | `Not valid text.md` | bytes that are not UTF-8 |
 | `Projects/` | two notes named `Notes`; one folder in lower case |
-| `attachments/` | a real PNG and a broken one |
+| `attachments/` | a real PNG and a broken one, and code for `Live code.md` |
 | `.hidden note.md, .obsidian/` | must not be listed |
 | `not a note.txt` | must not be listed |
 

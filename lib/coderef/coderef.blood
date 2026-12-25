@@ -1,0 +1,107 @@
+/// A `ref` block, as `docs/diff-block.md` describes it.
+namespace coderef
+
+/// `code` is what the note remembers of the lines, or empty.
+@derive(Eq, Show)
+pub struct Ref { file: str = "", from: u64 = 0, to: u64 = 0, code: str = "" }
+
+/// A folder that notes may point into. A path that starts with `name/` is in it; an empty name takes all others.
+@derive(Eq, Show)
+pub struct Folder { name: str, path: str }
+
+/// The only folders that are read. Add a line here for another project.
+pub fn folders(vault_root: str, home: str) -> Vec<Folder> {
+    let out: Vec<Folder> = []
+    if home.starts_with("/") { out.push(Folder { name: "bloodsidian", path: "$home/Desktop/shahons_coding/bloodsidian" }) }
+    out.push(Folder { name: "", path: vault_root.clone() })
+    out
+}
+
+@derive(Eq, Show)
+pub enum Found {
+    /// The code is as the note remembers it, or the note remembers nothing. `from` is its first line.
+    Same { code: str }
+    Moved { code: str, from: u64 }
+    Changed { code: str }
+    Missing { why: str }
+}
+
+pub fn read(src: str) -> Result<Ref, str> {
+    let out = Ref {}
+    let lines = [(l.strip_suffix("\r") ?? l).clone() for l in src.split("\n")]
+    for i in 0..lines.len() {
+        if lines[i].trim().is_empty() {
+            let rest: Vec<str> = []
+            for k in i + 1..lines.len() { rest.push(lines[k].clone()) }
+            out.code = std.text.join(rest, "\n")
+            while out.code.ends_with("\n") { out.code = out.code[0..out.code.len() - 1].clone() }
+            break
+        }
+        let colon = lines[i].find(":") ?? return .Err("Line ${i + 1}: this should be file: or lines:.")
+        let value = lines[i][colon + 1..].trim()
+        match lines[i][0..colon].trim() {
+            "file" => { out.file = value }
+            "lines" => {
+                let ends = value.split("-")
+                let from = std.num.parse_u64(ends[0].trim()) ?? return .Err("Line ${i + 1}: lines are written as 10-20.")
+                let to = std.num.parse_u64(ends[ends.len() - 1].trim()) ?? return .Err("Line ${i + 1}: lines are written as 10-20.")
+                if from == 0 || to < from || to - from > 500 { return .Err("Line ${i + 1}: lines go from 1 up, at most 500 at once.") }
+                out.from = from
+                out.to = to
+            }
+            other => return .Err("Line ${i + 1}: $other is not known here. Use file: and lines:.")
+        }
+    }
+    if out.file.is_empty() { return .Err("This block needs a line such as file: bloodsidian/README.md.") }
+    if out.from == 0 { return .Err("This block needs a line such as lines: 10-20.") }
+    .Ok(out)
+}
+
+/// The block's text when it remembers `code`, which starts at line `from`.
+pub fn write(file: str, from: u64, code: str) -> str {
+    let to = from + code.split("\n").len() - 1
+    "file: $file\nlines: ${if to == from { "$from" } else { "$from-$to" }}\n\n$code"
+}
+
+/// The largest file that is read.
+const LARGEST: u64 = 2097152
+
+/// Reads a file of the list. Links that lead out of its folder are refused.
+fn read_file(file: str, list: Vec<Folder>) -> Result<str, str> needs { vault.Files } {
+    for f in list {
+        if !f.name.is_empty() && !file.starts_with("${f.name}/") { continue }
+        let path = if f.name.is_empty() { file.clone() } else { file[f.name.len() + 1..].clone() }
+        for part in path.split("/") { if part.is_empty() || part.starts_with(".") { return .Err("$file cannot be shown.") } }
+        let root = vault.real_path(f.path)
+        let full = try { vault.Files.resolve("$root/$path")? } catch { std.sys.IoError { .. } => return .Err("There is no file $file.") }
+        if !full.starts_with("$root/") { return .Err("$file leads out of its folder.") }
+        let bytes = try { vault.Files.read_small(full, LARGEST)? } catch { std.sys.IoError { .. } => return .Err("$file cannot be read, or is too large.") }
+        return .Ok(std.text.from_utf8_slice(bytes.view_of()) ?? return .Err("$file is not text."))
+    }
+    .Err("$file is in none of the folders that notes may show.")
+}
+
+/// Looks at the code as it is now.
+pub fn find(r: Ref, list: Vec<Folder>) -> Found needs { vault.Files } {
+    let text = match read_file(r.file, list) { .Ok(t) => t.replace("\r\n", "\n"), .Err(why) => return .Missing { why } }
+    let lines = text.split("\n")
+    let part: Vec<str> = []
+    for i in r.from - 1..std.num.min(r.to, lines.len()) { part.push(lines[i].clone()) }
+    let now = std.text.join(part, "\n")
+    if r.code.is_empty() { return if part.is_empty() { .Missing { why: "${r.file} has only ${lines.len()} lines." } } else { .Same { code: now } } }
+    if now == r.code { return .Same { code: now } }
+    // The nearest place with the same lines.
+    let want = r.code.split("\n")
+    let best: Option<u64> = .None
+    if want.len() <= lines.len() && !r.code.trim_view().is_empty() {
+        for i in 0..=lines.len() - want.len() {
+            let same = for k in 0..want.len() { if lines[i + k] != want[k] { break false } } else { true }
+            if !same { continue }
+            let far = if i + 1 > r.from { i + 1 - r.from } else { r.from - i - 1 }
+            let was = match best { .Some(b) => if b > r.from { b - r.from } else { r.from - b }, .None => 0xffffffff }
+            if far < was { best = .Some(i + 1) }
+        }
+    }
+    if best is .Some(from) { return .Moved { code: r.code.clone(), from } }
+    .Changed { code: now }
+}

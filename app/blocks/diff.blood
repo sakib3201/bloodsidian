@@ -1,0 +1,434 @@
+/// Code changes in a note, and live code. Both are read by `diff_note` and drawn here.
+namespace bloodsidian
+
+fn is_diff(b: note.Block) -> bool { b.kind is .Code && (b.info == "diff" || b.info == "patch") }
+fn is_ref(b: note.Block) -> bool { b.kind is .Code && b.info == "ref" }
+
+/// How the user looks at one block for now. `nth` counts the code blocks of the note.
+pub struct Glance { path: str, nth: u64, view: Option<diff_note.View> = .None, before: bool = false, step: u64 = 0, open: Vec<u64> = [] }
+
+/// A `ref` block that was on show, and the code it points at.
+pub struct Seen { path: str, nth: u64, src: str, found: Option<coderef.Found> = .None, looked: u64 = 0 }
+
+/// Which code block of the note this is.
+fn nth_code(n: note.Note, block: u64) -> u64 {
+    let nth: u64 = 0
+    for i in 0..block { if n.blocks[i].kind is .Code { nth += 1 } }
+    nth
+}
+
+/// One side of a line.
+pub struct Half { number: Option<u64>, old: Option<u64>, sort: diff_note.Sort, text: note.Text, placed: rich.Placed, words: Vec<(u64, u64)> }
+
+/// One line of the box: code on one or two sides, a comment, a heading, or lines that are folded.
+pub struct DiffItem { y: f32, h: f32, name: str = "", halves: Vec<Option<Half>> = [], words: Option<(note.Text, rich.Placed)> = .None, head: bool = false, fold: Option<u64> = .None }
+
+pub struct DiffPanel {
+    nth: u64 = 0
+    title: str = ""
+    count: str = ""
+    view: diff_note.View = .Column
+    before: bool = false
+    step: u64 = 0
+    steps: u64 = 1
+    step_title: str = ""
+    items: Vec<DiffItem> = []
+    /// How wide the numbers are; 0 without numbers.
+    numbers: f32 = 0.0
+    h: f32 = 0.0
+    /// For live code: what is to say about it, and the block's text when it remembers the code of today.
+    said: str = ""
+    fresh: str = ""
+    live: bool = false
+}
+
+fn Pictures.glance(p: Pictures, path: str, nth: u64) -> Glance {
+    for g in p.glances { if g.nth == nth && g.path == path { return g.clone() } }
+    Glance { path: path.clone(), nth }
+}
+
+/// Unchanged lines that stay visible beside a change, and how many must be hidden for a fold to be worth it.
+const AROUND: u64 = 3
+const WORTH: u64 = 6
+
+/// Unchanged lines far from any change, as `(from, to)`.
+priv fn folds(lines: Vec<diff_note.Line>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let from = i
+        while i < lines.len() && lines[i].sort is .Same && lines[i].comment.is_empty() { i += 1 }
+        let a = if from == 0 || lines[from - 1].sort is .Place | .File { from } else { from + AROUND }
+        let b = if i == lines.len() || lines[i].sort is .Place | .File { i } else if i > AROUND { i - AROUND } else { 0 }
+        if b >= a + WORTH { out.push((a, b)) }
+        if i == from { i += 1 }
+    }
+    out
+}
+
+/// The name of the language in a path's ending.
+priv fn language_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    let parts = name.split(".")
+    if parts.len() < 2 { "" } else { std.text.lower(parts[parts.len() - 1]) }
+}
+
+priv fn code_setting(look: theme.Theme) -> rich.Setting { rich.Setting { size: look.text.diff, code: true, inline_code: look.text.inline_code } }
+
+priv fn lay_half(l: diff_note.Line, after: bool, lang: str, room: f32, kind: Type, look: theme.Theme) -> Half needs { Ruler } {
+    let text = note.coloured(l.text, lang)
+    let placed = place(text, code_setting(look), room, kind)
+    Half { number: if after { l.new } else { l.old }, old: l.old, sort: l.sort, text, placed, words: l.words.clone() }
+}
+
+/// Lays out one step of a change in a box as wide as `width`.
+fn lay_change(c: diff_note.Change, g: Glance, width: f32, kind: Type, look: theme.Theme) -> DiffPanel needs { Ruler } {
+    let at = std.num.min(g.step, c.steps.len() - 1)
+    let step = c.steps[at].clone()
+    let out = DiffPanel { nth: g.nth, view: g.view ?? c.view, before: g.before, step: at, steps: c.steps.len(), step_title: step.title.clone() }
+    let path = c.path.clone()
+    let (one_file, files) = ("", 0u64)
+    for l in step.lines { if l.sort is .File { files += 1; one_file = l.text.clone() } }
+    if path.is_empty() && files == 1 { path = one_file }
+    out.title = if path.is_empty() { "Change" } else { path.clone() }
+    if !c.commit.is_empty() { out.title = "${out.title} in ${c.commit}" }
+    out.count = "+${step.count(.Added)} −${step.count(.Removed)}"
+    let most: u64 = 0
+    for l in step.lines { most = std.num.max(most, std.num.max(l.old ?? 0, l.new ?? 0)) }
+    let adv = kind.kit.width("0", look.text.diff.size, .Code)
+    if most > 0 { out.numbers = "$most".len().to_f32() * adv + 14.0 }
+    let sides: f32 = if out.view is .Sides { 2.0 } else { 1.0 }
+    // Numbers, a sign, the code.
+    let column = width / sides
+    let numbers = out.numbers * if out.view is .Column { 2.0 } else { 1.0 }
+    let room = std.num.max(column - numbers - look.space.diff_sign - 10.0, 60.0)
+    let y = look.space.diff_head
+    if at + 1 <= c.steps.len() && c.steps.len() > 1 { y += look.space.diff_head }
+    let lang = language_of(path)
+    let hidden = folds(step.lines)
+    let i: u64 = 0
+    let words = rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }
+    while i < step.lines.len() {
+        let fold = hidden.find({ f => f.0 == i && !g.open.contains(i) })
+        if fold is .Some(f) {
+            let h = look.text.diff.line
+            out.items.push(DiffItem { y, h, fold: .Some(i), words: .Some(lay_words("${f.1 - f.0} unchanged lines", words, width - 24.0, kind)) })
+            y += h
+            i = f.1
+            continue
+        }
+        let l = step.lines[i].clone()
+        if l.sort is .File | .Place {
+            if l.sort is .File { lang = language_of(l.text) }
+            // One file is named in the head already.
+            if (l.sort is .File && files < 2) || (l.sort is .Place && (i == 0 || step.lines[i - 1].sort is .File) && l.text.is_empty()) {
+                i += 1
+                continue
+            }
+            let said = if l.sort is .File { l.text.clone() } else if l.text.is_empty() { "…" } else { "… ${l.text}" }
+            let (t, p) = lay_words(said, words, width - 24.0, kind)
+            let h = p.height() + 6.0
+            out.items.push(DiffItem { y, h, words: .Some((t, p)), head: true })
+            y += h
+            i += 1
+            continue
+        }
+        let end = i + 1
+        if out.view is .Sides && l.sort is .Removed {
+            // Removed lines stand beside the ones that took their place.
+            while end < step.lines.len() && step.lines[end].sort is .Removed { end += 1 }
+            let mid = end
+            while end < step.lines.len() && step.lines[end].sort is .Added { end += 1 }
+            let (left, right) = (mid - i, end - mid)
+            for k in 0..std.num.max(left, right) {
+                let a: Option<Half> = if k < left { .Some(lay_half(step.lines[i + k], false, lang, room, kind, look)) } else { .None }
+                let b: Option<Half> = if k < right { .Some(lay_half(step.lines[mid + k], true, lang, room, kind, look)) } else { .None }
+                let ha = match a { .Some(q) => q.placed.height(), .None => 0.0 }
+                let hb = match b { .Some(q) => q.placed.height(), .None => 0.0 }
+                let h = std.num.max(ha, hb)
+                out.items.push(DiffItem { y, h, name: step.lines[if k < right { mid + k } else { i + k }].name.clone(), halves: [a, b] })
+                y += h
+                let notes = [if k < left { step.lines[i + k].comment.clone() } else { "" }, if k < right { step.lines[mid + k].comment.clone() } else { "" }]
+                for n in notes { if !n.is_empty() { y += out.add_comment(n, y, width, kind, look) } }
+            }
+        } else {
+            let shown = match out.view { .Column => true, .Sides => true, .One => l.sort is .Same || (l.sort is .Removed) == g.before }
+            if shown {
+                let half = lay_half(l, !(l.sort is .Removed) && !(out.view is .One && g.before), lang, room, kind, look)
+                let h = half.placed.height()
+                let halves: Vec<Option<Half>> = []
+                if out.view is .Sides {
+                    let left = lay_half(l, false, lang, room, kind, look)
+                    halves.push(if l.sort is .Added { .None } else { .Some(left) })
+                }
+                halves.push(.Some(half))
+                out.items.push(DiffItem { y, h, name: l.name.clone(), halves })
+                y += h
+                if !l.comment.is_empty() { y += out.add_comment(l.comment, y, width, kind, look) }
+            }
+        }
+        i = end
+    }
+    for lost in step.lost { y += out.add_comment("Without a line: $lost", y, width, kind, look) }
+    out.h = y + 8.0
+    out
+}
+
+priv fn lay_words(text: str, set: rich.Setting, room: f32, kind: Type) -> (note.Text, rich.Placed) needs { Ruler } {
+    let t = note.Text { plain: text.clone() }
+    let p = place(t, set, std.num.max(room, 60.0), kind)
+    (t, p)
+}
+
+/// Adds a comment and returns its height.
+priv fn DiffPanel.add_comment(mut d: DiffPanel, text: str, y: f32, width: f32, kind: Type, look: theme.Theme) -> f32 needs { Ruler } {
+    let (t, p) = lay_words(text, rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }, width - look.space.comment - 24.0, kind)
+    let h = p.height() + 16.0
+    d.items.push(DiffItem { y, h, words: .Some((t, p)) })
+    h
+}
+
+/// Lays out a `diff` or `ref` block, or nothing when it has to be shown as plain code.
+fn lay_diff(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, look: theme.Theme) -> Option<DiffPanel> needs { Ruler } {
+    let b = page.note.blocks.get_view(block) ?? return .None
+    let nth = nth_code(page.note, block)
+    let g = pics.glance(page.path, nth)
+    if is_diff(b) {
+        let c = diff_note.read(b.text.plain)
+        if c.steps.is_empty() { return .None }
+        return .Some(lay_change(c, g, width, kind, look))
+    }
+    // Live code.
+    let r = match coderef.read(b.text.plain) { .Ok(r) => r, .Err(why) => return .Some(say_ref("Live code", why, look)) }
+    let title = if r.from == r.to { "${r.file}, line ${r.from}" } else { "${r.file}, lines ${r.from}–${r.to}" }
+    let found: Option<coderef.Found> = .None
+    for s in pics.seen { if s.nth == nth && s.path == page.path { found = s.found.clone() } }
+    let (code, from, said) = match found ?? return .Some(say_ref(title, "Reading…", look)) {
+        .Missing { why } => return .Some(say_ref(title, why, look))
+        .Same { code } => (code, r.from, "")
+        .Moved { code, from } => (code, from, "Moved: it starts at line $from now")
+        .Changed { code } => (code, r.from, "Changed since you wrote this")
+    }
+    let old = if said.starts_with("Changed") { r.code.clone() } else { code.clone() }
+    let c = diff_note.compare(old, code, from)
+    c.path = r.file.clone()
+    // Unchanged code is not folded.
+    if old == code { g.view = .Some(.One) }
+    if old == code { for i in 0..c.steps[0].lines.len() { g.open.push(i) } }
+    let out = lay_change(c, g, width, kind, look)
+    out.title = title
+    out.live = true
+    if old == code { out.count = "" }
+    if r.code.is_empty() || !said.is_empty() { out.fresh = coderef.write(r.file, from, code) }
+    out.said = said
+    .Some(out)
+}
+
+priv fn say_ref(title: str, why: str, look: theme.Theme) -> DiffPanel { DiffPanel { title: title.clone(), said: why.clone(), live: true, h: look.space.diff_head } }
+
+/// Reads the code that the `ref` blocks on screen point at, again every few seconds. True when one shows something new.
+pub fn State.look_at_refs(mut s: State) -> bool needs { vault.Files } {
+    let changed = false
+    let path = s.pane.reader.page.path.clone()
+    let at = s.pane.reader.list.shown()
+    for i in at.first..std.num.min(at.end, s.pane.reader.rows.len()) {
+        let block = s.pane.reader.rows[i].block
+        if !is_ref(s.pane.reader.page.note.blocks[block]) { continue }
+        let nth = nth_code(s.pane.reader.page.note, block)
+        let src = s.pane.reader.page.note.blocks[block].text.plain.clone()
+        let known = s.pics.seen.find_index() { x => x.nth == nth && x.path == path }
+        let k = match known {
+            .Some(k) => k
+            .None => {
+                s.pics.seen.push(Seen { path: path.clone(), nth, src: "" })
+                s.pics.seen.len() - 1
+            }
+        }
+        if s.pics.seen[k].src == src && s.now < s.pics.seen[k].looked + LOOK_AGAIN_NS && s.pics.seen[k].looked > 0 { continue }
+        s.pics.seen[k].src = src.clone()
+        s.pics.seen[k].looked = std.num.max(s.now, 1)
+        let .Ok(r) = coderef.read(src) else { continue }
+        let found = coderef.find(r, s.folders)
+        if s.pics.seen[k].found != .Some(found.clone()) {
+            s.pics.seen[k].found = .Some(found)
+            s.pane.reader.rows[i].laid = false
+            changed = true
+        }
+    }
+    changed
+}
+
+const LOOK_AGAIN_NS: u64 = 3_000_000_000
+
+// What the user does with it.
+
+@derive(Copy, Eq, Show)
+pub enum DiffAct { View { view: diff_note.View }, Before, Step { back: bool }, Open { at: u64 }, Remember }
+
+fn State.act_on_diff(mut s: State, row: u64, act: DiffAct) {
+    if row >= s.pane.reader.rows.len() { return }
+    let .Some(d) = s.pane.reader.rows[row].extra.diff.clone() else { return }
+    if act is .Remember {
+        if d.fresh.is_empty() { return }
+        let b = s.pane.reader.page.note.blocks[s.pane.reader.rows[row].block].clone()
+        s.add_op(.Rewrite { start: b.start, was: b.text.plain, text: d.fresh })
+        return
+    }
+    let path = s.pane.reader.page.path.clone()
+    let g = s.pics.glance(path, d.nth)
+    match act {
+        .View { view } => { g.view = .Some(view) }
+        .Before => { g.before = !g.before }
+        .Step { back } => {
+            if back { if d.step > 0 { g.step = d.step - 1 } } else if d.step + 1 < d.steps { g.step = d.step + 1 }
+            g.open = []
+        }
+        .Open { at } => g.open.push(at)
+        .Remember => ()
+    }
+    s.pics.glances.retain() { x => x.nth != g.nth || x.path != g.path }
+    s.pics.glances.push(g)
+    s.pane.reader.rows[row].laid = false
+}
+
+/// Replaces the inside of the code block that starts at `start` and says `was`. Nothing else changes.
+fn Draft.rewrite(mut d: Draft, start: u64, was: str, text: str) -> bool {
+    let found = d.note.blocks.find_index() { b => b.start == start && b.kind is .Code }
+    let .Some(i) = found else { return false }
+    let b = d.note.blocks[i].clone()
+    if b.text.plain != was || b.depth > 0 || b.quote > 0 || b.group is .Some(_) { return false }
+    let src = d.doc.to_str()
+    let from = note.next_line(src, b.start)
+    let end = d.line_break()
+    let old = was.replace("\n", end)
+    if from + old.len() > b.end || src[from..from + old.len()] != old { return false }
+    // The empty line that closes the block's text stays.
+    d.swap(from, from + old.len(), text.replace("\n", end))
+    true
+}
+
+// Drawing.
+
+/// A quiet button in the head of a box.
+fn draw_quiet(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let c = look.color
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
+    v.stack(key, around(at)) { mut v =>
+        v.stack("on", within(at, style)) { mut v =>
+            let _ = v.paint_text(label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
+            v.on_click(move msg)
+        }
+    }
+}
+
+/// Text on one line at a place.
+priv fn say_at(text: str, at: ui.Rect, size: f32, ink: u32, face: rich.Face, mut v: ui.View<Msg>) {
+    let mark = mark_at(at.x, at.w, theme.TextSize { size, line: at.h }, rgb(ink), face)
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { y: at.y + mark.at.y, ..mark.at }, ..mark })
+}
+
+priv fn ground_of(sort: diff_note.Sort, look: theme.Theme) -> Option<u32> {
+    match sort { .Added => .Some(look.color.added_ground), .Removed => .Some(look.color.removed_ground), _ => .None }
+}
+
+/// The ground under the words that changed.
+priv fn draw_changed(h: Half, x: f32, y: f32, adv: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let fill = if h.sort is .Added { look.color.added_word } else { look.color.removed_word }
+    for r in h.placed.runs {
+        let (from, to) = (r.start.to_u64(), r.end.to_u64())
+        for (a, b) in h.words {
+            let (low, high) = (std.num.max(a, from), std.num.min(b, to))
+            if low >= high { continue }
+            let left = std.text.char_count(h.text.plain[from..low]).to_f32() * adv
+            let w = std.text.char_count(h.text.plain[low..high]).to_f32() * adv
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x + r.x + left, y: y + r.line.to_f32() * h.placed.line + 2.0, w, h: h.placed.line - 4.0 }, fill: rgb(fill), radius: look.space.row_corner })
+        }
+    }
+}
+
+fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let head = sp.diff_head
+    let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(c.code_ground), radius: sp.corner })
+    // The head: what it is, and the buttons.
+    let buttons: f32 = if d.live { if d.fresh.is_empty() || !s.may_edit { 0.0 } else { 160.0 } } else { 190.0 + if d.view is .One { 70.0 } else { 0.0 } }
+    let name = s.kind.kit.cut(d.title, look.text.small.size, .Bold, at.w - buttons - 110.0)
+    let wide = s.kind.kit.width(name, look.text.small.size, .Bold)
+    say_at(name, ui.Rect { x: at.x + 12.0, y: at.y, w: wide + 8.0, h: head }, look.text.small.size, c.text, .Bold, mut v)
+    let more = if d.said.is_empty() { d.count.clone() } else if d.count.is_empty() { d.said.clone() } else { "${d.said}  ${d.count}" }
+    say_at(more, ui.Rect { x: at.x + wide + 26.0, y: at.y, w: std.num.max(at.w - wide - buttons - 30.0, 20.0), h: head }, look.text.small.size, if d.said.is_empty() { c.muted } else { c.link }, .Body, mut v)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x, y: at.y + head - sp.rule, w: at.w, h: sp.rule }, fill: rgb(c.rule) })
+    if d.steps > 1 {
+        let title = if d.step_title.is_empty() { "Step ${d.step + 1} of ${d.steps}" } else { "Step ${d.step + 1} of ${d.steps}: ${d.step_title}" }
+        say_at(title, ui.Rect { x: at.x + 84.0, y: at.y + head, w: at.w - 96.0, h: head }, look.text.comment.size, c.text, .Body, mut v)
+    }
+    let adv = s.kind.kit.width("0", look.text.diff.size, .Code)
+    let sides = if d.view is .Sides { 2u64 } else { 1u64 }
+    let column = at.w / sides.to_f32()
+    let set = code_setting(look)
+    let small = rich.Setting { size: look.text.comment, inline_code: look.text.inline_code }
+    for it in d.items {
+        let y = at.y + it.y
+        if y + it.h < view.0 { continue }
+        if y > view.1 { break }
+        if it.words is .Some((text, placed)) {
+            let x = if it.fold is .Some(_) || it.head { at.x + 12.0 } else { at.x + sp.comment }
+            if it.fold is .None && !it.head {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: y + 3.0, w: at.w - sp.comment - 2.0, h: it.h - 6.0 }, fill: rgb(c.panel), radius: sp.corner })
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: y + 3.0, w: sp.quote_bar, h: it.h - 6.0 }, fill: rgb(c.blue) })
+            }
+            let ink = if it.head || it.fold is .Some(_) { c.muted } else { c.text }
+            paint_runs(placed, text, Pen { x, y: y + (it.h - placed.height()) / 2.0, top: view.0, bottom: view.1, ink }, small, s.kind, look, mut v)
+            continue
+        }
+        for n in 0..it.halves.len() {
+            let left = at.x + n.to_f32() * column
+            let .Some(h) = it.halves[n].clone() else { continue }
+            if ground_of(h.sort, look) is .Some(fill) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y, w: column, h: it.h }, fill: rgb(fill) }) }
+            let x = left
+            if d.numbers > 0.0 {
+                let line = look.text.diff.line
+                let all: Vec<Option<u64>> = if d.view is .Column { [h.old, if h.sort is .Removed { .None } else { h.number }] } else { [h.number] }
+                for one in all {
+                    if one is .Some(k) {
+                        let mark = mark_to(x, d.numbers - 6.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Code, .Right)
+                        let _ = v.paint_text("$k", ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+                    }
+                    x += d.numbers
+                }
+            }
+            let sign = match h.sort { .Added => "+", .Removed => "−", _ => "" }
+            if !sign.is_empty() { say_at(sign, ui.Rect { x: x + 5.0, y, w: 14.0, h: look.text.diff.line }, look.text.diff.size, if h.sort is .Added { c.added } else { c.removed }, .Code, mut v) }
+            x += sp.diff_sign
+            draw_changed(h, x, y, adv, look, mut v)
+            paint_runs(h.placed, h.text, Pen { x, y, top: view.0, bottom: view.1, ink: c.text }, set, s.kind, look, mut v)
+        }
+    }
+    if sides == 2 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x + column, y: at.y + head, w: sp.rule, h: at.h - head }, fill: rgb(c.rule) }) }
+    // Buttons last: what is painted after a node does not show.
+    let right = at.x + at.w - 6.0
+    let bh = head - 8.0
+    if d.live {
+        if buttons > 0.0 { draw_quiet("keep", "Remember this code", ui.Rect { x: right - 146.0, y: at.y + 4.0, w: 146.0, h: bh }, false, look, mut v, .Diff { row, act: .Remember }) }
+        return
+    }
+    let x = right - 180.0
+    if d.view is .One { draw_quiet("before", if d.before { "Before" } else { "After" }, ui.Rect { x: x - 66.0, y: at.y + 4.0, w: 60.0, h: bh }, true, look, mut v, .Diff { row, act: .Before }) }
+    draw_quiet("column", "Column", ui.Rect { x, y: at.y + 4.0, w: 62.0, h: bh }, d.view is .Column, look, mut v, .Diff { row, act: .View { view: .Column } })
+    draw_quiet("sides", "Sides", ui.Rect { x: x + 64.0, y: at.y + 4.0, w: 56.0, h: bh }, d.view is .Sides, look, mut v, .Diff { row, act: .View { view: .Sides } })
+    draw_quiet("one", "One", ui.Rect { x: x + 122.0, y: at.y + 4.0, w: 52.0, h: bh }, d.view is .One, look, mut v, .Diff { row, act: .View { view: .One } })
+    if d.steps > 1 {
+        draw_quiet("back", "‹", ui.Rect { x: at.x + 8.0, y: at.y + head + 4.0, w: 32.0, h: bh }, d.step > 0, look, mut v, .Diff { row, act: .Step { back: true } })
+        draw_quiet("next", "›", ui.Rect { x: at.x + 42.0, y: at.y + head + 4.0, w: 32.0, h: bh }, d.step + 1 < d.steps, look, mut v, .Diff { row, act: .Step { back: false } })
+    }
+    for i in 0..d.items.len() {
+        let it = d.items.get_view(i) ?? break
+        let y = at.y + it.y
+        if it.fold is .Some(n) && y + it.h >= view.0 && y <= view.1 {
+            let spot = ui.Rect { x: at.x, y, w: at.w, h: it.h }
+            v.stack("f$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Diff { row, act: .Open { at: n } }) } }
+        }
+    }
+}

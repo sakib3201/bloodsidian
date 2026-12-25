@@ -1,0 +1,6 @@
+/// Live code in notes: finds the lines a `ref` block points at. It reads only, and only in the folders of its list.
+Package {
+    name: "coderef"
+    deps: [Dep { name: "vault", caps: [.Clock, .Env, .Fs], allow_ffi: true }]
+    test_caps: [.Fs, .Clock, .Env]
+}

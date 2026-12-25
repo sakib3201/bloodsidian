@@ -1,0 +1,265 @@
+/// A change of code with comments, as `docs/diff-block.md` describes it.
+namespace diff_note
+
+@derive(Copy, Eq, Show)
+pub enum Sort { Same, Added, Removed, File, Place }
+
+/// One line. A `File` line names the next file, and a `Place` line says where the next lines are.
+@derive(Eq, Show)
+pub struct Line {
+    sort: Sort
+    text: str
+    /// Its number before and after the change.
+    old: Option<u64> = .None
+    new: Option<u64> = .None
+    /// Which bytes differ from the line it replaces, or was replaced by.
+    words: Vec<(u64, u64)> = []
+    comment: str = ""
+    /// The same line has the same name in every step, so that it can move from one to the next.
+    name: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum View { Column, Sides, One }
+
+@derive(Eq, Show)
+pub struct Step { title: str = "", lines: Vec<Line> = [], lost: Vec<str> = [] }
+
+@derive(Eq, Show)
+pub struct Change { commit: str = "", path: str = "", view: View = .Column, steps: Vec<Step> = [] }
+
+pub fn Step.count(s: Step, sort: Sort) -> u64 {
+    let n: u64 = 0
+    for l in s.lines { if l.sort == sort { n += 1 } }
+    n
+}
+
+/// Reads the head lines, and says how many lines they take.
+priv fn read_head(lines: Vec<str>, mut c: Change) -> u64 {
+    for i in 0..lines.len() {
+        let colon = lines[i].find(": ") ?? return i
+        let value = lines[i][colon + 2..].trim()
+        match lines[i][0..colon] {
+            "commit" => { c.commit = value }
+            "path" => { c.path = value }
+            "view" => { c.view = match value { "sides" => .Sides, "one" => .One, _ => .Column } }
+            _ => return i
+        }
+    }
+    lines.len()
+}
+
+/// The number in `-12,3`.
+priv fn first_number(part: str) -> Option<u64> {
+    let rest = part[1..].clone()
+    let digits = rest.split(",")
+    try { .Some(std.num.parse_u64(digits[0])?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+}
+
+/// Reads `12` and `5` in `@@ -12,2 +5 @@`.
+priv fn read_place(line: str) -> Option<(u64, u64)> {
+    let parts = line.split(" ")
+    if parts.len() < 3 || !parts[1].starts_with("-") || !parts[2].starts_with("+") { return .None }
+    let old = first_number(parts[1]) ?? return .None
+    let new = first_number(parts[2]) ?? return .None
+    .Some((old, new))
+}
+
+/// `a/lib/x` and `b/lib/x` both mean `lib/x`.
+priv fn file_name(raw: str) -> str {
+    let name = raw.split("\t")[0].trim()
+    if name.starts_with("a/") || name.starts_with("b/") { name[2..].clone() } else { name }
+}
+
+/// The step's title in `=== Step 2: a title`.
+priv fn title_of(line: str) -> str {
+    let rest = line[4..].trim()
+    if !rest.starts_with("Step ") { return rest }
+    let at = rest.find(": ") ?? return ""
+    rest[at + 2..].trim()
+}
+
+/// Reads the text of a `diff` block. A text without any changed line gives no steps.
+pub fn read(src: str) -> Change {
+    let out = read_steps(src)
+    for s in out.steps { if s.count(.Added) + s.count(.Removed) > 0 { return out } }
+    out.steps = []
+    out
+}
+
+priv fn read_steps(src: str) -> Change {
+    let out = Change {}
+    let lines = [(l.strip_suffix("\r") ?? l).clone() for l in src.split("\n")]
+    let from = read_head(lines, mut out)
+    let step = Step {}
+    let (old, new) = (0u64, 0u64)
+    let numbered = false
+    // Lines that a hunk still has. Without them, `--- a` could be a removed line.
+    let was = ""
+    for i in from..lines.len() {
+        let l = lines[i].clone()
+        if l.starts_with("=== ") {
+            if !step.lines.is_empty() || !step.lost.is_empty() { out.steps.push(move step) }
+            step = Step { title: title_of(l) }
+            numbered = false
+            continue
+        }
+        if l.starts_with("#>") {
+            let words = l[2..].trim()
+            let n = step.lines.len()
+            if n == 0 || step.lines[n - 1].sort is .Place | .File { step.lost.push(words) }
+            else if step.lines[n - 1].comment.is_empty() { step.lines[n - 1].comment = words }
+            else { step.lines[n - 1].comment = "${step.lines[n - 1].comment} $words" }
+            continue
+        }
+        if l.starts_with("@@") {
+            if read_place(l) is .Some((a, b)) {
+                old = a
+                new = b
+                numbered = true
+            }
+            step.lines.push(Line { sort: .Place, text: (l.split("@@").get_cloned(2) ?? "").trim() })
+            continue
+        }
+        if l.starts_with("diff --git ") || l.starts_with("index ") || l.starts_with("new file mode") || l.starts_with("deleted file mode") || l.starts_with("similarity index") || l.starts_with("rename ") || l.starts_with("old mode") || l.starts_with("new mode") || l.starts_with("\\ No newline") { continue }
+        if l.starts_with("--- ") && i + 1 < lines.len() && lines[i + 1].starts_with("+++ ") {
+            was = file_name(l[4..].clone())
+            continue
+        }
+        if l.starts_with("+++ ") && i > from && lines[i - 1].starts_with("--- ") {
+            let name = file_name(l[4..].clone())
+            step.lines.push(Line { sort: .File, text: if name == "/dev/null" { was } else { name } })
+            numbered = false
+            continue
+        }
+        let sort: Sort = if l.starts_with("+") { .Added } else if l.starts_with("-") { .Removed } else { .Same }
+        if sort is .Same && l.is_empty() && i + 1 == lines.len() { continue }
+        let text = if l.is_empty() { "" } else if sort is .Same && !l.starts_with(" ") { l } else { l[1..].clone() }
+        let line = Line { sort, text }
+        if numbered && !(sort is .Added) {
+            line.old = .Some(old)
+            old += 1
+        }
+        if numbered && !(sort is .Removed) {
+            line.new = .Some(new)
+            new += 1
+        }
+        step.lines.push(move line)
+    }
+    if !step.lines.is_empty() || !step.lost.is_empty() { out.steps.push(move step) }
+    for s in mut out.steps { mark_words(mut s) }
+    name_lines(mut out)
+    out
+}
+
+// Changed words.
+
+priv fn is_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c >= 128 }
+
+/// Where each word or sign of a line starts, and where the last one ends.
+priv fn cuts(s: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let i: u64 = 0
+    while i < s.len() {
+        let word = is_word(s.byte(i))
+        i += 1
+        while word && i < s.len() && is_word(s.byte(i)) { i += 1 }
+        out.push(i)
+    }
+    out
+}
+
+priv fn on_lines(s: str, at: Vec<u64>) -> str {
+    let out: str = ""
+    for i in 1..at.len() { out.push("${s[at[i - 1]..at[i]]}\n") }
+    out
+}
+
+/// The places where two versions of a line differ, or nothing when they have little in common.
+pub fn changed_words(a: str, b: str) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
+    if a.len() > 2000 || b.len() > 2000 { return ([], []) }
+    let (ca, cb) = (cuts(a), cuts(b))
+    let (la, lb) = (std.bytes.of_str(on_lines(a, ca)), std.bytes.of_str(on_lines(b, cb)))
+    let (gone, come): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([], [])
+    let same: u64 = 0
+    for e in diff.diff_lines(la.view_of(), lb.view_of()) {
+        match e.op {
+            .Equal => { same += a[ca[e.a_start]..ca[e.a_start + e.a_len]].trim_view().len() }
+            .Delete => gone.push((ca[e.a_start], ca[e.a_start + e.a_len]))
+            .Insert => come.push((cb[e.b_start], cb[e.b_start + e.b_len]))
+        }
+    }
+    if same * 5 < std.num.max(a.trim_view().len(), b.trim_view().len()) * 2 { return ([], []) }
+    (gone, come)
+}
+
+/// Compares each removed line with the added line in its place.
+priv fn mark_words(mut s: Step) {
+    let i: u64 = 0
+    while i < s.lines.len() {
+        if !(s.lines[i].sort is .Removed) {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < s.lines.len() && s.lines[i].sort is .Removed { i += 1 }
+        let mid = i
+        while i < s.lines.len() && s.lines[i].sort is .Added { i += 1 }
+        for n in 0..std.num.min(mid - from, i - mid) {
+            let (gone, come) = changed_words(s.lines[from + n].text, s.lines[mid + n].text)
+            s.lines[from + n].words = gone
+            s.lines[mid + n].words = come
+        }
+    }
+}
+
+// Names.
+
+/// The lines of one side of a step, and which lines they are.
+priv fn side(s: Step, after: bool) -> (str, Vec<u64>) {
+    let text: str = ""
+    let at: Vec<u64> = []
+    for i in 0..s.lines.len() {
+        let sort = s.lines[i].sort
+        if sort is .Same || (after && sort is .Added) || (!after && sort is .Removed) {
+            text.push("${s.lines[i].text}\n")
+            at.push(i)
+        }
+    }
+    (text, at)
+}
+
+/// Gives every line a name. A line that a step finds as the last step left it keeps its name.
+priv fn name_lines(mut c: Change) {
+    let next: u64 = 0
+    for n in 0..c.steps.len() {
+        if n > 0 {
+            let (before, from) = side(c.steps[n - 1], true)
+            let (now, to) = side(c.steps[n], false)
+            let (a, b) = (std.bytes.of_str(before), std.bytes.of_str(now))
+            for e in diff.diff_lines(a.view_of(), b.view_of()) {
+                if !(e.op is .Equal) { continue }
+                for k in 0..e.a_len { c.steps[n].lines[to[e.b_start + k]].name = c.steps[n - 1].lines[from[e.a_start + k]].name.clone() }
+            }
+        }
+        for l in mut c.steps[n].lines {
+            if !l.name.is_empty() { continue }
+            l.name = "l$next"
+            next += 1
+        }
+    }
+}
+
+/// The change from `old` to `new` as a patch without a head. `first` is the number of the first line.
+pub fn compare(old: str, new: str, first: u64) -> Change {
+    let (a, b) = (std.bytes.of_str(ended(old)), std.bytes.of_str(ended(new)))
+    let (la, lb) = (old.split("\n"), new.split("\n"))
+    let body = "@@ -$first +$first @@\n"
+    for e in diff.diff_lines(a.view_of(), b.view_of()) {
+        if e.op is .Insert { for k in 0..e.b_len { body.push("+${lb[e.b_start + k]}\n") } }
+        else { for k in 0..e.a_len { body.push("${if e.op is .Equal { " " } else { "-" }}${la[e.a_start + k]}\n") } }
+    }
+    read_steps(body)
+}
+
+priv fn ended(s: str) -> str { if s.ends_with("\n") { s.clone() } else { "$s\n" } }

@@ -177,7 +177,7 @@ priv fn find_gaps(n: note.Note, path: str, mut out: Vec<str>) {
     }
 }
 
-pub fn check_vault(args: Args) -> bool needs { std.sys.Clock, ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
+pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }

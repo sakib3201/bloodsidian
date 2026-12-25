@@ -1,0 +1,40 @@
+namespace runner
+
+priv struct Said { text: str, end: End }
+
+priv fn try_out(info: str, text: str, most_ms: u64, stop: bool) -> Said needs { std.sys.Process, std.sys.Clock } {
+    let stops: std.sync.Channel<u64> = std.sync.Channel.unbounded<u64>()
+    let news: std.sync.Channel<News> = std.sync.Channel.unbounded<News>()
+    // A stop for another job changes nothing.
+    let _ = stops.send(99)
+    if stop { let _ = stops.send(1) }
+    let command = command_for(info, text, "/tmp") ?? Command { program: "none", flag: "", text: "", folder: "/" }
+    let end = run(Job { id: 1, command }, stops, news, most_ms)
+    let all: str = ""
+    while news.try_recv() is .Ok(n) { if n is .Output { text: t, .. } { all.push(t) } }
+    stops.release()
+    news.release()
+    Said { text: all, end }
+}
+
+test "a block runs in its folder, and its output and end are told" {
+    provide { std.sys.Host } {
+        let s = try_out("sh", "pwd; echo wrong >&2; exit 3", 5000, false)
+        assert s.text.contains("/tmp\n") && s.text.contains("wrong") && s.end == .Done { code: 3 }
+        assert try_out("python", "print('a' + \"b\")", 9000, false).text == "ab\n"
+        assert command_for("mermaid", "x", "/") is .None && command_for("psycho", "x", "/") is .None && command_for("", "x", "/") is .None
+        assert try_out("nothing", "", 1000, false).end is .Broken { .. }
+    }
+}
+
+test "a block that goes too far is stopped, with everything it started" {
+    provide { std.sys.Host } {
+        let mark = "bloodsidian-${std.perf.now_ns()}"
+        let s = try_out("sh", "sh -c 'sleep 47; echo $mark' & sh -c 'sleep 47; echo $mark' & wait", 300, false)
+        assert s.end is .TooLong
+        let left = try_out("sh", "sleep 0.2; pgrep -f 'echo [b]loodsidian-${mark[12..]}' | wc -l", 5000, false)
+        assert left.text.trim() == "0"
+        assert try_out("sh", "yes", 9000, false).end is .TooMuch
+        assert try_out("sh", "sleep 40", 9000, true).end is .Stopped
+    }
+}

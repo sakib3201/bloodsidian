@@ -1,0 +1,345 @@
+/// The git panel: commits chosen notes, and puts a commit into a note. Git itself works on another thread.
+namespace bloodsidian
+
+pub enum GitJob {
+    Status { root: str }
+    Commit { root: str, items: Vec<repo.Item>, message: str }
+    Log { root: str }
+    Files { root: str, id: str }
+    Patch { root: str, id: str, file: str }
+}
+
+pub enum GitSaid {
+    Status { items: Vec<repo.Item> }
+    Done { id: str }
+    Log { list: Vec<repo.Commit> }
+    Files { id: str, list: Vec<str> }
+    Patch { id: str, file: str, text: str }
+    Trouble { why: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum GitPart { Changes, Commits, Files }
+
+pub struct Git {
+    on: bool = false
+    part: GitPart = .Changes
+    items: Vec<repo.Item> = []
+    ticked: Vec<str> = []
+    message: str = ""
+    /// Which folder's commits are shown.
+    folder: u64 = 0
+    list: Vec<repo.Commit> = []
+    id: str = ""
+    files: Vec<str> = []
+    chosen: u64 = 0
+    /// The first row on show.
+    first: u64 = 0
+    trouble: str = ""
+    busy: bool = false
+    jobs: Vec<GitJob> = []
+}
+
+const GIT_ROWS: u64 = 10
+
+/// A patch larger than this does not belong in a note.
+const MOST_PATCH: u64 = 100000
+
+/// Runs on its own thread.
+pub fn serve_git(jobs: std.sync.Channel<GitJob>, said: std.sync.Channel<GitSaid>) needs { std.sys.Process } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if said.send(do_git(job)) is .Err(_) { return }
+    }
+}
+
+fn do_git(job: GitJob) -> GitSaid needs { std.sys.Process } {
+    match job {
+        .Status { root } => match repo.status(root) { .Ok(items) => .Status { items }, .Err(why) => .Trouble { why } }
+        .Commit { root, items, message } => match repo.commit(root, items, message) { .Ok(id) => .Done { id }, .Err(why) => .Trouble { why } }
+        .Log { root } => match repo.log(root, 200) { .Ok(list) => .Log { list }, .Err(why) => .Trouble { why } }
+        .Files { root, id } => match repo.files(root, id) { .Ok(list) => .Files { id: id.clone(), list }, .Err(why) => .Trouble { why } }
+        .Patch { root, id, file } => match repo.patch(root, id, file) { .Ok(text) => .Patch { id: id.clone(), file: file.clone(), text }, .Err(why) => .Trouble { why } }
+    }
+}
+
+@derive(Eq, Show)
+pub enum GitAct { Open, Close, Show { part: GitPart }, Tick { path: str }, All, Say { text: str }, Commit, Folder, Step { down: bool }, Pick { row: u64 }, Enter, Wheel { down: bool } }
+
+/// Where the keyboard goes when the panel appears.
+pub fn git_field() -> ui.Id { ui.key("root").child("git").child("box").child("input").child("field") }
+
+priv fn Git.ask(mut g: Git, move job: GitJob) {
+    g.busy = true
+    g.trouble = ""
+    g.jobs.push(move job)
+}
+
+/// How many rows the open part has.
+priv fn Git.rows(g: Git) -> u64 { match g.part { .Changes => g.items.len(), .Commits => g.list.len(), .Files => g.files.len() + 1 } }
+
+fn State.act_on_git(mut s: State, act: GitAct) {
+    let root = s.lib.root.clone()
+    match act {
+        .Open => {
+            s.quick.on = false
+            s.find.on = false
+            s.git.on = true
+            s.git.part = .Changes
+            s.git.ticked = []
+            s.git.first = 0
+            // What is typed belongs to the commit too.
+            s.save_soon()
+            s.git.ask(.Status { root })
+        }
+        .Close => { s.git.on = false }
+        .Show { part } => {
+            s.git.part = part
+            s.git.first = 0
+            s.git.chosen = 0
+            if part is .Changes { s.git.ask(.Status { root }) } else if part is .Commits { s.git.ask(.Log { root: s.git_root() }) }
+        }
+        .Folder => {
+            s.git.folder = (s.git.folder + 1) % std.num.max(s.folders.len(), 1)
+            s.git.first = 0
+            s.git.chosen = 0
+            s.git.list = []
+            s.git.ask(.Log { root: s.git_root() })
+        }
+        .Tick { path } => { if s.git.ticked.contains(path) { s.git.ticked.retain() { p => p != path } } else { s.git.ticked.push(path.clone()) } }
+        .All => { s.git.ticked = if s.git.ticked.len() == s.git.items.len() { [] } else { [i.path.clone() for i in s.git.items] } }
+        .Say { text } => {
+            s.git.message = text.clone()
+            s.git.trouble = ""
+        }
+        .Commit => {
+            if s.git.busy { return }
+            if !s.may_edit { s.git.trouble = "Bloodsidian was opened for reading only."; return }
+            let items = [i.clone() for i in s.git.items if s.git.ticked.contains(i.path)]
+            if items.is_empty() { s.git.trouble = "Tick at least one file."; return }
+            if s.git.message.trim().is_empty() { s.git.trouble = "Say what changed."; return }
+            for i in items {
+                if s.draft_at(i.path) is .Some(d) && (s.drafts[d].is_dirty() || s.drafts[d].needs_care()) {
+                    s.save_soon()
+                    s.git.trouble = "${file_title(i.path)} is being saved. Try again in a moment."
+                    return
+                }
+            }
+            s.git.ask(.Commit { root, items, message: s.git.message.clone() })
+        }
+        .Step { down } => {
+            let n = s.git.rows()
+            if n == 0 { return }
+            s.git.chosen = (s.git.chosen + if down { 1 } else { n - 1 }) % n
+            if s.git.chosen < s.git.first { s.git.first = s.git.chosen }
+            if s.git.chosen >= s.git.first + GIT_ROWS { s.git.first = s.git.chosen + 1 - GIT_ROWS }
+        }
+        .Wheel { down } => {
+            let n = s.git.rows()
+            if down { if s.git.first + GIT_ROWS < n { s.git.first += 1 } } else if s.git.first > 0 { s.git.first -= 1 }
+        }
+        .Pick { row } => s.pick_in_git(row)
+        .Enter => { if s.git.part is .Changes { s.act_on_git(.Commit) } else { s.pick_in_git(s.git.chosen) } }
+    }
+}
+
+/// The folder whose commits are shown. The vault comes first.
+priv fn State.git_root(s: State) -> str {
+    if s.folders.is_empty() { return s.lib.root.clone() }
+    s.folders[(s.folders.len() - 1 + s.git.folder) % s.folders.len()].path.clone()
+}
+
+priv fn State.pick_in_git(mut s: State, row: u64) {
+    if s.git.busy { return }
+    s.git.chosen = row
+    if s.git.part is .Commits && row < s.git.list.len() {
+        s.git.ask(.Files { root: s.git_root(), id: s.git.list[row].id.clone() })
+    } else if s.git.part is .Files && row <= s.git.files.len() {
+        s.git.ask(.Patch { root: s.git_root(), id: s.git.id.clone(), file: if row == 0 { "" } else { s.git.files[row - 1].clone() } })
+    }
+}
+
+/// Takes in what git said.
+pub fn State.hear_git(mut s: State, move said: GitSaid) {
+    s.git.busy = false
+    match move said {
+        .Status { items } => {
+            s.git.items = move items
+            let known = [i.path.clone() for i in s.git.items]
+            s.git.ticked.retain() { p => known.contains(p) }
+        }
+        .Done { id } => {
+            s.git.message = ""
+            s.git.ticked = []
+            s.git.on = false
+            s.notice = "Committed as $id."
+        }
+        .Log { list } => { s.git.list = move list }
+        .Files { id, list } => {
+            s.git.id = id
+            s.git.files = move list
+            s.git.part = .Files
+            s.git.first = 0
+            s.git.chosen = 0
+        }
+        .Patch { id, file, text } => {
+            if text.len() > MOST_PATCH {
+                s.git.trouble = "This change is too large for a note. Choose one file."
+                return
+            }
+            s.git.on = false
+            if !s.may_edit || s.path().is_empty() {
+                s.notice = "Open a note for writing first. Then the change can be put into it."
+                return
+            }
+            s.add_op(.AddBlock { text: patch_block(id, file, text) })
+        }
+        .Trouble { why } => { s.git.trouble = "${std.text.upper(why[0..1].clone())}${why[1..]}." }
+    }
+}
+
+/// A commit's change as a `diff` block. Lines that only git needs are left out.
+fn patch_block(id: str, file: str, text: str) -> str {
+    let out = "commit: $id\n"
+    if !file.is_empty() { out.push("path: $file\n") }
+    let head = true
+    for l in text.trim_end().split("\n") {
+        if l.starts_with("diff --git ") { head = true }
+        if l.starts_with("@@") { head = false }
+        if head && !(l.starts_with("--- ") || l.starts_with("+++ ") || l.starts_with("Binary ")) { continue }
+        // With one file, its name is in the head already.
+        if head && !file.is_empty() { continue }
+        out.push("$l\n")
+    }
+    // The fence is longer than any in the code.
+    let fence = "```"
+    while out.contains(fence) { fence.push("`") }
+    "${fence}diff\n$out$fence"
+}
+
+/// Adds a block of its own at the cursor, or at the end. One undo takes it back.
+fn Draft.add_block(mut d: Draft, at_cursor: bool, text: str) {
+    let at = if at_cursor { d.raw_range().1 } else { d.doc.len() }
+    let (from, whole) = d.block_at(at, text)
+    d.swap(from, from, whole)
+}
+
+/// Where a new block near `at` begins, and its text with one empty line on each side.
+fn Draft.block_at(d: Draft, near: u64, block: str) -> (u64, str) {
+    let at = near
+    let src = d.doc.text()
+    let front = d.note.front
+    while at > front && at > 0 && (src.byte(at - 1) == '\n' || src.byte(at - 1) == '\r') { at -= 1 }
+    let before = if at <= front { "" } else { "\n\n" }
+    let rest = src[at..].clone()
+    let after = if rest.is_empty() { "\n" } else if rest.trim().is_empty() || rest.starts_with("\n\n") || rest.starts_with("\r\n\r\n") { "" } else if rest.starts_with("\n") || rest.starts_with("\r\n") { "\n" } else { "\n\n" }
+    let whole = "$before${block.trim()}$after"
+    if d.line_break() != "\n" { whole = whole.replace("\n", d.line_break()) }
+    (at, whole)
+}
+
+pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let w = std.num.min(sp.git, s.width * 0.9)
+    let side = (s.width - w) / 2.0
+    let inner = w - 2.0 * sp.quick_pad
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
+    v.col("git", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.1 }, style: veil }) { mut v =>
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            fade_enter: true, enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            let line = look.text.hit.line
+            v.stack("head", ui.Box { h: .Fixed(line) }) { mut v =>
+                let changes = g.part is .Changes
+                draw_quiet_on("changes", "Changed files", ui.Rect { x: 4.0, y: 4.0, w: 112.0, h: line - 8.0 }, changes, look, mut v, .Git { act: .Show { part: .Changes } })
+                draw_quiet_on("commits", "Commits", ui.Rect { x: 120.0, y: 4.0, w: 80.0, h: line - 8.0 }, !changes, look, mut v, .Git { act: .Show { part: .Commits } })
+                if !changes && s.folders.len() > 1 {
+                    let name = std.path.file_name(s.git_root()) ?? ""
+                    draw_quiet_on("folder", "In $name", ui.Rect { x: inner - 200.0, y: 4.0, w: 196.0, h: line - 8.0 }, false, look, mut v, .Git { act: .Folder })
+                }
+                if changes && !g.items.is_empty() { draw_quiet_on("all", if g.ticked.len() == g.items.len() { "None" } else { "All" }, ui.Rect { x: inner - 64.0, y: 4.0, w: 60.0, h: line - 8.0 }, false, look, mut v, .Git { act: .All }) }
+            }
+            for i in g.first..std.num.min(g.first + GIT_ROWS, g.rows()) { draw_git_row(g, i, inner, look, s.kind, mut v) }
+            if g.rows() == 0 && !g.busy && g.trouble.is_empty() {
+                v.stack("none", ui.Box { h: .Fixed(line) }) { mut v => say_in_line(if g.part is .Changes { "Nothing changed since the last commit." } else { "There are no commits." }, 12.0, inner, look.text.hit, c.muted, mut v) }
+            }
+            if g.part is .Changes {
+                let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+                let size = look.text.field
+                let h = size.size * 1.5
+                v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
+                    v.field("field", "What changed?", g.message, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .Git { act: .Say { text } } }
+                    v.on_key(.Enter, ui.Mods {}, .Git { act: .Enter })
+                    v.on_key(.Escape, ui.Mods {}, .Git { act: .Close })
+                }
+            }
+            v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
+                let hint = if g.busy { "Asking git…" } else { match g.part {
+                    .Changes => if g.ticked.is_empty() { "Click the files that belong to this commit." } else { "Enter commits ${g.ticked.len()} of ${g.items.len()} files. Nothing is pushed." }
+                    .Commits => "Choose a commit to put it into the open note."
+                    .Files => "Choose what to show from ${g.id}."
+                } }
+                say_in_line(if g.trouble.is_empty() { hint } else { g.trouble }, 12.0, inner - 130.0, look.text.small, if g.trouble.is_empty() { c.muted } else { c.removed }, mut v)
+                if g.part is .Changes { draw_quiet_on("commit", "Commit", ui.Rect { x: inner - 94.0, y: 4.0, w: 90.0, h: line - 8.0 }, !g.ticked.is_empty(), look, mut v, .Git { act: .Commit }) }
+            }
+        }
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Git { act: .Wheel { down: dy > 0.0 } }), _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Git { act: .Close }), .Wheel { .. } => .Take, _ => .Pass } }
+}
+
+/// The same button on the ground of a panel.
+priv fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let c = look.color
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(if on { c.chosen } else { c.panel })), hover_bg: .Some(rgb(c.chosen)) })
+    v.stack(key, around(at)) { mut v =>
+        v.stack("on", within(at, style)) { mut v =>
+            let _ = v.paint_text(label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
+            v.on_click(move msg)
+        }
+    }
+}
+
+priv fn say_in_line(text: str, x: f32, w: f32, size: theme.TextSize, ink: u32, mut v: ui.View<Msg>) {
+    let _ = v.paint_text(text, mark_at(x, w, theme.TextSize { size: size.size, line: 36.0 }, rgb(ink), .Body))
+}
+
+priv fn draw_git_row(g: Git, i: u64, w: f32, look: theme.Theme, kind: Type, mut v: ui.View<Msg>) {
+    let c = look.color
+    let size = look.text.hit
+    let chosen = !(g.part is .Changes) && i == g.chosen
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: if chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
+    v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+        let faint = theme.TextSize { size: look.text.small.size, line: size.line }
+        match g.part {
+            .Changes => {
+                let it = g.items.get_view(i) ?? return
+                let on = g.ticked.contains(it.path)
+                let side: f32 = 15.0
+                let spot = ui.Rect { x: 12.0, y: (size.line - side) / 2.0, w: side, h: side }
+                let _ = v.paint_rect(ui.PaintRect { at: spot, radius: look.space.row_corner, border_w: 1.5, fill: if on { rgb(c.blue) } else { ui.Color.clear() }, border_color: rgb(if on { c.blue } else { c.strong_rule }) })
+                if on { let _ = v.paint_text("✓", ui.PaintText { at: spot, color: rgb(c.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) }) }
+                let _ = v.paint_text(kind.kit.cut(it.path, size.size, .Body, w - 130.0), mark_at(40.0, w - 126.0, size, rgb(c.text), .Body))
+                let what = match it.kind { .New => "new", .Changed => "changed", .Gone => "deleted" }
+                let _ = v.paint_text(what, mark_to(w - 84.0, 72.0, faint, rgb(c.muted), .Body, .Right))
+                v.on_click(.Git { act: .Tick { path: it.path.clone() } })
+            }
+            .Commits => {
+                let it = g.list.get_view(i) ?? return
+                let _ = v.paint_text(it.id.clone(), mark_at(12.0, 84.0, faint, rgb(c.muted), .Code))
+                let _ = v.paint_text(kind.kit.cut(it.title, size.size, .Body, w - 200.0), mark_at(96.0, w - 196.0, size, rgb(c.text), .Body))
+                let _ = v.paint_text(it.date.clone(), mark_to(w - 100.0, 88.0, faint, rgb(c.muted), .Body, .Right))
+                v.on_click(.Git { act: .Pick { row: i } })
+            }
+            .Files => {
+                let name = if i == 0 { "All ${g.files.len()} files" } else { g.files.get_cloned(i - 1) ?? "" }
+                let _ = v.paint_text(kind.kit.cut(name, size.size, .Body, w - 28.0), mark_at(12.0, w - 24.0, size, rgb(c.text), .Body))
+                v.on_click(.Git { act: .Pick { row: i } })
+            }
+        }
+    }
+}

@@ -1,0 +1,42 @@
+namespace coderef
+
+priv const LIST: str = "file: bloodsidian/a.go\nlines: 2-3\n\ntwo\nthree\n"
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+test "a reference is read and written" {
+    let .Ok(r) = read(LIST) else { assert false; return }
+    assert r == Ref { file: "bloodsidian/a.go", from: 2, to: 3, code: "two\nthree" }
+    assert "${write(r.file, r.from, r.code)}\n" == LIST
+    assert read("file: x") is .Err(_) && read("lines: 3-1\nfile: x") is .Err(_) && read("hello") is .Err(_) && read("") is .Err(_)
+}
+
+test "changed and moved code is noticed" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        let list: Vec<Folder> = [Folder { name: "bloodsidian", path: "/code" }, Folder { name: "", path: "/v" }]
+        let .Ok(r) = read(LIST) else { assert false; return }
+        put("/code/a.go", "one\ntwo\nthree\nfour")?
+        assert find(r, list) == .Same { code: "two\nthree" }
+        put("/code/a.go", "zero\n\none\ntwo\nthree\nfour")?
+        assert find(r, list) == .Moved { code: "two\nthree", from: 4 }
+        put("/code/a.go", "one\ntwo\n3\nfour")?
+        assert find(r, list) == .Changed { code: "two\n3" }
+    }
+}
+
+test "only files in the folders of the list are read" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        put("/secret.txt", "secret")?
+        put("/v/n.md", "a note")?
+        let list: Vec<Folder> = [Folder { name: "bloodsidian", path: "/code" }, Folder { name: "", path: "/v" }]
+        for file in ["../secret.txt", "/secret.txt", "bloodsidian/../secret.txt", "bloodsidian/", ".git/config", "x/./n.md"] {
+            assert find(Ref { file: file.clone(), from: 1, to: 1 }, list) is .Missing { .. }
+        }
+        assert find(Ref { file: "n.md", from: 1, to: 1 }, list) == .Same { code: "a note" }
+        std.sys.Fs.symlink("/secret.txt", "/v/link.txt")?
+        assert find(Ref { file: "link.txt", from: 1, to: 1 }, list) is .Missing { .. }
+    }
+}

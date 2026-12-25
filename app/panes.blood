@@ -112,7 +112,7 @@ fn State.divide(mut s: State, x: f32) {
 /// A message that came from one side. Scrolling with the wheel works without moving the keyboard there.
 fn State.update_side(mut s: State, right: bool, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.other is .None || s.right == right { return update(mut s, move msg, move cmds) }
-    if msg is .ScrollNote { .. } | .Over { .. } | .Point { .. } | .Unpoint | .Slide { .. } | .SlideEnd | .Control { .. } {
+    if msg is .ScrollNote { .. } | .Over { .. } | .Point { .. } | .Unpoint | .Slide { .. } | .SlideEnd | .Control { .. } | .Diff { .. } {
         s.flip()
         let out = update(mut s, move msg, move cmds)
         s.flip()
