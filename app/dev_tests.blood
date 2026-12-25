@@ -1,0 +1,149 @@
+/// Code changes, live code, running code and git.
+namespace bloodsidian
+
+priv const DEV_NOTE: str = "# Dev\n\n```diff\npath: a.py\n@@ -1,12 +1,12 @@\n l1\n l2\n l3\n l4\n l5\n l6\n l7\n l8\n l9\n l10\n l11\n-old = 1\n+new = 1\n#> Why\n```\n\n```ref\nfile: code.py\nlines: 2\n\ntwo\n```\n\n```sh\necho hi\n```\n\n```python\nprint(1)\n```\n"
+
+priv fn dev_desk() -> State needs { std.sys.Fs, vault.Files, Ruler, Board } {
+    put("/d/dev.md", DEV_NOTE)
+    put("/d/code.py", "one\ntwo\nthree\n")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/d", vault.list_all("/d"), move kind, 1400.0, 2000.0)
+    s.may_edit = true
+    s.folders = coderef.folders("/d", "/none")
+    s.open("dev.md", "", false)
+    beat(mut s)
+    s
+}
+
+priv fn row_of(s: State, info: str) -> u64 {
+    for i in 0..s.pane.reader.rows.len() { if s.pane.reader.page.note.blocks[s.pane.reader.rows[i].block].info == info { return i } }
+    0
+}
+
+priv fn change_in(s: State, info: str) -> DiffPanel { s.pane.reader.rows[row_of(s, info)].extra.diff.clone() ?? DiffPanel {} }
+
+test "a change is folded, and shown in three ways" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        let row = row_of(s, "diff")
+        let d = change_in(s, "diff")
+        // The fold, three lines, two changed ones and the comment.
+        assert d.items.len() == 7 && d.items[0].fold == .Some(1) && d.count == "+1 −1" && d.title == "a.py"
+        ask_for(mut s, .Diff { row, act: .Open { at: 1 } })
+        assert change_in(s, "diff").items.len() == 14
+        ask_for(mut s, .Diff { row, act: .View { view: .Sides } })
+        let two = change_in(s, "diff")
+        assert two.view is .Sides && two.items.len() == 13 && two.items[11].halves.len() == 2
+        ask_for(mut s, .Diff { row, act: .View { view: .One } })
+        let after = change_in(s, "diff")
+        ask_for(mut s, .Diff { row, act: .Before })
+        let before = change_in(s, "diff")
+        assert after.items.len() == 13 && before.items.len() == 12
+        // Only the look changed, not the note.
+        assert text_of(s, "dev.md") == DEV_NOTE
+    }
+}
+
+test "changed code is noticed, and can be remembered" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        s.now = 1
+        assert s.look_at_refs()
+        s.prepare()
+        assert change_in(s, "ref").said.is_empty() && !s.look_at_refs()
+        put("/d/code.py", "one\nTWO\nthree\n")
+        s.now = 9_000_000_000
+        assert s.look_at_refs()
+        s.prepare()
+        assert change_in(s, "ref").said.starts_with("Changed")
+        ask_for(mut s, .Diff { row: row_of(s, "ref"), act: .Remember })
+        assert text_of(s, "dev.md") == DEV_NOTE.replace("\ntwo\n", "\nTWO\n")
+        ask_for(mut s, .Edit { op: .Undo })
+        assert text_of(s, "dev.md") == DEV_NOTE
+    }
+}
+
+test "code runs only after a click, and is asked for once per note and again when it changed" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        let sh = s.pane.reader.rows[row_of(s, "sh")].block
+        let py = s.pane.reader.rows[row_of(s, "python")].block
+        ask_for(mut s, .Run { block: sh })
+        assert s.pics.run_jobs.is_empty() && s.ask.on is .Some(.Run { .. })
+        ask_for(mut s, .AskClose)
+        assert s.pics.run_jobs.is_empty() && s.pics.ran.is_empty()
+        ask_for(mut s, .Run { block: sh })
+        ask_for(mut s, .AskEnter)
+        assert s.pics.run_jobs.len() == 1 && s.pics.run_jobs[0].command == runner.Command { program: "sh", flag: "-c", text: "echo hi", folder: "/d" }
+        // One at a time.
+        ask_for(mut s, .Run { block: py })
+        assert s.pics.run_jobs.len() == 1 && !s.notice.is_empty()
+        ask_for(mut s, .StopRun)
+        assert s.pics.run_stops == [1]
+        s.hear_run(.Output { id: 1, text: "\u{1b}[31mhi\u{1b}[0m\n" })
+        s.hear_run(.End { id: 1, end: .Done { code: 0 } })
+        s.prepare()
+        assert s.pics.ran[0].text == "hi\n" && s.pane.reader.rows[row_of(s, "sh")].extra.output is .Some(_)
+        // The other block of the note was agreed to with the first.
+        ask_for(mut s, .Run { block: py })
+        assert s.pics.run_jobs.len() == 2 && s.ask.on is .None
+        s.hear_run(.End { id: 2, end: .Stopped })
+        // New text, for example from an agent, is asked for again.
+        let _ = s.open_draft()
+        let v = version_of(DEV_NOTE)
+        assert s.answer_agent("replace_selection", "{\"text\":\"rm -r x\",\"old_text\":\"echo hi\",\"version\":\"$v\"}") is .Ok(_)
+        beat(mut s)
+        ask_for(mut s, .Run { block: sh })
+        assert s.pics.run_jobs.len() == 2
+        assert s.ask.on is .Some(q) && q is .Run { wanted } && wanted.text == "rm -r x"
+        ask_for(mut s, .AskClose)
+    }
+}
+
+test "an agent cannot run code or commit" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        for method in ["run", "run_block", "commit", "git", "update"] {
+            assert s.answer_agent(method, "{}") is .Err(_)
+        }
+        assert s.pics.run_jobs.is_empty() && s.git.jobs.is_empty() && s.ask.on is .None
+    }
+}
+
+test "only ticked files are committed, with a message" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        ask_for(mut s, .Git { act: .Open })
+        s.git.jobs.clear()
+        s.hear_git(.Status { items: [repo.Item { path: "dev.md", kind: .Changed }, repo.Item { path: "code.py", kind: .New }] })
+        ask_for(mut s, .Git { act: .Enter })
+        assert s.git.jobs.is_empty() && !s.git.trouble.is_empty()
+        ask_for(mut s, .Git { act: .Tick { path: "dev.md" } })
+        ask_for(mut s, .Git { act: .Enter })
+        assert s.git.jobs.is_empty()
+        ask_for(mut s, .Git { act: .Say { text: "a note" } })
+        s.may_edit = false
+        ask_for(mut s, .Git { act: .Commit })
+        assert s.git.jobs.is_empty()
+        s.may_edit = true
+        ask_for(mut s, .Git { act: .Commit })
+        assert s.git.jobs.len() == 1 && s.git.jobs[0] is .Commit { items, message, .. } && items == [repo.Item { path: "dev.md", kind: .Changed }] && message == "a note"
+        s.hear_git(.Done { id: "abc1234" })
+        assert !s.git.on && s.notice.contains("abc1234")
+    }
+}
+
+test "a commit becomes a block of the note" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        let patch = "diff --git a/x.py b/x.py\nindex 1..2 100644\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n--- old ```\n+new\n"
+        s.hear_git(.Patch { id: "abc1234", file: "x.py", text: patch.clone() })
+        beat(mut s)
+        assert text_of(s, "dev.md") == "$DEV_NOTE\n````diff\ncommit: abc1234\npath: x.py\n@@ -1 +1 @@\n--- old ```\n+new\n````\n"
+        ask_for(mut s, .Edit { op: .Undo })
+        assert text_of(s, "dev.md") == DEV_NOTE
+        assert patch_block("a1", "", patch).contains("--- a/x.py\n+++ b/x.py\n@@")
+        s.hear_git(.Patch { id: "a", file: "", text: "x".repeat(200000) })
+        assert text_of(s, "dev.md") == DEV_NOTE && !s.git.trouble.is_empty()
+    }
+}

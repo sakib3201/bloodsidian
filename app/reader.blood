@@ -31,6 +31,11 @@ pub struct Extra {
     formulas: Vec<Vec<Option<draw.Formula>>> = []
     /// The controls and results of a script block.
     panel: Option<Panel> = .None
+    /// A code change, or live code.
+    diff: Option<DiffPanel> = .None
+    /// How a block that ran goes, and its output.
+    how: Option<(note.Text, rich.Placed)> = .None
+    output: Option<(note.Text, rich.Placed)> = .None
 }
 
 /// Where a group is: its sides, and its first and last row on show.
@@ -188,7 +193,7 @@ pub fn Reader.change(mut r: Reader, move page: Page, view: f32, look: theme.Them
         std.mem.swap(mut r.rows[i].cols, mut rows[at].cols)
         std.mem.swap(mut r.rows[i].extra, mut rows[at].extra)
         // The table above may have changed, or there is one more script before this one.
-        if is_chart(r.page.note.blocks[block]) || is_script(r.page.note.blocks[block]) { r.rows[i].laid = false }
+        if is_chart(r.page.note.blocks[block]) || is_script(r.page.note.blocks[block]) || is_diff(r.page.note.blocks[block]) || is_ref(r.page.note.blocks[block]) || can_run(r.page.note.blocks[block]) { r.rows[i].laid = false }
     }
     r.build_list(view, look)
     let _ = r.list.scroll_to(offset)
@@ -492,11 +497,25 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return
     let (left, right) = r.sides(b, look)
     let room = r.width - left - right
-    let laid = if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if is_script(b) {
+    let changed = if is_diff(b) || is_ref(b) { lay_diff(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look) } else { Option<DiffPanel>.None }
+    let laid = if changed is .Some(d) { Laid { height: d.h, extra: Extra { diff: .Some(d.clone()) } } } else if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if is_script(b) {
         let p = lay_panel(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look)
         Laid { height: p.h, extra: Extra { panel: .Some(p) } }
     } else if draws_picture(b) { lay_picture(r.page.note, r.rows[at].block, room, pics, kind, look) }
         else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
+    if can_run(b) && run_output(r.page, r.rows[at].block, pics) is .Some((how, said)) {
+        let wide = std.num.max(room - 2.0 * look.space.code_pad, 80.0)
+        let t = note.Text { plain: how }
+        let p = place(t, why_setting(look), wide, kind)
+        laid.height += p.height() + 2.0 * look.space.tight
+        laid.extra.how = .Some((t, p))
+        if !said.is_empty() {
+            let t2 = note.Text { plain: said }
+            let p2 = place(t2, rich.Setting { size: look.text.diff, code: true, inline_code: look.text.inline_code }, wide, kind)
+            laid.height += p2.height() + look.space.code_pad
+            laid.extra.output = .Some((t2, p2))
+        }
+    }
     r.rows[at].tall = laid.height
     r.rows[at].room = room
     let height = laid.height + r.rows[at].above + r.rows[at].pad_top + r.rows[at].pad_bottom

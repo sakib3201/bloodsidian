@@ -1,0 +1,6 @@
+/// Reads git repositories, and makes commits of chosen files, through the `git` program.
+Package {
+    name: "repo"
+    caps: [.Process]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Net, .Random]
+}

@@ -34,6 +34,12 @@ pub enum Msg {
     AskNumber { row: u64, item: u64 }
     /// Writes the values of a script's controls into the note.
     KeepValues { row: u64 }
+    /// A button of a code change or of live code.
+    Diff { row: u64, act: DiffAct }
+    /// Runs a code block, after asking.
+    Run { block: u64 }
+    StopRun
+    Git { act: GitAct }
     CopyDone
     Travel { back: bool }
     Tab { at: u64 }
@@ -131,6 +137,11 @@ pub struct State {
     jobs: Vec<FileJob> = []
     /// The names on offer while a link is typed.
     names: Names = Names {}
+    git: Git = Git {}
+    /// The folders whose code notes may show.
+    folders: Vec<coderef.Folder> = []
+    /// What the user agreed to run, until the app closes.
+    agreed: Vec<Agreed> = []
     /// Something the user should know. It goes away with a click or Escape.
     notice: str = ""
     /// The clock at the last look, in nanoseconds.
@@ -573,6 +584,20 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         }
         .SlideEnd => { s.pane.sliding = .None }
         .Control { row, item, at } => s.click_control(row, item, at)
+        .Diff { row, act } => s.act_on_diff(row, act)
+        .Run { block } => {
+            s.want_run(block)
+            if s.ask.on is .Some(_) { cmds.focus(ui.Id.none()) }
+        }
+        .StopRun => s.stop_run()
+        .Git { act } => {
+            let was = s.git.on
+            let to = act is .Show { .. }
+            s.act_on_git(act)
+            if s.git.on && s.git.part is .Changes && (to || !was) { cmds.focus(git_field()) }
+            if s.git.on && to && !(s.git.part is .Changes) { cmds.focus(ui.Id.none()) }
+            if was && !s.git.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
         .AskNumber { row, item } => { if s.ask_number(row, item) { cmds.focus(ask_field()) } }
         .KeepValues { row } => s.keep_values(row)
         .CopyDone => {
@@ -713,6 +738,8 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '\\' }, ctrl, .Sidebar)
     v.key(.Char { ch: 'o' }, ctrl_shift, .Sections)
     v.key(.Char { ch: 'O' }, ctrl_shift, .Sections)
+    v.key(.Char { ch: 'g' }, ctrl_shift, .Git { act: .Open })
+    v.key(.Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
     v.key(.Char { ch: 'f' }, ctrl_shift, .FindOpen)
     v.key(.Char { ch: 'F' }, ctrl_shift, .FindOpen)
     if s.large is .Some(_) {
@@ -724,6 +751,13 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .FindStep { down: false })
         v.key(.Down, plain, .FindStep { down: true })
         v.key(.Enter, plain, .FindEnter)
+        return
+    }
+    if s.git.on {
+        v.key(.Escape, plain, .Git { act: .Close })
+        v.key(.Up, plain, .Git { act: .Step { down: false } })
+        v.key(.Down, plain, .Git { act: .Step { down: true } })
+        v.key(.Enter, plain, .Git { act: .Enter })
         return
     }
     if s.quick.on {
@@ -807,6 +841,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if !said.is_empty() { draw_notice(s, said, mut v) }
         if s.quick.on { draw_quick(s, s.quick, mut v) }
         if s.find.on { draw_find(s, s.find, mut v) }
+        if s.git.on { draw_git(s, s.git, mut v) }
         if s.ask.on is .Some(q) { draw_ask(s, q, mut v) }
         if s.large is .Some(d) { draw_large(s, d, mut v) }
     }

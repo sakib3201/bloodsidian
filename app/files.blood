@@ -10,6 +10,8 @@ pub enum Question {
     Property { at: u64, name: str }
     /// A number for a script block.
     Number { path: str, nth: u64, name: str }
+    /// Whether to run a code block.
+    Run { wanted: Wanted }
 }
 
 /// The box that asks. `trouble` says why the last answer did not work.
@@ -37,7 +39,7 @@ fn State.ask(mut s: State, q: Question) {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => path[0..path.len() - 3].clone()
             .Delete { .. } => ""
-            .Number { .. } => ""
+            .Number { .. } | .Run { .. } => ""
             .Property { at, .. } => match s.pane.reader.props.get_view(at) { .Some(p) => p.value.shown(), .None => "" }
         }
         on: .Some(q.clone())
@@ -70,6 +72,10 @@ fn State.answer(mut s: State) -> bool {
             return false
         }
         s.add_op(.SetProp { at, name: name.clone(), text: s.ask.text.clone() })
+        return true
+    }
+    if q is .Run { wanted } {
+        s.agree_to_run(wanted)
         return true
     }
     if q is .Number { path, nth, name } {
@@ -271,6 +277,47 @@ priv fn State.prop_hint(s: State, at: u64) -> str {
     }
 }
 
+/// A line cut into pieces of `fit` letters.
+priv fn in_pieces(line: str, fit: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let (piece, n) = ("", 0u64)
+    for ch in line.chars() {
+        if n == fit {
+            out.push(piece)
+            piece = ""
+            n = 0
+        }
+        piece.push_char(ch)
+        n += 1
+    }
+    out.push(piece)
+    out
+}
+
+/// The code that would run, with the program that runs it.
+priv fn draw_wanted(w: Wanted, room: f32, kind: Type, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let size = look.text.diff
+    // Nothing may be hidden behind the edge, so long lines go on below.
+    let fit = std.num.max(((room - 24.0) / kind.kit.width("0", size.size, .Code)).to_u64(), 10)
+    let program = match runner.command_for(w.info, "", "/") { .Some(r) => "${r.program} ${r.flag}", .None => "" }
+    let lines = in_pieces("$program   in ${w.folder}", fit)
+    let head = lines.len()
+    for l in w.text.split("\n") { for piece in in_pieces(l, fit) { lines.push(piece.clone()) } }
+    let most: u64 = 14
+    let shown = std.num.min(lines.len(), most)
+    let more = lines.len() > most
+    v.stack("code", ui.Box { h: .Fixed((shown + if more { 1 } else { 0 }).to_f32() * size.line + 12.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 8.0, y: 0.0, w: room + 8.0, h: (shown + if more { 1 } else { 0 }).to_f32() * size.line + 8.0 }, fill: rgb(c.code_ground), radius: look.space.corner })
+        for i in 0..=shown {
+            if i == shown && !more { break }
+            let text = if i == shown { "… ${lines.len() - most} more lines, all in the note" } else { lines[i].clone() }
+            let mark = mark_at(16.0, room - 8.0, size, rgb(if i == shown || i < head { c.muted } else { c.text }), .Code)
+            let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { y: 4.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
+        }
+    }
+}
+
 /// The box: a question, a field or none, and what it does.
 pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
     let look = s.look
@@ -287,6 +334,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .Rename { .. } => ("Rename or move", "Links in other notes are not updated yet.")
         .Delete { path } => ("Delete ${file_title(path)}?", "Enter moves it to the folder .trash in the vault. Escape keeps it.")
         .Property { at, name } => ("Change $name", s.prop_hint(at))
+        .Run { .. } => ("Run this code?", "Enter runs it, Escape does not. This note asks again only for new or changed code.")
         .Number { name, .. } => (name.clone(), "Enter takes the number. It is not written into the note.")
     }
     v.col("ask", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
@@ -298,11 +346,13 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             v.stack("title", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
                 let _ = v.paint_text(title, mark_at(12.0, room, look.text.hit, rgb(c.text), .Bold))
             }
+            let still = q is .Delete { .. } || q is .Run { .. }
+            if q is .Run { wanted } { draw_wanted(wanted, room, s.kind, look, mut v) }
             let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
             let size = look.text.field
             let h = size.size * 1.5
-            v.stack("input", ui.Box { h: .Fixed(if q is .Delete { .. } { 0.0 } else { size.line }), pad: ui.Insets { top: if q is .Delete { .. } { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
-                if !(q is .Delete { .. }) {
+            v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
+                if !still {
                     v.field("field", "Name", s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)

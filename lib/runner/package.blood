@@ -1,0 +1,6 @@
+/// Runs a code block of a note. Only `app/blocks/run.blood`, after a click of the user, may start it.
+Package {
+    name: "runner"
+    caps: [.Clock, .Process]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+}

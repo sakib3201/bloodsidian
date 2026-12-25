@@ -1,0 +1,48 @@
+namespace diff_note
+
+const BLOCK: str = "commit: 991973f\npath: lib/a.blood\nview: sides\n--- a/lib/a.blood\n+++ b/lib/a.blood\n@@ -10,3 +10,3 @@ fn place\n let gap = 12\n-let turned = false\n+let turned = wide > room\n#> Too wide.\n#> So it turns.\n draw(gap)\n=== Step 2: tidy\n#> Above all.\n@@ -10,3 +10,2 @@\n let gap = 12\n-let turned = wide > room\n draw(gap)\n"
+
+test "a block is read with its head, numbers, comments and steps" {
+    let c = read(BLOCK)
+    assert c.commit == "991973f" && c.path == "lib/a.blood" && c.view is .Sides && c.steps.len() == 2
+    let s = c.steps[0].clone()
+    assert [l.sort for l in s.lines] == [.File, .Place, .Same, .Removed, .Added, .Same]
+    assert s.lines[0].text == "lib/a.blood" && s.lines[1].text == "fn place"
+    assert s.lines[3].old == .Some(11) && s.lines[3].new is .None && s.lines[4].new == .Some(11) && s.lines[5].old == .Some(12)
+    assert s.lines[4].comment == "Too wide. So it turns."
+    assert c.steps[1].title == "tidy" && c.steps[1].lost == ["Above all."]
+}
+
+test "a line keeps its name from step to step" {
+    let c = read(BLOCK)
+    let (a, b) = (c.steps[0].clone(), c.steps[1].clone())
+    assert b.lines[1].name == a.lines[2].name
+    assert b.lines[2].text == a.lines[4].text && b.lines[2].name == a.lines[4].name
+    assert b.lines[3].name == a.lines[5].name && a.lines[3].name != a.lines[4].name
+}
+
+test "only changed words are marked" {
+    let c = read(BLOCK)
+    let l = c.steps[0].lines[3].clone()
+    assert [l.text[a..b].clone() for (a, b) in l.words] == ["false"]
+    assert changed_words("return a", "x = 5 + 7 * 9") == ([], [])
+}
+
+test "plain diffs work, and other text is left alone" {
+    let c = read("- old line\n+ new line\n same\n--- a comment in SQL\n")
+    assert c.steps.len() == 1 && c.steps[0].count(.Removed) == 2 && c.steps[0].lines[0].old is .None
+    assert c.steps[0].lines[3].text == "-- a comment in SQL"
+    assert read("just words\nand more").steps.is_empty() && read("").steps.is_empty()
+}
+
+test "two texts are compared" {
+    let c = compare("a\nb\nc", "a\nx\nc\nd", 5)
+    assert [l.sort for l in c.steps[0].lines] == [.Place, .Same, .Removed, .Added, .Same, .Added]
+    assert c.steps[0].lines[5].new == .Some(8)
+}
+
+test "equal texts keep all their lines" {
+    let c = compare("a\n\nb", "a\n\nb", 5)
+    let same = [l.clone() for l in c.steps[0].lines if l.sort is .Same]
+    assert same.len() == 3 && same[2].new == .Some(7) && c.steps[0].count(.Added) == 0
+}

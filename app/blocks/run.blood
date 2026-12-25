@@ -1,0 +1,170 @@
+/// Code blocks that run when the user clicks. This file alone, with the window loop, may use `lib/runner`:
+/// scripts and agents have no way to it.
+namespace bloodsidian
+
+/// A block that ran. `nth` counts the code blocks of its note.
+pub struct Ran { id: u64, path: str, nth: u64, text: str = "", end: Option<runner.End> = .None, cut: bool = false }
+
+/// What the user agreed to run in one note. It is forgotten when the app closes.
+pub struct Agreed { path: str, texts: Vec<str> }
+
+/// A block the user was asked about.
+@derive(Eq, Show)
+pub struct Wanted { nth: u64, info: str, text: str, folder: str }
+
+/// How much of the output is shown: the newest lines, and how long each may be.
+const LINES: u64 = 40
+const LETTERS: u64 = 400
+
+/// What a block would run, or nothing.
+priv fn State.command_of(s: State, block: u64) -> Option<runner.Command> {
+    if block >= s.pane.reader.page.note.blocks.len() { return .None }
+    let b = s.pane.reader.page.note.blocks[block].clone()
+    if !(b.kind is .Code) { return .None }
+    let inside = std.path.parent(s.pane.reader.page.path_of(block)) ?? ""
+    let folder = if inside.is_empty() { s.lib.root.clone() } else { "${s.lib.root}/$inside" }
+    runner.command_for(b.info, b.text.plain, folder)
+}
+
+fn can_run(b: note.Block) -> bool { b.kind is .Code && runner.command_for(b.info, "", "/") is .Some(_) }
+
+fn Pictures.ran_at(p: Pictures, path: str, nth: u64) -> Option<u64> { p.ran.find_index() { r => r.nth == nth && r.path == path } }
+
+pub fn Pictures.is_running(p: Pictures) -> bool {
+    for r in p.ran { if r.end is .None { return true } }
+    false
+}
+
+/// The Run button was clicked. The first time in a note, and for every text that is new since then, the user is asked.
+fn State.want_run(mut s: State, block: u64) {
+    let c = s.command_of(block) ?? return
+    if s.pics.is_running() {
+        s.notice = "Another block is still running. Stop it first."
+        return
+    }
+    let path = s.pane.reader.page.path.clone()
+    let nth = nth_code(s.pane.reader.page.note, block)
+    for a in s.agreed {
+        if a.path == path && a.texts.contains(c.text) {
+            s.start_run(path, nth, c)
+            return
+        }
+    }
+    s.quick.on = false
+    s.find.on = false
+    let info = s.pane.reader.page.note.blocks[block].info.clone()
+    s.ask(.Run { wanted: Wanted { nth, info, text: c.text, folder: c.folder } })
+}
+
+/// The user said yes.
+fn State.agree_to_run(mut s: State, w: Wanted) {
+    let path = s.pane.reader.page.path.clone()
+    let c = runner.command_for(w.info, w.text, w.folder) ?? return
+    let known = s.agreed.find_index() { a => a.path == path }
+    match known {
+        .Some(i) => s.agreed[i].texts.push(w.text.clone())
+        .None => {
+            // The first yes in a note is for the blocks the user sees in it now.
+            let texts: Vec<str> = [w.text.clone()]
+            for b in s.pane.reader.page.note.blocks { if can_run(b) && !s.pane.reader.page.note.is_embedded(b) { texts.push(b.text.plain.clone()) } }
+            s.agreed.push(Agreed { path: path.clone(), texts })
+        }
+    }
+    s.start_run(path, w.nth, c)
+}
+
+priv fn State.start_run(mut s: State, path: str, nth: u64, move c: runner.Command) {
+    s.pics.next_run += 1
+    let id = s.pics.next_run
+    s.pics.ran.retain() { r => r.nth != nth || r.path != path }
+    s.pics.ran.push(Ran { id, path: path.clone(), nth })
+    s.pics.run_jobs.push(runner.Job { id, command: move c })
+    s.run_changed(path)
+}
+
+fn State.stop_run(mut s: State) { for r in s.pics.ran { if r.end is .None { s.pics.run_stops.push(r.id) } } }
+
+/// Takes in what the running block said.
+pub fn State.hear_run(mut s: State, news: runner.News) {
+    let id = match news { .Output { id, .. } => id, .End { id, .. } => id }
+    let found = s.pics.ran.find_index() { r => r.id == id }
+    let .Some(i) = found else { return }
+    match news {
+        .Output { text, .. } => {
+            let (all, cut) = newest("${s.pics.ran[i].text}${plain_output(text)}")
+            s.pics.ran[i].text = all
+            if cut { s.pics.ran[i].cut = true }
+        }
+        .End { end, .. } => { s.pics.ran[i].end = .Some(end.clone()) }
+    }
+    let path = s.pics.ran[i].path.clone()
+    s.run_changed(path)
+}
+
+/// Without the signs that colour a terminal, which would show as odd letters.
+priv fn plain_output(text: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 27 && i + 1 < text.len() && text.byte(i + 1) == '[' {
+            i += 2
+            while i < text.len() && (text.byte(i) < 64 || text.byte(i) > 126) { i += 1 }
+        } else if c >= 32 || c == '\n' || c == '\t' { out.push(c) }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The last lines, and whether something was left out.
+fn newest(text: str) -> (str, bool) {
+    let lines = text.split("\n")
+    let from = if lines.len() > LINES { lines.len() - LINES } else { 0 }
+    let out: Vec<str> = []
+    let cut = from > 0
+    for i in from..lines.len() {
+        if lines[i].len() > LETTERS {
+            out.push("${lines[i][0..ui.doc.boundary(lines[i], LETTERS, .Before)]}…")
+            cut = true
+        } else { out.push(lines[i].clone()) }
+    }
+    (std.text.join(out, "\n"), cut)
+}
+
+/// Lays the blocks that can run out again, on both sides.
+priv fn State.run_changed(mut s: State, path: str) {
+    s.pane.reader.run_changed(path)
+    if s.other is .None { return }
+    s.flip()
+    s.pane.reader.run_changed(path)
+    s.flip()
+}
+
+priv fn Reader.run_changed(mut r: Reader, path: str) {
+    if r.page.path != path { return }
+    for i in 0..r.rows.len() { if can_run(r.page.note.blocks[r.rows[i].block]) { r.rows[i].laid = false } }
+}
+
+/// What stands under a block that ran: how it goes, and its output.
+fn run_output(page: Page, block: u64, pics: Pictures) -> Option<(str, str)> {
+    let i = pics.ran_at(page.path, nth_code(page.note, block)) ?? return .None
+    let r = pics.ran.get_view(i) ?? return .None
+    let how = match r.end {
+        .None => "Running…"
+        .Some(.Done { code }) => if code == 0 { "Done" } else { "Ended with error $code" }
+        .Some(.Stopped) => "Stopped"
+        .Some(.TooLong) => "Stopped after one minute"
+        .Some(.TooMuch) => "Stopped, because it printed too much"
+        .Some(.Broken { why }) => "Did not work: $why"
+    }
+    .Some((if r.cut { "$how. Only the last lines are shown." } else { how }, r.text.trim_end().clone()))
+}
+
+/// The Run or Stop button beside Copy, for the block that row `row` shows.
+fn draw_run(at: ui.Rect, block: u64, s: State, page: Page, mut v: ui.View<Msg>) {
+    let b = page.note.blocks.get_view(block) ?? return
+    if !can_run(b) { return }
+    let nth = nth_code(page.note, block)
+    let running = s.pics.ran_at(page.path, nth) is .Some(i) && s.pics.ran[i].end is .None
+    if running { draw_quiet("run", "Stop", at, true, s.look, mut v, .StopRun) } else { draw_quiet("run", "Run", at, false, s.look, mut v, .Run { block }) }
+}

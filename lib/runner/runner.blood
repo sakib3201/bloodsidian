@@ -1,0 +1,80 @@
+/// Runs commands, one at a time, with limits.
+namespace runner
+
+/// `program` gets `flag` and then the text of the block.
+@derive(Eq, Show)
+pub struct Command { program: str, flag: str, text: str, folder: str }
+
+/// The command for a block of this language, or nothing when it cannot be run.
+pub fn command_for(info: str, text: str, folder: str) -> Option<Command> {
+    let (program, flag) = match std.text.lower(info.split(" ")[0]) {
+        "sh" | "shell" => ("sh", "-c")
+        "bash" => ("bash", "-c")
+        "python" | "py" | "python3" => ("python3", "-c")
+        "js" | "javascript" => ("node", "-e")
+        _ => return .None
+    }
+    .Some(Command { program, flag, text: text.clone(), folder: folder.clone() })
+}
+
+pub struct Job { id: u64, command: Command }
+
+@derive(Eq, Show)
+pub enum End { Done { code: u8 }, Stopped, TooLong, TooMuch, Broken { why: str } }
+
+pub enum News { Output { id: u64, text: str }, End { id: u64, end: End } }
+
+pub const MOST_OUTPUT: u64 = 200000
+pub const MOST_MS: u64 = 60000
+
+/// Runs jobs until the channel closes. A message on `stops` ends the job with that number.
+pub fn serve(jobs: std.sync.Channel<Job>, stops: std.sync.Channel<u64>, news: std.sync.Channel<News>) needs { std.sys.Process, std.sys.Clock } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let end = run(job, stops, news, MOST_MS)
+        if news.send(.End { id: job.id, end }) is .Err(_) { return }
+    }
+}
+
+priv fn is_told_to_stop(id: u64, stops: std.sync.Channel<u64>) -> bool {
+    loop {
+        match stops.try_recv() {
+            .Ok(n) => { if n == id { return true } }
+            // The app closes.
+            .Err(.Closed) => return true
+            .Err(.Empty) => return false
+        }
+    }
+}
+
+fn run(job: Job, stops: std.sync.Channel<u64>, news: std.sync.Channel<News>, most_ms: u64) -> End needs { std.sys.Process, std.sys.Clock } {
+    let c = std.sys.command(job.command.program)
+    std.sys.arg(mut c, job.command.flag)
+    std.sys.arg(mut c, job.command.text)
+    std.sys.in_dir(mut c, job.command.folder)
+    // A group of its own, so that everything the block starts ends with it.
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let child = try { std.sys.spawn_io(c, options)? } catch { std.sys.IoError { .. } => return .Broken { why: "${job.command.program} could not be started" } }
+    let until = std.sys.Clock.now() + most_ms * 1_000_000
+    let sent: u64 = 0
+    let end: Option<End> = .None
+    let bytes = std.bytes.Bytes.new()
+    while end is .None {
+        if is_told_to_stop(job.id, stops) { end = .Some(.Stopped); break }
+        if std.sys.Clock.now() >= until { end = .Some(.TooLong); break }
+        // It may have ended while there is still something to read.
+        let exit = try { child.try_wait()? } catch { std.sys.IoError { .. } => .Some(std.sys.Exit.Unknown) }
+        bytes.clear()
+        let a = try { child.read_stdout_within(mut bytes, if exit is .Some(_) { 0 } else { 40_000_000 })? } catch { std.sys.IoError { .. } => 0 }
+        let b = try { child.read_stderr_within(mut bytes, 0)? } catch { std.sys.IoError { .. } => 0 }
+        if a + b > 0 {
+            sent += a + b
+            if news.send(.Output { id: job.id, text: std.text.from_utf8_lossy(bytes.view_of()) }) is .Err(_) { end = .Some(.Stopped) }
+            if sent > MOST_OUTPUT { end = .Some(.TooMuch) }
+        } else if exit is .Some(x) {
+            end = .Some(match x { .Code { code } => .Done { code }, _ => .Broken { why: "it was ended from outside" } })
+        } else { std.sys.Clock.sleep(std.time.millis(10)) }
+    }
+    child.abort()
+    end ?? .Stopped
+}

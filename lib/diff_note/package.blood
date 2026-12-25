@@ -1,0 +1,5 @@
+/// Reads code changes that are written in notes.
+Package {
+    name: "diff_note"
+    deps: [Dep { name: "diff", allow_ffi: true }]
+}

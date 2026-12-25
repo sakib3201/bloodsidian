@@ -13,6 +13,14 @@ pub enum Picture {
 pub struct Pictures { items: std.Map<str, Picture> = std.Map.new(), jobs: Vec<str> = []
     /// The script blocks that were on show.
     lives: Vec<Live> = []
+    /// How the user looks at blocks with changes, and what live code says now.
+    glances: Vec<Glance> = []
+    seen: Vec<Seen> = []
+    /// Blocks that ran, and what to start and stop.
+    ran: Vec<Ran> = []
+    run_jobs: Vec<runner.Job> = []
+    run_stops: Vec<u64> = []
+    next_run: u64 = 0
 }
 
 /// A decoded picture, or why there is none.

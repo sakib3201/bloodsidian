@@ -129,13 +129,8 @@ priv fn State.agent_inserts(mut s: State, params: str) -> Result<str, bridge.Tro
         at = match only_place(s.drafts[i].text(), near) { .Ok(from) => from, .Err(t) => return .Err(t) }
         if s.drafts[i].note.piece_at(at) is .Ok(p) { at = s.drafts[i].note.pieces[p].end }
     } else if s.pane.editing { at = s.drafts[i].raw_range().1 }
-    // The new block stands alone, with one empty line on each side.
-    let src = s.drafts[i].text()
-    while at > s.drafts[i].note.front && at > 0 && (src.byte(at - 1) == '\n' || src.byte(at - 1) == '\r') { at -= 1 }
-    let before = if at <= s.drafts[i].note.front { "" } else { "\n\n" }
-    let rest = src[at..].clone()
-    let after = if rest.trim().is_empty() || rest.starts_with("\n\n") || rest.starts_with("\r\n\r\n") { if rest.is_empty() { "\n" } else { "" } } else if rest.starts_with("\n") || rest.starts_with("\r\n") { "\n" } else { "\n\n" }
-    s.agent_writes(i, at, at, "$before${block.trim()}$after")
+    let (from, whole) = s.drafts[i].block_at(at, block.replace("\r\n", "\n"))
+    s.agent_writes(i, from, from, whole)
 }
 
 /// Makes one change, as a step of its own for undo, and shows it.
@@ -155,7 +150,7 @@ priv fn State.agent_writes(mut s: State, i: u64, from: u64, to: u64, text: str) 
 }
 
 /// Goes to the block at byte `at`, unless it is on screen or the user is writing.
-priv fn State.show_change(mut s: State, at: u64) {
+fn State.show_change(mut s: State, at: u64) {
     if s.pane.editing || s.pane.reader.rows.is_empty() { return }
     let block: u64 = 0
     for b in 0..s.pane.reader.page.note.blocks.len() { if s.pane.reader.page.note.blocks[b].start <= at + 2 && !s.pane.reader.page.note.is_embedded(s.pane.reader.page.note.blocks[b]) { block = b } }
