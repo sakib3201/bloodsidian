@@ -32,6 +32,11 @@ priv struct Reader {
     marker: Marker = .None
     /// The open item's place in the file, until its first block takes it.
     item: Option<md.Span> = .None
+    /// The number of the piece that is being read, and what it holds so far.
+    pieces: Vec<Piece> = []
+    open: bool = false
+    /// The first group of the next piece. Empty quotes make groups too; like their lines, they go to the piece before.
+    next_group: u64 = 0
 }
 
 priv fn Reader.innermost(r: Reader) -> Option<u64> {
@@ -45,10 +50,25 @@ priv fn Reader.put(mut r: Reader, move b: Block, src: md.Span) {
     b.quote = r.quote
     b.group = r.innermost()
     b.marker = r.marker
+    if !r.open {
+        r.open = true
+        r.pieces.push(Piece { start: b.start, end: b.end, block: r.blocks.len(), group: r.next_group })
+    }
+    let last = r.pieces.len() - 1
+    b.piece = last
+    r.pieces[last].start = std.num.min(r.pieces[last].start, b.start)
+    r.pieces[last].end = std.num.max(r.pieces[last].end, b.end)
     r.fresh = false
     r.marker = .None
     r.item = .None
     r.blocks.push(move b)
+}
+
+/// Ends the piece when nothing is open around it.
+priv fn Reader.close_piece(mut r: Reader) {
+    if r.depth > 0 || r.quote > 0 { return }
+    r.open = false
+    if !r.pieces.is_empty() { r.next_group = r.groups.len() }
 }
 
 /// An item with nothing in it still gets a line of its own.
@@ -212,6 +232,7 @@ priv fn read_table(mut inl: md.Inlines, b: md.Batch, table: [u8], layout: md.Tab
 priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
     for i in 0..b.events.len {
         let src = b.sources[i]
+        let leaf = match b.events[i] { .Quote { .. } | .EndQuote { .. } | .Item { .. } | .EndItem | .EndList { .. } => false, _ => true }
         match b.events[i] {
             .Quote { count } => {
                 for _ in 0..count {
@@ -225,6 +246,7 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
                 r.within.truncate(r.within.len() - std.num.min(count, r.within.len()))
                 r.quote -= count
                 r.fresh = false
+                r.close_piece()
             }
             .Item { kind, task, .. } => {
                 r.close_item()
@@ -243,6 +265,7 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
             .EndList { count, .. } => {
                 r.close_item()
                 r.depth -= count
+                r.close_piece()
             }
             .Heading { level, text } => {
                 let t = read_inline(mut inl, text.slice(b.text), false)
@@ -263,13 +286,38 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
                 r.put(Block { kind: .Table { cols: layout.end - layout.start }, start: 0, end: 0, cells: move cells, aligns }, src)
             }
         }
+        // Items of one list belong together, so only the list's own end closes the piece.
+        if leaf { r.close_piece() }
     }
 }
 
 /// Reads a note. Anything that is not Markdown comes out as plain text; nothing makes this fail.
 pub fn read(src: str) -> Note {
     let front = front_end(src)
+    let n = read_body(src[front..src.len()], front)
+    n.front = front
+    n.take_all_lines(src)
+    n
+}
+
+/// Reads a part of a note that starts at byte `at` with a new piece.
+fn read_from(part: view str, at: u64) -> Note {
+    let n = read_body(part, 0)
+    n.take_all_lines(part.clone())
+    for b in mut n.blocks {
+        b.start += at
+        b.end += at
+    }
+    for p in mut n.pieces {
+        p.start += at
+        p.end += at
+    }
+    n
+}
+
+/// Reads Markdown that stands `front` bytes from the start.
+priv fn read_body(src: view str, front: u64) -> Note {
     let r = Reader { front }
-    md.parse_events(src[front..src.len()], .Gfm) { b, mut inl => r.take(b, mut inl) }
-    Note { blocks: move r.blocks, groups: move r.groups, front }
+    md.parse_events(src, .Gfm) { b, mut inl => r.take(b, mut inl) }
+    Note { blocks: move r.blocks, groups: move r.groups, pieces: move r.pieces }
 }

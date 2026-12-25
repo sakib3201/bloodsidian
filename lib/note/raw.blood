@@ -1,0 +1,106 @@
+/// How Markdown looks while it is written: the signs are quiet, and what they do can be seen.
+namespace note
+
+@derive(Copy, Eq)
+priv struct Look { style: Style = Style {}, tone: Tone = .Plain }
+
+/// Where `sign` closes what was opened just before `from`, on the same line.
+priv fn closes(line: str, sign: str, from: u64) -> Option<u64> {
+    let i = from
+    while i + sign.len() <= line.len() {
+        if line.byte(i) == '\\' { i += 2; continue }
+        if i > from && has(line, i, sign) && !is_blank(line.byte(i - 1)) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn dress(mut looks: Vec<Look>, from: u64, to: u64, look: Look) {
+    for i in from..to {
+        // Styles add up, such as bold inside italic.
+        let s = looks[i].style
+        looks[i] = Look {
+            style: Style { bold: s.bold || look.style.bold, italic: s.italic || look.style.italic, strike: s.strike || look.style.strike, code: s.code || look.style.code }
+            tone: if look.tone is .Plain { looks[i].tone } else { look.tone }
+        }
+    }
+}
+
+priv const SIGN: Look = Look { tone: .Comment }
+
+/// The signs at the start of a line: quote signs, list signs, a task's box, or a heading's signs.
+priv fn front_signs(line: str) -> u64 {
+    let i: u64 = 0
+    while i < line.len() && (is_blank(line.byte(i)) || line.byte(i) == '>') { i += 1 }
+    let quote = i
+    let j = i
+    while j < line.len() && std.text.is_ascii_digit(line.byte(j)) { j += 1 }
+    if j < line.len() {
+        let c = line.byte(j)
+        let list = if j > i { c == '.' || c == ')' } else { c == '-' || c == '*' || c == '+' }
+        if list && j + 1 < line.len() && is_blank(line.byte(j + 1)) {
+            i = j + 2
+            if has(line, i, "[ ] ") || has(line, i, "[x] ") || has(line, i, "[X] ") { i += 4 }
+        }
+    }
+    let h = i
+    while h < line.len() && line.byte(h) == '#' { h += 1 }
+    if h > i && h - i <= 6 && h < line.len() && is_blank(line.byte(h)) { return h + 1 }
+    if i == quote && line[0..quote].trim_view().is_empty() { 0 } else { i }
+}
+
+/// The marks for one line of Markdown source. Nothing in `code` is special.
+pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
+    if code { return [] }
+    let looks: Vec<Look> = [Look {} for _ in 0..line.len()]
+    let i = front_signs(line)
+    dress(mut looks, 0, i, SIGN)
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '`' {
+            let n: u64 = 1
+            while i + n < line.len() && line.byte(i + n) == '`' { n += 1 }
+            if next_of(line, line[i..i + n].clone(), i + n) is .Some(e) {
+                dress(mut looks, i, i + n, SIGN)
+                dress(mut looks, i + n, e, Look { style: Style { code: true } })
+                dress(mut looks, e, e + n, SIGN)
+                i = e + n
+            } else { i += n }
+            continue
+        }
+        if has(line, i, "[[") && next_of(line, "]]", i + 2) is .Some(e) {
+            dress(mut looks, i, i + 2, SIGN)
+            dress(mut looks, i + 2, e, Look { tone: .Keyword })
+            dress(mut looks, e, e + 2, SIGN)
+            i = e + 2
+            continue
+        }
+        if c == '[' && next_of(line, "](", i + 1) is .Some(m) && next_of(line, ")", m) is .Some(e) {
+            dress(mut looks, i, i + 1, SIGN)
+            dress(mut looks, i + 1, m, Look { tone: .Keyword })
+            dress(mut looks, m, e + 1, SIGN)
+            i = e + 1
+            continue
+        }
+        let two = i + 1 < line.len() && line.byte(i + 1) == c
+        let inside_word = c == '_' && i > 0 && std.text.is_ascii_alnum(line.byte(i - 1))
+        let n: u64 = if two && (c == '*' || c == '_' || c == '~' || c == '=') { 2 } else if c == '*' || c == '_' { 1 } else { 0 }
+        if n > 0 && !inside_word && i + n < line.len() && !is_blank(line.byte(i + n)) && closes(line, line[i..i + n].clone(), i + n) is .Some(e) {
+            let style = if c == '~' { Style { strike: true } } else if c == '=' { Style {} } else if n == 2 { Style { bold: true } } else { Style { italic: true } }
+            dress(mut looks, i, i + n, SIGN)
+            dress(mut looks, i + n, e, Look { style })
+            dress(mut looks, e, e + n, SIGN)
+        }
+        i += std.num.max(n, 1)
+    }
+    let out: Vec<Inline> = []
+    let from: u64 = 0
+    while from < looks.len() {
+        let to = from + 1
+        while to < looks.len() && looks[to] == looks[from] { to += 1 }
+        if looks[from] != (Look {}) { out.push(Inline { start: from, end: to, style: looks[from].style, tone: looks[from].tone }) }
+        from = to
+    }
+    out
+}
