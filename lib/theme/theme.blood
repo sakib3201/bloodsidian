@@ -3,7 +3,7 @@
 namespace theme
 
 /// Colours as 0xRRGGBB.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Colors {
     ground: u32 = 0x0f0f11
     panel: u32 = 0x1a1a1e
@@ -15,13 +15,23 @@ pub struct Colors {
     blue: u32 = 0x6b93ff
     on_blue: u32 = 0x0b0b0d
     link: u32 = 0x86a8ff
+    /// The chosen row in quick open.
+    chosen: u32 = 0x1f2740
+    code_type: u32 = 0xc3c3cb
+    code_keyword: u32 = 0x7ea2ff
+    code_quoted: u32 = 0xd9cf9b
+    code_comment: u32 = 0x8a8a93
+    added: u32 = 0x7fc88f
+    added_ground: u32 = 0x16271b
+    removed: u32 = 0xf0716f
+    removed_ground: u32 = 0x30191b
 }
 
 /// A text size and its line height, in points.
 @derive(Copy, Eq, Show)
 pub struct TextSize { size: f32, line: f32 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Texts {
     body: TextSize = TextSize { size: 19.0, line: 30.0 }
     title: TextSize = TextSize { size: 36.0, line: 41.0 }
@@ -30,6 +40,14 @@ pub struct Texts {
     table: TextSize = TextSize { size: 17.5, line: 25.0 }
     code: TextSize = TextSize { size: 16.0, line: 26.0 }
     sidebar: TextSize = TextSize { size: 14.5, line: 27.0 }
+    tab: TextSize = TextSize { size: 14.0, line: 34.0 }
+    /// The vault's name above the tree.
+    vault: TextSize = TextSize { size: 15.0, line: 34.0 }
+    /// Small buttons and hints.
+    small: TextSize = TextSize { size: 12.5, line: 34.0 }
+    section: TextSize = TextSize { size: 13.5, line: 26.0 }
+    field: TextSize = TextSize { size: 17.0, line: 42.0 }
+    hit: TextSize = TextSize { size: 15.0, line: 36.0 }
     /// Inline code, as a share of the text around it.
     inline_code: f32 = 0.86
 }
@@ -62,12 +80,39 @@ pub struct Spaces {
     sidebar_pad: f32 = 12.0
     row_indent: f32 = 16.0
     grip: f32 = 6.0
+    /// The gap between the vault's name and the tree.
+    vault_gap: f32 = 6.0
+    /// The row of tabs, and the gap between two.
+    tabs: f32 = 42.0
+    tab_gap: f32 = 24.0
+    tab_max: f32 = 240.0
+    tab_line: f32 = 3.0
+    sections: f32 = 230.0
+    /// Inside callouts and embedded notes.
+    box_x: f32 = 22.0
+    box_y: f32 = 14.0
+    icon: f32 = 24.0
+    icon_gap: f32 = 14.0
+    icon_line: f32 = 1.7
+    quote_bar: f32 = 2.0
+    /// What stays visible above a heading after a jump.
+    jump: f32 = 24.0
+    highlight: f32 = 3.0
+    quick: f32 = 620.0
+    quick_pad: f32 = 8.0
+    quick_corner: f32 = 12.0
+    /// How far quick open moves while it appears.
+    quick_drop: f32 = 6.0
     corner: f32 = 4.0
     row_corner: f32 = 3.0
 }
 
+/// Movement, in seconds.
+@derive(Copy, Eq, Show)
+pub struct Motion { gentle: f32 = 0.22 }
+
 @derive(Eq, Show)
-pub struct Theme { color: Colors = Colors {}, text: Texts = Texts {}, space: Spaces = Spaces {} }
+pub struct Theme { color: Colors = Colors {}, text: Texts = Texts {}, space: Spaces = Spaces {}, motion: Motion = Motion {} }
 
 pub fn Theme.dark() -> Theme { Theme {} }
 

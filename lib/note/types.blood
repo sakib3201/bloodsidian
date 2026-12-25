@@ -9,7 +9,11 @@ pub struct Style { bold: bool = false, italic: bool = false, strike: bool = fals
 pub enum Tone { Plain, Keyword, Quoted, Comment, Type, Added, Removed }
 
 @derive(Eq, Show)
-pub enum Link { None, Web { url: str }, Note { target: str } }
+pub enum Link {
+    None, Web { url: str }, Note { target: str }
+    /// Leads nowhere: the note does not exist, or the address is not safe to open. The app sets this, not `read`.
+    Missing
+}
 
 /// A stretch of `Text.plain`, from `start` up to `end` in bytes, that looks special or leads somewhere.
 @derive(Eq, Show)

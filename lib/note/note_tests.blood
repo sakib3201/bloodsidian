@@ -138,7 +138,7 @@ test "each language gets its colours" {
     assert colours("json", "{\"a\": \"b\"}").contains("Quoted \"b\"")
     assert colours("c", "/* a\nb */ int x;").contains("Comment b */")
     assert colours("sql", "select 'x' -- c").contains("Comment -- c")
-    assert colours("diff", "-old\n+new\n same") == ["Removed -old", "Added +new"]
+    assert colours("diff", "-old\n+new\n same") == ["Removed -", "Added +"]
     assert colours("no-such", "if x").is_empty() && colours("", "if x").is_empty()
 }
 

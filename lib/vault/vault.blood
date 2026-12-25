@@ -7,6 +7,10 @@ pub enum EntryKind { Folder, Note }
 @derive(Eq, Show)
 pub struct Entry { path: str, name: str, kind: EntryKind, depth: u64 = 0, error: str = "" }
 
+/// What a vault holds: the tree's rows, and the paths of the pictures.
+@derive(Eq, Show)
+pub struct Listing { entries: Vec<Entry> = [], pictures: Vec<str> = [] }
+
 /// Why a note cannot be shown.
 @derive(Eq, Show)
 pub enum ReadError { Missing { why: str }, NotText }
@@ -22,6 +26,14 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 priv fn join(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
 
 priv fn is_note(name: str) -> bool { std.text.lower(name).ends_with(".md") }
+
+const PICTURES: [str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
+
+pub fn is_picture(path: str) -> bool {
+    let low = std.text.lower(path)
+    for end in PICTURES { if low.ends_with(end) { return true } }
+    false
+}
 
 /// Whether the link at `path` ends inside the vault.
 priv fn stays_inside(root: str, path: str) -> bool needs { Files } {
@@ -40,16 +52,16 @@ priv fn before(a: Found, b: Found) -> std.Ordering {
     if by_key is .Equal { std.Ord.cmp(a.entry.name, b.entry.name) } else { by_key }
 }
 
-/// Adds what `dir` holds to `out`, each folder followed by its own contents.
-priv fn add_folder(root: str, dir: str, depth: u64, mut out: Vec<Entry>) needs { Files } {
+/// Adds what `dir` holds to `all`, each folder followed by its own contents.
+priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Files } {
     let from = if dir.is_empty() { root.clone() } else { "$root/$dir" }
     let listed = try { Files.list(from)? } catch {
         std.sys.IoError { kind, .. } => {
-            if out.is_empty() {
-                out.push(Entry { path: "", name: root.clone(), kind: .Folder, error: say_why(kind) })
+            if all.entries.is_empty() {
+                all.entries.push(Entry { path: "", name: root.clone(), kind: .Folder, error: say_why(kind) })
             } else {
-                let last = out.len() - 1
-                out[last].error = say_why(kind)
+                let last = all.entries.len() - 1
+                all.entries[last].error = say_why(kind)
             }
             return
         }
@@ -58,6 +70,10 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut out: Vec<Entry>) needs {
     for e in listed {
         if e.name.starts_with(".") { continue }
         let path = join(dir, e.name)
+        if is_picture(e.name) {
+            if e.kind is .File || (e.kind is .Symlink && stays_inside(root, path)) { all.pictures.push(path) }
+            continue
+        }
         let kind = match e.kind {
             .Dir => EntryKind.Folder
             .File => if is_note(e.name) { EntryKind.Note } else { continue }
@@ -72,16 +88,28 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut out: Vec<Entry>) needs {
     for f in move found {
         let path = f.entry.path.clone()
         let folder = f.entry.kind is .Folder
-        out.push(move f.entry)
-        if folder { add_folder(root, path, depth + 1, mut out) }
+        all.entries.push(move f.entry)
+        if folder { add_folder(root, path, depth + 1, mut all) }
     }
 }
 
-/// Every folder and note in the vault, in the order the tree shows them.
-pub fn list_all(root: str) -> Vec<Entry> needs { Files } {
-    let out: Vec<Entry> = []
-    add_folder(root, "", 0, mut out)
-    out
+/// Every folder, note and picture in the vault. The entries are in the order the tree shows them.
+pub fn list_all(root: str) -> Listing needs { Files } {
+    let all = Listing {}
+    add_folder(root, "", 0, mut all)
+    all
+}
+
+/// The vault's real path, or `root` itself when it cannot be found.
+pub fn real_path(root: str) -> str needs { Files } { try { Files.resolve(root)? } catch { std.sys.IoError { .. } => root.clone() } }
+
+/// No picture file may be larger than this.
+const PICTURE_BYTES: u64 = 64 * 1024 * 1024
+
+pub fn read_picture(root: str, path: str) -> Result<std.bytes.Bytes, str> needs { Files } {
+    try { .Ok(Files.read_small("$root/$path", PICTURE_BYTES)?) } catch {
+        std.sys.IoError { kind, .. } => .Err(if kind is .NotFound || kind is .Denied { say_why(kind) } else { "the file is too large or cannot be read" })
+    }
 }
 
 pub fn read_note(root: str, path: str) -> Result<str, ReadError> needs { Files } {

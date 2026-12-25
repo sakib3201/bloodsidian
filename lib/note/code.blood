@@ -41,7 +41,12 @@ fn colour_code(mut text: Text, info: str) {
             for line in text.plain.lines() {
                 let spans: Vec<syntax.Span> = []
                 syntax.lex_line(mut lexer, line, mut spans)
-                for s in spans { p.add(at + s.start, at + s.end, tone_of(s.tone)) }
+                for s in spans {
+                    let tone = tone_of(s.tone)
+                    // In a diff only the sign is coloured. The line gets a ground instead.
+                    let end = if tone is .Added || tone is .Removed { s.start + 1 } else { s.end }
+                    p.add(at + s.start, at + end, tone)
+                }
                 at += line.len() + 1
             }
         }

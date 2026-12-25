@@ -2,11 +2,11 @@ namespace rich
 
 /// The fonts the app loads, in the order of `Face.index`.
 @derive(Copy, Eq, Show)
-pub enum Face { Body, Bold, Italic, BoldItalic, Code }
+pub enum Face { Body, Bold, Italic, BoldItalic, Code, CodeItalic }
 
-pub fn Face.index(f: Face) -> u64 { match f { .Body => 0, .Bold => 1, .Italic => 2, .BoldItalic => 3, .Code => 4 } }
+pub fn Face.index(f: Face) -> u64 { match f { .Body => 0, .Bold => 1, .Italic => 2, .BoldItalic => 3, .Code => 4, .CodeItalic => 5 } }
 
-pub const FACES: u64 = 5
+pub const FACES: u64 = 6
 
 /// How wide each letter is, per point of text size, for each face. Lines are broken with these.
 /// Real text is a little narrower, since letters move closer together, so runs are measured again afterwards.
@@ -17,7 +17,7 @@ const TABLE: u64 = 0x250
 /// `width` answers how wide one letter is at one point of text size.
 pub fn Advances.new(width: |Face, str| -> f32 from { width }) -> Advances {
     let tables: Vec<Vec<f32>> = []
-    for f in [Face.Body, Face.Bold, Face.Italic, Face.BoldItalic, Face.Code] {
+    for f in [Face.Body, Face.Bold, Face.Italic, Face.BoldItalic, Face.Code, Face.CodeItalic] {
         let t: Vec<f32> = []
         for c in 0..TABLE {
             t.push(if c < 32 || (c >= 127 && c < 160) { 0.0 } else { width(f, std.text.from_scalar(c.to_u32())) })
@@ -44,6 +44,9 @@ priv fn Advances.width(a: Advances, text: view str, face: u64) -> f32 {
     sum
 }
 
+/// About how wide `text` is at one point of text size.
+pub fn plain_width(text: str, face: Face, a: Advances) -> f32 { a.width(text, face.index()) }
+
 impl ui.tokens.RichMeasurer for Advances {
     fn measure_text(a: Advances, text: view str, style: ui.tokens.TextStyle) -> i64 {
         let face: u64 = if style.font is .App(n) { n.to_u64() } else { 0 }
@@ -66,9 +69,9 @@ pub fn Placed.height(p: Placed) -> f32 { p.lines.to_f32() * p.line }
 @derive(Copy, Eq, Show)
 pub struct Setting { size: theme.TextSize, bold: bool = false, code: bool = false, inline_code: f32 = 0.86 }
 
-priv fn face_of(set: Setting, s: note.Style) -> Face {
-    if set.code || s.code { return .Code }
-    let bold = set.bold || s.bold
+priv fn face_of(set: Setting, s: note.Style, tone: note.Tone) -> Face {
+    if set.code || s.code { return if tone is .Comment { .CodeItalic } else { .Code } }
+    let bold = set.bold || s.bold || s.mark
     if bold && s.italic { .BoldItalic } else if bold { .Bold } else if s.italic { .Italic } else { .Body }
 }
 
@@ -77,9 +80,9 @@ priv struct Piece { face: Face, size: f32, mark: Option<u32> }
 
 priv struct Doc { rich: ui.tokens.RichDoc = ui.tokens.RichDoc.new(), pieces: Vec<Piece> = [] }
 
-priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, mark: Option<u32>) {
+priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, tone: note.Tone, mark: Option<u32>) {
     if text.is_empty() { return }
-    let face = face_of(set, style)
+    let face = face_of(set, style, tone)
     let size = if style.code && !set.code { set.size.size * set.inline_code } else { set.size.size }
     let look = ui.tokens.TextStyle {
         size: ui.tokens.Pt64.from_f32(size), font: .App(face.index().to_u8()), wrap: .Words
@@ -95,11 +98,11 @@ pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances) -> Placed
     let at: u64 = 0
     for i in 0..text.marks.len() {
         let m = text.marks.get_view(i) ?? continue
-        doc.add(set, text.plain[at..m.start].clone(), note.Style {}, .None)
-        doc.add(set, text.plain[m.start..m.end].clone(), m.style, .Some(i.to_u32()))
+        doc.add(set, text.plain[at..m.start].clone(), note.Style {}, .Plain, .None)
+        doc.add(set, text.plain[m.start..m.end].clone(), m.style, m.tone, .Some(i.to_u32()))
         at = m.end
     }
-    doc.add(set, text.plain[at..text.plain.len()].clone(), note.Style {}, .None)
+    doc.add(set, text.plain[at..text.plain.len()].clone(), note.Style {}, .Plain, .None)
     let out = ui.tokens.RichLayout.new()
     let ok = ui.tokens.layout_rich(doc.rich, ui.tokens.Pt64.from_f32(width).raw, adv, mut out) is .Ok(_)
     // Empty text keeps one line, so an empty item or cell has a height.
@@ -129,6 +132,36 @@ pub fn Placed.settle(mut p: Placed, text: note.Text, width: |str, f32, Face| -> 
         x += r.w
         p.width = std.num.max(p.width, x)
     }
+}
+
+/// Moves every line to the right side or the middle of `width`.
+pub fn Placed.align(mut p: Placed, width: f32, how: note.Align) {
+    if how is .Left { return }
+    let i: u64 = 0
+    while i < p.runs.len() {
+        let end = i
+        while end < p.runs.len() && p.runs[end].line == p.runs[i].line { end += 1 }
+        let last = p.runs[end - 1]
+        let free = std.num.max(width - last.x - last.w, 0.0)
+        for r in i..end { p.runs[r].x += if how is .Right { free } else { free / 2.0 } }
+        i = end
+    }
+}
+
+/// The line that holds byte `at` of the text.
+pub fn Placed.line_of(p: Placed, at: u64) -> u64 {
+    let line: u64 = 0
+    for r in p.runs {
+        if r.start.to_u64() > at { break }
+        line = r.line.to_u64()
+    }
+    line
+}
+
+/// The first byte on a line, or the end of the text before it when the line is empty.
+pub fn Placed.byte_at(p: Placed, line: u64) -> u64 {
+    let i = p.first_run(line)
+    if i < p.runs.len() { p.runs[i].start.to_u64() } else if i > 0 { p.runs[i - 1].end.to_u64() } else { 0 }
 }
 
 /// The runs on lines `first` up to `end`, as a range of `runs`.
