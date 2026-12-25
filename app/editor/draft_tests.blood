@@ -40,7 +40,7 @@ test "Enter goes on with lists, tasks, numbers and quotes, and ends them on an e
 
 priv fn after_erase(text: str, back: bool) -> str {
     let d = at_bar(text)
-    d.erase(back, false)
+    d.erase(back, .Letter)
     bars(d)
 }
 
@@ -56,7 +56,7 @@ test "Backspace and Delete join paragraphs, and never damage a table or code" {
     assert after_erase("|a", true) == "|a" && after_erase("a|", false) == "a|"
     assert after_erase("a |b c| d", true) == "a | d"
     let d = at_bar("one two|")
-    d.erase(true, true)
+    d.erase(true, .Word)
     assert bars(d) == "one |"
 }
 

@@ -262,3 +262,48 @@ test "changes from outside come in while nothing is typed, and wait when somethi
         assert s.take_saves(true).is_empty()
     }
 }
+
+test "letters typed in the moment a tab closes are kept" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk("One")
+        turn(mut s)
+        act(mut s, .Begin)
+        let _ = update(mut s, .Edit { op: .Type { text: "last " } }, ui.Cmds.new<Msg>())
+        let _ = update(mut s, .CloseTab, ui.Cmds.new<Msg>())
+        turn(mut s)
+        assert s.tabs.is_empty()
+        s.now = 10
+        let jobs = s.take_saves(false)
+        assert jobs.len() == 1 && jobs[0].text == "last One"
+    }
+}
+
+test "typing without a pause is saved now and then" {
+    let d = Draft.new("n.md", "")
+    let saves: u64 = 0
+    let now: u64 = 0
+    for _ in 0..200 {
+        now += 100_000_000
+        d.type_text("a")
+        d.touch(now)
+        if d.take_save(now, false) is .Some(job) {
+            saves += 1
+            d.saved(job, .Done, now)
+        }
+    }
+    // Twenty seconds.
+    assert saves == 3 || saves == 4
+}
+
+test "a click in the tree gives the note its formatted look back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/e/sub/x.md", "x")
+        let s = desk("**One**")
+        turn(mut s)
+        act(mut s, .Begin)
+        assert s.reader.page.note.blocks[0].kind is .Raw { .. }
+        let _ = update(mut s, .Row { row: 0, tab: false }, ui.Cmds.new<Msg>())
+        turn(mut s)
+        assert !s.editing && s.reader.page.note.blocks[0].kind is .Para && s.tree.open_folders() == ["sub"]
+    }
+}

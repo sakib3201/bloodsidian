@@ -12,6 +12,21 @@ setup:
 run VAULT="../sakibs_obsidian": build
     ./bin/bloodsidian {{quote(VAULT)}}
 
+# Write in a copy of a vault: the copy stays in .cache/try-vault, and is made again with `just fresh-copy`
+try-edit VAULT="../sakibs_obsidian": build
+    @test -d .cache/try-vault || just fresh-copy {{quote(VAULT)}}
+    ./bin/bloodsidian .cache/try-vault --edit
+
+# Copy a vault for writing. The copy that was there is kept beside it, with the time in its name
+fresh-copy VAULT="../sakibs_obsidian":
+    mkdir -p .cache
+    @test ! -d .cache/try-vault || mv .cache/try-vault ".cache/try-vault-$(date +%Y%m%d-%H%M%S)"
+    cp -r --preserve=mode,timestamps {{quote(VAULT)}} .cache/try-vault
+
+# Let the app and a script change the same notes at once, and look for lost words
+torture SECONDS="60": build
+    tools/torture.sh {{SECONDS}}
+
 # Build the app
 build:
     @test -x "$BLOOD_CC" || { echo "Run 'just setup' first."; exit 1; }
@@ -20,12 +35,12 @@ build:
 
 # Run all tests, a few packages at a time
 test:
-    @printf '%s\n' app lib/index lib/note lib/rich lib/state lib/theme lib/vault \
+    @printf '%s\n' app lib/index lib/note lib/rich lib/save lib/state lib/theme lib/vault \
         | xargs -P 3 -I{} sh -c 'out=$(blood test {} 2>&1) && echo "{}: $(echo "$out" | tail -1)" || { echo "{}: FAILED"; echo "$out"; exit 1; }'
 
-# Type check and lint everything we wrote, and check that it cannot change files
+# Type check and lint everything we wrote, and check that only lib/save writes notes
 check:
-    tools/read-only.sh
+    tools/write-places.sh
     blood check app/
     blood lint app/ lib/
 

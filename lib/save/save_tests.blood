@@ -117,7 +117,7 @@ priv layer SaveCut: std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Clock } {
         sync_folder("/b")?
         sync_folder("/")?
     }
-    fn run() fails { std.sys.IoError } { let _ = write_note("/v", "/b", "n.md", "the old version", "a new version", true)? }
+    fn run() fails { std.sys.IoError } { let _ = write_note("/v", "/b", Swap { path: "n.md", base: "the old version", text: "a new version", keep: true })? }
     fn verify() -> bool fails { std.sys.IoError } {
         let now = read("/v/n.md")
         now == "the old version" || now == "a new version"

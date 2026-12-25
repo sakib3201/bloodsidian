@@ -27,6 +27,8 @@ pub struct Draft {
     sending: Option<str> = .None
     /// When to save, in the clock's time. 0 is never.
     due_ns: u64 = 0
+    /// Since when there is something to save, or 0.
+    since_ns: u64 = 0
     /// The file's version came from another program, or was not backed up for a while.
     keep: bool = true
     kept_ns: u64 = 0
@@ -165,11 +167,15 @@ pub fn Draft.cut(mut d: Draft) {
     d.put(d.low(), d.high(), "")
 }
 
-/// Moves by one letter, or by a word.
-pub fn Draft.beside(d: Draft, at: u64, back: bool, word: bool) -> u64 {
+/// How far one key reaches.
+@derive(Copy, Eq, Show)
+pub enum Reach { Letter, Word }
+
+/// The place one letter or word before or after `at`.
+pub fn Draft.beside(d: Draft, at: u64, back: bool, by: Reach) -> u64 {
     let src = d.doc.text()
     if back && at <= d.note.front { return d.note.front }
-    if !word {
+    if by is .Letter {
         if back { return ui.doc.boundary(src, at - 1, .Before) }
         return ui.doc.boundary(src, std.num.min(at + 1, src.len()), .After)
     }
@@ -214,7 +220,7 @@ priv fn Draft.may_join(d: Draft, next: u64) -> bool {
     plain && (above is .Some(.Para) || above is .Some(.Heading { .. })) && below is .Some(.Para)
 }
 
-pub fn Draft.erase(mut d: Draft, back: bool, word: bool) {
+pub fn Draft.erase(mut d: Draft, back: bool, by: Reach) {
     if d.has_selection() {
         d.cut()
         return
@@ -234,9 +240,9 @@ pub fn Draft.erase(mut d: Draft, back: bool, word: bool) {
         } else { d.go(if back { gap.0 } else { gap.1 }, false) }
         return
     }
-    let to = d.beside(at, back, word)
+    let to = d.beside(at, back, by)
     if to == at { return }
-    d.begin(if word { .Nothing } else { .Erasing })
+    d.begin(if by is .Word { .Nothing } else { .Erasing })
     d.put(std.num.min(at, to), std.num.max(at, to), "")
 }
 
@@ -458,12 +464,25 @@ pub fn Draft.replace_all(mut d: Draft, text: str) {
 }
 
 /// Something was changed: save it after a pause.
-pub fn Draft.touch(mut d: Draft, now: u64) { d.due_ns = if d.is_dirty() || d.sending is .Some(_) { now + PAUSE_NS } else { 0 } }
+pub fn Draft.touch(mut d: Draft, now: u64) {
+    if !d.is_dirty() && d.sending is .None {
+        d.due_ns = 0
+        d.since_ns = 0
+        return
+    }
+    if d.since_ns == 0 { d.since_ns = std.num.max(now, 1) }
+    // Someone who types without a pause is saved now and then as well.
+    d.due_ns = std.num.min(now + PAUSE_NS, d.since_ns + LONGEST_NS)
+}
+
+/// How long typed text waits at most, in nanoseconds.
+const LONGEST_NS: u64 = 5_000_000_000
 
 /// The text to save, when it is time.
 pub fn Draft.take_save(mut d: Draft, now: u64, at_once: bool) -> Option<SaveJob> {
     if d.sending is .Some(_) || d.clash is .Some(_) || !(at_once || (d.due_ns > 0 && now >= d.due_ns)) { return .None }
     d.due_ns = 0
+    d.since_ns = 0
     if !d.is_dirty() { return .None }
     let keep = d.keep || now >= d.kept_ns + KEEP_NS
     let text = d.doc.to_str()

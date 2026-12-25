@@ -84,7 +84,7 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys
     if args.at is .Some(words) && s.open_draft() is .Some(i) {
         s.editing = true
         s.drafts[i].go(s.drafts[i].text().find(words) ?? 0, false)
-        s.add_op(.Release)
+        s.add_op(.NoNames)
         let _ = ready(mut s, sh)
     }
     let scene = ui.Scene.new<Msg>(saved.width, saved.height)
@@ -154,6 +154,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let pointer = false
     let shown = s.path()
     let open = true
+    let typist = Typist {}
     let (frames, refreshes, first) = (0u64, 0u64, 0u64)
     while open && !w.quit {
         if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
@@ -175,6 +176,11 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             let path = d.path.clone()
             s.pics.put(move d, mut sh)
             s.reader.picture_changed(path)
+            w.invalidate()
+        }
+        // Only without a window, so that it cannot be started on a vault by mistake.
+        if args.torture && args.off_screen > 0 {
+            typist.act(mut s, now)
             w.invalidate()
         }
         if s.run_jobs() { w.invalidate() }
@@ -212,11 +218,14 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
         // Changes on disk and pictures arrive between events, so never wait long.
         let wait: u64 = if w.wants_frame() { 8 } else { 50 }
-        for i in 0..into.len() { into[i].kind = 0u32 }
+        for e in mut into { e.kind = 0u32 }
         open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
         // The user went to another window: save at once.
         for i in 0..into.len() { if into[i].kind == ui.engine.EV_BLUR { s.save_soon() } }
     }
+    // Keys that came together with the wish to close.
+    let _ = ready(mut s, sh)
+    if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts") }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
     if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
 }

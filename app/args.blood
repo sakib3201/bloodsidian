@@ -9,7 +9,7 @@ namespace bloodsidian
 /// With `edit`, notes may be changed; without it the app only reads.
 /// With `check`, the app opens every note and times itself, also without a window.
 @derive(Eq, Show)
-pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, edit: bool = false, still: bool = false, off_screen: u64 = 0, sections: bool = false, quick: Option<str> = .None, at: Option<str> = .None, show: str = "", w: f32 = 0.0, h: f32 = 0.0 }
+pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, edit: bool = false, still: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, at: Option<str> = .None, show: str = "", w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn side(text: str) -> Option<f32> {
     let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
@@ -27,8 +27,8 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
             i += 1
             continue
         }
-        if name == "--check" || name == "--edit" || name == "--no-motion" || name == "--sections" {
-            if name == "--check" { out.check = true } else if name == "--edit" { out.edit = true } else if name == "--sections" { out.sections = true } else { out.still = true }
+        if name == "--check" || name == "--edit" || name == "--torture" || name == "--no-motion" || name == "--sections" {
+            if name == "--check" { out.check = true } else if name == "--edit" { out.edit = true } else if name == "--torture" { out.torture = true } else if name == "--sections" { out.sections = true } else { out.still = true }
             i += 1
             continue
         }
@@ -47,8 +47,8 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
     .Ok(out)
 }
 
-/// For how long to run without a window. For checks; at most five minutes.
+/// For how long to run without a window. For checks; at most fifteen minutes.
 priv fn seconds(value: str) -> u64 {
     let n = try { std.num.parse_u64(value)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
-    std.num.clamp(n, 1, 300)
+    std.num.clamp(n, 1, 900)
 }

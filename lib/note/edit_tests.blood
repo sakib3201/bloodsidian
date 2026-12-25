@@ -7,6 +7,7 @@ const WORDS: [str; 34] = [
 ]
 
 /// Random numbers that are the same for the same seed.
+@derive(Copy)
 priv struct Dice { state: u64 }
 
 priv fn Dice.below(mut d: Dice, n: u64) -> u64 {

@@ -29,7 +29,7 @@ pub shareable service Notes {
 /// `root` must be the vault's real path, and `backup` a folder outside it.
 pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.Clock } {
     fn write(path: str, base: str, text: str, keep: bool) -> Outcome {
-        try { write_note(root, backup, path, base, text, keep)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+        try { write_note(root, backup, Swap { path: path.clone(), base: base.clone(), text: text.clone(), keep })? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn create(path: str, text: str) -> Outcome {
         try { create_note(root, path, text)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
@@ -121,9 +121,19 @@ priv fn put_text(at: str, text: str, how: std.sys.OpenHow) needs { std.sys.Fs } 
 
 priv fn sync_folder(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
 
-priv fn drop_file(at: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(at)? } catch { std.sys.IoError { .. } => () } }
+/// Removes a spare file. False when it stays: that wastes a little room but loses nothing.
+priv fn drop_file(at: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(at)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
 
-priv fn write_note(root: str, backup: str, path: str, base: str, text: str, keep: bool) -> Outcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+/// `text` is to replace `base`; `keep` gives `base` a dated backup.
+priv struct Swap { path: str, base: str, text: str, keep: bool }
+
+priv fn write_note(root: str, backup: str, swap: Swap) -> Outcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let Swap { path, base, text, keep } = swap.clone()
     let at = try { real(root, path)? } catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Changed { theirs: .None }
         _ => ?
@@ -141,7 +151,7 @@ priv fn write_note(root: str, backup: str, path: str, base: str, text: str, keep
     // Copying first gives the new file the note's permissions.
     let _ = std.sys.Fs.copy_file_with(at, spare, std.sys.CopyOptions { overwrite: .FailIfExists })?
     let swapped = false
-    defer { if !swapped { drop_file(spare) } }
+    defer { if !swapped { let _ = drop_file(spare) } }
     put_text(spare, text, .Truncate)?
     std.sys.Fs.exchange(spare, at)?
     // From here on `spare` is the version that was replaced, and must not be dropped unread.
@@ -151,7 +161,7 @@ priv fn write_note(root: str, backup: str, path: str, base: str, text: str, keep
         // Someone was faster. Their version goes back to its place.
         std.sys.Fs.exchange(spare, at)?
         let ours = try { text_at(spare)? } catch { std.sys.IoError { .. } => .None }
-        if ours is .Some(o) && o == text { drop_file(spare) } else { put_away(spare, "$backup/$path")? }
+        if ours is .Some(o) && o == text { let _ = drop_file(spare) } else { put_away(spare, "$backup/$path")? }
         return .Changed { theirs: text_at(at)? }
     }
     sync_folder(dir)?
@@ -168,7 +178,7 @@ priv fn put_away(from: str, folder: str) needs { std.sys.Fs } fails { std.sys.Io
         std.sys.IoError { .. } => {
             // On another disk a file cannot be moved.
             let _ = std.sys.Fs.copy_file_with(from, "$folder/newest.md", std.sys.CopyOptions {})?
-            drop_file(from)
+            let _ = drop_file(from)
         }
     }
 }
@@ -188,7 +198,7 @@ priv fn keep_text(backup: str, path: str, text: str) needs { std.sys.Fs, std.sys
     let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".md") && e.name != "newest.md"]
     if names.len() <= VERSIONS { return }
     names.sort()
-    for i in 0..names.len() - VERSIONS { drop_file("$folder/${names[i]}") }
+    for i in 0..names.len() - VERSIONS { let _ = drop_file("$folder/${names[i]}") }
 }
 
 priv fn create_note(root: str, path: str, text: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -196,7 +206,7 @@ priv fn create_note(root: str, path: str, text: str) -> Outcome needs { std.sys.
     // Written in full first, so that no program ever sees half a note.
     let dir = folder_of(at)
     let spare = spare_name(dir)
-    defer { drop_file(spare) }
+    defer { let _ = drop_file(spare) }
     put_text(spare, text, .CreateNew)?
     // A link fails when the name is taken; a rename would replace what is there.
     std.sys.Fs.link_os(std.path.OsPath.from_str(spare), std.path.OsPath.from_str(at))?

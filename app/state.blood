@@ -303,7 +303,7 @@ priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault
 
 fn cannot_show(why: vault.ReadError) -> str {
     match why {
-        .Missing { why } => "Cannot show this note: $why."
+        .Missing { why: reason } => "Cannot show this note: $reason."
         .NotText => "Cannot show this note: it is not valid text."
     }
 }
@@ -410,6 +410,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         .Row { row, tab } => {
             if row >= s.tree.rows.len() { return cmds }
             s.tree.cursor = row
+            s.stop_writing()
             if s.tree.step(.Enter) is .Some(entry) {
                 let path = s.tree.entries[entry].path.clone()
                 s.open(path, "", tab)
