@@ -1,0 +1,91 @@
+/// Quick open: type a part of a name, press Enter.
+namespace bloodsidian
+
+pub struct Quick {
+    on: bool = false
+    text: str = ""
+    /// The paths that match, best first.
+    hits: Vec<str> = []
+    chosen: u64 = 0
+}
+
+/// How many results are shown.
+const HITS: u64 = 8
+
+/// Finds notes. `recent` holds the notes that were open before, newest first; they are shown until something is typed.
+pub fn Quick.search(mut q: Quick, text: str, notes: Vec<str>, recent: Vec<str>) {
+    q.text = text.clone()
+    q.chosen = 0
+    q.hits = []
+    if text.trim_view().is_empty() {
+        for p in recent { if q.hits.len() < HITS && notes.contains(p) { q.hits.push(p.clone()) } }
+        for p in notes { if q.hits.len() < HITS && !q.hits.contains(p) { q.hits.push(p.clone()) } }
+        return
+    }
+    // Names count more than folders, so they are searched first.
+    let names = [file_title(p) for p in notes]
+    let m = fuzzy.Matcher.new(.Smart)
+    for hit in m.rank_lines(text, names, HITS, .Fuzzy) { q.hits.push(notes[hit.index].clone()) }
+    if q.hits.len() == HITS { return }
+    for hit in m.rank_lines(text, notes, 2 * HITS, .Fuzzy) {
+        if q.hits.len() < HITS && !q.hits.contains(notes[hit.index]) { q.hits.push(notes[hit.index].clone()) }
+    }
+}
+
+pub fn Quick.step(mut q: Quick, down: bool) {
+    if q.hits.is_empty() { return }
+    let n = q.hits.len()
+    q.chosen = (q.chosen + if down { 1 } else { n - 1 }) % n
+}
+
+/// Where the keyboard goes when quick open appears.
+pub fn quick_field() -> ui.Id { ui.key("root").child("veil").child("box").child("input").child("field") }
+
+pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let w = std.num.min(sp.quick, s.width * 0.86)
+    let side = (s.width - w) / 2.0
+    let veil = v.style(ui.Style {
+        overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), fade_enter: true, transition: .Curve(gentle(look)), animate: true
+    })
+    v.col("veil", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            fade_enter: true, enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+            let size = look.text.field
+            // One line high, because a taller field puts its text at the top.
+            let h = size.size * 1.5
+            v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
+                v.field("field", "Open a note", q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .QuickType { text } }
+            }
+            for i in 0..q.hits.len() { draw_hit(q.hits[i], i, i == q.chosen, w - 2.0 * sp.quick_pad, look, mut v) }
+            if q.hits.is_empty() {
+                v.stack("none", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
+                    let _ = v.paint_text("No note has this name.", mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
+                }
+            }
+        }
+        // A click in the box stays there; one beside it closes the box.
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.QuickClose), .Wheel { .. } => .Take, _ => .Pass } }
+}
+
+priv fn draw_hit(path: str, i: u64, chosen: bool, w: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let style = v.style(ui.Style {
+        radius: look.space.row_corner, bg: if chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen))
+    })
+    v.stack("h$i", ui.Box { h: .Fixed(look.text.hit.line), style }) { mut v =>
+        let folder = std.path.parent(path) ?? ""
+        let _ = v.paint_text(file_title(path), mark_at(12.0, w * 0.62 - 12.0, look.text.hit, rgb(c.text), .Body))
+        let size = theme.TextSize { size: look.text.small.size, line: look.text.hit.line }
+        let _ = v.paint_text(folder, mark_to(w * 0.64, w * 0.36 - 12.0, size, rgb(c.muted), .Body, .Right))
+        v.on_click(.QuickPick { hit: i })
+    }
+}

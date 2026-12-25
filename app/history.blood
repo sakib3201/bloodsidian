@@ -1,0 +1,27 @@
+/// Tabs, and the way back and forward in each.
+namespace bloodsidian
+
+/// A place that was visited.
+pub struct Place { path: str, spot: state.Spot }
+
+pub struct Tab { path: str, back: Vec<Place> = [], ahead: Vec<Place> = [] }
+
+/// How many places a tab remembers.
+const STEPS: u64 = 100
+
+/// Leaves `from` for another note, so that Back returns to it.
+pub fn Tab.leave(mut t: Tab, move from: Place) {
+    if from.path.is_empty() { return }
+    if t.back.len() == STEPS { try { let _ = t.back.remove(0)? } catch { std.NotFound { .. } => return } }
+    t.back.push(move from)
+    t.ahead = []
+}
+
+/// Takes one step back, or forward, from `now`. Returns where it leads.
+pub fn Tab.travel(mut t: Tab, move now: Place, back: bool) -> Option<Place> {
+    let from = if back { t.back.len() } else { t.ahead.len() }
+    if from == 0 { return .None }
+    let to = try { if back { t.back.remove(from - 1)? } else { t.ahead.remove(from - 1)? } } catch { std.NotFound { .. } => return .None }
+    if back { t.ahead.push(move now) } else { t.back.push(move now) }
+    .Some(move to)
+}

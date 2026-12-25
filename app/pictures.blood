@@ -1,0 +1,92 @@
+/// Pictures: decoded in the background, kept while the open note shows them.
+namespace bloodsidian
+
+pub struct Raster { w: u64, h: u64, pixels: Vec<u8>, full_w: u64, full_h: u64 }
+
+pub enum Picture {
+    Waiting
+    /// `w` and `h` are the picture's own size, also when it was made smaller to save memory.
+    Ready { id: ui.ImageId, w: f32, h: f32 }
+    Bad { why: str }
+}
+
+pub struct Pictures { items: std.Map<str, Picture> = std.Map.new(), jobs: Vec<str> = [] }
+
+/// A decoded picture, or why there is none.
+pub struct Decoded { path: str, result: Result<Raster, str> }
+
+/// The longest side that is kept. A 4K screen is 3840 wide, and notes leave space at the sides.
+const LONGEST: u64 = 2400
+
+/// About 50 megapixels: more than a large photo.
+const MOST_PIXELS: u64 = 50_000_000
+
+pub fn Pictures.size_of(p: Pictures, path: str) -> Option<(f32, f32)> {
+    match p.items.get_view(path) { .Some(.Ready { w, h, .. }) => .Some((w, h)), _ => .None }
+}
+
+/// Asks for a picture unless it is there or on its way.
+pub fn Pictures.want(mut p: Pictures, path: str) {
+    if p.items.contains(path) { return }
+    p.items.insert(path.clone(), .Waiting)
+    p.jobs.push(path.clone())
+}
+
+priv fn smaller(w: u64, h: u64) -> (u64, u64) {
+    let long = std.num.max(w, h)
+    if long <= LONGEST { (w, h) } else { (std.num.max(w * LONGEST / long, 1), std.num.max(h * LONGEST / long, 1)) }
+}
+
+priv fn decode_svg(bytes: [u8]) -> Result<Raster, str> {
+    let first = try { svg.render(bytes, 0, 0)? } catch { _ => return .Err("the drawing cannot be read or is too large") }
+    let (full_w, full_h) = (first.width, first.height)
+    if full_w == 0 || full_h == 0 { return .Err("the drawing is empty") }
+    let (w, h) = smaller(full_w, full_h)
+    let s = if w == full_w { first } else {
+        try { svg.render(bytes, w, h)? } catch { _ => return .Err("the drawing cannot be read or is too large") }
+    }
+    .Ok(Raster { w: s.width, h: s.height, pixels: move s.pixels, full_w, full_h })
+}
+
+pub fn decode(path: str, bytes: [u8]) -> Result<Raster, str> {
+    if std.text.lower(path).ends_with(".svg") { return decode_svg(bytes) }
+    try {
+        let full = image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })?
+        let (full_w, full_h) = (full.w.to_u64(), full.h.to_u64())
+        let (w, h) = smaller(full_w, full_h)
+        let kept = if w == full_w && h == full_h { full } else { image.resample(full, w.to_u32(), h.to_u32(), .Lanczos)? }
+        .Ok(Raster { w, h, pixels: move kept.pixels, full_w, full_h })
+    } catch {
+        image.Error.PixelLimit { w, h } => .Err("it is too large, $w by $h")
+        _ => .Err("the file is damaged or of an unknown kind")
+    }
+}
+
+pub fn load_picture(root: str, path: str) -> Decoded needs { vault.Files } {
+    let result: Result<Raster, str> = match vault.read_picture(root, path) { .Ok(b) => decode(path, b.view_of()),     .Err(why) => Result<Raster, str>.Err(why) }
+    Decoded { path: path.clone(), result: move result }
+}
+
+/// Hands a decoded picture to the graphics card.
+pub fn Pictures.put(mut p: Pictures, move d: Decoded, mut sh: ui.Window) needs { ui.WindowHost } {
+    // The note may have been closed in the meantime.
+    if !p.items.contains(d.path) { return }
+    let Decoded { path, result } = move d
+    let item: Picture = match move result {
+        .Ok(r) => {
+            let id = sh.upload_image(r.pixels, r.w, r.h)
+            if id.is_none() { .Bad { why: "the graphics card has no room for it" } } else { .Ready { id, w: r.full_w.to_f32(), h: r.full_h.to_f32() } }
+        }
+        .Err(why) => .Bad { why }
+    }
+    p.items.insert(path, move item)
+}
+
+/// Frees every picture that is not in `keep`.
+pub fn Pictures.keep_only(mut p: Pictures, keep: Vec<str>, mut sh: ui.Window) needs { ui.WindowHost } {
+    for path in p.items.keys() { if !keep.contains(path) { p.drop_one(path, mut sh) } }
+}
+
+pub fn Pictures.drop_one(mut p: Pictures, path: str, mut sh: ui.Window) needs { ui.WindowHost } {
+    if p.items.remove(path) is .Some(.Ready { id, .. }) { sh.release_image(id) }
+}

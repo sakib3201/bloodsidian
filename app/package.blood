@@ -9,6 +9,11 @@ Package {
         Dep { name: "note" },
         Dep { name: "rich" },
         Dep { name: "theme" },
-        Dep { name: "vault", caps: [.Fs] },
+        Dep { name: "vault", caps: [.Clock, .Env, .Fs] },
+        Dep { name: "index" },
+        Dep { name: "state", caps: [.Fs] },
+        Dep { name: "fuzzy" },
+        Dep { name: "image" },
+        Dep { name: "svg" },
     ]
 }

@@ -7,6 +7,8 @@ test "a folder, a note, a picture and its size" {
         == .Ok(Args { root: "/v", note: "a b.md", shot: "a.png", w: 900.0, h: 1000.0 })
 }
 
+test "movement can be turned off" { assert read_args(["--no-motion", "/v"]) == .Ok(Args { root: "/v", still: true }) }
+
 test "bad options are named" {
     assert read_args(["--shot"]) is .Err
     for size in ["900", "9x9", "axb"] { assert read_args(["--size", size.clone()]) is .Err }

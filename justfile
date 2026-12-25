@@ -18,13 +18,10 @@ build:
     mkdir -p bin
     blood build bloodsidian.main -o ./bin/bloodsidian
 
-# Run all tests
+# Run all tests, a few packages at a time
 test:
-    blood test app/
-    blood test lib/note
-    blood test lib/rich
-    blood test lib/theme
-    blood test lib/vault
+    @printf '%s\n' app lib/index lib/note lib/rich lib/state lib/theme lib/vault \
+        | xargs -P 3 -I{} sh -c 'out=$(blood test {} 2>&1) && echo "{}: $(echo "$out" | tail -1)" || { echo "{}: FAILED"; echo "$out"; exit 1; }'
 
 # Type check and lint everything we wrote, and check that it cannot change files
 check:

@@ -1,0 +1,337 @@
+/// Draws the rows of the open note.
+namespace bloodsidian
+
+priv fn tone_ink(t: note.Tone, plain: u32, look: theme.Theme) -> u32 {
+    let c = look.color
+    match t {
+        .Plain => plain
+        .Keyword => c.code_keyword
+        .Quoted => c.code_quoted
+        .Comment => c.code_comment
+        .Type => c.code_type
+        .Added => c.added
+        .Removed => c.removed
+    }
+}
+
+/// The lines of `p` between `top` and `bottom`, which keeps huge paragraphs fast.
+priv fn lines_in_view(p: rich.Placed, y: f32, top: f32, bottom: f32) -> (u64, u64) {
+    let first = std.num.clamp((top - y) / p.line, 0.0, p.lines.to_f32()).to_u64()
+    (first, std.num.clamp((bottom - y) / p.line + 1.0, 0.0, p.lines.to_f32()).to_u64())
+}
+
+/// Where text is drawn, which part of the row is visible, and in what colour.
+@derive(Copy)
+priv struct Pen { x: f32, y: f32, top: f32, bottom: f32, ink: u32 }
+
+priv fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind: Type, look: theme.Theme, mut v: ui.View<Msg>) {
+    let base: rich.Face = if set.code { .Code } else if set.bold { .Bold } else { .Body }
+    let (first, end) = lines_in_view(p, at.y, at.top, at.bottom)
+    let (from, to) = p.runs_between(first, end)
+    let s = look.space
+    // Grounds first, so that none covers the letters beside it.
+    for i in from..to {
+        let r = p.runs[i]
+        let .Some(m) = r.mark else { continue }
+        let mark = text.marks.get_view(m.to_u64()) ?? continue
+        let line_y = at.y + r.line.to_f32() * p.line
+        if mark.style.mark {
+            let box = ui.Rect { x: at.x + r.x - s.highlight, y: line_y + s.highlight, w: r.w + 2.0 * s.highlight, h: p.line - 2.0 * s.highlight }
+            let _ = v.paint_rect(ui.PaintRect { at: box, fill: rgb(look.color.blue), radius: s.row_corner })
+        } else if mark.style.code && !set.code {
+            let box = ui.Rect { x: at.x + r.x - s.tight / 2.0, y: line_y + s.tight, w: r.w + s.tight, h: p.line - 2.0 * s.tight }
+            let _ = v.paint_rect(ui.PaintRect { at: box, fill: rgb(look.color.panel), radius: s.row_corner })
+        }
+    }
+    for i in from..to {
+        let r = p.runs[i]
+        let line_y = at.y + r.line.to_f32() * p.line
+        let color = at.ink
+        let strike = false
+        let under = false
+        if r.mark is .Some(m) && text.marks.get_view(m.to_u64()) is .Some(mark) {
+            color = tone_ink(mark.tone, at.ink, look)
+            match mark.link {
+                .None => ()
+                .Missing => { color = look.color.muted }
+                _ => {
+                    color = look.color.link
+                    under = true
+                }
+            }
+            if mark.style.mark { color = look.color.on_blue }
+            strike = mark.style.strike
+        }
+        let drop = kind.drop(base, set.size.size, r.face, r.size)
+        // Two more points than measured, so that rounding never cuts the last letter.
+        let box = ui.Rect { x: at.x + r.x, y: line_y + drop, w: r.w + 2.0, h: p.line }
+        let _ = v.paint_text(text.plain[r.start.to_u64()..r.end.to_u64()].clone(), ui.PaintText { at: box, color: rgb(color), font: font(r.face, r.size) })
+        if strike { rule(at.x + r.x, line_y + p.line * 0.55, r.w, color, look, mut v) }
+        if under { faint_rule(at.x + r.x, line_y + p.line * 0.5 + r.size * 0.52, r.w, color, look, mut v) }
+    }
+}
+
+priv fn rule(x: f32, y: f32, w: f32, color: u32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: look.space.rule }, fill: rgb(color) })
+}
+
+/// The line under a link. It is quieter than the words.
+priv fn faint_rule(x: f32, y: f32, w: f32, color: u32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: look.space.rule }, fill: ui.Color.from_rgb(color, 0.5) })
+}
+
+priv fn draw_marker(b: note.Block, right: f32, y: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let size = look.text.body
+    let w = look.space.list_indent
+    let mark = mark_at(right - w, w, size, rgb(look.color.muted), .Body)
+    let at = ui.Rect { y: y + mark.at.y, ..mark.at }
+    match b.marker {
+        .None => ()
+        .Bullet => { let _ = v.paint_text("•", ui.PaintText { at, ..mark }) }
+        .Number { n } => {
+            // Long numbers grow to the left.
+            let wide = ui.Rect { x: right - 3.0 * w, w: 3.0 * w - look.space.tight * 2.0, ..at }
+            let _ = v.paint_text("$n.", ui.PaintText { at: wide, font: ui.Font.aligned(size.size, slot(.Body), .Right), ..mark })
+        }
+        .Task { done } => {
+            let side = size.size * 0.8
+            let box = ui.Rect { x: right - w, y: y + (size.line - side) / 2.0, w: side, h: side }
+            let _ = v.paint_rect(ui.PaintRect {
+                    at: box, radius: look.space.row_corner, border_w: 1.5
+                    fill: if done { rgb(look.color.blue) } else { ui.Color.clear() }
+                    border_color: rgb(if done { look.color.blue } else { look.color.strong_rule })
+            })
+            if done {
+                let _ = v.paint_text("✓", ui.PaintText { at: box, color: rgb(look.color.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) })
+            }
+        }
+    }
+}
+
+/// Draws the part of a quote, callout or embedded note that lies behind row `at`.
+priv fn draw_group(r: Reader, g: u64, at: u64, row: Row, height: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let s = look.space
+    let c = look.color
+    let span = r.spans[g]
+    let y = if span.first == at { row.above } else { 0.0 }
+    let bottom = height
+    // Boxes around this one that end at the same row need their own space below it.
+    let up = r.page.note.groups[g].parent
+    while up is .Some(p) {
+        if r.spans[p].last == at && is_box(r.page.note.groups[p].kind) { bottom -= s.box_y }
+        up = r.page.note.groups[p].parent
+    }
+    let w = r.width - span.left - span.right
+    match r.page.note.groups[g].kind {
+        .Quote => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y, w: s.quote_bar, h: bottom - y }, fill: rgb(c.rule) }) }
+        .Callout { .. } => {
+            // Inside another callout the ground changes, so that the inner one can be seen.
+            let deep = false
+            let p = r.page.note.groups[g].parent
+            while p is .Some(i) {
+                if r.page.note.groups[i].kind is .Callout { deep = !deep }
+                p = r.page.note.groups[i].parent
+            }
+            let fill = rgb(if deep { c.ground } else { c.panel })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y, w, h: bottom - y }, fill, radius: s.corner })
+            // Only the box's own first and last row keep round corners.
+            if span.first != at { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y: 0.0, w, h: s.corner }, fill }) }
+            if span.last != at { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y: height - s.corner, w, h: s.corner }, fill }) }
+        }
+        .Embed => {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y, w: s.rule, h: bottom - y }, fill: rgb(c.strong_rule) })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left + w - s.rule, y, w: s.rule, h: bottom - y }, fill: rgb(c.strong_rule) })
+            if span.first == at { rule(span.left, y, w, c.strong_rule, look, mut v) }
+            if span.last == at { rule(span.left, bottom - s.rule, w, c.strong_rule, look, mut v) }
+        }
+    }
+}
+
+/// The grounds of added and removed lines in a diff. They span the block, also where a long line wraps.
+priv fn draw_diff_lines(p: rich.Placed, b: note.Block, x: f32, y: f32, w: f32, top: f32, bottom: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let (first, end) = lines_in_view(p, y, top, bottom)
+    for line in first..end {
+        // The first letter of the source line says what it is.
+        let at = std.num.min(p.byte_at(line), b.text.plain.len())
+        while at > 0 && b.text.plain.byte(at - 1) != '\n' { at -= 1 }
+        for m in b.text.marks {
+            if m.start > at { break }
+            if m.start != at { continue }
+            let fill = match m.tone { .Added => look.color.added_ground, .Removed => look.color.removed_ground, _ => continue }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: y + line.to_f32() * p.line, w, h: p.line }, fill: rgb(fill) })
+        }
+    }
+}
+
+/// Two boxes, one in the other, that put something at `at` over what was painted.
+priv fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y } } }
+priv fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
+
+/// Makes the links in some text clickable.
+priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {
+    let (first, end) = lines_in_view(p, at.y, at.top, at.bottom)
+    let (from, to) = p.runs_between(first, end)
+    for i in from..to {
+        let r = p.runs[i]
+        let .Some(m) = r.mark else { continue }
+        let mark = text.marks.get_view(m.to_u64()) ?? continue
+        if mark.link is .None || mark.link is .Missing { continue }
+        let box = ui.Rect { x: at.x + r.x, y: at.y + r.line.to_f32() * p.line, w: r.w, h: p.line }
+        let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(ui.Color.from_rgb(look.color.link, 0.12)) })
+        v.stack("l$cell-$i", around(box)) { mut v =>
+            v.stack("on", within(box, style)) { mut _v => }
+            // This belongs to the box that was just closed.
+            v.on_input() { move e =>
+                match e.kind {
+                    .Down { button: .Left, .. } => .Take
+                    .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) {
+                        .Send(.Follow { row, cell, mark: m.to_u64(), tab: e.mods.cmd })
+                    } else { .Take }
+                    .Move => if over { .Pass } else { .Send(.Over { on: true }) }
+                    .Leave => .Send(.Over { on: false })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let kind = s.kind
+    let c = look.color
+    let sp = look.space
+    let height = ui.engine.points(r.list.rows.height(at))
+    // The visible part, measured from the top of this row.
+    let top = ui.engine.points(r.list.offset() - r.list.rows.top(at))
+    let bottom = top + ui.engine.points(r.list.view)
+    let y = row.above + row.pad_top
+    let (x, right) = r.sides(b, look)
+    let w = r.width - x - right
+    let set = setting_of(b, row.line, look)
+    // Outer groups are drawn first. A group always comes after its parent.
+    let chain: Vec<u64> = []
+    let g = b.group
+    while g is .Some(i) {
+        chain.push(i)
+        g = r.page.note.groups[i].parent
+    }
+    let quoted = false
+    for i in 0..chain.len() {
+        let id = chain[chain.len() - 1 - i]
+        draw_group(r, id, at, row, height, look, mut v)
+        quoted = r.page.note.groups[id].kind is .Quote
+    }
+    if b.kind is .Title && b.group is .Some(own) {
+        // The marker of a list item stands outside the box.
+        draw_marker(b, r.spans[own].left, y, look, mut v)
+    } else { draw_marker(b, x, y, look, mut v) }
+    let here = Pen { x, y, top, bottom, ink: if quoted || b.kind is .Html { c.muted } else { c.text } }
+    if b.kind is .Rule {
+        rule(x, y, w, c.rule, look, mut v)
+    } else if b.kind is .Code {
+        let pad = sp.code_pad
+        let box_h = height - y - row.pad_bottom
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: box_h }, fill: rgb(c.code_ground), radius: sp.corner })
+        draw_diff_lines(row.placed[0], b, x, y + pad, w, top, bottom, look, mut v)
+        paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad, ..here }, set, kind, look, mut v)
+        draw_copy(ui.Rect { x: x + w - 60.0, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, s.copied, look, mut v)
+    } else if b.kind is .Table { cols } {
+        let line = height - row.pad_bottom - sp.rule
+        rule(x, line, row.cols[cols], if row.line == 0 { c.strong_rule } else { c.rule }, look, mut v)
+        let ink = if row.line == 0 { c.muted } else { here.ink }
+        for i in 0..row.placed.len() {
+            paint_runs(row.placed[i], b.cells[row.line * cols + i], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ink, ..here }, set, kind, look, mut v)
+        }
+        for i in 0..row.placed.len() {
+            let n = row.line * cols + i
+            put_links(row.placed[i], b.cells[n], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ..here }, at, n + 1, s.over, look, mut v)
+        }
+    } else if b.kind is .Embed && !b.target.is_empty() {
+        match s.pics.items.get_view(b.target) {
+            .Some(.Ready { id, w: pw, h: ph }) => {
+                let (dw, dh) = picture_size((pw, ph), b.info, w)
+                let picture = id
+                let spot = ui.Rect { x, y, w: dw, h: dh }
+                v.stack("picture", around(spot)) { mut v =>
+                    v.stack("on", within(spot, ui.StyleId.none())) { mut v =>
+                        v.image("i", ui.Size { w: dw, h: dh }, picture)
+                    }
+                }
+            }
+            _ => { if row.placed.len() == 1 { paint_runs(row.placed[0], note.Text { plain: picture_note(b, s.pics) }, Pen { ink: c.muted, ..here }, set, kind, look, mut v) } }
+        }
+    } else {
+        let ink = if b.kind is .Embed { c.muted } else { here.ink }
+        paint_runs(row.placed[0], b.text, Pen { ink, ..here }, set, kind, look, mut v)
+        if b.kind is .Title && b.group is .Some(own) && r.page.note.groups[own].kind is .Callout { style, folds, .. } {
+            draw_callout_title(r, own, style, folds, row, look, mut v)
+        }
+        put_links(row.placed[0], b.text, here, at, 0, s.over, look, mut v)
+    }
+}
+
+/// The button in the corner of a code block.
+priv fn draw_copy(at: ui.Rect, block: u64, copied: Option<u64>, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let done = copied is .Some(b) && b == block
+    // Its own ground covers a long first line.
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
+    let size = theme.TextSize { size: look.text.small.size, line: at.h }
+    v.stack("copy", around(at)) { mut v =>
+        v.stack("on", within(at, style)) { mut v =>
+            let _ = v.paint_text(if done { "Copied" } else { "Copy" }, mark_to(0.0, at.w, size, rgb(if done { c.text } else { c.muted }), .Body, .Center))
+            v.on_click(.Copy { block })
+        }
+    }
+}
+
+/// The icon in front of a callout's title, and the arrow that folds it.
+priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row, look: theme.Theme, mut v: ui.View<Msg>) {
+    let sp = look.space
+    let span = r.spans[g]
+    let y = row.above + row.pad_top
+    let w = r.width - span.left - span.right
+    if folds {
+        let mark = mark_at(span.left + w - sp.box_x, sp.box_x, look.text.body, rgb(look.color.muted), .Bold)
+        let _ = v.paint_text(if r.folded[g] { "›" } else { "⌄" }, ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+    }
+    let at = ui.Rect { x: span.left + sp.box_x, y: y + (look.text.body.line - sp.icon) / 2.0, w: sp.icon, h: sp.icon }
+    let ink = rgb(look.color.blue)
+    let line = sp.icon_line
+    let icon = icon_for(style)
+    let spot = at
+    v.stack("icon", around(spot)) { mut v =>
+        v.stack("on", within(spot, ui.StyleId.none())) { mut v =>
+            v.canvas_static("i", ui.Size { w: at.w, h: at.h }) { mut ctx => draw_icon(icon, at.w, ink, line, mut ctx) }
+        }
+    }
+    if folds {
+        let spot = ui.Rect { x: span.left, y: row.above, w, h: look.text.body.line + sp.box_y }
+        v.stack("fold", around(spot)) { mut v =>
+            v.stack("on", within(spot, ui.StyleId.none())) { mut v =>
+                v.on_click(.Fold { group: g })
+            }
+        }
+    }
+}
+
+pub fn draw_reader(s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let r = s.reader
+    if !r.message.is_empty() {
+        v.stack("message", ui.Box { h: .Fill }) { mut v =>
+            let mark = mark_at(0.0, s.note_width(), look.text.body, rgb(look.color.muted), .Body)
+            let _ = v.paint_text(r.message, ui.PaintText { at: ui.Rect { y: look.space.note_top, ..mark.at }, ..mark })
+        }
+        return
+    }
+    let at = r.list.shown()
+    v.list("note", ui.Box { h: .Fill }, at) { mut v =>
+        for i in at.first..at.end {
+            v.stack("b$i", ui.Box { h: .Fixed(ui.engine.points(r.list.rows.height(i))) }) { mut v =>
+                if i < r.rows.len() && r.rows[i].laid { draw_block(r, i, r.rows[i], r.page.note.blocks[r.rows[i].block], s, mut v) }
+            }
+        }
+    }
+}

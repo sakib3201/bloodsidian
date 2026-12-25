@@ -1,10 +1,10 @@
 /// What the app remembers, and how messages change it.
 namespace bloodsidian
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub enum Msg {
     /// A row of the tree was clicked.
-    Row { row: u64 }
+    Row { row: u64, tab: bool }
     Tree { step: Step }
     ScrollTree { dy: f32 }
     ScrollNote { dy: f32 }
@@ -14,111 +14,462 @@ pub enum Msg {
     Bottom
     /// The sidebar's edge was dragged to `x`.
     Edge { x: f32 }
+    /// A link was clicked. `cell` is 0 for a block's own text, or one more than the table cell.
+    Follow { row: u64, cell: u64, mark: u64, tab: bool }
+    /// The pointer is over a link, or left it.
+    Over { on: bool }
+    Fold { group: u64 }
+    Copy { block: u64 }
+    CopyDone
+    Travel { back: bool }
+    Tab { at: u64 }
+    NextTab { back: bool }
+    CloseTab
+    Sidebar
+    Sections
+    Section { block: u64 }
+    QuickOpen
+    QuickType { text: str }
+    QuickStep { down: bool }
+    QuickPick { hit: u64 }
+    QuickEnter
+    QuickClose
 }
 
+/// A note to load before the next frame, and where to go in it.
+pub struct Goal { path: str, part: str = "", spot: Option<state.Spot> = .None }
+
+/// Things that only the window loop can do.
+pub struct Errands { url: str = "", clip: Option<str> = .None }
+
 pub struct State {
-    root: str
+    lib: Library
+    /// The vault's name.
+    title: str
     tree: Tree
     reader: Reader
-    /// The entry on show.
-    open: Option<u64> = .None
-    /// The entry to load before the next frame. Reading files is left to the window loop.
-    wanted: Option<u64> = .None
+    tabs: Vec<Tab> = []
+    active: u64 = 0
+    /// Reading files is left to the window loop.
+    wanted: Option<Goal> = .None
+    /// Where reading stopped in each note, and the notes in the order they were last open.
+    readings: std.Map<str, state.Spot> = std.Map.new()
+    recent: Vec<str> = []
+    pics: Pictures = Pictures {}
+    errands: Errands = Errands {}
+    quick: Quick = Quick {}
+    sidebar: bool = true
+    sections: bool = false
     /// The sidebar's width once it was dragged; until then the look decides.
     side: Option<f32> = .None
+    /// The code block that was just copied.
+    copied: Option<u64> = .None
+    over: bool = false
+    /// Something worth saving has changed.
+    touched: bool = false
     width: f32
     height: f32
     look: theme.Theme = theme.Theme.dark()
     kind: Type
 }
 
-pub fn State.new(root: str, move entries: Vec<vault.Entry>, move kind: Type, width: f32, height: f32) -> State {
-    let hint = if entries.is_empty() { "There are no notes in this folder." } else if !entries[0].error.is_empty() && entries[0].path.is_empty() {
-        "Cannot open ${root}: ${entries[0].error}."
-    } else { "Choose a note on the left." }
-    let s = State { root: root.clone(), tree: Tree.new(move entries), reader: Reader.say(hint), kind: move kind, width, height }
+priv fn hint_for(root: str, all: vault.Listing) -> str {
+    if all.entries.is_empty() { return "There are no notes in this folder." }
+    if !all.entries[0].error.is_empty() && all.entries[0].path.is_empty() { return "Cannot open ${root}: ${all.entries[0].error}." }
+    "Choose a note on the left, or press Ctrl+O."
+}
+
+pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32, height: f32) -> State {
+    let hint = hint_for(root, all)
+    let lib = Library.new(root, all)
+    let title = std.path.file_name(root) ?? root.clone()
+    let s = State { lib: move lib, title, tree: Tree.new(move all.entries), reader: Reader.say(hint), kind: move kind, width, height }
     s.fit_tree()
     s
 }
 
+/// The path of the open note, or nothing.
+pub fn State.path(s: State) -> str { if s.active < s.tabs.len() { s.tabs[s.active].path.clone() } else { "" } }
+
 pub fn State.side_width(s: State) -> f32 {
+    if !s.sidebar { return 0.0 }
     let sp = s.look.space
     s.side ?? (if s.width < sp.narrow { sp.sidebar_narrow } else { sp.sidebar })
 }
 
+pub fn State.may_show_sections(s: State) -> bool { s.width >= s.look.space.narrow }
+
+fn State.shows_sections(s: State) -> bool { s.sections && s.may_show_sections() && s.reader.message.is_empty() }
+
 priv fn State.note_side(s: State) -> f32 { if s.width < s.look.space.narrow { s.look.space.side_narrow } else { s.look.space.side } }
 
 /// The width a note's text may fill.
-pub fn State.note_width(s: State) -> f32 { std.num.max(s.width - s.side_width() - 2.0 * s.note_side(), 120.0) }
+pub fn State.note_width(s: State) -> f32 {
+    let list = if s.shows_sections() { s.look.space.sections } else { 0.0 }
+    std.num.max(s.width - s.side_width() - list - 2.0 * s.note_side(), 120.0)
+}
 
-priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad, 0.0) }
+/// The height a note may fill.
+pub fn State.note_view(s: State) -> f32 { std.num.max(s.height - s.look.space.tabs, 0.0) }
+
+/// Roughly how wide a tab's title is.
+pub fn State.title_width(s: State, title: str) -> f32 { rich.plain_width(title, .Body, s.kind.adv) * s.look.text.tab.size }
+
+priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap, 0.0) }
 
 priv fn State.fit_tree(mut s: State) {
     let view = s.tree_view()
     s.tree.fit(s.look.text.sidebar.line, view)
 }
 
-pub fn State.resize(mut s: State, width: f32, height: f32) {
-    if width == s.width && height == s.height { return }
-    s.width = width
-    s.height = height
-    s.fit_tree()
-}
-
-/// Loads the wanted note. True when something changed.
-pub fn State.load(mut s: State) -> bool needs { vault.Files } {
-    let .Some(entry) = s.wanted else { return false }
-    s.wanted = .None
-    s.open = .Some(entry)
-    let path = s.tree.entries[entry].path.clone()
-    s.reader = match vault.read_note(s.root, path) {
-        .Ok(src) => Reader.open(src, s.height, s.look)
-        .Err(.Missing { why }) => Reader.say("Cannot show this note: $why.")
-        .Err(.NotText) => Reader.say("Cannot show this note: it is not valid text.")
-    }
-    true
-}
-
-pub fn State.prepare(mut s: State) needs { Ruler } {
-    let width = s.note_width()
-    s.reader.prepare(width, s.height, s.kind, s.look)
-}
-
-pub fn State.show(mut s: State, entry: u64) {
-    s.tree.reveal(entry)
-    s.wanted = .Some(entry)
+priv fn State.follow_tree(mut s: State) {
     s.fit_tree()
     let view = s.tree_view()
     s.tree.follow(s.look.text.sidebar.line, view)
 }
 
+pub fn State.resize(mut s: State, width: f32, height: f32) {
+    if width == s.width && height == s.height { return }
+    s.width = width
+    s.height = height
+    s.touched = true
+    s.fit_tree()
+}
+
+/// Remembers where reading stopped in the open note.
+priv fn State.keep_reading(mut s: State) -> Place {
+    let path = s.path()
+    let spot = s.reader.spot()
+    // While a note is only wanted, the reader still holds the one before it.
+    if !path.is_empty() && s.reader.page.path == path && s.reader.message.is_empty() { s.readings.insert(path.clone(), spot) }
+    Place { path, spot }
+}
+
+/// Opens a note, in a new tab if `tab`. `part` is a heading or `^name`; without one, reading goes on where it stopped.
+pub fn State.open(mut s: State, path: str, part: str, tab: bool) {
+    let here = s.keep_reading()
+    s.touched = true
+    s.over = false
+    if s.tabs.is_empty() {
+        s.tabs.push(Tab { path: path.clone() })
+        s.active = 0
+    } else if tab {
+        s.active += 1
+        try { s.tabs.insert(s.active, Tab { path: path.clone() })? } catch { std.NotFound { .. } => return }
+    } else {
+        if here.path == path && part.is_empty() { return }
+        s.tabs[s.active].leave(move here)
+        s.tabs[s.active].path = path.clone()
+    }
+    s.wanted = .Some(Goal { path: path.clone(), part: part.clone(), spot: if part.is_empty() { s.readings.get_cloned(path) } else { .None } })
+}
+
+priv fn State.want_active(mut s: State) {
+    let path = s.path()
+    s.over = false
+    s.wanted = .Some(Goal { path: path.clone(), spot: s.readings.get_cloned(path) })
+}
+
+priv fn State.travel(mut s: State, back: bool) {
+    if s.tabs.is_empty() { return }
+    let here = s.keep_reading()
+    let .Some(to) = s.tabs[s.active].travel(move here, back) else { return }
+    s.tabs[s.active].path = to.path.clone()
+    s.touched = true
+    s.over = false
+    s.wanted = .Some(Goal { path: to.path.clone(), spot: .Some(to.spot) })
+}
+
+priv fn State.switch_to(mut s: State, at: u64) {
+    if at >= s.tabs.len() || at == s.active { return }
+    let _ = s.keep_reading()
+    s.active = at
+    s.touched = true
+    s.want_active()
+}
+
+priv fn State.close_tab(mut s: State) {
+    if s.tabs.is_empty() { return }
+    let _ = s.keep_reading()
+    try { let _ = s.tabs.remove(s.active)? } catch { std.NotFound { .. } => return }
+    s.touched = true
+    if s.tabs.is_empty() {
+        s.active = 0
+        s.wanted = .None
+        s.reader = Reader.say("Choose a note on the left, or press Ctrl+O.")
+        return
+    }
+    if s.active == s.tabs.len() { s.active -= 1 }
+    s.want_active()
+}
+
+priv fn State.follow_link(mut s: State, row: u64, cell: u64, mark: u64, tab: bool) {
+    if row >= s.reader.rows.len() { return }
+    let block = s.reader.rows[row].block
+    let b = s.reader.page.note.blocks.get_view(block) ?? return
+    let from = s.reader.page.path_of(block)
+    let link = if cell == 0 {
+        if mark >= b.text.marks.len() { return }
+        b.text.marks[mark].link.clone()
+    } else {
+        if cell > b.cells.len() || mark >= b.cells[cell - 1].marks.len() { return }
+        b.cells[cell - 1].marks[mark].link.clone()
+    }
+    match link {
+        .Web { url } => { s.errands.url = url }
+        .Note { target } => {
+            let t = index.split_target(target)
+            let .Some(path) = s.lib.path_for(t.name, from) else { return }
+            if !vault.is_picture(path) { s.open(path, t.part, tab) }
+        }
+        _ => ()
+    }
+}
+
+/// Loads the wanted note. True when something changed.
+pub fn State.load(mut s: State) -> bool needs { vault.Files } {
+    let taken: Option<Goal> = .None
+    std.mem.swap(mut taken, mut s.wanted)
+    let .Some(goal) = move taken else { return false }
+    let view = s.note_view()
+    s.copied = .None
+    // A jump inside the open note needs no reading.
+    if s.reader.page.path != goal.path || !s.reader.message.is_empty() { s.read_into_reader(goal.path, view) }
+    if !s.reader.message.is_empty() { return true }
+    if !goal.part.is_empty() {
+        if s.reader.page.note.find_part(goal.part) is .Some((block, _)) { s.reader.goal = .Some(s.reader.spot_at(block, s.look)) }
+        else { let _ = s.reader.list.scroll_to(0) }
+    } else if goal.spot is .Some(spot) {
+        s.reader.goal = .Some(spot.find_in(s.reader.prints))
+    } else { let _ = s.reader.list.scroll_to(0) }
+    let recent: Vec<str> = [goal.path.clone()]
+    for p in s.recent { if p != goal.path { recent.push(p.clone()) } }
+    s.recent = move recent
+    if s.recent.len() > 50 { s.recent.truncate(50) }
+    if s.tree.find(goal.path) is .Some(entry) {
+        s.tree.reveal(entry)
+        s.follow_tree()
+    }
+    true
+}
+
+priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault.Files } {
+    s.reader = match vault.read_note(s.lib.root, path) {
+        .Ok(src) => Reader.open(read_page(src, path, s.lib), view, s.look)
+        .Err(.Missing { why }) => Reader.say("Cannot show this note: $why.")
+        .Err(.NotText) => Reader.say("Cannot show this note: it is not valid text.")
+    }
+    s.reader.page.path = path.clone()
+}
+
+/// Takes in changes on disk. The place in the note, the open folders and the folded callouts stay as they are.
+pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files } {
+    let folders = s.tree.open_folders()
+    let top = s.tree.list.offset()
+    let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
+    let hint = hint_for(s.lib.root, all)
+    s.lib = Library.new(s.lib.root, all)
+    s.tree = Tree.new(move all.entries)
+    s.tree.set_open(folders)
+    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
+    s.fit_tree()
+    let _ = s.tree.list.scroll_to(top)
+    if s.tabs.is_empty() {
+        s.reader = Reader.say(hint)
+        return
+    }
+    if s.wanted is .Some(_) { return }
+    let spot = s.reader.spot()
+    let folded = s.reader.folded.clone()
+    let was_shown = s.reader.message.is_empty()
+    let path = s.path()
+    let view = s.note_view()
+    s.read_into_reader(path, view)
+    if !s.reader.message.is_empty() { return }
+    if !was_shown { spot = s.readings.get_cloned(path) ?? state.Spot {} }
+    if s.reader.folded.len() == folded.len() {
+        for g in 0..folded.len() { if folded[g] != s.reader.folded[g] { s.reader.fold(g, view, s.look) } }
+    }
+    s.reader.goal = .Some(spot.find_in(s.reader.prints))
+}
+
+pub fn State.prepare(mut s: State) needs { Ruler } {
+    let width = s.note_width()
+    let view = s.note_view()
+    s.reader.prepare(width, view, s.pics, s.kind, s.look)
+    s.reader.want_pictures(mut s.pics)
+}
+
+/// What to write to disk. Notes that no longer exist are forgotten.
+pub fn State.to_save(mut s: State) -> state.Saved {
+    let _ = s.keep_reading()
+    let exists: std.Map<str, bool> = std.Map.new()
+    for i in 0..s.lib.notes { exists.insert(s.lib.index.paths[i].clone(), true) }
+    let readings: Vec<state.Reading> = []
+    for path in s.readings.keys() {
+        if exists.contains(path) && s.readings.get_cloned(path) is .Some(spot) { readings.push(state.Reading { path: path.clone(), spot }) }
+    }
+    state.Saved {
+        width: s.width, height: s.height, side: s.side ?? 0.0, sidebar: s.sidebar, sections: s.sections
+        tabs: [t.path.clone() for t in s.tabs], active: s.active, folders: s.tree.open_folders()
+        recent: [p.clone() for p in s.recent if exists.contains(p)], readings
+    }
+}
+
+/// Goes back to how things were.
+pub fn State.restore(mut s: State, saved: state.Saved) {
+    s.sidebar = saved.sidebar
+    s.sections = saved.sections
+    s.side = if saved.side > 0.0 { .Some(s.side_within(saved.side)) } else { .None }
+    s.recent = saved.recent.clone()
+    for r in saved.readings { s.readings.insert(r.path.clone(), r.spot) }
+    for i in 0..saved.tabs.len() {
+        let path = saved.tabs[i].clone()
+        if s.tree.find(path) is .None { continue }
+        s.tabs.push(Tab { path })
+        if i <= saved.active { s.active = s.tabs.len() - 1 }
+    }
+    if !s.tabs.is_empty() { s.want_active() }
+    s.tree.set_open(saved.folders)
+    s.fit_tree()
+}
+
+priv fn State.side_within(s: State, x: f32) -> f32 {
+    let sp = s.look.space
+    std.num.clamp(x, sp.sidebar_min, std.num.min(sp.sidebar_max, std.num.max(s.width / 2.0, sp.sidebar_min)))
+}
+
+priv fn State.notes(s: State) -> Vec<str> { [s.lib.index.paths[i].clone() for i in 0..s.lib.notes] }
+
+fn State.search(mut s: State, text: str) {
+    let notes = s.notes()
+    // The open note is no use as the first suggestion.
+    let here = s.path()
+    let recent = [p.clone() for p in s.recent if p != here]
+    s.quick.on = true
+    s.quick.search(text, notes, recent)
+}
+
+priv fn State.pick(mut s: State, hit: u64) {
+    s.quick.on = false
+    if s.quick.hits.get_cloned(hit) is .Some(p) { s.open(p, "", false) }
+}
+
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg {
-        .Row { row } => {
+    let view = s.note_view()
+    match move msg {
+        .Row { row, tab } => {
+            if row >= s.tree.rows.len() { return cmds }
             s.tree.cursor = row
-            if s.tree.step(.Enter) is .Some(entry) { s.wanted = .Some(entry) }
+            if s.tree.step(.Enter) is .Some(entry) {
+                let path = s.tree.entries[entry].path.clone()
+                s.open(path, "", tab)
+            }
+            s.touched = true
             s.fit_tree()
         }
         .Tree { step } => {
-            if s.tree.step(step) is .Some(entry) { s.wanted = .Some(entry) }
-            s.fit_tree()
-            let view = s.tree_view()
-            s.tree.follow(s.look.text.sidebar.line, view)
+            if s.tree.step(step) is .Some(entry) {
+                let path = s.tree.entries[entry].path.clone()
+                s.open(path, "", false)
+            }
+            s.touched = true
+            s.follow_tree()
         }
-        .ScrollTree { dy } => { let _ = s.tree.list.scroll_by(dy) }
-        .ScrollNote { dy } => { let _ = s.reader.list.scroll_by(dy) }
-        .Page { by } => { let _ = s.reader.list.scroll_by(s.height * by) }
-        .Top => { let _ = s.reader.list.scroll_to(0) }
-        .Bottom => { let _ = s.reader.list.scroll_to(s.reader.list.rows.total()) }
-        .Edge { x } => { s.side = .Some(std.num.clamp(x, s.look.space.sidebar_min, std.num.min(s.look.space.sidebar_max, std.num.max(s.width / 2.0, s.look.space.sidebar_min)))) }
+        .ScrollTree { dy } => {
+            s.tree.opened = .None
+            let _ = s.tree.list.scroll_by(dy)
+        }
+        .ScrollNote { dy } => {
+            s.touched = true
+            let _ = s.reader.list.scroll_by(dy)
+        }
+        .Page { by } => {
+            s.touched = true
+            let _ = s.reader.list.scroll_by(view * by)
+        }
+        .Top => {
+            s.touched = true
+            let _ = s.reader.list.scroll_to(0)
+        }
+        .Bottom => {
+            s.touched = true
+            let _ = s.reader.list.scroll_to(s.reader.list.rows.total())
+        }
+        .Edge { x } => {
+            s.side = .Some(s.side_within(x))
+            s.touched = true
+        }
+        .Follow { row, cell, mark, tab } => s.follow_link(row, cell, mark, tab)
+        .Over { on } => { s.over = on }
+        .Fold { group } => s.reader.fold(group, view, s.look)
+        .Copy { block } => {
+            if block < s.reader.page.note.blocks.len() {
+                s.errands.clip = .Some(s.reader.page.note.blocks[block].text.plain.clone())
+                s.copied = .Some(block)
+                cmds.after(std.time.millis(1200), .CopyDone)
+            }
+        }
+        .CopyDone => { s.copied = .None }
+        .Travel { back } => s.travel(back)
+        .Tab { at } => s.switch_to(at)
+        .NextTab { back } => {
+            let n = s.tabs.len()
+            if n > 1 { s.switch_to((s.active + if back { n - 1 } else { 1 }) % n) }
+        }
+        .CloseTab => s.close_tab()
+        .Sidebar => {
+            s.sidebar = !s.sidebar
+            s.touched = true
+        }
+        .Sections => {
+            s.sections = !s.sections
+            s.touched = true
+        }
+        .Section { block } => {
+            s.reader.goal = .Some(s.reader.spot_at(block, s.look))
+            s.touched = true
+        }
+        .QuickOpen => {
+            s.search("")
+            cmds.focus(quick_field())
+        }
+        .QuickType { text } => s.search(text)
+        .QuickStep { down } => s.quick.step(down)
+        .QuickPick { hit } => s.pick(hit)
+        .QuickEnter => {
+            let hit = s.quick.chosen
+            s.pick(hit)
+        }
+        .QuickClose => { s.quick.on = false }
     }
     cmds
 }
 
 pub fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
-pub fn draw(s: State, mut v: ui.View<Msg>) {
+/// All keys are named here. Ctrl arrives as `cmd`.
+priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
     let plain = ui.Mods {}
+    let ctrl = ui.Mods { cmd: true }
+    let ctrl_shift = ui.Mods { cmd: true, shift: true }
+    let alt = ui.Mods { opt: true }
+    v.key(.Char { ch: 'o' }, ctrl, .QuickOpen)
+    v.key(.Char { ch: '\\' }, ctrl, .Sidebar)
+    v.key(.Char { ch: 'o' }, ctrl_shift, .Sections)
+    v.key(.Char { ch: 'O' }, ctrl_shift, .Sections)
+    if s.quick.on {
+        v.key(.Escape, plain, .QuickClose)
+        v.key(.Up, plain, .QuickStep { down: false })
+        v.key(.Down, plain, .QuickStep { down: true })
+        v.key(.Enter, plain, .QuickEnter)
+        return
+    }
+    v.key(.Tab, ctrl, .NextTab { back: false })
+    v.key(.Tab, ctrl_shift, .NextTab { back: true })
+    v.key(.Char { ch: 'w' }, ctrl, .CloseTab)
+    v.key(.Left, alt, .Travel { back: true })
+    v.key(.Right, alt, .Travel { back: false })
     v.key(.Up, plain, .Tree { step: .Up })
     v.key(.Down, plain, .Tree { step: .Down })
     v.key(.Left, plain, .Tree { step: .Left })
@@ -129,22 +480,41 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Space, plain, .Page { by: 0.9 })
     v.key(.Home, plain, .Top)
     v.key(.End, plain, .Bottom)
+}
+
+priv fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
     let sp = s.look.space
     let side = s.side_width()
+    let inside = side - sp.grip - 2.0 * sp.sidebar_pad
+    v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, pad: ui.Insets.all(sp.sidebar_pad) }) { mut v =>
+        draw_vault_name(s, inside, mut v)
+        let here = s.path()
+        draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.look, mut v)
+    }
+    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
+    // The strip that can be dragged is wider than the line it shows.
+    v.stack("edge", ui.Box { w: .Fixed(sp.grip), h: .Fill }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: sp.grip - sp.rule, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
+    }
+    v.on_drag() { e => .Some(.Edge { x: e.x }) }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    draw_keys(s, mut v)
     let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.ground)) })
-    v.row("app", ui.Box { h: .Fill, style: ground }) { mut v =>
-        let pad = v.style(ui.Style { pad: ui.Insets.all(sp.sidebar_pad) })
-        v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, style: pad }) { mut v =>
-            draw_tree(s.tree, s.open, side - sp.grip - 2.0 * sp.sidebar_pad, s.look, mut v)
+    v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
+        v.row("app", ui.Box { h: .Fill }) { mut v =>
+            if s.sidebar { draw_sidebar(s, mut v) }
+            v.col("main", ui.Box { h: .Fill }) { mut v =>
+                draw_tabs(s, mut v)
+                v.row("work", ui.Box { h: .Fill }) { mut v =>
+                    let gap = s.note_side()
+                    v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v => draw_reader(s, mut v) }
+                    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollNote { dy }), _ => .Pass } }
+                    if s.shows_sections() { draw_sections(s, mut v) }
+                }
+            }
         }
-        v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
-        // The strip that can be dragged is wider than the line it shows.
-        v.stack("edge", ui.Box { w: .Fixed(sp.grip), h: .Fill }) { mut v =>
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: sp.grip - sp.rule, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
-        }
-        v.on_drag() { e => .Some(.Edge { x: e.x }) }
-        let gap = s.note_side()
-        v.col("reader", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets { left: gap, right: gap } }) }) { mut v => draw_reader(s.reader, s.kind, s.look, mut v) }
-        v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollNote { dy }), _ => .Pass } }
+        if s.quick.on { draw_quick(s, s.quick, mut v) }
     }
 }

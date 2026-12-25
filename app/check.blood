@@ -53,20 +53,21 @@ priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
 }
 
 pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
-    let sh = ui.Window.open(args.w, args.h, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    let saved = sized(args, state.Saved {})
+    let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }
     defer sh.close()
     let from = std.perf.now_ns()
-    let s = start(args, mut sh)
+    let s = start(args, saved, mut sh)
     say("${s.tree.entries.len()} entries listed after ${ms(std.perf.now_ns() - from)}")
-    let w = ui.Scene.new<Msg>(args.w, args.h)
+    let w = ui.Scene.new<Msg>(saved.width, saved.height)
     let times: Vec<Timing> = []
     let refused: u64 = 0
     let longest: u64 = 0
     let most: u64 = 0
     for i in 0..s.tree.entries.len() {
         if s.tree.entries[i].kind is .Folder { continue }
-        s.wanted = .Some(i)
+        s.wanted = .Some(Goal { path: s.tree.entries[i].path.clone() })
         // From the click until the frame is ready for the graphics card.
         let click = std.perf.now_ns()
         let _ = ready(mut s, sh)
@@ -82,16 +83,30 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
             most = s.reader.rows.len()
             longest = i
         }
+        // Every picture must decode or say why not.
+        for path in s.reader.pictures() { s.pics.want(path) }
+        load_pictures_now(mut s, mut sh)
+        for path in s.reader.pictures() { if s.pics.items.get_view(path) is .Some(.Bad { why }) { say("  ${s.tree.entries[i].path}: picture $path: $why") } }
         // Lay out the rest as well, to find notes that crash further down.
-        provide { Ruler.Window(sh.host_handle()) } { s.reader.lay_all(s.kind, s.look) }
+        provide { Ruler.Window(sh.host_handle()) } { s.reader.lay_all(s.pics, s.kind, s.look) }
     }
+    let names = ["Folder ${i % 90}/Note about subject ${i * 7919 % 10000}" for i in 0..10000]
+    let q = Quick {}
+    let keys: Vec<u64> = []
+    for text in ["s", "su", "sub", "subj", "sub 12", "sub 123", "note 77", "zzz", "fo 8 note"] {
+        let key = std.perf.now_ns()
+        q.search(text, names, [])
+        keys.push(std.perf.now_ns() - key)
+    }
+    report("quick open in 10,000 names, per key", move keys)
     if times.is_empty() { return true }
     say("${times.len()} notes opened, $refused without text to show")
     times.sort_by { a, b => std.Ord.cmp(b.ns, a.ns) }
     for t in times[0..std.num.min(times.len(), 5)] { say("  ${ms(t.ns)}  ${s.tree.entries[t.entry].path}") }
-    s.wanted = .Some(if args.note.is_empty() { longest } else { s.tree.find(args.note) ?? longest })
+    let target = if args.note.is_empty() { s.tree.entries[longest].path.clone() } else { args.note.clone() }
+    s.wanted = .Some(Goal { path: target.clone() })
     let _ = ready(mut s, sh)
-    say("scrolling ${s.tree.entries[s.open ?? longest].path}, ${s.reader.rows.len()} rows")
+    say("scrolling $target, ${s.reader.rows.len()} rows")
     time_scroll(mut s, mut sh, mut w)
     let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return true }
     for line in status.lines() { if line.starts_with("VmHWM") { say("memory at most: ${line[6..line.len()].trim()}") } }

@@ -1,0 +1,181 @@
+/// A note ready to be shown: its links are checked, and other notes and pictures are put in their places.
+namespace bloodsidian
+
+/// The vault as links see it. Notes come first in `index`, then pictures.
+pub struct Library { root: str = "", index: index.Index = index.Index {}, notes: u64 = 0 }
+
+pub fn Library.new(root: str, all: vault.Listing) -> Library {
+    let paths: Vec<str> = []
+    for e in all.entries { if e.kind is .Note { paths.push(e.path.clone()) } }
+    let notes = paths.len()
+    for p in all.pictures { paths.push(p.clone()) }
+    Library { root: root.clone(), index: index.Index.new(paths), notes }
+}
+
+/// The path a link leads to, or nothing.
+pub fn Library.path_for(lib: Library, name: str, from: str) -> Option<str> {
+    // `[[#heading]]` stays in its own note.
+    if name.is_empty() { return .Some(from.clone()) }
+    let i = lib.index.find(name, from) ?? return .None
+    .Some(lib.index.paths[i].clone())
+}
+
+/// A group of blocks that came from the note at `path`.
+priv struct Source { group: u64, path: str }
+
+pub struct Page { path: str = "", note: note.Note = note.Note {}, sources: Vec<Source> = [] }
+
+/// The note a block was written in.
+pub fn Page.path_of(p: Page, block: u64) -> str {
+    let at = p.note.blocks[block].group
+    while at is .Some(g) {
+        for s in p.sources { if s.group == g { return s.path.clone() } }
+        at = p.note.groups[g].parent
+    }
+    p.path.clone()
+}
+
+/// Gives every link its final meaning: a web address, a note that exists, or nothing.
+priv fn check_links(mut t: note.Text, from: str, lib: Library) {
+    for m in mut t.marks {
+        m.link = match m.link {
+            .Web { url } => match index.aim_of(url) {
+                .Web { url: safe } => .Web { url: safe }
+                .File { target } => if lib.path_for(target.name, from) is .Some(_) { note_link(target) } else { .Missing }
+                .Refused { .. } => .Missing
+            }
+            .Note { target } => {
+                let to = index.split_target(target)
+                if lib.path_for(to.name, from) is .Some(_) { note_link(to) } else { .Missing }
+            }
+            .Missing => .Missing
+            .None => .None
+        }
+    }
+}
+
+priv fn note_link(t: index.Target) -> note.Link {
+    .Note { target: if t.part.is_empty() { t.name.clone() } else { "${t.name}#${t.part}" } }
+}
+
+/// What an embed turns out to be.
+priv enum Found { Picture { path: str }, Note { path: str, part: str }, Nothing { why: str } }
+
+priv fn find_embed(target: str, from: str, lib: Library) -> Found {
+    match index.aim_of(target) {
+        .Web { url } => .Nothing { why: "Pictures from the web are not loaded: $url" }
+        .Refused { .. } => .Nothing { why: "Cannot show $target here." }
+        .File { target: t } => match lib.path_for(t.name, from) {
+            .Some(path) => if vault.is_picture(path) { .Picture { path } } else { .Note { path, part: t.part } }
+            .None => .Nothing { why: "There is no file called ${t.name} in this vault." }
+        }
+    }
+}
+
+/// Replaces an embed by a line that says why it cannot be shown. An embed without a target is only its text.
+priv fn say_instead(mut b: note.Block, why: str) {
+    b.target = ""
+    b.text = note.Text { plain: why.clone() }
+}
+
+/// Copies `b` into `page` at the place of `host`, inside `group`.
+priv fn moved(b: note.Block, host: note.Block, first_group: u64, group: u64) -> note.Block {
+    let c = b.clone()
+    c.depth += host.depth
+    c.quote += host.quote + 1
+    c.group = match b.group { .Some(g) => .Some(g + first_group), .None => .Some(group) }
+    c
+}
+
+/// Puts the note at `path` in place of `host`.
+priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Library) needs { vault.Files } {
+    let src = match vault.read_note(lib.root, path) {
+        .Ok(s) => s
+        .Err(_) => {
+            let b = host.clone()
+            say_instead(mut b, "Cannot show $path here.")
+            page.note.blocks.push(move b)
+            return
+        }
+    }
+    let inner = note.read(src)
+    let from: u64 = 0
+    let end = inner.blocks.len()
+    if !part.is_empty() {
+        match inner.find_part(part) {
+            .Some((a, b)) => {
+                from = a
+                end = b
+            }
+            .None => {
+                let b = host.clone()
+                say_instead(mut b, "There is no part called $part in ${file_title(path)}.")
+                page.note.blocks.push(move b)
+                return
+            }
+        }
+    }
+    let group = page.note.groups.len()
+    page.note.groups.push(note.Group { kind: .Embed, parent: host.group, depth: host.depth })
+    page.sources.push(Source { group, path: path.clone() })
+    let first_group = page.note.groups.len()
+    for g in inner.groups {
+        let parent = match g.parent { .Some(p) => p + first_group, .None => group }
+        page.note.groups.push(note.Group { kind: g.kind.clone(), parent: .Some(parent), depth: g.depth + host.depth })
+    }
+    let label = if part.is_empty() { file_title(path) } else { "${file_title(path)} › ${part.replace("^", "")}" }
+    let link = note.Inline { start: 0, end: label.len(), link: .Note { target: if part.is_empty() { path.clone() } else { "$path#$part" } } }
+    page.note.blocks.push(note.Block {
+        kind: .Title, start: host.start, end: host.end, text: note.Text { plain: label, marks: [link] }
+        marker: host.marker, depth: host.depth, quote: host.quote + 1, group: .Some(group), id: host.id.clone()
+    })
+    for i in from..end {
+        let b = moved(inner.blocks[i], host, first_group, group)
+        check_links(mut b.text, path, lib)
+        for c in mut b.cells { check_links(mut c, path, lib) }
+        if b.kind is .Embed {
+            match find_embed(b.target, path, lib) {
+                .Picture { path: p } => { b.target = p }
+                .Note { path: p, .. } => {
+                    let link = note.Inline { start: 0, end: file_title(p).len(), link: .Note { target: p.clone() } }
+                    b.target = ""
+                    b.text = note.Text { plain: "${file_title(p)} is not shown here: notes are shown inside notes only one level deep.", marks: [link] }
+                }
+                .Nothing { why } => say_instead(mut b, why)
+            }
+        }
+        page.note.blocks.push(move b)
+    }
+}
+
+/// A note's name without its folders and `.md`.
+pub fn file_title(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    if std.text.lower(name).ends_with(".md") { name[0..name.len() - 3].clone() } else { name }
+}
+
+/// Reads the note in `src`, which stands at `path`, with everything it shows.
+pub fn read_page(src: str, path: str, lib: Library) -> Page needs { vault.Files } {
+    let n = note.read(src)
+    let page = Page { path: path.clone(), note: note.Note { groups: n.groups.clone(), front: n.front } }
+    for b in move n.blocks {
+        check_links(mut b.text, path, lib)
+        for c in mut b.cells { check_links(mut c, path, lib) }
+        if !(b.kind is .Embed) {
+            page.note.blocks.push(move b)
+            continue
+        }
+        match find_embed(b.target, path, lib) {
+            .Picture { path: p } => {
+                b.target = p
+                page.note.blocks.push(move b)
+            }
+            .Note { path: p, part } => put_note(mut page, b, p, part, lib)
+            .Nothing { why } => {
+                say_instead(mut b, why)
+                page.note.blocks.push(move b)
+            }
+        }
+    }
+    page
+}
