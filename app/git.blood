@@ -82,6 +82,10 @@ fn State.act_on_git(mut s: State, act: GitAct) {
     let root = s.lib.root.clone()
     match act {
         .Open => {
+            if s.in_page {
+                s.notice = "Git works in the app itself, not in a web page."
+                return
+            }
             s.quick.on = false
             s.find.on = false
             s.graph.on = false

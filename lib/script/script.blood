@@ -43,7 +43,7 @@ pub struct Setting { name: str, value: str }
 
 /// How much one run may take.
 @derive(Copy)
-pub struct Limits { millis: u64 = 1000, memory: u64 = 67108864, output: u64 = 2097152, source: u64 = 131072 }
+pub struct Limits { millis: u64 = 1000, memory: u64 = 67108864, output: u64 = 2097152, source: u64 = 131072, steps: Option<u64> = .None }
 
 /// A number as JSON, the way a person writes it: 9 and not 9.0.
 pub fn number_text(v: f64) -> str {
@@ -114,7 +114,7 @@ pub fn run(src: str, values: Vec<Setting>, limits: Limits) -> Result<Vec<Part>, 
     object.push("}")
     let spec = ps.run_spec_default()
     spec.limits = ps.Limits {
-        timeout_ms: .Some(limits.millis), slice_ms: .None, max_array_length: .Some(1000000), max_source_bytes: .Some(limits.source * 2 + 65536)
+        timeout_ms: .Some(limits.millis), slice_ms: .None, max_steps: limits.steps, max_array_length: .Some(1000000), max_source_bytes: .Some(limits.source * 2 + 65536)
         max_value_depth: .Some(64), max_heap_bytes: .Some(limits.memory), max_output_bytes: .Some(limits.output), max_result_bytes: .Some(limits.output)
     }
     let code = "${prelude(object)}\n$src\n})();return JSON.stringify(__parts);"

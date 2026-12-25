@@ -145,6 +145,8 @@ pub struct State {
     touched: bool = false
     /// Whether notes may be changed at all.
     may_edit: bool = false
+    /// The app runs in a web page, which has neither git nor programs.
+    in_page: bool = false
     /// Every note that was opened for writing. A note keeps its undo and what could not be saved.
     drafts: Vec<Draft> = []
     /// What to do to which note, in the order it came.

@@ -19,7 +19,7 @@ pub struct Live {
     sent: bool = false
 }
 
-pub struct ScriptJob { path: str, nth: u64, src: str, values: Vec<script.Setting> }
+pub struct ScriptJob { path: str, nth: u64, src: str, values: Vec<script.Setting>, steps: Option<u64> = .None }
 pub struct ScriptDone { path: str, nth: u64, src: str, result: Result<Vec<script.Part>, script.Trouble> }
 
 /// How many script blocks keep what they show.
@@ -54,7 +54,7 @@ pub fn Pictures.script_jobs(mut p: Pictures) -> Vec<ScriptJob> {
 }
 
 pub fn run_script(job: ScriptJob) -> ScriptDone needs { std.sys.Clock } {
-    ScriptDone { path: job.path.clone(), nth: job.nth, src: job.src.clone(), result: script.run(job.src, job.values, script.Limits {}) }
+    ScriptDone { path: job.path.clone(), nth: job.nth, src: job.src.clone(), result: script.run(job.src, job.values, script.Limits { steps: job.steps }) }
 }
 
 /// Runs on its own thread: one script after another until the channel closes.

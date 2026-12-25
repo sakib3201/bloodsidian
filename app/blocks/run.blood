@@ -37,6 +37,7 @@ pub fn Pictures.is_running(p: Pictures) -> bool {
 
 /// The Run button was clicked. The first time in a note, and for every text that is new since then, the user is asked.
 fn State.want_run(mut s: State, block: u64) {
+    if s.in_page { return }
     let c = s.command_of(block) ?? return
     if s.pics.is_running() {
         s.notice = "Another block is still running. Stop it first."
@@ -163,7 +164,7 @@ fn run_output(page: Page, block: u64, pics: Pictures) -> Option<(str, str)> {
 /// The Run or Stop button beside Copy, for the block that row `row` shows.
 fn draw_run(at: ui.Rect, block: u64, s: State, page: Page, mut v: ui.View<Msg>) {
     let b = page.note.blocks.get_view(block) ?? return
-    if !can_run(b) { return }
+    if !can_run(b) || s.in_page { return }
     let nth = nth_code(page.note, block)
     let running = s.pics.ran_at(page.path, nth) is .Some(i) && s.pics.ran[i].end is .None
     if running { draw_quiet("run", "Stop", at, true, s.look, mut v, .StopRun) } else { draw_quiet("run", "Run", at, false, s.look, mut v, .Run { block }) }

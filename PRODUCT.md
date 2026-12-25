@@ -48,7 +48,7 @@ Notes that can explain code: a change can be read, commented, stepped through an
 
 ## Evidence on Hand
 
-Real notes in `../sakibs_obsidian`, readable for mock-ups on this machine. They are private: do not copy their content into this repository.
+Real notes are private: do not copy their content into this repository.
 
 ## Product Principles
 
