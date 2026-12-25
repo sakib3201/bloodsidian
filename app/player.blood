@@ -224,6 +224,7 @@ fn draw_player(key: PlayKey, count: u64, title: str, closes: bool, at: ui.Rect, 
                 .Down { button: .Left, .. } => .Send(.Play { key: key.clone(), count, act: .Drag { share: to } })
                 .Move => if held { .Send(.Play { key: key.clone(), count, act: .Drag { share: to } }) } else { .Pass }
                 .Up { .. } | .Cancel => if held { .Send(.Play { key: key.clone(), count, act: .Drop }) } else { .Pass }
+                .Wheel { dy, .. } => .Send(.ScrollNote { dy })
                 _ => .Pass
             }
         }

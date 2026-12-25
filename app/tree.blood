@@ -165,6 +165,7 @@ priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: 
         match e.kind {
             .Down { button: .Left, .. } => .Take
             .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) { .Send(.Row { row, tab: e.mods.cmd }) } else { .Take }
+            .Wheel { dy, .. } => .Send(.ScrollTree { dy })
             _ => .Pass
         }
     }

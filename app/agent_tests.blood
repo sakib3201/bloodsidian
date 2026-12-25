@@ -119,3 +119,32 @@ test "a control runs the script again, and the file changes only when asked" {
         assert text_of(s, "plan.md") == AGENT_PLAN
     }
 }
+
+test "the wheel scrolls the note over links and over a player too" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let many: str = ""
+        for _ in 0..90 { many.push("[[other]] [[other]] [[other]] [[other]] [[other]] [[other]] [[other]]\n\n") }
+        put("/a/other.md", "# Other\n")
+        put("/a/plan.md", "```diff\npath: a.py\n=== Step 1: One\n+a\n=== Step 2: Two\n a\n+b\n```\n\n$many")
+        let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+        let s = State.new("/a", vault.list_all("/a"), move kind, 1400.0, 800.0)
+        s.open("plan.md", "", false)
+        beat(mut s)
+        s.prepare()
+        let w = ui.Scene.new<Msg>(1400.0, 800.0)
+        let shell = ui.FakeShell {}
+        let stuck: str = ""
+        for y in 4..40 {
+            for x in 18..34 {
+                w.invalidate()
+                let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+                let was = ui.engine.points(s.pane.reader.list.offset())
+                let (px, py) = (x.to_f32() * 40.0, y.to_f32() * 18.0)
+                w.input_with(mut s, .Wheel { x: px, y: py, dy: 3.0 }, draw, update)
+                if ui.engine.points(s.pane.reader.list.offset()) == was { stuck.push("$px,$py ") }
+                send(mut s, .ScrollNote { dy: -3.0 })
+            }
+        }
+        assert stuck == ""
+    }
+}
