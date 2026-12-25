@@ -134,6 +134,19 @@ pub fn Placed.settle(mut p: Placed, text: note.Text, width: |str, f32, Face| -> 
     }
 }
 
+/// How far the longest line reaches. A space at the end of a line does not count, because nobody sees it.
+pub fn Placed.longest_line(p: Placed, text: note.Text) -> f32 {
+    let most: f32 = 0.0
+    for r in p.runs {
+        let words = text.plain[r.start.to_u64()..r.end.to_u64()]
+        let seen = words.trim_end_view().len()
+        let share = if words.is_empty() { 0.0 } else { seen.to_f32() / words.len().to_f32() }
+        // Good enough: a space is about as wide as a letter, and it is at most one.
+        most = std.num.max(most, r.x + r.w * share)
+    }
+    most
+}
+
 /// Moves every line to the right side or the middle of `width`.
 pub fn Placed.align(mut p: Placed, width: f32, how: note.Align) {
     if how is .Left { return }

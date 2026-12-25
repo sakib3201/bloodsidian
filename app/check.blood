@@ -52,6 +52,31 @@ priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
     report("frame, all processor work", move cpu)
 }
 
+/// Lines that reach past the note's right side.
+priv fn wide_lines(s: State) -> u64 {
+    let n: u64 = 0
+    for row in s.reader.rows {
+        let b = s.reader.page.note.blocks.get_view(row.block) ?? continue
+        if row.placed.len() != 1 || !b.cells.is_empty() || b.kind is .Embed { continue }
+        let (left, right) = s.reader.sides(b, s.look)
+        let pad = if b.kind is .Code { 2.0 * s.look.space.code_pad } else { 0.0 }
+        // Blocks nested very deeply keep a little room, whatever the window's width.
+        let room = std.num.max(s.reader.width - left - right, 80.0) - pad
+        if row.placed[0].longest_line(b.text) > room + 0.5 { n += 1 }
+    }
+    n
+}
+
+/// Links that lead nowhere, and embeds that cannot be shown.
+priv fn find_gaps(n: note.Note, path: str, mut out: Vec<str>) {
+    for b in n.blocks {
+        if n.is_embedded(b) { continue }
+        if b.kind is .Embed && b.target.is_empty() { out.push("$path: ${b.text.plain}") }
+        for m in b.text.marks { if m.link is .Missing { out.push("$path: link ${b.text.plain[m.start..m.end]}") } }
+        for c in b.cells { for m in c.marks { if m.link is .Missing { out.push("$path: link ${c.plain[m.start..m.end]}") } } }
+    }
+}
+
 pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
@@ -63,6 +88,8 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     let w = ui.Scene.new<Msg>(saved.width, saved.height)
     let times: Vec<Timing> = []
     let refused: u64 = 0
+    let (wide, pictures, embeds) = (0u64, 0u64, 0u64)
+    let gaps: Vec<str> = []
     let longest: u64 = 0
     let most: u64 = 0
     for i in 0..s.tree.entries.len() {
@@ -89,7 +116,17 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
         for path in s.reader.pictures() { if s.pics.items.get_view(path) is .Some(.Bad { why }) { say("  ${s.tree.entries[i].path}: picture $path: $why") } }
         // Lay out the rest as well, to find notes that crash further down.
         provide { Ruler.Window(sh.host_handle()) } { s.reader.lay_all(s.pics, s.kind, s.look) }
+        let path = s.tree.entries[i].path.clone()
+        let over = wide_lines(s)
+        if over > 0 { say("  $path: $over lines too wide") }
+        wide += over
+        pictures += s.reader.pictures().len()
+        for g in s.reader.page.note.groups { if g.kind is .Embed { embeds += 1 } }
+        find_gaps(s.reader.page.note, path, mut gaps)
     }
+    say("$pictures pictures and $embeds embedded notes shown, $wide lines too wide")
+    if !gaps.is_empty() { say("${gaps.len()} links and embeds without a file:") }
+    for g in gaps { say("  $g") }
     let names = ["Folder ${i % 90}/Note about subject ${i * 7919 % 10000}" for i in 0..10000]
     let q = Quick {}
     let keys: Vec<u64> = []

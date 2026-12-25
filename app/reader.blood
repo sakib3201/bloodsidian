@@ -61,7 +61,7 @@ priv fn space_above(b: note.Block, before: Option<note.Block>, look: theme.Theme
         .Heading { level } => if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
         // A title belongs to what follows it, unless its callout is folded.
         .Title => if b.group == p.group || b.quote > p.quote { s.tight } else { s.block }
-        _ => if p.tight && b.depth > 0 { s.tight } else { s.block }
+        _ => if (p.tight || b.tight) && b.depth > 0 { s.tight } else { s.block }
     }
     let above = match b.kind {
         .Heading { level } => if p.kind is .Title { 0.0 } else if level <= 2 { s.heading2_above } else { s.heading3_above }
@@ -185,6 +185,17 @@ priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting 
 priv fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type) -> rich.Placed needs { Ruler } {
     let p = rich.place(text, set, width, kind.adv)
     p.settle(text) { s, size, face => Ruler.width(s, size, face) }
+    // Lines are broken with rounded letter widths. If one came out too long, break again a little earlier.
+    let room = width
+    let step: f32 = 1.0
+    for _ in 0..8 {
+        let over = p.longest_line(text) - width
+        if over <= 0.0 { break }
+        room -= over + step
+        step *= 2.0
+        p = rich.place(text, set, room, kind.adv)
+        p.settle(text) { s, size, face => Ruler.width(s, size, face) }
+    }
     p
 }
 
