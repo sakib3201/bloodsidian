@@ -97,6 +97,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
             s.split()
             return
         }
+        "drawer" => { s.drawer = true }
         "graph" | "near" => {
             s.act_on_graph(.Open)
             if name == "near" { s.act_on_graph(.Near) }

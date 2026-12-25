@@ -137,6 +137,8 @@ pub struct State {
     /// Whether notes show their properties.
     props: bool = false
     sidebar: bool = true
+    /// In a slim window the sidebar lies over the note, and only while it is needed.
+    drawer: bool = false
     sections: bool = false
     /// The sidebar's width once it was dragged; until then the look decides.
     side: Option<f32> = .None
@@ -201,10 +203,19 @@ pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32
 pub fn State.path(s: State) -> str { if s.pane.active < s.pane.tabs.len() { s.pane.tabs[s.pane.active].path.clone() } else { "" } }
 
 pub fn State.side_width(s: State) -> f32 {
-    if !s.sidebar { return 0.0 }
+    if !s.sidebar || s.is_slim() { return 0.0 }
     let sp = s.look.space
     s.side ?? (if s.width < sp.narrow { sp.sidebar_narrow } else { sp.sidebar })
 }
+
+/// Whether the window is as small as a phone's.
+pub fn State.is_slim(s: State) -> bool { s.width < s.look.space.slim }
+
+/// Whether the sidebar can be seen now.
+pub fn State.shows_sidebar(s: State) -> bool { if s.is_slim() { s.drawer } else { s.sidebar } }
+
+/// How high a row of the tree is.
+priv fn State.tree_row(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } else { s.look.text.sidebar.line } }
 
 /// Whether a button is shown. Its key works in any case.
 fn State.shows(s: State, button: str) -> bool { !s.look.layout.hidden.contains(button) }
@@ -213,7 +224,7 @@ pub fn State.may_show_sections(s: State) -> bool { s.width >= s.look.space.narro
 
 fn State.shows_sections(s: State) -> bool { s.sections && s.may_show_sections() && s.pane.reader.message.is_empty() }
 
-fn State.note_side(s: State) -> f32 { if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side } }
+fn State.note_side(s: State) -> f32 { if s.is_slim() { s.look.space.side_slim } else if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side } }
 
 /// Where a side of the window starts, and how wide it is.
 pub fn State.pane_box(s: State, right: bool) -> (f32, f32) {
@@ -240,13 +251,13 @@ priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.s
 
 fn State.fit_tree(mut s: State) {
     let view = s.tree_view()
-    s.tree.fit(s.look.text.sidebar.line, view)
+    s.tree.fit(s.tree_row(), view)
 }
 
 priv fn State.follow_tree(mut s: State) {
     s.fit_tree()
     let view = s.tree_view()
-    s.tree.follow(s.look.text.sidebar.line, view)
+    s.tree.follow(s.tree_row(), view)
 }
 
 pub fn State.resize(mut s: State, width: f32, height: f32) {
@@ -254,6 +265,7 @@ pub fn State.resize(mut s: State, width: f32, height: f32) {
     s.width = width
     s.height = height
     s.touched = true
+    if !s.is_slim() { s.drawer = false }
     s.fit_tree()
 }
 
@@ -552,7 +564,10 @@ priv fn State.pick(mut s: State, hit: u64) {
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let had = s.has_panel()
     let out = take(mut s, move msg, move cmds)
-    if s.has_panel() && !had { s.rose = s.now }
+    if s.has_panel() && !had {
+        s.rose = s.now
+        s.drawer = false
+    }
     out
 }
 
@@ -566,6 +581,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.tree.step(.Enter) is .Some(entry) {
                 let path = s.tree.entries[entry].path.clone()
                 s.open(path, "", tab)
+                s.drawer = false
             }
             s.touched = true
             s.fit_tree()
@@ -684,6 +700,11 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .CloseTab => s.close_tab()
         .Sidebar => {
+            if s.is_slim() {
+                s.drawer = !s.drawer
+                s.rose = s.now
+                return cmds
+            }
             s.sidebar = !s.sidebar
             s.touched = true
         }
@@ -890,6 +911,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Down, plain, .AskStep { down: true })
         return
     }
+    if s.drawer {
+        v.key(.Escape, plain, .Sidebar)
+        return
+    }
     if s.may_edit {
         v.key(.Char { ch: 'e' }, ctrl, .Begin)
         v.key(.Char { ch: 'n' }, ctrl, .Ask { question: .New })
@@ -959,17 +984,31 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.End, plain, .Bottom)
 }
 
-priv fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
+priv fn draw_sidebar(s: State, side: f32, mut v: ui.View<Msg>) {
     let sp = s.look.space
-    let side = s.side_width()
     let inside = side - sp.grip - 2.0 * sp.sidebar_pad
     let appears = v.style(ui.Style { fade_enter: true, transition: .Curve(gentle(s.look)), animate: true })
     v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, pad: ui.Insets.all(sp.sidebar_pad), style: appears }) { mut v =>
         draw_vault_name(s, inside, mut v)
         let here = s.path()
-        draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.look, mut v)
+        draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
     }
     v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
+}
+
+/// The sidebar over the note, for windows without room beside it. A tap beside it closes it.
+priv fn draw_drawer(s: State, mut v: ui.View<Msg>) {
+    let sp = s.look.space
+    let side = std.num.min(sp.sidebar + sp.grip, s.width - sp.slim_rest)
+    let right = s.look.layout.sidebar_right
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(s.look.color.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(s.look)), animate: true })
+    v.row("drawer", ui.Box { h: .Fill, pad: ui.Insets { left: if right { s.width - side } else { 0.0 } }, style: veil }) { mut v =>
+        draw_keys(s, mut v)
+        let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.panel)) })
+        v.stack("sheet", ui.Box { w: .Fixed(side), h: .Fill, style: ground }) { mut v => draw_sidebar(s, side + sp.grip, mut v) }
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Sidebar), .Wheel { .. } => .Take, _ => .Pass } }
 }
 
 /// The strip that can be dragged is wider than the line it shows.
@@ -987,20 +1026,22 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
         v.row("app", ui.Box { h: .Fill }) { mut v =>
             let right = s.look.layout.sidebar_right
-            if s.sidebar && !right {
-                draw_sidebar(s, mut v)
+            let beside = s.sidebar && !s.is_slim()
+            if beside && !right {
+                draw_sidebar(s, s.side_width(), mut v)
                 draw_edge(s, mut v)
             }
             draw_panes(s, mut v)
-            if s.sidebar && right {
+            if beside && right {
                 draw_edge(s, mut v)
-                draw_sidebar(s, mut v)
+                draw_sidebar(s, s.side_width(), mut v)
             }
         }
         if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }
+        if s.drawer { draw_drawer(s, mut v) }
         let said = s.message()
         if !said.is_empty() { draw_notice(s, said, mut v) }
         if s.quick.on { draw_quick(s, s.quick, mut v) }

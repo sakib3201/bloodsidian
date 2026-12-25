@@ -76,6 +76,12 @@ pub struct Spaces {
     side_narrow: f32 = 40.0
     /// Below this window width the narrow values apply.
     narrow: f32 = 1000.0
+    /// Below this one the window is as small as a phone's: the sidebar lies over the note, and rows are high enough for a finger.
+    slim: f32 = 640.0
+    side_slim: f32 = 18.0
+    /// What stays visible of the note beside the sidebar there, and how high a row is.
+    slim_rest: f32 = 56.0
+    slim_row: f32 = 44.0
     note_top: f32 = 48.0
     note_bottom: f32 = 160.0
     block: f32 = 18.0

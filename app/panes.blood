@@ -54,7 +54,7 @@ fn State.split(mut s: State) {
         s.close_side()
         return
     }
-    if s.path().is_empty() { return }
+    if s.path().is_empty() || s.is_slim() { return }
     let here = s.keep_reading()
     s.stop_writing()
     let fresh = Pane { reader: Reader.say(""), tabs: [Tab { path: here.path.clone() }], wanted: .Some(Goal { path: here.path.clone(), spot: .Some(here.spot) }) }

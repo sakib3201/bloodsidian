@@ -38,13 +38,13 @@ priv fn draw_side_button(s: State, mut v: ui.View<Msg>) {
     let (w, h) = (sp.side_button, sp.tabs - 2.0 * sp.tight)
     let (wide, high): (f32, f32) = (18.0, 14.0)
     let (x, y) = (((w - wide) / 2.0).floor(), ((look.text.tab.line - high) / 2.0).floor())
-    let ink = rgb(if s.sidebar { look.color.text } else { look.color.muted })
+    let ink = rgb(if s.shows_sidebar() { look.color.text } else { look.color.muted })
     let part: f32 = 6.0
-    let from = if look.layout.sidebar_right { x + wide - part } else if s.sidebar { x } else { x + part - 1.5 }
+    let from = if look.layout.sidebar_right { x + wide - part } else if s.shows_sidebar() { x } else { x + part - 1.5 }
     let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(look.color.panel)), transition: .Curve(gentle(look)), animate: true })
     v.stack("side-button", ui.Box { w: .Fixed(w), h: .Fixed(std.num.min(look.text.tab.line, h)), style }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w: wide, h: high }, fill: ui.Color.clear(), radius: 3.0, border_w: 1.5, border_color: ink })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: from, y, w: if s.sidebar { part } else { 1.5 }, h: high }, fill: ink, radius: if s.sidebar { 3.0 } else { 0.0 } })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: from, y, w: if s.shows_sidebar() { part } else { 1.5 }, h: high }, fill: ink, radius: if s.shows_sidebar() { 3.0 } else { 0.0 } })
         v.on_click(.Sidebar)
     }
 }
@@ -67,11 +67,13 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
         v.row("list", ui.Box { h: .Fill, gap: sp.tab_gap }) { mut v =>
             for i in 0..p.tabs.len() {
                 let on = i == p.active
+                // A small window has room for one name.
+                if s.is_slim() && !on { continue }
                 let title = file_title(p.tabs[i].path)
                 // A dot tells that something is not saved yet; it turns red when that needs the user.
                 let dot: Option<u32> = if s.draft_at(p.tabs[i].path) is .Some(d) { if s.drafts[d].needs_care() { .Some(c.removed) } else if s.drafts[d].is_dirty() { .Some(c.blue) } else { .None } } else { .None }
                 let mark = if dot is .Some(_) { sp.dot * 2.0 } else { 0.0 }
-                let w = std.num.min(tab_width(room, p.tabs.len(), look), s.title_width(title) + 2.0 + mark)
+                let w = std.num.min(tab_width(room, if s.is_slim() { 1 } else { p.tabs.len() }, look), s.title_width(title) + 2.0 + mark)
                 let size = look.text.tab
                 v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
                     let _ = v.paint_text(title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))

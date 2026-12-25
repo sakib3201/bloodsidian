@@ -126,20 +126,20 @@ pub fn Tree.follow(mut t: Tree, row: f32, view: f32) {
 }
 
 /// `width` is the space for a row.
-pub fn draw_tree(t: Tree, open: Option<u64>, width: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+pub fn draw_tree(t: Tree, open: Option<u64>, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     let at = t.list.shown()
     v.list("tree", ui.Box { h: .Fill }, at) { mut v =>
         for r in at.first..at.end {
             let i = t.rows[r]
             let here = open is .Some(o) && o == i
-            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor, t.is_fresh(i), width, look, mut v)
+            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor, t.is_fresh(i), width, line, look, mut v)
         }
     }
 }
 
-priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, fresh: bool, width: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, fresh: bool, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     let c = look.color
-    let size = look.text.sidebar
+    let size = theme.TextSize { size: look.text.sidebar.size, line }
     let folder = e.kind is .Folder
     let style = v.style(ui.Style {
         radius: look.space.row_corner

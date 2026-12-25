@@ -10,7 +10,7 @@ namespace bloodsidian
 pub struct HeldNote { path: str, text: str }
 
 @derive(Eq, Show, std.Json)
-pub struct HeldVault { notes: Vec<HeldNote> = [], folders: Vec<str> = [], open: str = "", saved: Option<state.Saved> = .None }
+pub struct HeldVault { notes: Vec<HeldNote> = [], folders: Vec<str> = [], open: str = "", saved: Option<state.Saved> = .None, reads: bool = false }
 
 /// The vault in memory, and what waits for the page.
 struct Store {
@@ -282,6 +282,8 @@ pub fn open_vault(handle: u64, wall_ns: i64, zone: i64, data: [u8]) -> bool {
     w.store = std.hot.box_new<Store>(move st)
     provide { HeldNotes(w.store) } { w.app.refresh(vault.list_all(ROOT)) }
     if held.saved is .Some(saved) { w.app.restore(saved) }
+    // On a phone the notes are only read: writing there needs more than this app has.
+    w.app.may_edit = !held.reads
     if w.app.pane.tabs.is_empty() && w.app.tree.find(held.open) is .Some(_) { w.app.open(held.open, "", false) }
     w.app.touched = false
     true
@@ -301,7 +303,8 @@ pub fn settle(handle: u64) -> bool {
 }
 
 /// What the page has to do: 1 keep the vault, 2 open a link, 4 put text on the clipboard, 8 remember where reading stopped,
-/// 16 show the hand, because the pointer is over a link.
+/// 16 show the hand, because the pointer is over a link, 32 let a finger move things instead of scrolling, because the graph is open,
+/// 64 bring the phone's keyboard, because there is something to search for.
 @export("news")
 pub fn news(handle: u64) -> u32 {
     let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
@@ -314,6 +317,8 @@ pub fn news(handle: u64) -> u32 {
     if st.copied { out += 4 }
     if w.app.touched { out += 8 }
     if w.app.over { out += 16 }
+    if w.app.graph.on { out += 32 }
+    if w.app.quick.on || w.app.find.on { out += 64 }
     out
 }
 
