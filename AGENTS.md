@@ -55,6 +55,10 @@
   after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
   a note once, in small letters; `Doc.text()` puts the large ones back.
 - **Keys in panels:** a panel that covers the window holds back all other keys, so call `draw_keys` inside each panel.
+- **In the browser:** `web/build.sh FOLDER` builds the app as WebAssembly for the demo in `../bloodsidian-web`, which calls it from
+  `demo/build.sh`. `web/in_browser.blood` keeps the notes in memory behind `vault.Files` and `save.Notes`, and does between
+  frames what threads do on Linux. `State.in_page` leaves out git and running code. When the window loop in `app/main.blood`
+  gets a new duty, see whether `web_ready` needs it too, build it, and run `node tools/demo.mjs` in the website.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.

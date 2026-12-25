@@ -1,0 +1,499 @@
+/// The app in a web page. `web/build.sh` puts this file beside the ones in `app/`, and builds them for the browser.
+///
+/// The notes live in memory. The app reaches them through the same services as the disk on Linux, so nothing else in it has to
+/// know. What has a thread of its own there runs here between two frames. The page (in the website's repository) hands over the
+/// notes, draws what the app draws, and keeps the changes.
+namespace bloodsidian
+
+/// Everything the page and the app exchange as text.
+@derive(Eq, Show, std.Json)
+pub struct HeldNote { path: str, text: str }
+
+@derive(Eq, Show, std.Json)
+pub struct HeldVault { notes: Vec<HeldNote> = [], folders: Vec<str> = [], open: str = "", saved: Option<state.Saved> = .None }
+
+/// The vault in memory, and what waits for the page.
+struct Store {
+    notes: std.Map<str, str> = std.Map.new()
+    folders: Vec<str> = []
+    /// What was copied, in the app or on the page before pasting.
+    clip: str = ""
+    copied: bool = false
+    url: str = ""
+    changed: bool = false
+    /// The clock on the wall when the page's own clock was at zero, and how far the time zone is from UTC, in seconds.
+    wall_ns: i64 = 0
+    zone: i64 = 0
+}
+
+const ROOT: str = "/Bloodsidian demo"
+
+/// The path in the vault, or nothing when it leads out of it.
+fn inside(path: str) -> Option<str> {
+    if path == ROOT { return .Some("") }
+    if path.starts_with("$ROOT/") { .Some(path[ROOT.len() + 1..].clone()) } else { .None }
+}
+
+fn missing(path: str) -> std.sys.IoError { std.sys.IoError { kind: .NotFound, path: path.clone() } }
+
+fn Store.read(st: Store, path: str) -> Vec<u8> fails { std.sys.IoError } {
+    let at = inside(path) ?? fail missing(path)
+    let text = st.notes.get_cloned(at) ?? fail missing(path)
+    std.bytes.of_str(text)
+}
+
+/// What lies directly in a folder.
+fn Store.list(st: Store, dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+    let at = inside(dir) ?? fail missing(dir)
+    let lead = if at.is_empty() { "" } else { "$at/" }
+    let out: Vec<std.sys.DirEntry> = []
+    let seen: std.Map<str, bool> = std.Map.new()
+    for path in st.notes.keys() {
+        if !path.starts_with(lead) { continue }
+        let rest = path[lead.len()..].clone()
+        let cut = rest.find("/") ?? rest.len()
+        if cut < rest.len() {
+            let name = rest[0..cut].clone()
+            if !seen.contains(name) { seen.insert(name, true) }
+        } else { out.push(std.sys.DirEntry { name: rest, kind: .File }) }
+    }
+    for f in st.folders {
+        if !f.starts_with(lead) || f.len() == lead.len() { continue }
+        let rest = f[lead.len()..].clone()
+        let name = rest[0..rest.find("/") ?? rest.len()].clone()
+        if !seen.contains(name) { seen.insert(name, true) }
+    }
+    for name in seen.keys() { out.push(std.sys.DirEntry { name: name.clone(), kind: .Dir }) }
+    out
+}
+
+layer HeldNotes(store: u64): vault.Files {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { fail missing(dir) }
+        defer { std.hot.box_put<Store>(store, move st) }
+        st.list(dir)?
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { fail missing(path) }
+        defer { std.hot.box_put<Store>(store, move st) }
+        st.read(path)?
+    }
+    fn read_small(path: str, _most: u64) -> std.bytes.Bytes fails { std.sys.IoError } {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { fail missing(path) }
+        defer { std.hot.box_put<Store>(store, move st) }
+        std.bytes.Bytes.from_vec(st.read(path)?)
+    }
+    fn resolve(path: str) -> str fails { std.sys.IoError } { path.clone() }
+}
+
+fn exists_already() -> save.Outcome { .Failed { why: "a file with this name exists" } }
+
+/// Changes only the memory, by the same rules as `save.Notes.Disk`: nothing is replaced that the caller has not seen.
+layer HeldSaves(store: u64): save.Notes {
+    fn write(path: str, base: str, text: str, _keep: bool) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        let .Some(now) = st.notes.get_cloned(path) else { return .Changed { theirs: .None } }
+        if now != base && now != text { return .Changed { theirs: .Some(now) } }
+        st.notes.insert(path.clone(), text.clone())
+        st.changed = true
+        .Done
+    }
+    fn create(path: str, text: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if !save.is_plain(path) { return .Failed { why: "this name cannot be used" } }
+        if st.notes.contains(path) { return exists_already() }
+        st.notes.insert(path.clone(), text.clone())
+        st.changed = true
+        .Done
+    }
+    fn picture(_path: str, _bytes: [u8]) -> save.Outcome { .Failed { why: "the demo keeps no pictures" } }
+    fn folder(path: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if !path.is_empty() && !st.folders.contains(path) {
+            st.folders.push(path.clone())
+            st.changed = true
+        }
+        .Done
+    }
+    fn rename(from: str, to: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if !save.is_plain(to) { return .Failed { why: "this name cannot be used" } }
+        if st.notes.contains(to) { return exists_already() }
+        let .Some(text) = st.notes.get_cloned(from) else { return .Failed { why: "it no longer exists" } }
+        let _ = st.notes.remove(from)
+        st.notes.insert(to.clone(), text)
+        st.changed = true
+        .Done
+    }
+    /// Notes thrown away stay in the hidden folder `.trash`, as on the disk.
+    fn trash(path: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        let .Some(text) = st.notes.get_cloned(path) else { return .Failed { why: "it no longer exists" } }
+        let _ = st.notes.remove(path)
+        let name = file_title(path)
+        let n: u64 = 1
+        while st.notes.contains(if n == 1 { ".trash/$name.md" } else { ".trash/$name $n.md" }) { n += 1 }
+        st.notes.insert(if n == 1 { ".trash/$name.md" } else { ".trash/$name $n.md" }, text)
+        st.changed = true
+        .Done
+    }
+    /// There is no backup folder. The text goes to `.trash`, which the page keeps as well.
+    fn keep(path: str, text: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        st.notes.insert(".trash/${file_title(path)} before.md", text.clone())
+        st.changed = true
+        .Done
+    }
+}
+
+/// Widths come from the same tables as the line breaks: the browser fills them in before the app opens.
+layer TableRuler(adv: rich.Advances): Ruler {
+    fn width(text: str, size: f32, face: rich.Face) -> f32 { rich.plain_width(text, face, adv) * size }
+}
+
+layer PageBoard(store: u64): Board {
+    fn read() -> str {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return "" }
+        defer { std.hot.box_put<Store>(store, move st) }
+        st.clip.clone()
+    }
+    fn write(text: str) {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return }
+        defer { std.hot.box_put<Store>(store, move st) }
+        st.clip = text.clone()
+        st.copied = true
+    }
+}
+
+/// The page tells the time with every step, and nothing can ask it in between. Scripts are stopped by counting.
+layer PageClock(at: u64, wall_ns: i64, zone: i64): std.sys.Clock {
+    fn now() -> u64 { at }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: wall_ns + at.to_i64() } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { zone }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+/// How many steps a script may take. A page cannot stop one by the clock.
+const SCRIPT_STEPS: u64 = 20_000_000
+
+struct Web { app: State, surface: ui.web.Surface<Msg>, store: u64, said: str = "" }
+
+/// What the window loop, `ready` and the threads do on Linux, one after another. True when something new is to be drawn.
+fn web_ready(mut s: State, store: u64, now: u64) -> bool {
+    let news = s.tick(now)
+    let (wall_ns, zone) = match std.hot.try_box_take<Store>(store) {
+        .Some(st) => {
+            let both = (st.wall_ns, st.zone)
+            std.hot.box_put<Store>(store, move st)
+            both
+        }
+        .None => (0i64, 0i64)
+    }
+    provide { HeldNotes(store), HeldSaves(store), TableRuler(s.kind.kit.adv.clone()), PageBoard(store), PageClock(now, wall_ns, zone) } {
+        s.run_ops()
+        if s.run_jobs() { news = true }
+        if s.load() { news = true }
+        s.run_ops()
+        if s.run_here() { news = true }
+        if s.run_ask() { news = true }
+        s.prepare()
+        if s.other is .Some(_) {
+            s.flip()
+            if s.load() { news = true }
+            s.prepare()
+            s.flip()
+        }
+        if s.run_find() { news = true }
+        if s.run_graph() { news = true }
+        for job in s.pics.script_jobs() {
+            s.script_done(run_script(ScriptJob { path: job.path.clone(), nth: job.nth, src: job.src.clone(), values: job.values.clone(), steps: .Some(SCRIPT_STEPS) }))
+            news = true
+        }
+        s.pics.jobs = []
+        // Results change how tall their blocks are.
+        s.prepare()
+        for job in s.take_saves(false) { s.save_done(job.clone(), save.Notes.write(job.path, job.base, job.text, job.keep)) }
+        let jobs: Vec<GraphJob> = []
+        std.mem.swap(mut jobs, mut s.graph.jobs)
+        for job in move jobs {
+            s.hear_graph(place_job(job))
+            news = true
+        }
+        if s.errands.clip is .Some(text) {
+            Board.write(text)
+            s.errands.clip = .None
+        }
+    }
+    s.errands.picture = .None
+    if !s.errands.url.is_empty() && std.hot.try_box_take<Store>(store) is .Some(st) {
+        // Checked here as well, so that no other kind of address can ever leave the app.
+        if index.aim_of(s.errands.url) is .Web { url } { st.url = url.clone() }
+        s.errands.url = ""
+        std.hot.box_put<Store>(store, move st)
+    }
+    news
+}
+
+@export("open_surface")
+pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.36 for _ in 0..rich.FACES] }
+    let s = State.new(ROOT, vault.Listing {}, move kind, width, height)
+    s.may_edit = true
+    s.in_page = true
+    s.pics.still = reduced
+    std.hot.box_new<Web>(Web { app: move s, surface: ui.web.Surface.open<Msg>(width, height, reduced), store: std.hot.box_new<Store>(Store {}) })
+}
+
+/// The browser's widths: first how far each font rises, then one width for each letter in the order `Advances.new` asks for them.
+@export("set_width")
+pub fn set_width(handle: u64, widths: [f32]) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    if widths.len() < rich.FACES { return false }
+    let all: Vec<f32> = [x for x in widths]
+    w.app.kind.rise = [all[i] for i in 0..rich.FACES]
+    let at = std.buf.filled<u64>(1, rich.FACES)
+    w.app.kind.kit.adv = rich.Advances.new() { _, _ =>
+        let i = at[0]
+        at[0] = i + 1
+        if i < all.len() { all[i] } else { 0.6 }
+    }
+    true
+}
+
+/// Fills the vault, which must be empty, with a `HeldVault`, and opens the app on it. `wall_ns` is the time of day at the
+/// page's own zero.
+@export("open_vault")
+pub fn open_vault(handle: u64, wall_ns: i64, zone: i64, data: [u8]) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    let held = try { std.json.decode<HeldVault>(text)? } catch { std.json.Bad { .. } => return false }
+    let st = Store { wall_ns, zone, folders: held.folders.clone() }
+    // What the page kept may have been changed by hand.
+    for n in held.notes { if save.is_plain(n.path) || n.path.starts_with(".trash/") { st.notes.insert(n.path.clone(), n.text.clone()) } }
+    let _ = std.hot.try_box_drop<Store>(w.store)
+    w.store = std.hot.box_new<Store>(move st)
+    provide { HeldNotes(w.store) } { w.app.refresh(vault.list_all(ROOT)) }
+    if held.saved is .Some(saved) { w.app.restore(saved) }
+    if w.app.pane.tabs.is_empty() && w.app.tree.find(held.open) is .Some(_) { w.app.open(held.open, "", false) }
+    w.app.touched = false
+    true
+}
+
+/// Asks for everything typed to be kept now, because the page is about to go.
+@export("settle")
+pub fn settle(handle: u64) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let now = w.app.now
+    let _ = web_ready(mut w.app, w.store, now)
+    provide { HeldSaves(w.store) } {
+        for job in w.app.take_saves(true) { w.app.save_done(job.clone(), save.Notes.write(job.path, job.base, job.text, job.keep)) }
+    }
+    true
+}
+
+/// What the page has to do: 1 keep the vault, 2 open a link, 4 put text on the clipboard, 8 remember where reading stopped,
+/// 16 show the hand, because the pointer is over a link.
+@export("news")
+pub fn news(handle: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return 0u32 }
+    defer { std.hot.box_put<Store>(w.store, move st) }
+    let out = 0u32
+    if st.changed { out += 1 }
+    if !st.url.is_empty() { out += 2 }
+    if st.copied { out += 4 }
+    if w.app.touched { out += 8 }
+    if w.app.over { out += 16 }
+    out
+}
+
+/// Makes one of the texts ready for `read_said` and returns its length: 0 the vault, 1 the link, 2 the copied text, 3 the title
+/// of the open note. Each is handed over once.
+@export("tell")
+pub fn tell(handle: u64, what: u32) -> u32 {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let saved = w.app.to_save()
+    let title = file_title(w.app.path())
+    let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return 0u32 }
+    defer { std.hot.box_put<Store>(w.store, move st) }
+    w.said = match what {
+        0 => {
+            st.changed = false
+            w.app.touched = false
+            let paths = [p.clone() for p in st.notes.keys()]
+            paths.sort()
+            std.json.encode(HeldVault { notes: [HeldNote { path: p.clone(), text: st.notes.get_cloned(p) ?? "" } for p in paths], folders: st.folders.clone(), saved: .Some(saved) })
+        }
+        1 => std.mem.replace(mut st.url, "")
+        2 => {
+            st.copied = false
+            st.clip.clone()
+        }
+        _ => title
+    }
+    w.said.len().to_u32()
+}
+
+@export("read_said")
+pub fn read_said(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let n = std.num.min(out.len(), w.said.len())
+    for i in 0..n { out[i] = w.said.byte(i) }
+    n.to_u32()
+}
+
+/// Text from the page's clipboard, just before the key for pasting.
+@export("take_clip")
+pub fn take_clip(handle: u64, data: [u8]) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return false }
+    defer { std.hot.box_put<Store>(w.store, move st) }
+    st.clip = std.text.from_utf8_lossy(data)
+    true
+}
+
+@export("close_surface")
+pub fn close_surface(handle: u64) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    let _ = std.hot.try_box_drop<Store>(w.store)
+    std.hot.box_put<Web>(handle, move w)
+    std.hot.try_box_drop<Web>(handle)
+}
+
+@export("step_surface")
+pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    // First the event, then what it asks for, and only then the picture. So one frame shows it all.
+    if kind != 0 {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        if ui.engine.route_event_tick_with(ev, mut w.surface.win, mut w.app, draw, update) { let _ = ui.engine.dispatch_host_event_with(ev, mut w.surface.win, mut w.app, draw, update) }
+    }
+    w.app.resize(w.surface.win.slab.v.vw, w.surface.win.slab.v.vh)
+    let acts = kind != 0 && kind != ui.engine.EV_MOVE
+    if web_ready(mut w.app, w.store, now_ns) || acts || w.app.is_moving() { w.surface.win.invalidate() }
+    let h = w.surface.step_with(mut w.app, now_ns, 0, 0, 0, 0, draw, update)
+    if w.app.is_moving() { h.wakeup = .Now }
+    // Blood leaves out the text of the field with the keyboard, for pages that lay an HTML field over it. Ours draws it.
+    w.surface.runs = w.surface.shell.core.fb.runs.clone()
+    h.runs = w.surface.runs.len().to_u32()
+    ui.web.write_header(h, mut header)
+}
+
+@export("edit_surface")
+pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    w.surface.edit_with(mut w.app, id, time_ns, basis, command, anchor, caret, data, draw, update)
+}
+
+// Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
+// (all `Surface.copy_*` planes hold plain `Copy` values, never views into `s`).
+@export("read_surface_text")
+pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_text(mut out[0u64..len])
+}
+
+@export("read_surface_quads")
+pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_quads(mut out[0u64..len])
+}
+
+@export("read_surface_tris")
+pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_tris(mut out[0u64..len])
+}
+
+@export("read_surface_icons")
+pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_icons(mut out[0u64..len])
+}
+
+@export("read_surface_runs")
+pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_runs(mut out[0u64..len])
+}
+
+@export("read_surface_glyphs")
+pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_glyphs(mut out[0u64..len])
+}
+
+@export("read_surface_strokes")
+pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_strokes(mut out[0u64..len])
+}
+
+@export("read_surface_images")
+pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_images(mut out[0u64..len])
+}
+
+@export("read_surface_clips")
+pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_clips(mut out[0u64..len])
+}
+
+@export("read_surface_controls")
+pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_controls(mut out[0u64..len])
+}
+
+@export("read_surface_names")
+pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_names(mut out[0u64..len])
+}
+
+@export("read_surface_surfaces")
+pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Web>(handle, move s) }
+    let len = out.len()
+    s.surface.copy_surfaces(mut out[0u64..len])
+}
