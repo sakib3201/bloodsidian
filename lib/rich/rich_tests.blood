@@ -74,3 +74,21 @@ test "lines move to the right or the middle, each by its own free space" {
     assert p.line_of(4) == 0 && p.line_of(6) == 1 && p.line_of(99) == 1
     assert p.byte_at(1) == 6 && p.byte_at(0) == 0
 }
+
+test "points and letters answer each other" {
+    let text = note.Text { plain: "one two three", marks: [note.Inline { start: 4, end: 7, style: note.Style { bold: true } }] }
+    let set = Setting { size: theme.TextSize { size: 10.0, line: 20.0 } }
+    let each = Advances.fixed(1.0)
+    // Room for eight letters: "one two " and "three".
+    let p = place(text, set, 85.0, each)
+    assert p.lines == 2
+    for at in 0..=text.plain.len() {
+        let (x, line) = p.point_of(text.plain, at) { s, size, _ => std.text.char_count(s).to_f32() * size }
+        let back = p.byte_near(text.plain, x + 2.0, line) { s, size, _ => std.text.char_count(s).to_f32() * size }
+        assert back == at
+    }
+    let far = p.byte_near(text.plain, 900.0, 0) { s, size, _ => std.text.char_count(s).to_f32() * size }
+    assert far == 7
+    let none = place(note.Text {}, set, 85.0, each)
+    assert none.byte_near("", 5.0, 0) { _, _, _ => 1.0 } == 0
+}

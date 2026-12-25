@@ -1,0 +1,467 @@
+/// What keys and the pointer do to the open note.
+namespace bloodsidian
+
+@derive(Copy, Eq, Show)
+pub enum Way { Left, Right, Up, Down, Start, End, Top, Bottom, PageUp, PageDown }
+
+@derive(Eq, Show)
+pub enum Op {
+    /// The pointer went down at a point of the note's view.
+    Press { x: f32, y: f32, clicks: u32, extend: bool }
+    Drag { x: f32, y: f32 }
+    Release
+    Go { way: Way, extend: bool, word: bool }
+    Type { text: str }
+    Enter
+    Erase { back: bool, word: bool }
+    Indent { back: bool }
+    Wrap { sign: str }
+    All
+    Copy
+    Cut
+    Paste
+    Undo
+    Redo
+    Tick { start: u64 }
+    Begin
+    Leave
+    /// Save at once: Ctrl+S, or the note lost the keyboard.
+    Save
+}
+
+/// The clipboard.
+pub service Board {
+    fn read() -> str
+    fn write(text: str)
+}
+
+pub layer Board.Window(host: u64): Board needs { ui.WindowHost } {
+    fn read() -> str { ui.engine.host_clipboard_read(host) ?? "" }
+    fn write(text: str) { let _ = ui.engine.host_clipboard_write(host, text) }
+}
+
+/// Which text and which raw part the reader shows.
+@derive(Copy, Eq)
+pub struct Shown { rev: Option<u64> = .None, raw: Option<(u64, u64)> = .None }
+
+@derive(Copy)
+pub struct Press { held: bool = false, x: f32 = 0.0, y: f32 = 0.0, moved: bool = false }
+
+/// The part of the window that takes the keyboard for the note.
+pub fn note_field() -> ui.Id { ui.key("root").child("app").child("main").child("work").child("reader") }
+
+fn note_input(s: State, e: ui.InputEvent, gap: f32) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, .. } => .Send(.ScrollNote { dy })
+        .Down { button: .Left, clicks } => if s.may_edit { .Send(.Edit { op: .Press { x: e.x - gap, y: e.y, clicks, extend: e.mods.shift } }) } else { .Pass }
+        .Move => if s.press.held { .Send(.Edit { op: .Drag { x: e.x - gap, y: e.y } }) } else { .Pass }
+        .Up { .. } | .Cancel => if s.press.held { .Send(.Edit { op: .Release }) } else { .Pass }
+        .Blur => if s.may_edit { .Send(.Edit { op: .Save }) } else { .Pass }
+        .Text { text } => if s.editing { .Send(.Edit { op: .Type { text: text.clone() } }) } else { .Pass }
+        .Key { key, .. } => if s.editing { match op_for(key, e.mods) { .Some(op) => .Send(.Edit { op }), .None => .Pass } } else { .Pass }
+        _ => .Pass
+    }
+}
+
+/// The keys that work in a note. Ctrl arrives as `cmd`.
+fn op_for(key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
+    // Alt belongs to the window: back and forward.
+    if m.opt { return .None }
+    match key {
+        .Left => .Some(.Go { way: .Left, extend: m.shift, word: m.cmd })
+        .Right => .Some(.Go { way: .Right, extend: m.shift, word: m.cmd })
+        .Up => .Some(.Go { way: .Up, extend: m.shift, word: false })
+        .Down => .Some(.Go { way: .Down, extend: m.shift, word: false })
+        .Home => .Some(.Go { way: if m.cmd { .Top } else { .Start }, extend: m.shift, word: false })
+        .End => .Some(.Go { way: if m.cmd { .Bottom } else { .End }, extend: m.shift, word: false })
+        .PageUp => .Some(.Go { way: .PageUp, extend: m.shift, word: false })
+        .PageDown => .Some(.Go { way: .PageDown, extend: m.shift, word: false })
+        .Backspace => .Some(.Erase { back: true, word: m.cmd })
+        .Delete => .Some(.Erase { back: false, word: m.cmd })
+        .Enter => if m.cmd { .None } else { .Some(.Enter) }
+        .Tab => if m.cmd { .None } else { .Some(.Indent { back: m.shift }) }
+        .Space => if m.cmd { .None } else { .Some(.Type { text: " " }) }
+        .Escape => .Some(.Leave)
+        .Char { ch } => if m.cmd {
+            match std.text.lower(std.text.from_scalar(ch)) {
+                "a" => .Some(.All)
+                "c" => .Some(.Copy)
+                "x" => .Some(.Cut)
+                "v" => .Some(.Paste)
+                "z" => .Some(if m.shift { .Redo } else { .Undo })
+                "y" => .Some(.Redo)
+                "b" => .Some(.Wrap { sign: "**" })
+                "i" => .Some(.Wrap { sign: "*" })
+                "s" => .Some(.Save)
+                _ => .None
+            }
+        } else { .None }
+        _ => .None
+    }
+}
+
+fn State.add_op(mut s: State, op: Op) {
+    let path = s.path()
+    if s.may_edit && !path.is_empty() { s.ops.push((path, op.clone())) }
+}
+
+fn State.draft_at(s: State, path: str) -> Option<u64> { s.drafts.find_index() { d => d.path == path } }
+
+/// The draft of the note on show.
+fn State.open_draft(s: State) -> Option<u64> { if s.may_edit { s.draft_at(s.reader.page.path) } else { .None } }
+
+/// The cursor leaves the note, and what was typed is saved at once.
+fn State.stop_writing(mut s: State) {
+    s.editing = false
+    s.press = Press {}
+    if s.open_draft() is .Some(i) { s.drafts[i].due_ns = 1 }
+}
+
+/// Opens the note at `path` for writing, with what was typed in it before.
+fn State.read_draft(mut s: State, path: str, view: f32) needs { vault.Files } {
+    s.editing = false
+    s.shown = Shown {}
+    let known = s.draft_at(path)
+    match vault.read_note(s.lib.root, path) {
+        .Ok(src) => {
+            if known is .Some(i) {
+                if s.drafts[i].hear(.Some(src.clone())) is .Newer { s.drafts[i].replace_all(src) }
+            } else { s.drafts.push(Draft.new(path, src)) }
+        }
+        .Err(why) => {
+            // What was typed stays, also when the file is gone.
+            let keep = why is .Missing { .. } && known is .Some(i) && s.drafts[i].is_dirty()
+            if keep && known is .Some(i) { let _ = s.drafts[i].hear(.None) } else {
+                s.drafts.retain() { d => d.path != path }
+                s.reader = Reader.say(cannot_show(why))
+                return
+            }
+        }
+    }
+    let i = s.draft_at(path) ?? return
+    let page = make_page(s.drafts[i].note, path, s.lib, .None, mut s.inside)
+    s.reader = if page.note.blocks.is_empty() { Reader.say("This note is empty. Click here to write.") } else { Reader.open(move page, view, s.look) }
+    s.shown.rev = .Some(s.drafts[i].doc.rev())
+}
+
+/// Looks at the open note's file again. False when the note has to be opened afresh.
+fn State.hear_disk(mut s: State) -> bool needs { vault.Files } {
+    let path = s.path()
+    if s.reader.page.path != path { return false }
+    let i = s.open_draft() ?? return false
+    match vault.read_note(s.lib.root, path) {
+        .Ok(src) => {
+            if s.drafts[i].hear(.Some(src.clone())) is .Newer {
+                let spot = s.reader.spot()
+                s.drafts[i].replace_all(src)
+                s.show_draft(i, true)
+                s.reader.goal = .Some(spot.find_in(s.reader.prints))
+                return true
+            }
+        }
+        .Err(_) => {
+            if !s.drafts[i].is_dirty() && !s.editing { return false }
+            let _ = s.drafts[i].hear(.None)
+        }
+    }
+    // Links and embeds may lead elsewhere now.
+    s.show_draft(i, true)
+    true
+}
+
+/// Brings the reader up to date with the draft. `always` also when the text is the same.
+fn State.show_draft(mut s: State, i: u64, always: bool) needs { vault.Files } {
+    let raw: Option<(u64, u64)> = if s.editing { .Some(s.drafts[i].raw_range()) } else { .None }
+    let want = Shown { rev: .Some(s.drafts[i].doc.rev()), raw }
+    if want == s.shown && !always { return }
+    s.shown = want
+    let part: Option<RawPart> = match raw { .Some((from, to)) => .Some(RawPart { from, to, text: s.drafts[i].text()[from..to].clone() }), .None => .None }
+    let page = make_page(s.drafts[i].note, s.drafts[i].path, s.lib, part, mut s.inside)
+    let view = s.note_view()
+    if page.note.blocks.is_empty() {
+        let path = s.drafts[i].path.clone()
+        s.reader = Reader.say("This note is empty. Click here to write.")
+        s.reader.page.path = path
+        return
+    }
+    s.reader.change(move page, view, s.look)
+}
+
+/// Does everything that was asked since the last frame, in order.
+pub fn State.run_ops(mut s: State) needs { vault.Files, Ruler, Board } {
+    if s.ops.is_empty() { return }
+    let ops: Vec<(str, Op)> = []
+    std.mem.swap(mut ops, mut s.ops)
+    let done = false
+    let here = s.path()
+    for (path, op) in move ops {
+        let i: Option<u64> = if s.reader.page.path == path { s.open_draft() } else { .None }
+        if i is .Some(at) {
+            s.run_op(at, op)
+            done = true
+        } else if path == here && s.wanted is .Some(_) { s.ops.push((path, op)) }
+    }
+    if !done { return }
+    let i = s.open_draft() ?? return
+    // Typed just before another note was opened: this one is left, so it is saved at once.
+    if s.drafts[i].path != here { s.drafts[i].due_ns = 1 }
+    s.lay_draft(i)
+    s.follow_caret(i)
+}
+
+/// Shows the draft as it is now, with its rows laid out. When only the cursor moved to another piece, it stays at
+/// its height on the screen, and the text around it moves instead.
+fn State.lay_draft(mut s: State, i: u64) needs { vault.Files, Ruler } {
+    let raw: Option<(u64, u64)> = if s.editing { .Some(s.drafts[i].raw_range()) } else { .None }
+    let moved = s.shown.rev == .Some(s.drafts[i].doc.rev()) && s.shown.raw != raw
+    let hold: Option<f32> = if moved { s.caret_height(i) } else { .None }
+    s.show_draft(i, false)
+    let (width, view) = (s.note_width(), s.note_view())
+    s.reader.prepare(width, view, s.pics, s.kind, s.look)
+    if hold is .Some(y) && y >= 0.0 && y <= view && s.caret_height(i) is .Some(now) {
+        let _ = s.reader.list.scroll_by(now - y)
+        s.reader.prepare(width, view, s.pics, s.kind, s.look)
+    }
+}
+
+/// How far below the top of the view the cursor is.
+priv fn State.caret_height(mut s: State, i: u64) -> Option<f32> needs { Ruler } {
+    if s.reader.rows.is_empty() { return .None }
+    let p = s.reader.point_of(s.drafts[i].sel.caret, s.drafts[i].text(), s.pics, s.kind, s.look) ?? return .None
+    .Some(ui.engine.points(s.reader.list.rows.top(p.row) - s.reader.list.offset()) + p.y)
+}
+
+/// Scrolls just far enough to show the cursor.
+priv fn State.follow_caret(mut s: State, i: u64) needs { Ruler } {
+    if !s.editing { return }
+    let view = s.note_view()
+    let y = s.caret_height(i) ?? return
+    let line = s.look.text.body.line
+    if y < line { let _ = s.reader.list.scroll_by(y - line) }
+    else if y > view - 2.0 * line { let _ = s.reader.list.scroll_by(y - view + 2.0 * line) }
+    let width = s.note_width()
+    s.reader.prepare(width, view, s.pics, s.kind, s.look)
+}
+
+/// Places the cursor and the chosen text for the next frame.
+fn State.mark_draft(mut s: State) needs { Ruler } {
+    if !s.editing || s.reader.rows.is_empty() {
+        s.reader.caret = .None
+        s.reader.glow = []
+        return
+    }
+    let i = s.open_draft() ?? return
+    s.reader.mark_places(s.drafts[i], s.pics, s.kind, s.look)
+}
+
+/// The byte under a point of the view.
+priv fn State.byte_under(mut s: State, i: u64, x: f32, y: f32) -> u64 needs { Ruler } {
+    let down = ui.engine.points(s.reader.list.offset()) + y
+    s.reader.byte_at(x, down, s.drafts[i].text(), s.pics, s.kind, s.look)
+}
+
+/// A pointer that moved less than this since it went down did not mean to choose text.
+const STILL: f32 = 4.0
+
+priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, Board } {
+    let rev = s.drafts[i].doc.rev()
+    match op {
+        .Press { x, y, clicks, extend } => {
+            s.lay_draft(i)
+            let at = s.byte_under(i, x, y)
+            s.press = Press { held: s.press.held, x, y }
+            let more = extend && s.editing
+            s.editing = true
+            s.drafts[i].go(at, more)
+            s.drafts[i].wish_x = .None
+            if clicks == 2 {
+                let (a, b) = s.drafts[i].word_at(s.drafts[i].sel.caret)
+                s.drafts[i].go(a, false)
+                s.drafts[i].go(b, true)
+            } else if clicks > 2 {
+                let (a, b) = note.line_around(s.drafts[i].text(), s.drafts[i].sel.caret)
+                s.drafts[i].go(a, false)
+                s.drafts[i].go(b, true)
+            }
+        }
+        .Drag { x, y } => {
+            if !s.press.moved && std.f32.abs(x - s.press.x) < STILL && std.f32.abs(y - s.press.y) < STILL { return }
+            s.press.moved = true
+            s.lay_draft(i)
+            // Beyond the edge, the note scrolls along.
+            let view = s.note_view()
+            if y < 0.0 || y > view {
+                let _ = s.reader.list.scroll_by(std.num.clamp(if y < 0.0 { y } else { y - view }, -60.0, 60.0))
+                s.reader.prepare(s.note_width(), view, s.pics, s.kind, s.look)
+            }
+            let at = s.byte_under(i, x, std.num.clamp(y, 0.0, view))
+            s.drafts[i].go(at, true)
+        }
+        .Release => ()
+        .Go { way, extend, word } => s.go(i, way, extend, word)
+        .Type { text } => s.drafts[i].type_text(text)
+        .Enter => s.drafts[i].enter()
+        .Erase { back, word } => s.drafts[i].erase(back, word)
+        .Indent { back } => s.drafts[i].indent(back)
+        .Wrap { sign } => s.drafts[i].wrap(sign)
+        .All => {
+            let end = s.drafts[i].doc.len()
+            s.drafts[i].go(0, false)
+            s.drafts[i].go(end, true)
+        }
+        .Copy => { if s.drafts[i].has_selection() { Board.write(s.drafts[i].selected()) } }
+        .Cut => {
+            if s.drafts[i].has_selection() {
+                Board.write(s.drafts[i].selected())
+                s.drafts[i].cut()
+            }
+        }
+        .Paste => s.drafts[i].paste(Board.read())
+        .Undo => s.drafts[i].undo()
+        .Redo => s.drafts[i].redo()
+        .Tick { start } => {
+            let found = s.drafts[i].note.blocks.find_index() { b => b.start == start && b.marker is .Task { .. } }
+            if found is .Some(b) { s.drafts[i].tick(b) }
+        }
+        .Begin => {
+            if !s.editing {
+                s.lay_draft(i)
+                // Where the cursor was, if that can be seen, or else at the top of the view.
+                let seen = s.caret_height(i) is .Some(y) && y >= 0.0 && y < s.note_view()
+                if !seen {
+                    let at = s.byte_under(i, 0.0, 2.0 * s.look.text.body.line)
+                    s.drafts[i].go(at, false)
+                }
+                s.editing = true
+            }
+        }
+        .Leave => {
+            if s.drafts[i].has_selection() {
+                let at = s.drafts[i].sel.caret
+                s.drafts[i].go(at, false)
+            }
+            s.lay_draft(i)
+            s.editing = false
+            s.drafts[i].due_ns = 1
+        }
+        .Save => { s.drafts[i].due_ns = 1 }
+    }
+    if s.drafts[i].doc.rev() != rev {
+        s.drafts[i].touch(s.now)
+        s.touched = true
+        s.copied = .None
+    }
+}
+
+priv fn State.go(mut s: State, i: u64, way: Way, extend: bool, word: bool) needs { vault.Files, Ruler } {
+    let at = s.drafts[i].sel.caret
+    match way {
+        .Left | .Right => {
+            let back = way is .Left
+            // An arrow first gives up the choice, at its near side.
+            let to = if s.drafts[i].has_selection() && !extend && !word { if back { s.drafts[i].low() } else { s.drafts[i].high() } } else { s.drafts[i].beside(at, back, word) }
+            s.drafts[i].go(s.drafts[i].over_gap(to, back), extend)
+            s.drafts[i].wish_x = .None
+        }
+        .Top | .Bottom => {
+            let to = if way is .Top { 0 } else { s.drafts[i].doc.len() }
+            s.drafts[i].go(to, extend)
+            s.drafts[i].wish_x = .None
+        }
+        _ => {
+            s.lay_draft(i)
+            let here = s.reader.point_of(at, s.drafts[i].text(), s.pics, s.kind, s.look) ?? return
+            let x = s.drafts[i].wish_x ?? here.x
+            let to = match way {
+                .Start | .End => s.reader.line_side(here, way is .End, s.drafts[i].text(), s.pics, s.kind, s.look)
+                .Up | .Down => match s.reader.byte_beside(here, x, way is .Up, s.drafts[i].text(), s.pics, s.kind, s.look) {
+                    .Some(b) => b
+                    .None => if way is .Up { 0 } else { s.drafts[i].doc.len() }
+                }
+                _ => {
+                    let y = s.caret_height(i) ?? 0.0
+                    let by = s.note_view() * if way is .PageUp { -0.9 } else { 0.9 }
+                    let _ = s.reader.list.scroll_by(by)
+                    s.reader.prepare(s.note_width(), s.note_view(), s.pics, s.kind, s.look)
+                    s.byte_under(i, x, std.num.clamp(y, 0.0, s.note_view() - 1.0))
+                }
+            }
+            s.drafts[i].go(to, extend)
+            s.drafts[i].wish_x = if way is .Start | .End { .None } else { .Some(x) }
+        }
+    }
+}
+
+/// The empty lines between two pieces are not on show, so the cursor passes over them.
+fn Draft.over_gap(d: Draft, at: u64, back: bool) -> u64 {
+    match d.note.piece_at(at) {
+        .Ok(_) => at
+        .Err(next) => {
+            // An empty line that was begun by hand is on show.
+            let raw = d.raw_range()
+            if at >= raw.0 && at <= raw.1 { return at }
+            if back { if next > 0 { d.note.pieces[next - 1].end } else { at } } else if next < d.note.pieces.len() { d.note.pieces[next].start } else { at }
+        }
+    }
+}
+
+/// The notes to save now. `all` also takes those that were typed in just now.
+pub fn State.take_saves(mut s: State, all: bool) -> Vec<SaveJob> {
+    let out: Vec<SaveJob> = []
+    let now = s.now
+    for d in mut s.drafts { if d.take_save(now, all) is .Some(job) { out.push(move job) } }
+    // Notes that were only read need not be remembered for ever.
+    let here = s.path()
+    if s.drafts.len() > 40 { s.drafts.retain() { d => d.path == here || d.is_dirty() || d.sending is .Some(_) } }
+    out
+}
+
+pub fn State.is_saving(s: State) -> bool {
+    for d in s.drafts { if d.sending is .Some(_) { return true } }
+    false
+}
+
+pub fn State.save_done(mut s: State, job: SaveJob, outcome: save.Outcome) {
+    let now = s.now
+    if s.draft_at(job.path) is .Some(i) { s.drafts[i].saved(job, outcome, now) }
+}
+
+/// How a save went, on its way back from the thread that did it.
+pub struct SaveAnswer { job: SaveJob, outcome: save.Outcome }
+
+/// Runs on its own thread, because a disk can be slow: writes one note after another until the channel closes.
+pub fn write_notes(jobs: std.sync.Channel<SaveJob>, done: std.sync.Channel<SaveAnswer>) needs { save.Notes } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let outcome = save.Notes.write(job.path, job.base, job.text, job.keep)
+        if done.send(SaveAnswer { job: move job, outcome: move outcome }) is .Err(_) { return }
+    }
+}
+
+/// Before the app closes: whatever could not be saved in its place becomes a note next to it, or at least a backup.
+/// Returns what to tell the user.
+pub fn State.rescue(mut s: State) -> Vec<str> needs { save.Notes } {
+    let out: Vec<str> = []
+    for d in s.drafts {
+        if !d.is_dirty() { continue }
+        let text = d.doc.to_str()
+        match spare_copy(d.path, text) {
+            .Some(path) => out.push("${d.path} was changed by another program or could not be saved. Your version is in $path.")
+            .None => {
+                let kept = save.Notes.keep(d.path, text) is .Done
+                out.push(if kept { "${d.path} could not be saved. Your version is in the backup folder." } else { "${d.path} could not be saved: ${d.trouble}." })
+            }
+        }
+    }
+    out
+}
+
+/// Writes `text` as a new note beside `path`, and returns its path.
+pub fn spare_copy(path: str, text: str) -> Option<str> needs { save.Notes } {
+    let stem = path[0..path.len() - 3].clone()
+    for n in 1..100 {
+        let to = if n == 1 { "$stem (my version).md" } else { "$stem (my version $n).md" }
+        if save.Notes.create(to, text) is .Done { return .Some(to) }
+    }
+    .None
+}

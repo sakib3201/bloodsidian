@@ -298,15 +298,28 @@ priv fn trace_text(src: view str, from: u64, to: u64, plain: str, code: bool) ->
     out
 }
 
-/// The byte of the text that stands at or before `at` in the file. `places` comes from `trace`.
+/// The byte of the text in front of which the cursor stands when it is at `at` in the file. `places` comes from `trace`.
 pub fn find_in_text(places: Vec<u64>, at: u64) -> u64 {
     let lo: u64 = 0
     let hi = places.len()
     while lo < hi {
         let mid = (lo + hi) / 2
-        if places[mid] <= at { lo = mid + 1 } else { hi = mid }
+        if places[mid] < at { lo = mid + 1 } else { hi = mid }
     }
-    if lo == 0 { 0 } else { lo - 1 }
+    std.num.min(lo, std.num.max(places.len(), 1) - 1)
+}
+
+/// A line of the file as it can be drawn, and the place of each of its bytes. Tabs become spaces.
+pub fn raw_line(line: view str, from: u64) -> (str, Vec<u64>) {
+    let places: Vec<u64> = Vec.with_capacity(line.len() + 1)
+    for i in 0..line.len() {
+        let wide: u64 = if line.byte(i) == '\t' { 4 } else { 1 }
+        for _ in 0..wide { places.push(from + i) }
+    }
+    places.push(from + line.len())
+    let shown = line.to_owned()
+    if shown.contains("\t") { shown = shown.replace("\t", "    ") }
+    (move shown, move places)
 }
 
 /// Where the box of the task that starts with block `b` keeps its mark: the byte between `[` and `]`.

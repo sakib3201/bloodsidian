@@ -34,6 +34,12 @@ pub enum Msg {
     QuickPick { hit: u64 }
     QuickEnter
     QuickClose
+    /// Something done to the text. It waits until the next frame, because it may need to know where letters are.
+    Edit { op: Op }
+    /// Starts writing where the view is.
+    Begin
+    /// The box of the task at byte `start` was clicked.
+    Tick { start: u64 }
 }
 
 /// A note to load before the next frame, and where to go in it.
@@ -67,6 +73,20 @@ pub struct State {
     over: bool = false
     /// Something worth saving has changed.
     touched: bool = false
+    /// Whether notes may be changed at all.
+    may_edit: bool = false
+    /// The cursor is in the note.
+    editing: bool = false
+    /// Every note that was opened for writing. A note keeps its undo and what could not be saved.
+    drafts: Vec<Draft> = []
+    /// What to do to which note, in the order it came.
+    ops: Vec<(str, Op)> = []
+    /// The notes that are shown inside others, so that they are not read again after every key.
+    inside: std.Map<str, note.Note> = std.Map.new()
+    shown: Shown = Shown {}
+    press: Press = Press {}
+    /// The clock at the last look, in nanoseconds.
+    now: u64 = 0
     width: f32
     height: f32
     look: theme.Theme = theme.Theme.dark()
@@ -148,6 +168,7 @@ priv fn State.keep_reading(mut s: State) -> Place {
 /// Opens a note, in a new tab if `tab`. `part` is a heading or `^name`; without one, reading goes on where it stopped.
 pub fn State.open(mut s: State, path: str, part: str, tab: bool) {
     let here = s.keep_reading()
+    s.stop_writing()
     s.touched = true
     s.over = false
     if s.tabs.is_empty() {
@@ -173,6 +194,7 @@ priv fn State.want_active(mut s: State) {
 priv fn State.travel(mut s: State, back: bool) {
     if s.tabs.is_empty() { return }
     let here = s.keep_reading()
+    s.stop_writing()
     let .Some(to) = s.tabs[s.active].travel(move here, back) else { return }
     s.tabs[s.active].path = to.path.clone()
     s.touched = true
@@ -183,6 +205,7 @@ priv fn State.travel(mut s: State, back: bool) {
 priv fn State.switch_to(mut s: State, at: u64) {
     if at >= s.tabs.len() || at == s.active { return }
     let _ = s.keep_reading()
+    s.stop_writing()
     s.active = at
     s.touched = true
     s.want_active()
@@ -191,6 +214,7 @@ priv fn State.switch_to(mut s: State, at: u64) {
 priv fn State.close_tab(mut s: State) {
     if s.tabs.is_empty() { return }
     let _ = s.keep_reading()
+    s.stop_writing()
     try { let _ = s.tabs.remove(s.active)? } catch { std.NotFound { .. } => return }
     s.touched = true
     if s.tabs.is_empty() {
@@ -254,12 +278,20 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
 }
 
 priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault.Files } {
-    s.reader = match vault.read_note(s.lib.root, path) {
-        .Ok(src) => Reader.open(read_page(src, path, s.lib), view, s.look)
-        .Err(.Missing { why }) => Reader.say("Cannot show this note: $why.")
-        .Err(.NotText) => Reader.say("Cannot show this note: it is not valid text.")
+    if s.may_edit { s.read_draft(path, view) } else {
+        s.reader = match vault.read_note(s.lib.root, path) {
+            .Ok(src) => Reader.open(read_page(src, path, s.lib), view, s.look)
+            .Err(why) => Reader.say(cannot_show(why))
+        }
     }
     s.reader.page.path = path.clone()
+}
+
+fn cannot_show(why: vault.ReadError) -> str {
+    match why {
+        .Missing { why } => "Cannot show this note: $why."
+        .NotText => "Cannot show this note: it is not valid text."
+    }
 }
 
 /// Takes in changes on disk. The place in the note, the open folders and the folded callouts stay as they are.
@@ -269,6 +301,7 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
     let hint = hint_for(s.lib.root, all)
     s.lib = Library.new(s.lib.root, all)
+    s.inside = std.Map.new()
     s.tree = Tree.new(move all.entries)
     s.tree.set_open(folders)
     if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
@@ -279,6 +312,7 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
         return
     }
     if s.wanted is .Some(_) { return }
+    if s.may_edit && s.hear_disk() { return }
     let spot = s.reader.spot()
     let folded = s.reader.folded.clone()
     let was_shown = s.reader.message.is_empty()
@@ -297,6 +331,7 @@ pub fn State.prepare(mut s: State) needs { Ruler } {
     let width = s.note_width()
     let view = s.note_view()
     s.reader.prepare(width, view, s.pics, s.kind, s.look)
+    s.mark_draft()
     s.reader.want_pictures(mut s.pics)
 }
 
@@ -441,7 +476,22 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             let hit = s.quick.chosen
             s.pick(hit)
         }
-        .QuickClose => { s.quick.on = false }
+        .QuickClose => {
+            s.quick.on = false
+            if s.editing { cmds.focus(note_field()) }
+        }
+        .Edit { op } => {
+            if op is .Press { .. } { s.press.held = true } else if op is .Release { s.press.held = false }
+            if op is .Leave { cmds.focus(ui.Id.none()) }
+            s.add_op(op)
+        }
+        .Begin => {
+            if s.may_edit && !s.path().is_empty() {
+                s.add_op(.Begin)
+                cmds.focus(note_field())
+            }
+        }
+        .Tick { start } => s.add_op(.Tick { start })
     }
     cmds
 }
@@ -465,6 +515,7 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Enter, plain, .QuickEnter)
         return
     }
+    if s.may_edit { v.key(.Char { ch: 'e' }, ctrl, .Begin) }
     v.key(.Tab, ctrl, .NextTab { back: false })
     v.key(.Tab, ctrl_shift, .NextTab { back: true })
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab)
@@ -510,7 +561,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.row("work", ui.Box { h: .Fill }) { mut v =>
                     let gap = s.note_side()
                     v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v => draw_reader(s, mut v) }
-                    v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollNote { dy }), _ => .Pass } }
+                    v.on_input() { move e => note_input(s, e, gap) }
                     if s.shows_sections() { draw_sections(s, mut v) }
                 }
             }

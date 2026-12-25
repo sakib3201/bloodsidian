@@ -147,13 +147,13 @@ test "news from the disk" {
     let .Some(job) = d.take_save(PAUSE_NS, false) else { assert false; return }
     assert job.base == "new\n\none\n\ntwo" && job.keep
     // Its own save comes back through the watcher, before and after the answer.
-    assert d.hear(.Some(job.text)) is .Nothing
+    assert d.hear(.Some(job.text.clone())) is .Nothing
     d.type_text("?")
     d.saved(job, .Done, PAUSE_NS)
-    assert d.is_dirty() && d.hear(.Some(job.text)) is .Nothing && d.clash is .None
+    assert d.is_dirty() && d.hear(.Some(job.text.clone())) is .Nothing && d.clash is .None
     assert d.hear(.Some("theirs")) is .Clashing && d.take_save(9 * PAUSE_NS, true) is .None
     // They took it back.
-    assert d.hear(.Some(job.text)) is .Nothing && d.clash is .None
+    assert d.hear(.Some(job.text.clone())) is .Nothing && d.clash is .None
     assert d.hear(.None) is .Clashing
 }
 

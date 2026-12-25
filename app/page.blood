@@ -88,17 +88,19 @@ priv fn moved(b: note.Block, host: note.Block, first_group: u64, group: u64) -> 
 }
 
 /// Puts the note at `path` in place of `host`.
-priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Library) needs { vault.Files } {
-    let src = match vault.read_note(lib.root, path) {
-        .Ok(s) => s
-        .Err(_) => {
-            let b = host.clone()
-            say_instead(mut b, "Cannot show $path here.")
-            page.note.blocks.push(move b)
-            return
+priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Library, mut inside: std.Map<str, note.Note>) needs { vault.Files } {
+    if !inside.contains(path) {
+        match vault.read_note(lib.root, path) {
+            .Ok(s) => { inside.insert(path.clone(), note.read(s)) }
+            .Err(_) => {
+                let b = host.clone()
+                say_instead(mut b, "Cannot show $path here.")
+                page.note.blocks.push(move b)
+                return
+            }
         }
     }
-    let inner = note.read(src)
+    let inner = inside.get_view(path) ?? return
     let from: u64 = 0
     let end = inner.blocks.len()
     if !part.is_empty() {
@@ -154,11 +156,59 @@ pub fn file_title(path: str) -> str {
     if std.text.lower(name).ends_with(".md") { name[0..name.len() - 3].clone() } else { name }
 }
 
+/// The part of the note that is shown as it is written.
+pub struct RawPart { from: u64, to: u64, text: str }
+
 /// Reads the note in `src`, which stands at `path`, with everything it shows.
 pub fn read_page(src: str, path: str, lib: Library) -> Page needs { vault.Files } {
-    let n = note.read(src)
+    let inside: std.Map<str, note.Note> = std.Map.new()
+    make_page(note.read(src), path, lib, .None, mut inside)
+}
+
+/// The raw part as a block. It looks like what it replaces.
+priv fn raw_block(n: note.Note, raw: RawPart, first: Option<u64>, count: u64) -> note.Block {
+    let kind: note.Kind = match first {
+        .Some(i) => match n.blocks[i].kind {
+            .Heading { level } => .Raw { level, code: false }
+            .Code | .Html | .Table { .. } => .Raw { level: 0, code: count == 1 && n.blocks[i].group is .None }
+            _ => .Raw { level: 0, code: false }
+        }
+        .None => .Raw { level: 0, code: false }
+    }
+    note.Block { kind, start: raw.from, end: raw.to, text: note.Text { plain: raw.text.clone() } }
+}
+
+/// Makes the page for a note that was read before.
+pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mut inside: std.Map<str, note.Note>) -> Page needs { vault.Files } {
     let page = Page { path: path.clone(), note: note.Note { groups: n.groups.clone(), front: n.front } }
-    for b in move n.blocks {
+    let waiting = raw is .Some(_)
+    // The blocks that the raw part stands for.
+    let (from, to) = (0u64, 0u64)
+    if raw is .Some(r) {
+        from = n.blocks.len()
+        for p in 0..n.pieces.len() {
+            let last = if p + 1 < n.pieces.len() { n.pieces[p + 1].block } else { n.blocks.len() }
+            if n.pieces[p].start >= r.from && n.pieces[p].start <= r.to {
+                from = n.pieces[p].block
+                to = last
+                break
+            }
+            if n.pieces[p].start > r.to {
+                from = n.pieces[p].block
+                to = from
+                break
+            }
+        }
+        if from == n.blocks.len() { to = from }
+    }
+    for i in 0..=n.blocks.len() {
+        if waiting && i == from && raw is .Some(r) {
+            waiting = false
+            page.note.blocks.push(raw_block(n, r, if to > from { .Some(from) } else { .None }, to - from))
+        }
+        if i == n.blocks.len() { break }
+        if raw is .Some(_) && i >= from && i < to { continue }
+        let b = n.blocks[i].clone()
         check_links(mut b.text, path, lib)
         for c in mut b.cells { check_links(mut c, path, lib) }
         if !(b.kind is .Embed) {
@@ -170,7 +220,7 @@ pub fn read_page(src: str, path: str, lib: Library) -> Page needs { vault.Files 
                 b.target = p
                 page.note.blocks.push(move b)
             }
-            .Note { path: p, part } => put_note(mut page, b, p, part, lib)
+            .Note { path: p, part } => put_note(mut page, b, p, part, lib, mut inside)
             .Nothing { why } => {
                 say_instead(mut b, why)
                 page.note.blocks.push(move b)

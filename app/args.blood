@@ -1,12 +1,13 @@
-/// The command line: `bloodsidian [FOLDER] [--note PATH] [--shot out.png | --check] [--size 1200x800] [--no-motion]`.
+/// The command line: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check] [--size 1200x800] [--no-motion]`.
 /// A picture may also show the section list, with `--sections`, or quick open, with `--quick TEXT`.
 namespace bloodsidian
 
 /// `note` is relative to `root`. With `shot`, a picture is written there and no window opens.
 /// Without a size, `w` and `h` are 0: then the last one is used.
+/// With `edit`, notes may be changed; without it the app only reads.
 /// With `check`, the app opens every note and times itself, also without a window.
 @derive(Eq, Show)
-pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, still: bool = false, off_screen: u64 = 0, sections: bool = false, quick: Option<str> = .None, w: f32 = 0.0, h: f32 = 0.0 }
+pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, edit: bool = false, still: bool = false, off_screen: u64 = 0, sections: bool = false, quick: Option<str> = .None, w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn side(text: str) -> Option<f32> {
     let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
@@ -24,8 +25,8 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
             i += 1
             continue
         }
-        if name == "--check" || name == "--no-motion" || name == "--sections" {
-            if name == "--check" { out.check = true } else if name == "--sections" { out.sections = true } else { out.still = true }
+        if name == "--check" || name == "--edit" || name == "--no-motion" || name == "--sections" {
+            if name == "--check" { out.check = true } else if name == "--edit" { out.edit = true } else if name == "--sections" { out.sections = true } else { out.still = true }
             i += 1
             continue
         }

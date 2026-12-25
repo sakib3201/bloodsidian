@@ -12,6 +12,9 @@ pub struct Row {
     pad_top: f32 = 0.0
     pad_bottom: f32 = 0.0
     laid: bool = false
+    /// The height of the content alone, once it is laid out, and the width it had.
+    tall: f32 = 0.0
+    room: f32 = 0.0
     placed: Vec<rich.Placed> = []
     /// Where each table column starts, and where the last one ends.
     cols: Vec<f32> = []
@@ -35,7 +38,16 @@ pub struct Reader {
     prints: Vec<u32> = []
     /// Where to go once the rows there are laid out.
     goal: Option<state.Spot> = .None
+    /// Lines of raw text that were laid out before. Typing changes one line, and the others need no new work.
+    lines: std.Map<str, rich.Placed> = std.Map.new()
+    /// The cursor, and what is chosen: rows, and places in them.
+    caret: Option<Mark> = .None
+    glow: Vec<Mark> = []
 }
+
+/// Something drawn at a place in a row.
+@derive(Copy)
+pub struct Mark { row: u64, at: ui.Rect }
 
 pub fn Reader.say(message: str) -> Reader { Reader { list: empty_list(), message: message.clone() } }
 
@@ -59,12 +71,14 @@ priv fn space_above(b: note.Block, before: Option<note.Block>, look: theme.Theme
     let .Some(p) = before else { return s.note_top }
     let below = match p.kind {
         .Heading { level } => if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
+        .Raw { level, .. } => if level == 0 { s.block } else if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
         // A title belongs to what follows it, unless its callout is folded.
         .Title => if b.group == p.group || b.quote > p.quote { s.tight } else { s.block }
         _ => if (p.tight || b.tight) && b.depth > 0 { s.tight } else { s.block }
     }
     let above = match b.kind {
         .Heading { level } => if p.kind is .Title { 0.0 } else if level <= 2 { s.heading2_above } else { s.heading3_above }
+        .Raw { level, .. } => if level == 0 { 0.0 } else if level <= 2 { s.heading2_above } else { s.heading3_above }
         _ => 0.0
     }
     std.num.max(below, above)
@@ -77,17 +91,87 @@ priv fn guess_height(b: note.Block, look: theme.Theme) -> f32 {
         .Code => b.text.plain.lines().len().to_f32() * t.code.line + 2.0 * look.space.code_pad
         .Rule => look.space.rule
         .Table { .. } => t.table.line + 2.0 * look.space.cell_y
+        .Raw { code, level } => (b.text.plain.lines().len() + 1).to_f32() * (if code { t.code.line } else if level > 0 { look.heading(level).line } else { t.body.line })
         _ => (b.text.plain.len() / 150 + 1).to_f32() * t.body.line
     }
 }
 
 pub fn Reader.open(move page: Page, view: f32, look: theme.Theme) -> Reader {
     if page.note.blocks.is_empty() { return Reader.say("This note is empty.") }
-    let folded = [match g.kind { .Callout { open, .. } => !open, _ => false } for g in page.note.groups]
-    let prints = [state.print_of(if b.cells.is_empty() { b.text.plain } else { b.cells[0].plain }) for b in page.note.blocks]
+    let folded = [starts_folded(g) for g in page.note.groups]
+    let prints = [print_of_block(b) for b in page.note.blocks]
     let r = Reader { page: move page, list: empty_list(), folded, prints }
     r.build(view, look)
     r
+}
+
+priv fn starts_folded(g: note.Group) -> bool { g.kind is .Callout { open, .. } && !open }
+
+priv fn print_of_block(b: note.Block) -> u32 { state.print_of(if b.cells.is_empty() { b.text.plain } else { b.cells[0].plain }) }
+
+/// Whether two blocks are drawn alike. Where they stand in the file does not matter.
+priv fn is_alike(a: note.Block, b: note.Block) -> bool {
+    a.kind == b.kind && a.marker == b.marker && a.depth == b.depth && a.quote == b.quote && a.tight == b.tight && a.target == b.target && a.info == b.info
+        && a.text == b.text && a.cells == b.cells && a.aligns == b.aligns
+}
+
+/// Shows a changed page. Blocks that stayed the same keep their layout, and the view stays where it is.
+pub fn Reader.change(mut r: Reader, move page: Page, view: f32, look: theme.Theme) {
+    let offset = r.list.offset()
+    let old: Vec<note.Block> = []
+    std.mem.swap(mut old, mut r.page.note.blocks)
+    let groups: Vec<note.Group> = []
+    std.mem.swap(mut groups, mut r.page.note.groups)
+    let rows: Vec<Row> = []
+    std.mem.swap(mut rows, mut r.rows)
+    r.page = move page
+    r.message = ""
+    let n = r.page.note.blocks.len()
+    let least = std.num.min(old.len(), n)
+    let head: u64 = 0
+    while head < least && is_alike(old[head], r.page.note.blocks[head]) { head += 1 }
+    let tail: u64 = 0
+    while tail < least - head && is_alike(old[old.len() - 1 - tail], r.page.note.blocks[n - 1 - tail]) { tail += 1 }
+    // Callouts before and after the change stay folded or open.
+    let folded = [starts_folded(g) for g in r.page.note.groups]
+    let all = folded.len()
+    let few = std.num.min(all, groups.len())
+    let same: u64 = 0
+    while same < few && groups[same].kind == r.page.note.groups[same].kind {
+        folded[same] = r.folded[same]
+        same += 1
+    }
+    let back: u64 = 0
+    while back < few - same && groups[groups.len() - 1 - back].kind == r.page.note.groups[all - 1 - back].kind {
+        folded[all - 1 - back] = r.folded[groups.len() - 1 - back]
+        back += 1
+    }
+    r.folded = move folded
+    let prints: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n {
+        prints.push(if i < head { r.prints[i] } else if i >= n - tail { r.prints[old.len() - (n - i)] } else { print_of_block(r.page.note.blocks[i]) })
+    }
+    r.prints = move prints
+    r.build_rows(look)
+    // Both lists of rows are in the order of their blocks.
+    let at: u64 = 0
+    for i in 0..r.rows.len() {
+        let block = r.rows[i].block
+        if block >= head && block < n - tail { continue }
+        let was = if block < head { block } else { old.len() - (n - block) }
+        while at < rows.len() && (rows[at].block < was || (rows[at].block == was && rows[at].line < r.rows[i].line)) { at += 1 }
+        if at == rows.len() { break }
+        if rows[at].block != was || rows[at].line != r.rows[i].line || !rows[at].laid { continue }
+        let (left, right) = r.sides(r.page.note.blocks[block], look)
+        if r.width - left - right != rows[at].room { continue }
+        r.rows[i].laid = true
+        r.rows[i].tall = rows[at].tall
+        r.rows[i].room = rows[at].room
+        std.mem.swap(mut r.rows[i].placed, mut rows[at].placed)
+        std.mem.swap(mut r.rows[i].cols, mut rows[at].cols)
+    }
+    r.build_list(view, look)
+    let _ = r.list.scroll_to(offset)
 }
 
 /// Whether a folded callout hides this block. Its own title stays on show.
@@ -103,8 +187,12 @@ priv fn Reader.hidden(r: Reader, b: note.Block) -> bool {
 
 /// Makes the rows from the blocks, after opening a note or folding a callout.
 priv fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
+    r.build_rows(look)
+    r.build_list(view, look)
+}
+
+priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
     let rows: Vec<Row> = []
-    let heights: Vec<i64> = []
     let groups = r.page.note.groups.len()
     let spans: Vec<Span> = [Span {} for _ in 0..groups]
     for g in 0..groups {
@@ -143,14 +231,19 @@ priv fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
         }
     }
     for g in 0..groups { if spans[g].seen && is_box(r.page.note.groups[g].kind) { rows[spans[g].last].pad_bottom += look.space.box_y } }
-    for row in rows {
-        heights.push(ui.engine.units(row.above + row.pad_top + row.pad_bottom + guess_height(r.page.note.blocks[row.block], look)))
+    r.rows = move rows
+    r.spans = move spans
+}
+
+priv fn Reader.build_list(mut r: Reader, view: f32, look: theme.Theme) {
+    let heights: Vec<i64> = []
+    for row in r.rows {
+        let tall = if row.laid { row.tall } else { guess_height(r.page.note.blocks[row.block], look) }
+        heights.push(ui.engine.units(row.above + row.pad_top + row.pad_bottom + tall))
     }
     // The space under the note is a last, empty row.
     heights.push(ui.engine.units(look.space.note_bottom))
-    r.list = ui.VList.from(rows.len() + 2, 0, heights, [false for _ in heights], view, AHEAD)
-    r.rows = move rows
-    r.spans = move spans
+    r.list = ui.VList.from(r.rows.len() + 2, 0, heights, [false for _ in heights], view, AHEAD)
 }
 
 /// Opens or folds a callout. What is at the top of the view stays there.
@@ -177,6 +270,7 @@ priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting 
         .Heading { level } => rich.Setting { size: look.heading(level), bold: true, inline_code }
         .Title => rich.Setting { size: look.text.body, bold: true, inline_code }
         .Code => rich.Setting { size: look.text.code, code: true, inline_code }
+        .Raw { level, code } => if code { rich.Setting { size: look.text.code, code: true, inline_code } } else if level > 0 { rich.Setting { size: look.heading(level), bold: true, inline_code } } else { rich.Setting { size: look.text.body, inline_code } }
         .Table { .. } => rich.Setting { size: look.text.table, bold: line == 0, inline_code }
         _ => rich.Setting { size: look.text.body, inline_code }
     }
@@ -305,14 +399,38 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
     out
 }
 
+/// Lays out raw text, each line of the file on its own. Lines seen before are taken from `known`.
+priv fn lay_raw(b: note.Block, room: f32, mut known: std.Map<str, rich.Placed>, kind: Type, look: theme.Theme) -> Laid needs { Ruler } {
+    let set = setting_of(b, 0, look)
+    let pad = if set.code { look.space.code_pad } else { 0.0 }
+    let width = std.num.max(room, 80.0) - 2.0 * pad
+    let out = Laid { height: 2.0 * pad }
+    if known.len() > 20000 { known = std.Map.new() }
+    for part in b.text.plain.split("\n") {
+        let (line, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
+        let key = "${set.size.size} $width $line"
+        if !known.contains(key) {
+            let text = note.Text { plain: line, marks: note.mark_raw(line, set.code) }
+            known.insert(key.clone(), place(text, set, width, kind))
+        }
+        let p = known.get_cloned(key) ?? continue
+        out.height += p.height()
+        out.placed.push(move p)
+    }
+    out
+}
+
 /// Lays out row `at` and gives the list its height.
-priv fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: theme.Theme) needs { Ruler } {
+fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: theme.Theme) needs { Ruler } {
     let line = r.rows[at].line
     // A table's first row keeps the columns for all of them.
     let first = at - line
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return
     let (left, right) = r.sides(b, look)
-    let laid = lay(b, line, r.rows[first].cols, r.width - left - right, pics, kind, look)
+    let room = r.width - left - right
+    let laid = if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
+    r.rows[at].tall = laid.height
+    r.rows[at].room = room
     let height = laid.height + r.rows[at].above + r.rows[at].pad_top + r.rows[at].pad_bottom
     if r.rows[first].cols.is_empty() { r.rows[first].cols = laid.cols.clone() }
     r.rows[at].placed = move laid.placed
@@ -433,6 +551,7 @@ pub fn Reader.sections(r: Reader) -> Vec<(u64, u64, str)> {
     for i in 0..r.page.note.blocks.len() {
         let b = r.page.note.blocks.get_view(i) ?? break
         if b.kind is .Heading { level } && !r.page.note.is_embedded(b) { out.push((i, level, b.text.plain.clone())) }
+        if b.kind is .Raw { level, .. } && level > 0 { out.push((i, level, b.text.plain.lines()[0].replace("#", "").trim())) }
     }
     out
 }

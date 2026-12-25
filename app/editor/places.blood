@@ -1,0 +1,212 @@
+/// From a point on the screen to a letter in the file, and back.
+namespace bloodsidian
+
+/// A stretch of text in a row: a table cell, a line of raw text, or all of it. `x` and `y` start at the row's corner.
+@derive(Copy)
+priv struct Field { placed: u64, x: f32, y: f32, cell: u64 }
+
+/// Where the cursor stands: a row, one of its fields, a line in it, and the place in the row.
+@derive(Copy)
+pub struct Point { row: u64, field: u64, line: u64, x: f32, y: f32, h: f32 }
+
+priv fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
+    let row = r.rows.get_view(at) ?? return []
+    let b = r.page.note.blocks.get_view(row.block) ?? return []
+    let (left, _) = r.sides(b, look)
+    let top = row.above + row.pad_top
+    let out: Vec<Field> = []
+    match b.kind {
+        .Rule | .Embed => ()
+        .Raw { code, .. } => {
+            let pad = if code { look.space.code_pad } else { 0.0 }
+            let y = top + pad
+            for i in 0..row.placed.len() {
+                out.push(Field { placed: i, x: left + pad, y, cell: 0 })
+                y += row.placed[i].height()
+            }
+        }
+        .Table { cols } => {
+            for i in 0..row.placed.len() { out.push(Field { placed: i, x: left + row.cols[i] + look.space.cell_x, y: top + look.space.cell_y, cell: row.line * cols + i }) }
+        }
+        _ => {
+            let pad = if b.kind is .Code { look.space.code_pad } else { 0.0 }
+            if row.placed.len() == 1 { out.push(Field { placed: 0, x: left + pad, y: top + pad, cell: 0 }) }
+        }
+    }
+    out
+}
+
+/// The text of a field, and where each byte of it stands in the file.
+priv fn Reader.words(r: Reader, at: u64, f: Field, src: view str) -> (str, Vec<u64>) {
+    let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return ("", [0])
+    if b.kind is .Raw { .. } {
+        let from: u64 = 0
+        for _ in 0..f.placed { from = note.next_line(b.text.plain, from) }
+        let (_, to) = note.line_around(b.text.plain, from)
+        return note.raw_line(b.text.plain[from..to], b.start + from)
+    }
+    (if b.cells.is_empty() { b.text.plain.clone() } else { b.cells[f.cell].plain.clone() }, b.trace(src, f.cell))
+}
+
+/// For a block that came from another note: where the embed stands in this one.
+priv fn Reader.host(r: Reader, block: u64) -> Option<u64> {
+    let b = r.page.note.blocks.get_view(block) ?? return .None
+    if !r.page.note.is_embedded(b) { return .None }
+    for back in 0..=block {
+        let t = r.page.note.blocks.get_view(block - back) ?? break
+        if !(t.kind is .Title) { continue }
+        let .Some(g) = t.group else { continue }
+        if r.page.note.groups[g].kind is .Embed { return .Some(t.start) }
+    }
+    .Some(0)
+}
+
+fn Reader.need_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: theme.Theme) needs { Ruler } {
+    if at < r.rows.len() && !r.rows[at].laid { r.lay_row(at, pics, kind, look) }
+}
+
+/// The first row that shows `block`, or the next one on show.
+priv fn Reader.row_of(r: Reader, block: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = r.rows.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if r.rows[mid].block < block { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Where byte `at` of the file is drawn.
+fn Reader.point_of(mut r: Reader, at: u64, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> Option<Point> needs { Ruler } {
+    let found: Option<u64> = .None
+    for i in 0..r.page.note.blocks.len() {
+        let b = r.page.note.blocks.get_view(i) ?? break
+        // Blocks from other notes count their places in those.
+        if b.start > at || (r.page.note.is_embedded(b) && !(b.kind is .Title && r.host(i) is .Some(h) && h == b.start)) { continue }
+        found = .Some(i)
+    }
+    let block = found ?? 0
+    let row = r.row_of(block)
+    if row >= r.rows.len() { return .None }
+    let last = row
+    while last + 1 < r.rows.len() && r.rows[last + 1].block == r.rows[row].block { last += 1 }
+    let best: Option<Point> = .None
+    for i in row..=last {
+        r.need_row(i, pics, kind, look)
+        let fields = r.fields(i, look)
+        for n in 0..fields.len() {
+            let f = fields[n]
+            let (text, places) = r.words(i, f, src)
+            if best is .Some(_) && places[0] > at { continue }
+            let p = r.rows[i].placed.get_view(f.placed) ?? continue
+            let (x, line) = p.point_of(text, note.find_in_text(places, at)) { t, size, face => Ruler.width(t, size, face) }
+            best = .Some(Point { row: i, field: n, line, x: f.x + x, y: f.y + line.to_f32() * p.line, h: p.line })
+        }
+    }
+    if best is .None {
+        // Rules, pictures and other notes have no letters.
+        let top = r.rows[row].above + r.rows[row].pad_top
+        return .Some(Point { row, field: 0, line: 0, x: 0.0, y: top, h: look.text.body.line })
+    }
+    best
+}
+
+/// The byte of the file that is drawn nearest to a point in row `row`. `line` picks a line; without it `y` does.
+priv fn Reader.byte_in_row(mut r: Reader, row: u64, x: f32, y: f32, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> u64 needs { Ruler } {
+    r.need_row(row, pics, kind, look)
+    let block = r.rows[row].block
+    if r.host(block) is .Some(h) { return h }
+    let fields = r.fields(row, look)
+    let start = r.page.note.blocks[block].start
+    if fields.is_empty() { return start }
+    let is_table = r.page.note.blocks[block].kind is .Table
+    let n: u64 = 0
+    for i in 1..fields.len() { if (is_table && x >= fields[i].x - look.space.cell_x) || (!is_table && y >= fields[i].y) { n = i } }
+    let f = fields[n]
+    let (text, places) = r.words(row, f, src)
+    let p = r.rows[row].placed.get_view(f.placed) ?? return start
+    let line = std.num.clamp((y - f.y) / p.line, 0.0, (std.num.max(p.lines, 1) - 1).to_f32()).to_u64()
+    let i = p.byte_near(text, x - f.x, line) { t, size, face => Ruler.width(t, size, face) }
+    places[std.num.min(i, places.len() - 1)]
+}
+
+/// The byte of the file at a point of the note. `y` counts from the note's top.
+fn Reader.byte_at(mut r: Reader, x: f32, y: f32, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> u64 needs { Ruler } {
+    if r.rows.is_empty() { return 0 }
+    let at = r.list.rows.seek(ui.engine.units(std.num.max(y, 0.0))).row
+    if at >= r.rows.len() {
+        // Below the last block: the end of the note.
+        return src.trim_end_view().len()
+    }
+    r.need_row(at, pics, kind, look)
+    let down = y - ui.engine.points(r.list.rows.top(at))
+    r.byte_in_row(at, x, down, src, pics, kind, look)
+}
+
+/// The byte above or below the cursor, as near to `x` as possible. Nothing at the note's first and last line.
+fn Reader.byte_beside(mut r: Reader, from: Point, x: f32, up: bool, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> Option<u64> needs { Ruler } {
+    let here = r.fields(from.row, look)
+    let is_table = r.page.note.blocks[r.rows[from.row].block].kind is .Table
+    if !here.is_empty() {
+        let f = here[std.num.min(from.field, here.len() - 1)]
+        let lines = r.rows[from.row].placed[f.placed].lines
+        let inside = if up { from.line > 0 } else { from.line + 1 < lines }
+        if inside { return .Some(r.byte_in_row(from.row, x, from.y + if up { -0.5 * from.h } else { 1.5 * from.h }, src, pics, kind, look)) }
+        if !is_table && (if up { from.field > 0 } else { from.field + 1 < here.len() }) {
+            return .Some(r.byte_in_row(from.row, x, from.y + if up { -0.5 * from.h } else { 1.5 * from.h }, src, pics, kind, look))
+        }
+    }
+    if up && from.row == 0 { return .None }
+    let to = if up { from.row - 1 } else { from.row + 1 }
+    if to >= r.rows.len() { return .None }
+    r.need_row(to, pics, kind, look)
+    let y = if up { r.rows[to].above + r.rows[to].pad_top + r.rows[to].tall - 1.0 } else { 0.0 }
+    .Some(r.byte_in_row(to, x, y, src, pics, kind, look))
+}
+
+/// The start or end of the line the cursor is on, as it is drawn.
+fn Reader.line_side(mut r: Reader, from: Point, end: bool, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> u64 needs { Ruler } {
+    r.byte_in_row(from.row, if end { 1.0e6 } else { -1.0 }, from.y + from.h / 2.0, src, pics, kind, look)
+}
+
+/// Works out where the cursor and the chosen text are drawn, for the rows on show.
+fn Reader.mark_places(mut r: Reader, d: Draft, pics: Pictures, kind: Type, look: theme.Theme) needs { Ruler } {
+    r.caret = .None
+    r.glow = []
+    let src = d.text()
+    if r.point_of(d.sel.caret, src, pics, kind, look) is .Some(p) {
+        r.caret = .Some(Mark { row: p.row, at: ui.Rect { x: p.x - look.space.caret / 2.0, y: p.y, w: look.space.caret, h: p.h } })
+    }
+    if !d.has_selection() { return }
+    let (low, high) = (d.low(), d.high())
+    let on = r.list.shown()
+    for i in on.first..std.num.min(on.end, r.rows.len()) {
+        let block = r.rows[i].block
+        let b = r.page.note.blocks.get_view(block) ?? continue
+        let (start, end) = match r.host(block) { .Some(h) => (h, h + 1), .None => (b.start, b.end) }
+        if end < low || start >= high { continue }
+        let fields = r.fields(i, look)
+        if fields.is_empty() || r.host(block) is .Some(_) {
+            let top = r.rows[i].above + r.rows[i].pad_top
+            r.glow.push(Mark { row: i, at: ui.Rect { x: 0.0, y: top, w: r.width, h: std.num.max(r.rows[i].tall, 4.0) } })
+            continue
+        }
+        for f in fields {
+            let (text, places) = r.words(i, f, src)
+            if places[0] >= high || places[places.len() - 1] < low { continue }
+            let (a, z) = (note.find_in_text(places, low), note.find_in_text(places, high))
+            let p = r.rows[i].placed.get_view(f.placed) ?? continue
+            let (ax, al) = p.point_of(text, a) { t, size, face => Ruler.width(t, size, face) }
+            let (zx, zl) = p.point_of(text, z) { t, size, face => Ruler.width(t, size, face) }
+            for line in al..=zl {
+                let (from, to) = p.runs_between(line, line + 1)
+                let from_x = if line == al { ax } else if from < to { p.runs[from].x } else { 0.0 }
+                let to_x = if line == zl { zx } else if from < to { p.runs[to - 1].x + p.runs[to - 1].w } else { 0.0 }
+                // The end of a line in the file can be chosen too, and shows as a narrow box.
+                let past = if line == zl && high > places[places.len() - 1] { 6.0 } else { 0.0 }
+                let w = to_x - from_x + past
+                if w > 0.0 { r.glow.push(Mark { row: i, at: ui.Rect { x: f.x + from_x, y: f.y + line.to_f32() * p.line, w, h: p.line } }) }
+            }
+        }
+    }
+}

@@ -17,6 +17,8 @@ pub struct Colors {
     link: u32 = 0x86a8ff
     /// The chosen row in quick open.
     chosen: u32 = 0x1f2740
+    /// The ground of chosen text in a note.
+    selection: u32 = 0x2c4078
     code_type: u32 = 0xc3c3cb
     code_keyword: u32 = 0x7ea2ff
     code_quoted: u32 = 0xd9cf9b
@@ -98,6 +100,8 @@ pub struct Spaces {
     /// What stays visible above a heading after a jump.
     jump: f32 = 24.0
     highlight: f32 = 3.0
+    /// The cursor's width.
+    caret: f32 = 2.0
     quick: f32 = 620.0
     quick_pad: f32 = 8.0
     quick_corner: f32 = 12.0

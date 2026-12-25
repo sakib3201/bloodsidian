@@ -1,4 +1,4 @@
-/// Bloodsidian: a light, native note app. It reads a folder of Markdown notes and cannot change it.
+/// Bloodsidian: a light, native note app. It reads a folder of Markdown notes, and changes them only with `--edit`.
 namespace bloodsidian
 
 /// Everything `main` provides to the rest of the app.
@@ -6,6 +6,7 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     let (kind, missing) = load_fonts(mut sh, font_folder())
     for name in missing { std.sys.Stdio.eprintln("bloodsidian: font not found: $name") }
     let s = State.new(args.root, vault.list_all(args.root), move kind, saved.width, saved.height)
+    s.may_edit = args.edit
     s.restore(saved)
     if !args.note.is_empty() {
         match s.tree.find(args.note) {
@@ -18,9 +19,14 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
 
 /// Loads and lays out whatever the next frame needs. True when a note was loaded.
 fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
-    let loaded = s.load()
-    provide { Ruler.Window(sh.host_handle()) } { s.prepare() }
-    loaded
+    provide { Ruler.Window(sh.host_handle()), Board.Window(sh.host_handle()) } {
+        // Typing belongs to the note that was open when it was typed, so it goes first.
+        s.run_ops()
+        let loaded = s.load()
+        s.run_ops()
+        s.prepare()
+        loaded
+    }
 }
 
 /// Decodes the wanted pictures at once. For pictures and checks, which have no window loop.
@@ -76,7 +82,7 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
     }
 }
 
-priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, Browser } {
+priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, save.Notes, Browser } {
     let name = state.name_for(args.root)
     let saved = sized(args, state.load(name))
     let from = std.perf.now_ns()
@@ -88,12 +94,18 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     let jobs: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
     let done: std.sync.Channel<Decoded> = std.sync.Channel.unbounded<Decoded>()
     let changes: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    let saves: std.sync.Channel<SaveJob> = std.sync.Channel.unbounded<SaveJob>()
+    let saved_ones: std.sync.Channel<SaveAnswer> = std.sync.Channel.unbounded<SaveAnswer>()
     let root = args.root.clone()
     scope {
         let worker = fork { decode_pictures(jobs, done, root) }
         // Without it the app still works; changes on disk then show when a note is opened again.
         let eye = fork { vault.watch_vault(root, changes) }
-        run_loop(mut s, mut sh, args, name, from, jobs, done, changes)
+        let writer = fork { write_notes(saves, saved_ones) }
+        run_loop(mut s, mut sh, args, name, from, jobs, done, changes, saves, saved_ones)
+        finish_saving(mut s, saves, saved_ones)
+        saves.close()
+        writer.join_ok()
         jobs.close()
         changes.close()
         worker.join_ok()
@@ -102,10 +114,12 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     jobs.release()
     done.release()
     changes.release()
+    saves.release()
+    saved_ones.release()
     true
 }
 
-priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, Browser } {
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, Browser } {
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { w.prefer(.Instant) }
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
@@ -119,6 +133,11 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
         s.resize(w.slab.v.vw, w.slab.v.vh)
         let now = std.sys.Clock.now()
+        s.now = now
+        while saved_ones.try_recv() is .Ok(a) {
+            s.save_done(a.job, a.outcome)
+            w.invalidate()
+        }
         while changes.try_recv() is .Ok(path) { burst.add(path, now) }
         if burst.is_due(now) {
             for path in burst.take() { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } }
@@ -143,6 +162,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         for path in s.pics.jobs { let _ = jobs.send(path.clone()) }
         s.pics.jobs = []
+        for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
         run_errands(mut s, mut sh)
         if s.over != pointer {
             pointer = s.over
@@ -169,6 +189,19 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
     if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
+}
+
+/// Saves everything before the app closes, and tells what could not be saved in its place.
+priv fn finish_saving(mut s: State, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>) needs { std.sys.Stdio, save.Notes } {
+    // Twice, because text may have been typed while the last save was on its way.
+    for _ in 0..2 {
+        for job in s.take_saves(true) { let _ = saves.send(job.clone()) }
+        while s.is_saving() {
+            let a = try { saved_ones.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            s.save_done(a.job, a.outcome)
+        }
+    }
+    for line in s.rescue() { std.sys.Stdio.eprintln("bloodsidian: $line") }
 }
 
 priv fn run_errands(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Browser } {
@@ -206,8 +239,16 @@ pub fn main() -> u8 {
             args.root = vault.real_path(args.root)
             if args.check { check_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
                 match state_folder(args.root) {
-                    .Some(folder) => provide { state.Shelf.Disk(folder) } { run_window(args) }
-                    .None => provide { state.Shelf.None } { run_window(args) }
+                    .Some(folder) => provide { state.Shelf.Disk(folder) } {
+                        let backup = "$folder/backup/${state.name_for(args.root)}"
+                        if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
+                        else { provide { save.Notes.ReadOnly } { run_window(args) } }
+                    }
+                    .None => {
+                        // Without a place for backups nothing is changed.
+                        args.edit = false
+                        provide { state.Shelf.None, save.Notes.ReadOnly } { run_window(args) }
+                    }
                 }
             }
         }

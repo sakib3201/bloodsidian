@@ -85,7 +85,7 @@ test "a letter on show is found in the file" {
     let b = read(src).blocks[0].clone()
     assert src[b.trace(src, 3)[0]..].starts_with("two")
     assert src[b.trace(src, 1)[0]..].starts_with("y")
-    assert find_in_text([3, 4, 9, 12], 8) == 1 && find_in_text([3, 4], 0) == 0 && find_in_text([3, 4], 99) == 1
+    assert find_in_text([3, 4, 9, 12], 8) == 2 && find_in_text([3, 4, 9], 4) == 1 && find_in_text([3, 4], 0) == 0 && find_in_text([3, 4], 99) == 1
 }
 
 test "tracing stays inside the block for any text" (seed: u64) {
@@ -130,4 +130,10 @@ test "Markdown being written shows its signs quietly" {
     assert raw_parts("2 * 3 * 4, snake_case_name, 5** ") == ""
     assert raw_parts("é **é") == ""
     assert mark_raw("**x**", true).is_empty()
+}
+
+test "tabs are shown as spaces and keep their place" {
+    let (shown, places) = raw_line("\tx", 10)
+    assert shown == "    x" && places == [10, 10, 10, 10, 11, 12]
+    assert find_in_text(places, 10) == 0 && find_in_text(places, 11) == 4 && find_in_text(places, 12) == 5
 }
