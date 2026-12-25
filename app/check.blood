@@ -52,6 +52,36 @@ priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
     report("frame, all processor work", move cpu)
 }
 
+/// Times typing in the middle of the open note. Nothing is saved, because only the window loop saves.
+priv fn time_typing(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, std.sys.Stdio, vault.Files } {
+    let _ = s.reader.list.scroll_to(s.reader.list.rows.total() / 2)
+    let _ = ready(mut s, sh)
+    w.invalidate()
+    let _ = w.step_host_with(s, mut sh, draw)
+    let (x, y) = (s.side_width() + s.look.space.side + 40.0, s.height / 2.0)
+    w.input_with(mut s, .Down { x, y }, draw, update)
+    w.input_with(mut s, .Up { x, y }, draw, update)
+    let _ = ready(mut s, sh)
+    let _ = w.step_host_with(s, mut sh, draw)
+    if !s.editing {
+        say("typing: the click did not reach the text")
+        return
+    }
+    let times: Vec<u64> = []
+    for n in 0..300 {
+        let from = std.perf.now_ns()
+        if n % 20 == 19 { w.input_with(mut s, .Key { key: .Enter }, draw, update) }
+        else if n % 7 == 6 { w.input_with(mut s, .Key { key: .Down }, draw, update) }
+        else if n % 5 == 4 { w.input_with(mut s, .Key { key: .Backspace }, draw, update) }
+        else { w.input_with(mut s, .Commit { text: "a" }, draw, update) }
+        let _ = ready(mut s, sh)
+        let kind = w.step_host_with(s, mut sh, draw)
+        times.push(std.perf.now_ns() - from)
+        let _ = sh.present_offscreen(mut w, kind, false)
+    }
+    report("typing, per key", move times)
+}
+
 /// Lines that reach past the note's right side.
 priv fn wide_lines(s: State) -> u64 {
     let n: u64 = 0
@@ -84,6 +114,7 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     defer sh.close()
     let from = std.perf.now_ns()
     let s = start(args, saved, mut sh)
+    s.may_edit = false
     say("${s.tree.entries.len()} entries listed after ${ms(std.perf.now_ns() - from)}")
     let w = ui.Scene.new<Msg>(saved.width, saved.height)
     let times: Vec<Timing> = []
@@ -145,6 +176,13 @@ pub fn check_vault(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sy
     let _ = ready(mut s, sh)
     say("scrolling $target, ${s.reader.rows.len()} rows")
     time_scroll(mut s, mut sh, mut w)
+    if args.edit {
+        s.may_edit = true
+        s.reader = Reader.say("")
+        s.open(target, "", true)
+        let _ = ready(mut s, sh)
+        time_typing(mut s, mut sh, mut w)
+    }
     let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return true }
     for line in status.lines() { if line.starts_with("VmHWM") { say("memory at most: ${line[6..line.len()].trim()}") } }
     true

@@ -1,0 +1,325 @@
+/// Writing in a note with keys and the pointer, on a vault in memory.
+namespace bloodsidian
+
+layer NoBoard: Board {
+    fn read() -> str { "pasted\r\ntext" }
+    fn write(_text: str) {}
+}
+
+const NOTE: str = "# Title\n\nThe first **bold** paragraph.\n\nSecond paragraph\nof two lines.\n\n- [ ] task\n- item\n\n| a | b |\n|---|---|\n| x1 | y1 |\n\n```go\ncode()\n```\n\nlast"
+
+priv fn desk(text: str) -> State needs { std.sys.Fs, vault.Files } {
+    put("/e/n.md", text)
+    put("/e/other.md", "Other")
+    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/e", vault.list_all("/e"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("n.md", "", false)
+    s
+}
+
+priv fn turn(mut s: State) needs { vault.Files, Ruler, Board } {
+    s.run_ops()
+    let _ = s.load()
+    s.run_ops()
+    s.prepare()
+}
+
+priv fn act(mut s: State, op: Op) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, .Edit { op: op.clone() }, ui.Cmds.new<Msg>())
+    turn(mut s)
+}
+
+priv fn draft_text(s: State) -> str { s.drafts[s.open_draft() ?? 0].doc.to_str() }
+
+priv fn caret(s: State) -> u64 { s.drafts[s.open_draft() ?? 0].sel.caret }
+
+/// What stands in the file from the cursor on.
+priv fn ahead(s: State, n: u64) -> str {
+    let t = draft_text(s)
+    t[caret(s)..std.num.min(caret(s) + n, t.len())].clone()
+}
+
+/// The point on the note's view where `words` start.
+priv fn spot_of(mut s: State, words: str) -> (f32, f32) needs { Ruler } {
+    let t = draft_text(s)
+    let at = try { t.find_from(words, 0)? } catch { std.NotFound { .. } => 0 }
+    let p = s.reader.point_of(at, t, s.pics, s.kind, s.look) ?? Point { row: 0, field: 0, line: 0, x: 0.0, y: 0.0, h: 0.0 }
+    (p.x, ui.engine.points(s.reader.list.rows.top(p.row) - s.reader.list.offset()) + p.y + p.h / 2.0)
+}
+
+priv fn tap(mut s: State, words: str, clicks: u32) needs { vault.Files, Ruler, Board } {
+    let (x, y) = spot_of(mut s, words)
+    act(mut s, .Press { x: x + 1.0, y, clicks, extend: false })
+    act(mut s, .Release)
+}
+
+test "a click puts the cursor at the clicked letter, and only that block turns raw" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        for words in ["Title", "bold", "paragraph.", "of two", "task", "item", "x1", "y1", "code()", "last"] {
+            tap(mut s, words, 1)
+            assert ahead(s, words.len()) == words
+            assert s.reader.page.note.blocks.filter() { b => b.kind is .Raw { .. } }.len() == 1
+            // The same click again, now on raw text, changes nothing.
+            tap(mut s, words, 1)
+            assert ahead(s, words.len()) == words
+            assert s.reader.caret is .Some(_)
+        }
+        act(mut s, .Leave)
+        assert s.reader.page.note == read_page(NOTE, "n.md", s.lib).note
+    }
+}
+
+test "the clicked line stays where it is" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let long = "${NOTE}\n\n${NOTE.replace("Title", "Again").replace("bold", "brave")}\n\n${NOTE.replace("# Title", "x")}"
+        let s = desk(long)
+        turn(mut s)
+        send(mut s, .ScrollNote { dy: 300.0 })
+        tap(mut s, "Again", 1)
+        for words in ["brave", "y1", "brave", "Again"] {
+            let (_, before) = spot_of(mut s, words)
+            if before < 60.0 || before > 600.0 { continue }
+            tap(mut s, words, 1)
+            let (_, after) = spot_of(mut s, words)
+            assert std.f32.abs(before - after) < 8.0
+        }
+    }
+}
+
+test "arrows cross blocks, keep the column and come back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        tap(mut s, "itle", 1)
+        let seen: Vec<u64> = [caret(s)]
+        for _ in 0..30 {
+            act(mut s, .Go { way: .Down, extend: false, word: false })
+            seen.push(caret(s))
+        }
+        assert caret(s) == NOTE.len()
+        for i in 1..seen.len() { assert seen[i] >= seen[i - 1] }
+        for _ in 0..30 { act(mut s, .Go { way: .Up, extend: false, word: false }) }
+        assert caret(s) == 0
+        // Letter by letter through the whole note.
+        let steps: u64 = 0
+        while caret(s) < NOTE.len() && steps < 1000 {
+            let was = caret(s)
+            act(mut s, .Go { way: .Right, extend: false, word: false })
+            assert caret(s) > was
+            steps += 1
+        }
+        while caret(s) > 0 && steps < 2000 {
+            let was = caret(s)
+            act(mut s, .Go { way: .Left, extend: false, word: false })
+            assert caret(s) < was
+            steps += 1
+        }
+        assert caret(s) == 0
+        tap(mut s, "of two", 1)
+        act(mut s, .Go { way: .End, extend: false, word: false })
+        assert ahead(s, 1) == "\n"
+        act(mut s, .Go { way: .Start, extend: false, word: false })
+        assert ahead(s, 3) == "of "
+    }
+}
+
+test "typing changes only what was typed, and new paragraphs begin on an empty line" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        tap(mut s, "Second", 1)
+        act(mut s, .Type { text: "My " })
+        assert draft_text(s) == NOTE.replace("Second", "My Second")
+        act(mut s, .Go { way: .Bottom, extend: false, word: false })
+        act(mut s, .Enter)
+        act(mut s, .Enter)
+        assert s.reader.caret is .Some(_)
+        act(mut s, .Type { text: "New" })
+        assert draft_text(s) == "${NOTE.replace("Second", "My Second")}\n\nNew"
+        // Typing twice before a frame, and opening another note right after, loses nothing.
+        let _ = update(mut s, .Edit { op: .Type { text: "er" } }, ui.Cmds.new<Msg>())
+        let _ = update(mut s, .Edit { op: .Type { text: "!" } }, ui.Cmds.new<Msg>())
+        s.open("other.md", "", false)
+        turn(mut s)
+        assert s.path() == "other.md" && !s.editing
+        let i = s.draft_at("n.md") ?? 9
+        assert s.drafts[i].doc.to_str().ends_with("\n\nNewer!")
+        // No waiting for the pause: the note was left.
+        s.now = 10
+        let jobs = s.take_saves(false)
+        assert jobs.len() == 1 && jobs[0].text.ends_with("Newer!")
+    }
+}
+
+test "text can be chosen across blocks, and is copied as Markdown" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        let (x, y) = spot_of(mut s, "first")
+        let _ = update(mut s, .Edit { op: .Press { x: x + 1.0, y, clicks: 1, extend: false } }, ui.Cmds.new<Msg>())
+        turn(mut s)
+        let (tx, ty) = spot_of(mut s, "item")
+        act(mut s, .Drag { x: tx + 1.0, y: ty })
+        act(mut s, .Release)
+        let i = s.open_draft() ?? 9
+        assert s.drafts[i].selected() == "first **bold** paragraph.\n\nSecond paragraph\nof two lines.\n\n- [ ] task\n- "
+        // One box each for the raw paragraph, the formatted one, which fits on a line, and the task.
+        assert [s.reader.page.note.blocks[s.reader.rows[m.row].block].text.plain.clone() for m in s.reader.glow] == ["The first **bold** paragraph.", "Second paragraph of two lines.", "task"]
+        act(mut s, .Paste)
+        assert draft_text(s).starts_with("# Title\n\nThe pasted\ntextitem\n")
+        act(mut s, .Undo)
+        assert draft_text(s) == NOTE
+        tap(mut s, "bold", 2)
+        assert s.drafts[i].selected() == "bold"
+        act(mut s, .Go { way: .Right, extend: true, word: true })
+        assert s.drafts[i].selected() == "bold** paragraph"
+        act(mut s, .All)
+        assert s.drafts[i].selected() == NOTE
+    }
+}
+
+test "keys and clicks reach the note through the window" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let (x, y) = spot_of(mut s, "Second")
+        let at = (s.side_width() + s.look.space.side + x + 1.0, s.look.space.tabs + y)
+        w.input_with(mut s, .Down { x: at.0, y: at.1 }, draw, update)
+        w.input_with(mut s, .Up { x: at.0, y: at.1 }, draw, update)
+        turn(mut s)
+        assert s.editing && ahead(s, 6) == "Second"
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Commit { text: "A" }, draw, update)
+        w.input_with(mut s, .Key { key: .Space }, draw, update)
+        w.input_with(mut s, .Key { key: .Right, mods: ui.Mods { shift: true } }, draw, update)
+        turn(mut s)
+        assert draft_text(s) == NOTE.replace("Second", "A Second")
+        assert s.drafts[0].selected() == "S"
+        // The window's own keys still work.
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, update)
+        assert s.quick.on
+        w.input_with(mut s, .Tick { now_ns: 40_000_000 }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, update)
+        assert !s.quick.on
+        turn(mut s)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Backspace }, draw, update)
+        turn(mut s)
+        assert draft_text(s) == NOTE.replace("Second", "A econd")
+        // Escape gives the arrows back to the tree.
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, update)
+        turn(mut s)
+        assert !s.editing
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let row = s.tree.cursor
+        w.input_with(mut s, .Key { key: .Down }, draw, update)
+        assert s.tree.cursor != row
+    }
+}
+
+test "an empty note can be written, and without leave nothing can" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk("")
+        turn(mut s)
+        assert s.reader.message.contains("empty")
+        act(mut s, .Press { x: 5.0, y: 90.0, clicks: 1, extend: false })
+        act(mut s, .Type { text: "x" })
+        assert draft_text(s) == "x" && s.reader.message.is_empty()
+        act(mut s, .Erase { back: true, word: false })
+        act(mut s, .Type { text: "# y" })
+        assert draft_text(s) == "# y"
+        s.may_edit = false
+        act(mut s, .Type { text: "z" })
+        s.may_edit = true
+        assert draft_text(s) == "# y"
+    }
+}
+
+test "changes from outside come in while nothing is typed, and wait when something is" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        tap(mut s, "last", 1)
+        put("/e/n.md", "# New top\n\n$NOTE")
+        s.refresh(vault.list_all("/e"))
+        s.prepare()
+        assert draft_text(s) == "# New top\n\n$NOTE" && ahead(s, 4) == "last" && s.editing
+        act(mut s, .Type { text: "mine " })
+        put("/e/n.md", "theirs")
+        s.refresh(vault.list_all("/e"))
+        s.prepare()
+        let i = s.open_draft() ?? 9
+        assert s.drafts[i].clash is .Some(_) && draft_text(s).contains("mine last")
+        assert s.take_saves(true).is_empty()
+    }
+}
+
+test "letters typed in the moment a tab closes are kept" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk("One")
+        turn(mut s)
+        act(mut s, .Begin)
+        let _ = update(mut s, .Edit { op: .Type { text: "last " } }, ui.Cmds.new<Msg>())
+        let _ = update(mut s, .CloseTab, ui.Cmds.new<Msg>())
+        turn(mut s)
+        assert s.tabs.is_empty()
+        s.now = 10
+        let jobs = s.take_saves(false)
+        assert jobs.len() == 1 && jobs[0].text == "last One"
+    }
+}
+
+test "typing without a pause is saved now and then" {
+    let d = Draft.new("n.md", "")
+    let saves: u64 = 0
+    let now: u64 = 0
+    for _ in 0..200 {
+        now += 100_000_000
+        d.type_text("a")
+        d.touch(now)
+        if d.take_save(now, false) is .Some(job) {
+            saves += 1
+            d.saved(job, .Done, now)
+        }
+    }
+    // Twenty seconds.
+    assert saves == 3 || saves == 4
+}
+
+test "a click in the tree gives the note its formatted look back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/e/sub/x.md", "x")
+        let s = desk("**One**")
+        turn(mut s)
+        act(mut s, .Begin)
+        assert s.reader.page.note.blocks[0].kind is .Raw { .. }
+        let _ = update(mut s, .Row { row: 0, tab: false }, ui.Cmds.new<Msg>())
+        turn(mut s)
+        assert !s.editing && s.reader.page.note.blocks[0].kind is .Para && s.tree.open_folders() == ["sub"]
+    }
+}
+
+test "a click on a task's box changes one letter" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let (x, y) = spot_of(mut s, "task")
+        let at = (s.side_width() + s.look.space.side + x - 15.0, s.look.space.tabs + y)
+        w.input_with(mut s, .Down { x: at.0, y: at.1 }, draw, update)
+        w.input_with(mut s, .Up { x: at.0, y: at.1 }, draw, update)
+        turn(mut s)
+        assert draft_text(s) == NOTE.replace("[ ]", "[x]") && !s.editing
+    }
+}

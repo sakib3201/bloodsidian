@@ -14,18 +14,26 @@
   - `just scroll-measure` prints frame times for a long note. Run it after changing how rows are drawn.
   - `just try-loop` runs the real window loop off screen on a copy of the sample vault. Run it after changing
     `app/main.blood`, watching or saving.
+  - `just shot out.png "Garden plan.md" --edit --at "Beans" --show names` also draws the cursor and the boxes
+    (`new`, `rename`, `delete`, `names`, `conflict`, `selection`). `--check --edit` times typing and saves nothing.
+  - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
   - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
   - `just vendor NAME` copies a Blood package into `pkg/`; `just vendor --verify` checks that none was changed.
 - **Layout:** `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `index`,
-  `state`); `app/` holds the window.
+  `state`, `save`); `app/` holds the window.
   Colours and sizes come from `lib/theme` only.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`
   rather than memory.
 - **Never edit `pkg/`.** It is an unmodified copy of Blood's packages.
-- **Read-only until slice 3:** before then, the app must contain no code that writes to the vault.
-  The app reads the vault only through `vault.Files`. `lib/state/saved.blood` alone may write, and only to
-  `~/.local/state/bloodsidian/`; `app/browser.blood` alone may start a program. `just check` fails on anything else.
+- **Writing:** the file's text is the only truth. Every change replaces one range of bytes in a `Draft`
+  (`app/editor/draft.blood`); never rebuild a note from its blocks. Without `--edit` the app only reads. Until Sakib
+  says otherwise, `--edit` is only for a copy: `just try-edit`. Never use it on the real vault.
+- **Who may write:** `lib/save/save.blood` alone changes notes. It compares, swaps and checks, and never replaces a
+  version it has not seen. `lib/state/saved.blood` writes only the app's state in `~/.local/state/bloodsidian/`, and
+  `app/browser.blood` alone may start a program. The app reads the vault only through `vault.Files`. `just check` fails
+  on anything else. Run `just torture` after changing drafts, saving or watching.
 - **Blood traps met here:** `v.on_input` belongs after the node it is for, and its `e.x`, `e.y` start at that node's
   corner. A text box with room for two lines draws from the top left, so use `mark_at` or `mark_to` for one line.
+  What is painted after a child node does not show, so paint first and add clickable nodes last.
 - **Never credit an agent** in a commit or pull request: no co-author lines, no "generated with" text, no session links.

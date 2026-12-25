@@ -1,0 +1,266 @@
+/// New notes, new names, and notes thrown away. The questions, and what they do on disk.
+namespace bloodsidian
+
+@derive(Eq, Show)
+pub enum Question {
+    New
+    Rename { path: str }
+    Delete { path: str }
+}
+
+/// The box that asks. `trouble` says why the last answer did not work.
+pub struct Ask { on: Option<Question> = .None, text: str = "", trouble: str = "" }
+
+/// Something to do on disk, after everything typed so far is saved.
+@derive(Eq, Show)
+pub enum FileJob {
+    Create { path: str }
+    Rename { from: str, to: str }
+    Trash { path: str }
+    /// Settles a conflict: takes the version on disk, and puts the typed one in a new note or in the backups.
+    Take { path: str, beside: bool }
+    /// Brings back a note that another program deleted.
+    Restore { path: str }
+}
+
+/// Where the keyboard goes when the box appears.
+pub fn ask_field() -> ui.Id { ui.key("root").child("ask").child("box").child("input").child("field") }
+
+fn State.ask(mut s: State, q: Question) {
+    let folder = std.path.parent(s.path()) ?? ""
+    s.ask = Ask {
+        text: match q {
+            .New => if folder.is_empty() { "" } else { "$folder/" }
+            .Rename { path } => path[0..path.len() - 3].clone()
+            .Delete { .. } => ""
+        }
+        on: .Some(q.clone())
+    }
+}
+
+/// What was typed as a path in the vault, or why it cannot be one.
+pub fn path_from(text: str) -> Result<str, str> {
+    let name = text.trim()
+    if name.is_empty() || name.ends_with("/") { return .Err("Type a name.") }
+    // Letters that links cannot hold, or that other systems refuse in names.
+    for c in ["\\", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]"] { if name.contains(c) { return .Err("A name cannot contain $c") } }
+    let path = if std.text.lower(name).ends_with(".md") { name } else { "$name.md" }
+    if save.is_plain(path) { .Ok(path) } else { .Err("This name cannot be used.") }
+}
+
+/// The answer was given. True when the box may close.
+fn State.answer(mut s: State) -> bool {
+    let .Some(q) = s.ask.on.clone() else { return true }
+    if q is .Delete { path } {
+        s.jobs.push(.Trash { path: path.clone() })
+        return true
+    }
+    match path_from(s.ask.text) {
+        .Err(why) => {
+            s.ask.trouble = why
+            false
+        }
+        .Ok(to) => {
+            if s.tree.find(to) is .Some(_) && !(q is .Rename { path } && path == to) {
+                s.ask.trouble = "There is already a note with this name."
+                return false
+            }
+            match q {
+                .Rename { path } => { if path != to { s.jobs.push(.Rename { from: path.clone(), to }) } }
+                _ => s.jobs.push(.Create { path: to })
+            }
+            true
+        }
+    }
+}
+
+/// Does what waits to be done on disk. True when the vault's files changed.
+pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files } {
+    if s.jobs.is_empty() { return false }
+    let jobs: Vec<FileJob> = []
+    std.mem.swap(mut jobs, mut s.jobs)
+    let changed = false
+    for job in move jobs {
+        match job {
+            .Create { path } => {
+                let outcome = save.Notes.create(path, "")
+                if outcome is .Done {
+                    changed = true
+                    s.refresh(vault.list_all(s.lib.root))
+                    s.open(path, "", false)
+                    s.add_op(.Begin)
+                } else { s.say_failed("Cannot make this note", outcome) }
+            }
+            .Rename { from, to } => {
+                if s.waits_for(from) {
+                    s.jobs.push(.Rename { from, to })
+                    continue
+                }
+                if !s.is_settled(from) {
+                    s.notice = "This note has changes that are not saved yet, so it keeps its name."
+                    continue
+                }
+                let outcome = save.Notes.rename(from, to)
+                if outcome is .Done {
+                    changed = true
+                    s.moved(from, to)
+                    s.refresh(vault.list_all(s.lib.root))
+                } else { s.say_failed("Cannot rename this note", outcome) }
+            }
+            .Trash { path } => {
+                if s.waits_for(path) {
+                    s.jobs.push(.Trash { path })
+                    continue
+                }
+                if !s.is_settled(path) {
+                    s.notice = "This note has changes that are not saved yet, so it was not deleted."
+                    continue
+                }
+                let outcome = save.Notes.trash(path)
+                if outcome is .Done {
+                    changed = true
+                    s.forget(path)
+                    s.refresh(vault.list_all(s.lib.root))
+                } else { s.say_failed("Cannot delete this note", outcome) }
+            }
+            .Take { path, beside } => { if s.take_theirs(path, beside) { changed = true } }
+            .Restore { path } => {
+                let i = s.draft_at(path) ?? continue
+                let text = s.drafts[i].doc.to_str()
+                let outcome = save.Notes.create(path, text)
+                if outcome is .Done {
+                    changed = true
+                    s.drafts[i].disk = text
+                    s.drafts[i].clash = .None
+                } else if outcome is .Failed { why } && why.contains("exists") {
+                    // It came back in the meantime; the next look at the disk compares the two.
+                    if vault.read_note(s.lib.root, path) is .Ok(now) { let _ = s.drafts[i].hear(.Some(now)) }
+                } else { s.say_failed("Cannot write this note", outcome) }
+            }
+        }
+    }
+    changed
+}
+
+priv fn State.say_failed(mut s: State, what: str, outcome: save.Outcome) {
+    s.notice = match outcome { .Failed { why } => "$what: $why.", _ => "$what: it changed on disk." }
+}
+
+/// Whether a save of this note is still to come. It is asked for at once.
+priv fn State.waits_for(mut s: State, path: str) -> bool {
+    let i = s.draft_at(path) ?? return false
+    if s.drafts[i].sending is .Some(_) { return true }
+    if !s.drafts[i].is_dirty() || s.drafts[i].needs_care() { return false }
+    s.drafts[i].due_ns = 1
+    true
+}
+
+priv fn State.is_settled(s: State, path: str) -> bool {
+    let i = s.draft_at(path) ?? return true
+    !s.drafts[i].is_dirty() && !s.drafts[i].needs_care()
+}
+
+/// The version on disk wins, once the typed one is safe somewhere else. True when a note was added.
+priv fn State.take_theirs(mut s: State, path: str, beside: bool) -> bool needs { save.Notes, vault.Files } {
+    let i = s.draft_at(path) ?? return false
+    let .Some(c) = s.drafts[i].clash.clone() else { return false }
+    let mine = s.drafts[i].doc.to_str()
+    if beside {
+        if spare_copy(path, mine) is .Some(copy) { s.notice = "Your version is now the note ${file_title(copy)}." } else {
+            s.notice = "Cannot make a second note, so nothing was changed."
+            return false
+        }
+    } else if !(save.Notes.keep(path, mine) is .Done) {
+        s.notice = "Cannot back up your version, so nothing was changed."
+        return false
+    }
+    match c.theirs {
+        .Some(text) => {
+            s.drafts[i].replace_all(text)
+            if s.reader.page.path == path { s.show_draft(i, true) }
+        }
+        .None => s.forget(path)
+    }
+    beside
+}
+
+/// The note at `from` is now called `to`: tabs, their history, reading places and undo go along.
+priv fn State.moved(mut s: State, from: str, to: str) {
+    for t in mut s.tabs {
+        if t.path == from { t.path = to.clone() }
+        for p in mut t.back { if p.path == from { p.path = to.clone() } }
+        for p in mut t.ahead { if p.path == from { p.path = to.clone() } }
+    }
+    for p in mut s.recent { if p == from { p = to.clone() } }
+    if s.readings.get_cloned(from) is .Some(spot) { s.readings.insert(to.clone(), spot) }
+    if s.draft_at(from) is .Some(i) { s.drafts[i].path = to.clone() }
+    for (path, _) in mut s.ops { if path == from { path = to.clone() } }
+    if s.reader.page.path == from { s.reader.page.path = to.clone() }
+    if s.wanted is .Some(g) && g.path == from { s.wanted = .Some(Goal { path: to.clone(), part: g.part.clone(), spot: g.spot }) }
+    s.touched = true
+}
+
+/// The note is gone: its tabs close, and nothing of it is written again.
+priv fn State.forget(mut s: State, path: str) {
+    s.drafts.retain() { d => d.path != path }
+    let was = s.active
+    let i: u64 = 0
+    while i < s.tabs.len() {
+        if s.tabs[i].path != path {
+            i += 1
+            continue
+        }
+        s.active = i
+        s.close_tab()
+        if i < was { was -= 1 }
+    }
+    if !s.tabs.is_empty() && s.tabs[std.num.min(was, s.tabs.len() - 1)].path != s.path() {
+        s.active = std.num.min(was, s.tabs.len() - 1)
+        s.want_active()
+    }
+}
+
+/// The box: a question, a field or none, and what it does.
+pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let w = std.num.min(sp.quick, s.width * 0.86)
+    let side = (s.width - w) / 2.0
+    let room = w - 2.0 * sp.quick_pad - 24.0
+    let veil = v.style(ui.Style {
+        overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), fade_enter: true, transition: .Curve(gentle(look)), animate: true
+    })
+    let (title, hint) = match q {
+        .New => ("New note", "Enter makes the note. A folder in front, such as Projects/Name, puts it there.")
+        .Rename { .. } => ("Rename or move", "Links in other notes are not updated yet.")
+        .Delete { path } => ("Delete ${file_title(path)}?", "Enter moves it to the folder .trash in the vault. Escape keeps it.")
+    }
+    v.col("ask", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            fade_enter: true, enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            v.stack("title", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
+                let _ = v.paint_text(title, mark_at(12.0, room, look.text.hit, rgb(c.text), .Bold))
+            }
+            let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+            let size = look.text.field
+            let h = size.size * 1.5
+            v.stack("input", ui.Box { h: .Fixed(if q is .Delete { .. } { 0.0 } else { size.line }), pad: ui.Insets { top: if q is .Delete { .. } { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
+                if !(q is .Delete { .. }) {
+                    v.field("field", "Name", s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .AskType { text } }
+                    v.on_key(.Enter, ui.Mods {}, .AskEnter)
+                    v.on_key(.Escape, ui.Mods {}, .AskClose)
+                }
+            }
+            v.stack("hint", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
+                let bad = !s.ask.trouble.is_empty()
+                let _ = v.paint_text(if bad { s.ask.trouble } else { hint }, mark_at(12.0, room, look.text.small, rgb(if bad { c.removed } else { c.muted }), .Body))
+            }
+        }
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.AskClose), .Wheel { .. } => .Take, _ => .Pass } }
+}

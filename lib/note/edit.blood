@@ -1,0 +1,339 @@
+/// Reading a note again after a change, and finding a letter's place in the file.
+namespace note
+
+/// Where the line that holds byte `at` starts, and where it ends without its line break.
+pub fn line_around(src: view str, at: u64) -> (u64, u64) {
+    let start = std.num.min(at, src.len())
+    while start > 0 && src.byte(start - 1) != '\n' { start -= 1 }
+    let end = std.num.min(at, src.len())
+    while end < src.len() && src.byte(end) != '\n' { end += 1 }
+    if end > start && src.byte(end - 1) == '\r' { end -= 1 }
+    (start, end)
+}
+
+/// The first byte after the line break at or after `at`.
+pub fn next_line(src: view str, at: u64) -> u64 {
+    let i = at
+    while i < src.len() && src.byte(i) != '\n' { i += 1 }
+    std.num.min(i + 1, src.len())
+}
+
+/// Gives every line that is not empty to a piece. Lines without a block, such as a link's definition, go to the piece
+/// before them.
+fn Note.take_all_lines(mut n: Note, src: str) {
+    let at = n.front
+    if src.starts_with("\u{feff}") && at == 0 { at = 3 }
+    for i in 0..=n.pieces.len() {
+        let stop = if i < n.pieces.len() { line_around(src, n.pieces[i].start).0 } else { src.len() }
+        let (first, last): (Option<u64>, u64) = (.None, 0)
+        while at < stop {
+            let (from, to) = line_around(src, at)
+            if !src[from..to].trim_view().is_empty() {
+                if first is .None { first = .Some(from) }
+                last = to
+            }
+            let next = next_line(src, at)
+            if next == at { break }
+            at = next
+        }
+        if first is .Some(from) {
+            if i > 0 { n.pieces[i - 1].end = std.num.max(n.pieces[i - 1].end, last) }
+            else if n.pieces.is_empty() { n.pieces.push(Piece { start: from, end: last, block: 0, group: 0 }) }
+            else { n.pieces[0].start = from }
+        }
+        if i < n.pieces.len() {
+            if first is .None || i > 0 { n.pieces[i].start = stop }
+            // A block's range may stop at its last line's break or before it.
+            let end = std.num.max(n.pieces[i].end, stop)
+            while end > stop && (src.byte(end - 1) == '\n' || src.byte(end - 1) == '\r') { end -= 1 }
+            n.pieces[i].end = line_around(src, end).1
+            at = next_line(src, end)
+        }
+    }
+}
+
+/// One change of the text: `deleted` bytes at `at` became `inserted` others.
+@derive(Copy, Eq, Show)
+pub struct Change { at: u64, deleted: u64, inserted: u64 }
+
+priv fn may_define(src: str) -> bool { src.contains("]:") }
+
+/// Moves a place behind the change to where it is now.
+priv fn shifted(at: u64, c: Change) -> u64 { at + c.inserted - c.deleted }
+
+/// Reads the note again after `c`. `src` is the new text, and `n` must be what the old text was read as. Only the
+/// pieces around the change are read; the rest is kept. The result is what `read` gives.
+pub fn Note.reread(mut n: Note, src: str, c: Change, defined: bool) {
+    // A change can join blocks, so look a little further before reading it all.
+    for more in 0..4 { if n.reread_near(src, c, defined, more) { return } }
+    n = read(src)
+}
+
+/// Takes everything from `at` on out of `v`, without copying it.
+priv fn cut_tail<T>(mut v: Vec<T>, at: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    while v.len() > at { try { out.push(v.pop()?) } catch { std.NotFound { .. } => break } }
+    out.reverse()
+    out
+}
+
+/// Reads the pieces around the change and `more` after them. False, and nothing done, when it may reach further.
+priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool, more: u64) -> bool {
+    // A definition may change any link in the note, and the frontmatter where the note starts.
+    if defined || may_define(src) || c.at < n.front + 4 || (n.front == 0 && src.starts_with("---")) || n.pieces.is_empty() { return false }
+    // Begin one piece before the change, because the two may join.
+    let from: u64 = 0
+    while from + 1 < n.pieces.len() && n.pieces[from + 1].start <= c.at { from += 1 }
+    if from > 0 { from -= 1 }
+    let start = n.pieces[from].start
+    if start > c.at { return false }
+    // Stop after a piece that the change did not touch. If it still starts where it did, all after it is as it was.
+    let to = from
+    while to < n.pieces.len() && n.pieces[to].start <= c.at + c.deleted { to += 1 }
+    to = std.num.min(to + more, n.pieces.len())
+    // Empty lines may belong to a block too, such as code without its closing fence, so read up to the next piece.
+    let end = if to + 1 < n.pieces.len() { shifted(n.pieces[to + 1].start, c) } else { src.len() }
+    let part = read_from(src[start..end], start)
+    let same_from = part.pieces.len()
+    if to < n.pieces.len() {
+        if same_from == 0 { return false }
+        same_from -= 1
+        let p = part.pieces[same_from]
+        if p.start != shifted(n.pieces[to].start, c) || p.end != shifted(n.pieces[to].end, c) { return false }
+        to += 1
+    }
+    let (block_from, group_from) = (n.pieces[from].block, n.pieces[from].group)
+    let (block_to, group_to) = if to < n.pieces.len() { (n.pieces[to].block, n.pieces[to].group) } else { (n.blocks.len(), n.groups.len()) }
+    // What comes after keeps its content and gets new numbers.
+    let tail = cut_tail<Block>(mut n.blocks, block_to)
+    let tail_groups = cut_tail<Group>(mut n.groups, group_to)
+    let tail_pieces = cut_tail<Piece>(mut n.pieces, to)
+    n.blocks.truncate(block_from)
+    n.groups.truncate(group_from)
+    n.pieces.truncate(from)
+    let (part_blocks, part_groups, part_pieces) = (part.blocks.len(), part.groups.len(), part.pieces.len())
+    for b in move part.blocks {
+        b.piece += from
+        if b.group is .Some(g) { b.group = .Some(g + group_from) }
+        n.blocks.push(move b)
+    }
+    for g in move part.groups {
+        if g.parent is .Some(p) { g.parent = .Some(p + group_from) }
+        n.groups.push(move g)
+    }
+    for p in part.pieces { n.pieces.push(Piece { block: p.block + block_from, group: p.group + group_from, ..p }) }
+    for b in move tail {
+        b.start = shifted(b.start, c)
+        b.end = shifted(b.end, c)
+        b.piece = b.piece - to + from + part_pieces
+        if b.group is .Some(g) { b.group = .Some(g - group_to + group_from + part_groups) }
+        n.blocks.push(move b)
+    }
+    for g in move tail_groups {
+        if g.parent is .Some(p) { g.parent = .Some(p - group_to + group_from + part_groups) }
+        n.groups.push(move g)
+    }
+    for p in tail_pieces {
+        n.pieces.push(Piece {
+            start: shifted(p.start, c), end: shifted(p.end, c)
+            block: p.block - block_to + block_from + part_blocks, group: p.group - group_to + group_from + part_groups
+        })
+    }
+    true
+}
+
+/// Which piece holds byte `at`, or the number of pieces before it when it lies between two.
+pub fn Note.piece_at(n: Note, at: u64) -> Result<u64, u64> {
+    let lo: u64 = 0
+    let hi = n.pieces.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if n.pieces[mid].end < at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < n.pieces.len() && n.pieces[lo].start <= at { .Ok(lo) } else { .Err(lo) }
+}
+
+// Finding letters.
+
+/// Compares bytes, because `at` may lie inside a letter.
+priv fn has(s: view str, at: u64, what: str) -> bool {
+    if at + what.len() > s.len() { return false }
+    for i in 0..what.len() { if s.byte(at + i) != what.byte(i) { return false } }
+    true
+}
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// Skips what stands in front of a block's text: quote signs, list signs, a task's box and a heading's signs.
+priv fn skip_signs(src: view str, b: Block) -> u64 {
+    let i = b.start
+    while i < b.end && (is_blank(src.byte(i)) || src.byte(i) == '>') { i += 1 }
+    if b.marker is .Bullet | .Number { .. } | .Task { .. } {
+        let j = i
+        while j < b.end && std.text.is_ascii_digit(src.byte(j)) { j += 1 }
+        let sign: u8 = if j < b.end { src.byte(j) } else { ' ' }
+        let list = if j > i { sign == '.' || sign == ')' } else { sign == '-' || sign == '*' || sign == '+' }
+        if list && (j + 1 >= b.end || is_blank(src.byte(j + 1)) || src.byte(j + 1) == '\n') {
+            i = std.num.min(j + 1, b.end)
+            while i < b.end && is_blank(src.byte(i)) { i += 1 }
+        }
+        if b.marker is .Task { .. } && i + 3 <= b.end && src.byte(i) == '[' && src.byte(i + 2) == ']' {
+            i += 3
+            while i < b.end && is_blank(src.byte(i)) { i += 1 }
+        }
+    }
+    if b.kind is .Heading { .. } {
+        while i < b.end && src.byte(i) == '#' { i += 1 }
+        while i < b.end && is_blank(src.byte(i)) { i += 1 }
+    }
+    if b.kind is .Title && has(src, i, "[!") {
+        while i < b.end && src.byte(i) != ']' { i += 1 }
+        while i < b.end && (src.byte(i) == ']' || src.byte(i) == '-' || src.byte(i) == '+' || is_blank(src.byte(i))) { i += 1 }
+    }
+    i
+}
+
+/// Where cell `col` of the table line at `from..to` stands, without the spaces around it.
+priv fn cell_range(src: view str, from: u64, to: u64, col: u64) -> (u64, u64) {
+    let i = from
+    while i < to && (is_blank(src.byte(i)) || src.byte(i) == '>') { i += 1 }
+    if i < to && src.byte(i) == '|' { i += 1 }
+    let n: u64 = 0
+    while i < to && n < col {
+        if src.byte(i) == '\\' { i += 1 } else if src.byte(i) == '|' { n += 1 }
+        i += 1
+    }
+    let end = std.num.min(i, to)
+    while end < to && src.byte(end) != '|' { end += if src.byte(end) == '\\' { 2 } else { 1 } }
+    end = std.num.min(end, to)
+    let start = std.num.min(i, end)
+    while start < end && is_blank(src.byte(start)) { start += 1 }
+    while end > start && is_blank(src.byte(end - 1)) { end -= 1 }
+    (start, end)
+}
+
+/// Where each byte of a block's text, or of table cell `cell`, stands in `src`. The last entry is where the text ends.
+/// Signs such as `**` have no byte of their own in the text. A letter whose place is unclear gets one close by.
+pub fn Block.trace(b: Block, src: view str, cell: u64) -> Vec<u64> {
+    if b.start > src.len() || b.end > src.len() { return [b.start] }
+    if b.kind is .Table { cols } {
+        // The second line of a table holds only signs.
+        let row = cell / std.num.max(cols, 1)
+        let line = b.start
+        for _ in 0..(if row == 0 { 0 } else { row + 1 }) { line = next_line(src, line) }
+        let (_, line_end) = line_around(src, std.num.min(line, b.end))
+        let (from, to) = cell_range(src, std.num.min(line, b.end), line_end, cell % std.num.max(cols, 1))
+        return trace_text(src, from, to, b.cells[cell].plain, false)
+    }
+    let end = b.end
+    while end > b.start && (src.byte(end - 1) == '\n' || src.byte(end - 1) == '\r') { end -= 1 }
+    if b.kind is .Code | .Html {
+        let from = b.start
+        let i = from
+        while i < end && (is_blank(src.byte(i)) || src.byte(i) == '>') { i += 1 }
+        let fenced = b.kind is .Code && (has(src, i, "```") || has(src, i, "~~~"))
+        if fenced {
+            from = std.num.min(next_line(src, from), end)
+            // The closing fence is not text either.
+            let (last, _) = line_around(src, end)
+            let closing = src[last..end].trim_view()
+            if last > from && (closing.starts_with("```") || closing.starts_with("~~~") || closing.starts_with(">")) { end = last - 1 }
+            else if last == from && (closing.starts_with("```") || closing.starts_with("~~~")) { end = from }
+        }
+        return trace_text(src, from, std.num.max(end, from), b.text.plain, true)
+    }
+    trace_text(src, std.num.min(skip_signs(src, b), end), end, b.text.plain, false)
+}
+
+priv fn trace_text(src: view str, from: u64, to: u64, plain: str, code: bool) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(plain.len() + 1)
+    let s = from
+    let p: u64 = 0
+    while p < plain.len() && s < to {
+        let c = src.byte(s)
+        let want = plain.byte(p)
+        if !code {
+            if c == '[' && has(src, s, "[[") && !has(plain, p, "[[") {
+                // A label, if there is one, stands after the bar.
+                let close = next_of(src, "]]", s) ?? to
+                s = match next_of(src[0..std.num.min(close, to)], "|", s) { .Some(bar) => bar + 1, .None => s + 2 }
+                continue
+            }
+            if c == ']' && has(src, s, "](") && !has(plain, p, "](") {
+                s = std.num.min((next_of(src, ")", s) ?? to) + 1, to)
+                continue
+            }
+            if c == '\\' && s + 1 < to && src.byte(s + 1) == want && want != '\\' { s += 1; continue }
+            if c == '&' && want != '&' && next_of(src, ";", s) is .Some(e) && e < to && e - s < 12 {
+                // `&amp;` and its like stand for one letter.
+                let n: u64 = 1
+                while p + n < plain.len() && !plain.is_char_boundary(p + n) { n += 1 }
+                for _ in 0..n { out.push(s) }
+                p += n
+                s = e + 1
+                continue
+            }
+            if c == '<' && want == '\n' {
+                out.push(s)
+                p += 1
+                s = std.num.min((next_of(src, ">", s) ?? to) + 1, to)
+                if s < to && src.byte(s) == '\n' { s += 1 }
+                continue
+            }
+        }
+        if c == '\t' && want == ' ' {
+            for n in 0..4 { if n < 4 && p < plain.len() && plain.byte(p) == ' ' { out.push(s); p += 1 } }
+            s += 1
+            continue
+        }
+        if c == want || (c == '\n' && want == ' ') {
+            out.push(s)
+            p += 1
+            s += 1
+            if c == '\n' && !code { while s < to && (is_blank(src.byte(s)) || src.byte(s) == '>') { s += 1 } }
+            continue
+        }
+        s += 1
+    }
+    while out.len() <= plain.len() { out.push(to) }
+    // The end of the text is the end of the block, behind any closing signs.
+    out[plain.len()] = to
+    out
+}
+
+/// The byte of the text in front of which the cursor stands when it is at `at` in the file. `places` comes from `trace`.
+pub fn find_in_text(places: Vec<u64>, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = places.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if places[mid] < at { lo = mid + 1 } else { hi = mid }
+    }
+    std.num.min(lo, std.num.max(places.len(), 1) - 1)
+}
+
+/// A line of the file as it can be drawn, and the place of each of its bytes. Tabs become spaces.
+pub fn raw_line(line: view str, from: u64) -> (str, Vec<u64>) {
+    let places: Vec<u64> = Vec.with_capacity(line.len() + 1)
+    for i in 0..line.len() {
+        let wide: u64 = if line.byte(i) == '\t' { 4 } else { 1 }
+        for _ in 0..wide { places.push(from + i) }
+    }
+    places.push(from + line.len())
+    let shown = line.to_owned()
+    if shown.contains("\t") { shown = shown.replace("\t", "    ") }
+    (move shown, move places)
+}
+
+/// Where the box of the task that starts with block `b` keeps its mark: the byte between `[` and `]`.
+pub fn Block.task_mark(b: Block, src: view str) -> Option<u64> {
+    let .Task { .. } = b.marker else { return .None }
+    let (from, to) = line_around(src, b.start)
+    for i in from..to {
+        if src.byte(i) == '[' {
+            if i + 2 < to && src.byte(i + 2) == ']' { return .Some(i + 1) }
+            return .None
+        }
+    }
+    .None
+}

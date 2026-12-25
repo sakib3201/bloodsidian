@@ -1,0 +1,144 @@
+namespace note
+
+const WORDS: [str; 34] = [
+    "word", " ", "\n", "\n\n", "\n\n", "# ", "## Head\n", "- item\n", "- [ ] task\n", "  - deeper\n", "1. one\n", "> quote\n", "> [!note] T\n> in\n", "```\n",
+    "```go\ncode\n```\n", "| a | b |\n|---|---|\n| 1 | 2 |\n", "**bold**", "*", "[[note]]", "[a](b)", "`x`", "---\n", "    ", "<div>\n", "</div>\n", "^id",
+    "![[pic.png]]", "\\", "\t", "é", "\r\n", "<!--", "===\n", "==x=="
+]
+
+/// Random numbers that are the same for the same seed.
+@derive(Copy)
+priv struct Dice { state: u64 }
+
+priv fn Dice.below(mut d: Dice, n: u64) -> u64 {
+    d.state = d.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (d.state / 8589934592) % n
+}
+
+priv fn random_text(mut d: Dice, max: u64) -> str {
+    let s: str = ""
+    for _ in 0..d.below(max + 1) { s.push(WORDS[d.below(34)]) }
+    s
+}
+
+priv fn boundary(s: str, at: u64) -> u64 {
+    let i = std.num.min(at, s.len())
+    while !s.is_char_boundary(i) { i -= 1 }
+    i
+}
+
+priv fn check_edits(mut d: Dice, start: str, edits: u64) {
+    let src = start.clone()
+    let n = read(src)
+    for _ in 0..edits {
+        let from = boundary(src, d.below(src.len() + 1))
+        let to = std.num.max(boundary(src, from + d.below(9)), from)
+        let words = random_text(mut d, 3)
+        let next = "${src[0..from]}$words${src[to..src.len()]}"
+        n.reread(next, Change { at: from, deleted: to - from, inserted: words.len() }, src.contains("]:"))
+        assert n == read(next)
+        src = next
+    }
+}
+
+test "after any change, reading only the surroundings gives the same as reading it all" (seed: u64) {
+    let d = Dice { state: seed }
+    for round in 0..400 {
+        let start = random_text(mut d, 2 + round / 20)
+        check_edits(mut d, start, 4)
+    }
+}
+
+test "pieces hold every line that is not empty" {
+    let src = "---\na: 1\n---\n\n# T\npara\nmore\n\n- a\n\n  b\n- c\n\n> q\n>\n> r\n\n\n[x]: http://e.org\n\n```\nc\n\n```\n| a |\n|---|\n"
+    let n = read(src)
+    let shown = [src[p.start..p.end].clone() for p in n.pieces]
+    assert shown == ["# T", "para\nmore", "- a\n\n  b\n- c", "> q\n>\n> r\n\n\n[x]: http://e.org", "```\nc\n\n```", "| a |\n|---|"]
+    for p in 0..n.pieces.len() { assert n.piece_at(n.pieces[p].start) == .Ok(p) && n.piece_at(n.pieces[p].end) == .Ok(p) }
+    assert n.piece_at(0) == .Err(0) && n.piece_at(src.len()) == .Err(6)
+    assert read("[x]: y\n").pieces.len() == 1 && read("\n \n").pieces.is_empty()
+}
+
+/// The source from where `words` starts in the text of block `at`.
+priv fn from_words(src: str, at: u64, words: str) -> str {
+    let n = read(src)
+    let b = n.blocks[at].clone()
+    let places = b.trace(src, 0)
+    assert places.len() == b.text.plain.len() + 1
+    let i = next_of(b.text.plain, words, 0) ?? 9999
+    let to = std.num.min(places[i] + words.len(), src.len())
+    src[places[i]..to].clone()
+}
+
+test "a letter on show is found in the file" {
+    assert from_words("## Two **bold** words", 0, "bold") == "bold"
+    assert from_words("## Two **bold** words", 0, "words") == "words"
+    assert from_words("see [[sea|the sea]] and [[lake]] now", 0, "the sea") == "the sea"
+    assert from_words("see [[sea|the sea]] and [[lake]] now", 0, "lake") == "lake"
+    assert from_words("a [link](http://x.org/link) after", 0, "after") == "after"
+    assert from_words("- [x] done `code` *it*", 0, "it") == "it"
+    assert from_words("12. 12 months", 0, "12") == "12"
+    assert from_words("> first\n> second", 0, "second") == "second"
+    assert from_words("> [!tip]- Title x\n> body", 0, "Title") == "Title"
+    assert from_words("a &amp; b \\* c", 0, "c") == "c"
+    assert from_words("```go\na\n\tb := 1\n```", 0, "b :=") == "b :="
+    let src = "| h | [[x\\|y]] |\n|---|---|\n| one | **two** |\n"
+    let b = read(src).blocks[0].clone()
+    assert src[b.trace(src, 3)[0]..].starts_with("two")
+    assert src[b.trace(src, 1)[0]..].starts_with("y")
+    assert find_in_text([3, 4, 9, 12], 8) == 2 && find_in_text([3, 4, 9], 4) == 1 && find_in_text([3, 4], 0) == 0 && find_in_text([3, 4], 99) == 1
+}
+
+test "tracing stays inside the block for any text" (seed: u64) {
+    let d = Dice { state: seed + 1000 }
+    for _ in 0..200 { check_trace(random_text(mut d, 30)) }
+}
+
+priv fn check_trace(src: str) {
+    let n = read(src)
+    for b in n.blocks {
+        let cells = std.num.max(b.cells.len(), 1)
+        for c in 0..cells {
+            let places = b.trace(src, c)
+            for i in 0..places.len() {
+                assert places[i] <= src.len()
+                if i > 0 { assert places[i] >= places[i - 1] }
+            }
+        }
+    }
+}
+
+test "a task's mark is found" {
+    let src = "- [ ] a\n  - [x] b [y]\n- c\n"
+    let n = read(src)
+    assert n.blocks[0].task_mark(src) == .Some(3) && n.blocks[1].task_mark(src) == .Some(13) && n.blocks[2].task_mark(src) is .None
+}
+
+/// The parts of a raw line as `sign`, `bold`, `italic`, `code`, `link` or plain, with their text.
+priv fn raw_parts(line: str) -> str {
+    let out: str = ""
+    for m in mark_raw(line, false) {
+        let name = if m.tone is .Comment { "sign" } else if m.tone is .Keyword { "link" } else if m.style.code { "code" } else if m.style.bold { "bold" } else { "italic" }
+        out.push("$name(${line[m.start..m.end]}) ")
+    }
+    out.trim()
+}
+
+test "Markdown being written shows its signs quietly" {
+    assert raw_parts("## A **b** c") == "sign(## ) sign(**) bold(b) sign(**)"
+    assert raw_parts("  - [ ] do `x*y*` *z*") == "sign(  - [ ] ) sign(`) code(x*y*) sign(`) sign(*) italic(z) sign(*)"
+    assert raw_parts("> see [[n|m]] [a](b)") == "sign(> ) sign([[) link(n|m) sign(]]) sign([) link(a) sign(](b))"
+    assert raw_parts("2 * 3 * 4, snake_case_name, 5** ") == ""
+    assert raw_parts("é **é") == ""
+    // What closes one thing does not open the next.
+    assert raw_parts("**a**, *b*, ***c***, ~~d~~ e") == "sign(**) bold(a) sign(**) sign(*) italic(b) sign(*) sign(***) bold(c) sign(***) sign(~~) italic(d) sign(~~)"
+    let inner = mark_raw("*a **b***", false)
+    assert inner.len() == 6 && inner[3].style.bold && inner[3].style.italic && inner[5].end == 9
+    assert mark_raw("**x**", true).is_empty()
+}
+
+test "tabs are shown as spaces and keep their place" {
+    let (shown, places) = raw_line("\tx", 10)
+    assert shown == "    x" && places == [10, 10, 10, 10, 11, 12]
+    assert find_in_text(places, 10) == 0 && find_in_text(places, 11) == 4 && find_in_text(places, 12) == 5
+}

@@ -44,10 +44,14 @@ pub fn draw_tabs(s: State, mut v: ui.View<Msg>) {
             for i in 0..s.tabs.len() {
                 let on = i == s.active
                 let title = file_title(s.tabs[i].path)
-                let w = std.num.min(tab_width(room, s.tabs.len(), look), s.title_width(title) + 2.0)
+                // A dot tells that something is not saved yet; it turns red when that needs the user.
+                let dot: Option<u32> = if s.draft_at(s.tabs[i].path) is .Some(d) { if s.drafts[d].needs_care() { .Some(c.removed) } else if s.drafts[d].is_dirty() { .Some(c.blue) } else { .None } } else { .None }
+                let mark = if dot is .Some(_) { sp.dot * 2.0 } else { 0.0 }
+                let w = std.num.min(tab_width(room, s.tabs.len(), look), s.title_width(title) + 2.0 + mark)
                 let size = look.text.tab
                 v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
-                    let _ = v.paint_text(title, mark_at(0.0, w, size, rgb(if on { c.text } else { c.muted }), .Body))
+                    let _ = v.paint_text(title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))
+                    if dot is .Some(ink) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - sp.dot, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
                     let line = if on { sp.tab_line } else { sp.rule }
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: size.line, w, h: line }, fill: rgb(if on { c.blue } else { c.strong_rule }) })
                     v.on_click(.Tab { at: i })
@@ -82,6 +86,30 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
             v.stack("none", ui.Box { h: .Fixed(size.line) }) { mut v =>
                 let _ = v.paint_text("No headings.", mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
             }
+        }
+    }
+}
+
+/// What the user should know now, or nothing.
+pub fn State.message(s: State) -> str {
+    if !s.notice.is_empty() { return s.notice.clone() }
+    for d in s.drafts { if !d.trouble.is_empty() { return "Cannot save ${file_title(d.path)}: ${d.trouble}. What you typed is still here, and saving is tried again." } }
+    let here = s.path()
+    for d in s.drafts { if d.clash is .Some(_) && d.path != here { return "Another program changed ${file_title(d.path)} as well. Open it to choose a version; what you typed is not saved yet." } }
+    ""
+}
+
+/// A line at the bottom of the note's side.
+pub fn draw_notice(s: State, text: str, mut v: ui.View<Msg>) {
+    let look = s.look
+    let size = look.text.hit
+    let w = s.note_width()
+    let at = ui.Rect { x: s.side_width() + s.note_side(), y: s.height - size.line - look.space.sidebar_pad, w, h: size.line }
+    v.stack("notice", around(at)) { mut v =>
+        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)) })
+        v.stack("box", within(at, style)) { mut v =>
+            let _ = v.paint_text(text, mark_at(12.0, w - 24.0, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
+            v.on_click(.Noted)
         }
     }
 }

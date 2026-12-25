@@ -164,8 +164,8 @@ priv fn draw_diff_lines(p: rich.Placed, b: note.Block, x: f32, y: f32, w: f32, t
 }
 
 /// Two boxes, one in the other, that put something at `at` over what was painted.
-priv fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y } } }
-priv fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
+fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.x, top: at.y } } }
+fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
 
 /// Makes the links in some text clickable.
 priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {
@@ -227,12 +227,30 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v:
         draw_marker(b, r.spans[own].left, y, look, mut v)
     } else { draw_marker(b, x, y, look, mut v) }
     let here = Pen { x, y, top, bottom, ink: if quoted || b.kind is .Html { c.muted } else { c.text } }
+    if !(b.kind is .Code || b.kind is .Raw { .. }) { draw_glow(r, at, look, mut v) }
     if b.kind is .Rule {
         rule(x, y, w, c.rule, look, mut v)
+    } else if b.kind is .Raw { code, .. } {
+        let pad = if code { sp.code_pad } else { 0.0 }
+        if code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: height - y - row.pad_bottom }, fill: rgb(c.code_ground), radius: sp.corner }) }
+        draw_glow(r, at, look, mut v)
+        let line_y = y + pad
+        let lines = b.text.plain.split("\n")
+        for i in 0..row.placed.len() {
+            let p = row.placed.get_view(i) ?? break
+            if line_y > bottom { break }
+            if line_y + p.height() >= top {
+                let part = lines.get_view(i) ?? break
+                let (words, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
+                paint_runs(p, note.Text { plain: words, marks: note.mark_raw(words, code) }, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
+            }
+            line_y += p.height()
+        }
     } else if b.kind is .Code {
         let pad = sp.code_pad
         let box_h = height - y - row.pad_bottom
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: box_h }, fill: rgb(c.code_ground), radius: sp.corner })
+        draw_glow(r, at, look, mut v)
         draw_diff_lines(row.placed[0], b, x, y + pad, w, top, bottom, look, mut v)
         paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad, ..here }, set, kind, look, mut v)
         draw_copy(ui.Rect { x: x + w - 60.0, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, s.copied, look, mut v)
@@ -268,6 +286,14 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, mut v:
             draw_callout_title(r, own, style, folds, row, look, mut v)
         }
         put_links(row.placed[0], b.text, here, at, 0, s.over, look, mut v)
+    }
+    // After everything painted, like links.
+    if s.may_edit && b.marker is .Task { .. } && !r.page.note.is_embedded(b) {
+        let start = b.start
+        let spot = ui.Rect { x: (if b.kind is .Title && b.group is .Some(own) { r.spans[own].left } else { x }) - sp.list_indent, y, w: sp.list_indent, h: look.text.body.line }
+        v.stack("task", around(spot)) { mut v =>
+            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }) }
+        }
     }
 }
 
@@ -314,6 +340,13 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
             }
         }
     }
+}
+
+/// Chosen text has a ground of its own, under the letters. The cursor is painted here too: Blood does not show what is
+/// painted after a node was put in the same place, such as a link.
+priv fn draw_glow(r: Reader, row: u64, look: theme.Theme, mut v: ui.View<Msg>) {
+    for m in r.glow { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.selection) }) } }
+    if r.caret is .Some(m) && m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
 }
 
 pub fn draw_reader(s: State, mut v: ui.View<Msg>) {

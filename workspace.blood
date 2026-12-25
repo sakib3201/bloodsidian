@@ -5,6 +5,7 @@ Workspace {
         "lib/index",
         "lib/note",
         "lib/rich",
+        "lib/save",
         "lib/state",
         "lib/theme",
         "lib/vault",

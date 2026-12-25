@@ -1,0 +1,60 @@
+/// `--torture`: types in the notes called "Play …" as a restless user would, while another program changes them too.
+/// Each word it types is a token of its own, `qa1z`, `qa2z` and so on, so that a script can look for lost ones.
+namespace bloodsidian
+
+@derive(Copy)
+pub struct Typist { seed: u64 = 20261225, typed: u64 = 0, next: u64 = 0, burst: u64 = 0, settled: u64 = 0 }
+
+priv fn Typist.roll(mut t: Typist, sides: u64) -> u64 {
+    t.seed = t.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (t.seed >> 33) % sides
+}
+
+priv fn do_op(mut s: State, op: Op) { let _ = update(mut s, .Edit { op: op.clone() }, ui.Cmds.new<Msg>()) }
+
+/// One small act, now and then.
+pub fn Typist.act(mut t: Typist, mut s: State, now: u64) {
+    if now < t.next { return }
+    t.next = now + (5 + t.roll(40)) * 1_000_000
+    if s.wanted is .Some(_) { return }
+    if s.open_clash() is .Some(_) {
+        let choice = match t.roll(3) { 0 => Choice.Mine, 1 => Choice.Theirs, _ => Choice.Both }
+        let _ = update(mut s, .Settle { choice }, ui.Cmds.new<Msg>())
+        t.settled += 1
+        // The files are changed before the next act.
+        t.next = now + 50_000_000
+        return
+    }
+    if s.path().is_empty() || t.roll(25) == 0 {
+        // Not the notes that conflicts add: they would become more and more.
+        let play = [p.clone() for p in s.notes() if p.starts_with("Play") && !p.contains("(")]
+        if !play.is_empty() { s.open(play[t.roll(play.len())], "", false) }
+        return
+    }
+    if !s.editing {
+        let _ = update(mut s, .Begin, ui.Cmds.new<Msg>())
+        return
+    }
+    match t.roll(12) {
+        0 => do_op(mut s, .Save)
+        1 => {
+            // What is undone comes back at once.
+            do_op(mut s, .Undo)
+            do_op(mut s, .Redo)
+        }
+        _ => {
+            let way: Way = if t.roll(2) == 0 { .Up } else { .Down }
+            for _ in 0..t.roll(6) { do_op(mut s, .Go { way, extend: false, word: false }) }
+            // Only at a line's end, so that no token is cut in two.
+            do_op(mut s, .Go { way: .End, extend: false, word: false })
+            if t.roll(8) == 0 { do_op(mut s, .Enter) }
+            t.typed += 1
+            do_op(mut s, .Type { text: " qa${t.typed}z" })
+        }
+    }
+    if t.burst == 0 {
+        // A pause, sometimes long enough for the app to save.
+        t.burst = 3 + t.roll(15)
+        t.next = now + t.roll(1500) * 1_000_000
+    } else { t.burst -= 1 }
+}

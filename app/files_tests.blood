@@ -1,0 +1,213 @@
+/// New notes, renaming, deleting, conflicts and offered names, with the real way of saving on a vault in memory.
+namespace bloodsidian
+
+priv fn on_disk(path: str) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+}
+
+priv fn tell(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    for _ in 0..3 {
+        turn(mut s)
+        for job in s.take_saves(false) {
+            let outcome = save.Notes.write(job.path, job.base, job.text, job.keep)
+            s.save_done(job, outcome)
+        }
+        let _ = s.run_jobs()
+        s.now += 1000
+    }
+}
+
+priv fn type_in(mut s: State, text: str) needs { vault.Files, Ruler, Board, save.Notes } { tell(mut s, .Edit { op: .Type { text: text.clone() } }) }
+
+test "a new note is made, written and saved" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("One")
+            turn(mut s)
+            tell(mut s, .Ask { question: .New })
+            tell(mut s, .AskType { text: "a/b?" })
+            tell(mut s, .AskEnter)
+            assert s.ask.on is .Some(_) && s.ask.trouble.contains("?")
+            tell(mut s, .AskType { text: "n" })
+            tell(mut s, .AskEnter)
+            assert s.ask.trouble.contains("already")
+            tell(mut s, .AskType { text: "Fresh idea" })
+            tell(mut s, .AskEnter)
+            assert s.ask.on is .None && s.path() == "Fresh idea.md" && s.editing
+            type_in(mut s, "Hello")
+            assert on_disk("/e/Fresh idea.md") is .Some(t) && t == ""
+            s.save_soon()
+            tell(mut s, .Edit { op: .Release })
+            assert on_disk("/e/Fresh idea.md") is .Some(t) && t == "Hello"
+            // A folder that does not exist is not made up.
+            tell(mut s, .Ask { question: .New })
+            tell(mut s, .AskType { text: "nowhere/x" })
+            tell(mut s, .AskEnter)
+            assert s.notice.contains("folder does not exist") && s.path() == "Fresh idea.md"
+        }
+    }
+}
+
+test "renaming saves first, and keeps the text, the undo and the tabs" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("One")
+            turn(mut s)
+            tell(mut s, .Begin)
+            type_in(mut s, "My ")
+            tell(mut s, .Ask { question: .Rename { path: "n.md" } })
+            assert s.ask.text == "n"
+            tell(mut s, .AskType { text: "m" })
+            tell(mut s, .AskEnter)
+            assert s.path() == "m.md" && on_disk("/e/n.md") is .None
+            assert on_disk("/e/m.md") is .Some(t) && t == "My One"
+            assert s.reader.page.path == "m.md" && s.reader.message.is_empty()
+            tell(mut s, .Edit { op: .Undo })
+            assert draft_text(s) == "One"
+        }
+    }
+}
+
+test "a deleted note lies in the trash and its tab closes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("One")
+            s.open("other.md", "", true)
+            turn(mut s)
+            tell(mut s, .Tab { at: 0 })
+            tell(mut s, .Ask { question: .Delete { path: "n.md" } })
+            tell(mut s, .AskClose)
+            assert on_disk("/e/n.md") is .Some(_)
+            tell(mut s, .Ask { question: .Delete { path: "n.md" } })
+            tell(mut s, .AskEnter)
+            assert on_disk("/e/n.md") is .None && on_disk("/e/.trash/n.md") is .Some(t) && t == "One"
+            assert s.tabs.len() == 1 && s.path() == "other.md" && s.reader.page.path == "other.md"
+        }
+    }
+}
+
+test "in a conflict the user chooses, and the other version is kept" {
+    for choice in [Choice.Mine, Choice.Theirs, Choice.Both] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+            provide { save.Notes.Disk("/e", "/b") } {
+                let s = desk("One")
+                turn(mut s)
+                tell(mut s, .Begin)
+                type_in(mut s, "Mine ")
+                put("/e/n.md", "Theirs")
+                s.save_soon()
+                tell(mut s, .Edit { op: .Release })
+                assert s.open_clash() is .Some(_) && on_disk("/e/n.md") is .Some(t) && t == "Theirs"
+                // Nothing is written while the question is open.
+                s.save_soon()
+                tell(mut s, .Edit { op: .Release })
+                assert on_disk("/e/n.md") is .Some(t) && t == "Theirs"
+                tell(mut s, .Settle { choice })
+                assert s.open_clash() is .None
+                let now = on_disk("/e/n.md") ?? ""
+                let copy = on_disk("/e/n (my version).md")
+                let kept = all_text("/b")
+                match choice {
+                    .Mine => { assert now == "Mine One" && copy is .None && kept.contains("Theirs") }
+                    .Theirs => { assert now == "Theirs" && copy is .None && kept.contains("Mine One") && draft_text(s) == "Theirs" }
+                    .Both => { assert now == "Theirs" && copy is .Some(c) && c == "Mine One" && draft_text(s) == "Theirs" }
+                }
+            }
+        }
+    }
+}
+
+test "a note that another program deleted can come back" {
+    for choice in [Choice.Mine, Choice.Theirs] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+            provide { save.Notes.Disk("/e", "/b") } {
+                let s = desk("One")
+                turn(mut s)
+                tell(mut s, .Begin)
+                type_in(mut s, "Mine ")
+                try { std.sys.Fs.remove("/e/n.md")? } catch { std.sys.IoError { .. } => assert false }
+                s.save_soon()
+                tell(mut s, .Edit { op: .Release })
+                assert s.open_clash() is .Some(_)
+                tell(mut s, .Settle { choice })
+                if choice is .Mine { assert on_disk("/e/n.md") is .Some(t) && t == "Mine One" && s.open_clash() is .None }
+                else { assert on_disk("/e/n.md") is .None && s.tabs.is_empty() && all_text("/b").contains("Mine One") }
+            }
+        }
+    }
+}
+
+/// Everything in a folder's files.
+priv fn all_text(folder: str) -> str needs { std.sys.Fs } {
+    let out: str = ""
+    let names = try { std.sys.Fs.list(folder)? } catch { std.sys.IoError { .. } => return "" }
+    for n in names {
+        let path = "$folder/${n.name}"
+        if on_disk(path) is .Some(t) { out.push("$t\n") } else { out.push(all_text(path)) }
+    }
+    out
+}
+
+test "names are offered after two brackets, and one is put in" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            put("/e/sub/other.md", "x")
+            put("/e/Plan.md", "x")
+            let s = desk("")
+            turn(mut s)
+            tell(mut s, .Edit { op: .Press { x: 5.0, y: 5.0, clicks: 1, extend: false } })
+            type_in(mut s, "see [")
+            assert !s.names.on
+            type_in(mut s, "[")
+            assert s.names.on && s.names.list.hits.len() == 3
+            type_in(mut s, "pl")
+            assert key_op(s, .Enter, ui.Mods {}) is .Some(op) && op == Op.PutName { hit: 0 }
+            tell(mut s, .Edit { op: .PutName { hit: 0 } })
+            assert draft_text(s) == "see [[Plan]]" && !s.names.on && caret(s) == 12
+            type_in(mut s, " [[sub")
+            tell(mut s, .Edit { op: .PutName { hit: 0 } })
+            // Its short name leads to the other one.
+            assert draft_text(s) == "see [[Plan]] [[sub/other]]"
+            type_in(mut s, " [[zzzz")
+            assert !s.names.on
+        }
+    }
+}
+
+test "both versions are shown around their difference" {
+    let (a, b) = compare("1\n2\n3\n4\nx\n6\n7\n8\n9", "1\n2\n3\n4\ny\nz\n6\n7\n8\n9", 2)
+    assert [l.text.clone() for l in a] == ["3", "4", "x", "6", "7"] && [l.text.clone() for l in b] == ["3", "4", "y", "z", "6", "7"]
+    assert [l.own for l in b] == [false, false, true, true, false, false]
+    let (c, d) = compare("same", "same", 2)
+    assert c.len() == 1 && !d[0].own
+}
+
+test "a conflict in a note that is no longer open is told" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("One")
+            turn(mut s)
+            tell(mut s, .Begin)
+            let _ = update(mut s, .Edit { op: .Type { text: "Mine " } }, ui.Cmds.new<Msg>())
+            put("/e/n.md", "Theirs")
+            s.open("other.md", "", false)
+            tell(mut s, .Edit { op: .Release })
+            assert s.path() == "other.md" && s.message().contains("Another program changed n")
+            s.open("n.md", "", false)
+            tell(mut s, .Edit { op: .Release })
+            assert s.open_clash() is .Some(_) && draft_text(s) == "Mine One" && s.message().is_empty()
+        }
+    }
+}
+
+test "after a change from outside the cursor stands between letters" {
+    let d = Draft.new("n.md", "a é z")
+    d.go(2, false)
+    d.go(4, false)
+    // The two letters begin with the same byte.
+    d.replace_all("a è z")
+    assert d.text().is_char_boundary(d.sel.caret)
+    d.type_text("x")
+    assert d.text().contains("x")
+}

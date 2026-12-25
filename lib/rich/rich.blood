@@ -204,3 +204,47 @@ pub fn Placed.mark_at(p: Placed, x: f32, y: f32) -> Option<u64> {
     }
     .None
 }
+
+/// Where the cursor stands in front of byte `at` of `text`: how far from the left, and on which line. `width` measures.
+pub fn Placed.point_of(p: Placed, text: str, at: u64, width: |str, f32, Face| -> f32 from { width }) -> (f32, u64) {
+    let found: Option<u64> = .None
+    for i in 0..p.runs.len() {
+        // At a line's break the cursor stands on the line that follows.
+        if p.runs[i].start.to_u64() > at { break }
+        found = .Some(i)
+    }
+    let .Some(i) = found else { return (0.0, 0) }
+    let r = p.runs[i]
+    let to = std.num.min(at, r.end.to_u64())
+    let before = text[r.start.to_u64()..to].clone()
+    (r.x + if to == r.end.to_u64() { r.w } else if before.is_empty() { 0.0 } else { width(before, r.size, r.face) }, r.line.to_u64())
+}
+
+/// The byte of `text` that is nearest to `x` on a line.
+pub fn Placed.byte_near(p: Placed, text: str, x: f32, line: u64, width: |str, f32, Face| -> f32 from { width }) -> u64 {
+    let (from, to) = p.runs_between(line, line + 1)
+    if from == to { return p.byte_at(line) }
+    let i = from
+    while i + 1 < to && x >= p.runs[i].x + p.runs[i].w { i += 1 }
+    let r = p.runs[i]
+    let start = r.start.to_u64()
+    let words = text[start..r.end.to_u64()].clone()
+    // Where each letter starts, and the end.
+    let edges: Vec<u64> = []
+    for b in 0..=words.len() { if words.is_char_boundary(b) { edges.push(b) } }
+    let lo: u64 = 0
+    let hi = edges.len() - 1
+    // The last letter that starts left of `x`.
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if width(words[0..edges[mid]].clone(), r.size, r.face) <= x - r.x { lo = mid } else { hi = mid - 1 }
+    }
+    if lo + 1 < edges.len() {
+        let left = if lo == 0 { 0.0 } else { width(words[0..edges[lo]].clone(), r.size, r.face) }
+        let right = width(words[0..edges[lo + 1]].clone(), r.size, r.face)
+        if x - r.x > (left + right) / 2.0 { lo += 1 }
+    }
+    let at = start + edges[lo]
+    // The end of a line that goes on below is in front of its last space, or the cursor would jump down.
+    if to < p.runs.len() && at == p.runs[to].start.to_u64() && lo > 0 { start + edges[lo - 1] } else { at }
+}
