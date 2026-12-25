@@ -2,13 +2,20 @@ Workspace {
     toolchain: "0.0.22"
     members: [
         "app",
+        "lib/index",
         "lib/note",
         "lib/rich",
+        "lib/state",
         "lib/theme",
         "lib/vault",
         "pkg/abi",
         "pkg/ansi",
+        "pkg/color",
+        "pkg/fuzzy",
+        "pkg/image",
         "pkg/md",
+        "pkg/svg",
+        "pkg/syntax",
         "pkg/ui",
         "pkg/ui/app",
         "pkg/ui/authority",
@@ -17,5 +24,8 @@ Workspace {
         "pkg/ui/render_plan",
         "pkg/ui/tokens",
         "pkg/verify",
+        "pkg/walk",
+        "pkg/watch",
+        "pkg/xml",
     ]
 }

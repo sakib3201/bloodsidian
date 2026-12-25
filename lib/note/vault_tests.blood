@@ -37,7 +37,8 @@ test "every block's byte range gives back its own source" {
                 assert b.start >= last && b.end >= b.start && b.end <= src.len()
                 assert src.is_char_boundary(b.start) && src.is_char_boundary(b.end)
                 let source = src[b.start..b.end].clone()
-                assert comes_from(b.text.plain, source)
+                // A callout without a title shows its type, with a capital letter.
+                assert comes_from(b.text.plain, source) || b.kind is .Title
                 for c in b.cells { assert comes_from(c.plain, source) }
                 let end: u64 = 0
                 for m in b.text.marks {

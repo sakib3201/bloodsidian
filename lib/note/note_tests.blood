@@ -62,3 +62,88 @@ test "Windows line endings and a byte order mark" {
     assert n.blocks[0].text.plain == "x y"
     assert read("\u{feff}# T").blocks[0].text.plain == "T"
 }
+
+test "highlights keep the styles inside them" {
+    let t = one("a ==b **c**== d, 1 == 2 == 3, `==x==`").text
+    assert t.plain == "a b c d, 1 == 2 == 3, ==x=="
+    assert t.marks[0] == Inline { start: 2, end: 4, style: Style { mark: true } }
+    assert t.marks[1] == Inline { start: 4, end: 5, style: Style { bold: true, mark: true } }
+    assert t.marks.len() == 3
+}
+
+test "a callout has a type, a title and a fold, and holds its blocks" {
+    let n = read("> [!tip]- **Bold** title\n> body\n> more\n>\n> - item\n\nafter")
+    assert n.groups[0].kind == .Callout { style: "tip", folds: true, open: false }
+    assert n.blocks[0].kind == .Title && n.blocks[0].text.plain == "Bold title"
+    assert n.blocks[1].text.plain == "body more" && n.blocks[1].group == .Some(0)
+    assert n.blocks[2].marker == .Bullet && n.blocks[2].group == .Some(0)
+    assert n.blocks[3].group == .None
+    let made_up = read("> [!made-up-type]\n> x")
+    assert made_up.blocks[0].text.plain == "Made up type"
+    let nested = read("> [!info] A\n> > [!danger] B\n> > c")
+    assert nested.groups[1].kind == .Callout { style: "danger", folds: false, open: true }
+    assert nested.groups[1].parent == .Some(0) && nested.blocks[2].group == .Some(1)
+    // A plain quote, and a link that only looks like a callout.
+    assert read("> [x](y) z").groups[0].kind == .Quote
+    assert read("> a\n> [!note]").groups[0].kind == .Quote
+}
+
+test "embeds and pictures become blocks of their own, in order" {
+    let src = "see ![[A#B]] and ![alt|40](p%20q.png \"t\") `![[no]]` end"
+    let n = read(src)
+    assert [b.kind for b in n.blocks] == [.Para, .Embed, .Para, .Embed, .Para]
+    assert n.blocks[1].target == "A#B" && n.blocks[3].target == "p%20q.png" && n.blocks[3].info == "40"
+    assert src[n.blocks[1].start..n.blocks[1].end].trim() == "![[A#B]]"
+    assert n.blocks[4].text.plain == "![[no]] end"
+    assert one("![[a.png|300]]").info == "300" && one("- ![[N]]").marker == .Bullet
+}
+
+test "a name after a block can be linked to, and is not shown" {
+    let n = read("# T\n\nword ^one\n\n- a\n- b\n\n^two\n\n2 ^ 3")
+    assert n.blocks[1].text.plain == "word" && n.blocks[1].id == "one"
+    assert n.blocks[3].id == "two" && n.blocks.len() == 5
+    assert n.blocks[4].text.plain == "2 ^ 3"
+    assert n.find_part("^ONE") == .Some((1, 2)) && n.find_part("^none") == .None
+}
+
+test "a heading's part ends at the next heading of its level" {
+    let n = read("# T\n\n## A: b?\n\nx\n\n### C\n\ny\n\n## D\n\n### C\n\nz")
+    assert n.find_part("a b") == .Some((1, 5))
+    assert n.find_part("C") == .Some((3, 5))
+    assert n.find_part("D#C") == .Some((6, 8))
+    assert n.find_part("T") == .Some((0, 8))
+    assert n.find_part("E") == .None
+}
+
+test "tables keep their alignment" {
+    assert one("| a | b | c | d |\n|:--|--:|:-:|---|\n| 1 | 2 | 3 | 4 |").aligns == [.Left, .Right, .Center, .Left]
+}
+
+/// Every coloured piece of a code block, as `tone text`.
+priv fn colours(lang: str, code: str) -> Vec<str> {
+    let t = one("```$lang\n$code\n```").text
+    ["${m.tone} ${t.plain[m.start..m.end]}".replace("Tone.", "") for m in t.marks]
+}
+
+test "each language gets its colours" {
+    assert colours("go", "func f(x int) { // no \"x\"\n s := `a\nb` }") == ["Keyword func", "Type int", "Comment // no \"x\"", "Quoted `a\nb`"]
+    assert colours("php", "$$list = 'a\\'b'; # c\nreturn new Foo; /* d\ne */ #[Attr]")
+        == ["Quoted 'a\\'b'", "Comment # c", "Keyword return", "Keyword new", "Comment /* d\ne */"]
+    assert colours("blood", "pub fn main() -> u8 { 0 } // x").contains("Comment // x")
+    assert colours("rust", "let x = \"s\";").contains("Keyword let")
+    assert colours("swift", "let x = \"s\"").contains("Keyword let")
+    assert colours("ts", "const x = 's'").contains("Quoted 's'")
+    assert colours("py", "def f(): # c").contains("Comment # c")
+    assert colours("sh", "if true; then echo 'x'; fi").contains("Quoted 'x'")
+    assert colours("json", "{\"a\": \"b\"}").contains("Quoted \"b\"")
+    assert colours("c", "/* a\nb */ int x;").contains("Comment b */")
+    assert colours("sql", "select 'x' -- c").contains("Comment -- c")
+    assert colours("diff", "-old\n+new\n same") == ["Removed -old", "Added +new"]
+    assert colours("no-such", "if x").is_empty() && colours("", "if x").is_empty()
+}
+
+test "strings that never end do not run away or crash" {
+    assert colours("go", "a := \"x\nvar y") == ["Quoted \"x", "Keyword var"]
+    assert colours("php", "\"\\").len() == 1
+    assert colours("go", "/*").len() == 1
+}

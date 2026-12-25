@@ -1,0 +1,6 @@
+/// Remembers where you were: reading positions, tabs and window size. It writes only to its own folder.
+Package {
+    name: "state"
+    version: "0.1.0"
+    caps: [.Fs]
+}

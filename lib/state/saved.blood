@@ -1,0 +1,82 @@
+/// The file that keeps it all: one for each vault, in `~/.local/state/bloodsidian/`.
+namespace state
+
+/// Where you stopped in one note.
+@derive(Eq, Show, std.Json)
+pub struct Reading { path: str, spot: Spot }
+
+@derive(Eq, Show, std.Json)
+pub struct Saved {
+    version: u64 = 1
+    width: f32 = 1200.0
+    height: f32 = 800.0
+    /// The sidebar's width, or 0 for the look's own.
+    side: f32 = 0.0
+    sidebar: bool = true
+    sections: bool = false
+    tabs: Vec<str> = []
+    active: u64 = 0
+    folders: Vec<str> = []
+    /// Notes in the order they were last open, newest first.
+    recent: Vec<str> = []
+    readings: Vec<Reading> = []
+}
+
+/// The only code in the app that writes. It takes a name, not a path, so it cannot reach another folder.
+pub service Shelf {
+    fn load(name: str) -> str fails { std.sys.IoError, std.Malformed }
+    fn save(name: str, text: str) fails { std.sys.IoError }
+}
+
+pub layer Shelf.Disk(folder: str): Shelf needs { std.sys.Fs } {
+    fn load(name: str) -> str fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("$folder/${safe(name)}.json")? }
+    /// Writes a new file and renames it over the old one, so a crash never leaves half a file.
+    fn save(name: str, text: str) fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic("$folder/${safe(name)}.json", text)?
+    }
+}
+
+/// Keeps nothing. For pictures, checks and vaults that must not be remembered.
+pub layer Shelf.None: Shelf {
+    fn load(name: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.io(.NotFound, name) }
+    fn save(_name: str, _text: str) fails { std.sys.IoError } {}
+}
+
+priv fn safe(name: str) -> str {
+    let out: str = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 128 && (std.text.is_ascii_alnum(c) || c == '-') { out.push_byte(c) } else { out.push("-") }
+    }
+    out
+}
+
+/// The file name for a vault: its folder's name, and a number so that two vaults of one name differ.
+pub fn name_for(root: str) -> str {
+    let last = std.path.file_name(root) ?? ""
+    "${safe(last)}-${print_of(root)}"
+}
+
+priv fn fair(x: f32) -> bool { x >= 100.0 && x <= 20000.0 }
+
+/// What was saved, or a fresh start when there is nothing or it is damaged.
+pub fn load(name: str) -> Saved needs { Shelf } {
+    let text = try { Shelf.load(name)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return Saved {} }
+    let s = try { std.json.decode<Saved>(text)? } catch { std.json.Bad { .. } => return Saved {} }
+    if s.version != 1 { return Saved {} }
+    if !fair(s.width) || !fair(s.height) {
+        s.width = Saved {}.width
+        s.height = Saved {}.height
+    }
+    if !fair(s.side) { s.side = 0.0 }
+    s
+}
+
+/// False when it could not be saved.
+pub fn save(name: str, s: Saved) -> bool needs { Shelf } {
+    try {
+        Shelf.save(name, std.json.encode(s))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
