@@ -1,0 +1,6 @@
+/// Writes notes. It is the only package that changes the vault, and it never replaces a version it has not seen.
+Package {
+    name: "save"
+    version: "0.1.0"
+    caps: [.Fs, .Clock]
+}

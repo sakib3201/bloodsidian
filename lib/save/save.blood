@@ -1,0 +1,266 @@
+/// Changing notes so that no text is lost, whoever else writes to them.
+///
+/// A save writes a second file next to the note and swaps the two in one step. The version that was swapped out is then
+/// read: if another program had changed it in the meantime, the two are swapped back and the caller hears about it.
+namespace save
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Done
+    /// Another program changed the note. `theirs` is what it says now, or nothing when it is gone.
+    Changed { theirs: Option<str> }
+    Failed { why: str }
+}
+
+/// Paths are relative to the vault. Every version that is replaced or thrown away goes to the backup folder.
+pub shareable service Notes {
+    /// Replaces `base`, the version the caller knows, by `text`. `keep` gives the old version a backup of its own;
+    /// without it only the newest replaced version is kept.
+    fn write(path: str, base: str, text: str, keep: bool) -> Outcome
+    /// Makes a new note. An existing one is left alone.
+    fn create(path: str, text: str) -> Outcome
+    fn rename(from: str, to: str) -> Outcome
+    /// Moves a note to the vault's `.trash`, as Obsidian does.
+    fn trash(path: str) -> Outcome
+    /// Puts text that is about to be thrown away in the backup folder.
+    fn keep(path: str, text: str) -> Outcome
+}
+
+/// `root` must be the vault's real path, and `backup` a folder outside it.
+pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.Clock } {
+    fn write(path: str, base: str, text: str, keep: bool) -> Outcome {
+        try { write_note(root, backup, path, base, text, keep)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn create(path: str, text: str) -> Outcome {
+        try { create_note(root, path, text)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn rename(from: str, to: str) -> Outcome {
+        try { move_note(root, from, to)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn trash(path: str) -> Outcome {
+        try { trash_note(root, path)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn keep(path: str, text: str) -> Outcome {
+        try {
+            if !is_plain(path) { fail std.sys.io(.Invalid, path) }
+            keep_text(backup, path, text)?
+            .Done
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+}
+
+/// Changes nothing.
+pub layer Notes.ReadOnly: Notes {
+    fn write(_path: str, _base: str, _text: str, _keep: bool) -> Outcome { read_only() }
+    fn create(_path: str, _text: str) -> Outcome { read_only() }
+    fn rename(_from: str, _to: str) -> Outcome { read_only() }
+    fn trash(_path: str) -> Outcome { read_only() }
+    fn keep(_path: str, _text: str) -> Outcome { read_only() }
+}
+
+priv fn read_only() -> Outcome { .Failed { why: "this vault is open for reading only" } }
+
+priv fn say_why(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "the folder no longer exists"
+        .Denied => "you do not have permission"
+        .Exists => "a file with this name exists"
+        .Invalid => "this name cannot be used"
+        .Other { code } => if code == 28 { "the disk is full" } else { "the disk reported error $code" }
+        _ => "the disk reported an error"
+    }
+}
+
+/// Whether `path` names a note inside the vault, outside hidden folders.
+pub fn is_plain(path: str) -> bool {
+    if path.is_empty() || path.contains("\\") { return false }
+    for i in 0..path.len() { if path.byte(i) < 32 { return false } }
+    for part in path.split("/") { if part.is_empty() || part.starts_with(".") || part.len() > 250 { return false } }
+    std.text.lower(path).ends_with(".md")
+}
+
+priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
+
+/// The note's real place. Links that lead out of the vault are refused.
+priv fn real(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_plain(path) { fail std.sys.io(.Invalid, path) }
+    let at = std.sys.Fs.resolve("$root/$path")?
+    if !at.starts_with("$root/") { fail std.sys.io(.Denied, path) }
+    at
+}
+
+/// The place for a note that does not exist yet. Its folder must be in the vault.
+priv fn free_place(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_plain(path) { fail std.sys.io(.Invalid, path) }
+    let dir = std.sys.Fs.resolve(folder_of("$root/$path"))?
+    if dir != root && !dir.starts_with("$root/") { fail std.sys.io(.Denied, path) }
+    "$dir/${std.path.file_name(path) ?? ""}"
+}
+
+/// The text of a file, or nothing when there is none. Text that is not valid is a change nobody can merge.
+priv fn text_at(at: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = try { std.sys.Fs.read(at)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => ?
+    }
+    try { .Some(std.text.from_utf8(bytes)?) } catch { std.Malformed { .. } => fail std.sys.io(.Invalid, at) }
+}
+
+/// A hidden name next to the note, which no program shows.
+priv fn spare_name(dir: str) -> str needs { std.sys.Fs } {
+    let (process, number) = std.sys.Fs.temp_seed("note")
+    "$dir/.bloodsidian-$process-$number.tmp"
+}
+
+priv fn put_text(at: str, text: str, how: std.sys.OpenHow) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(at, how)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn sync_folder(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+
+priv fn drop_file(at: str) needs { std.sys.Fs } { try { std.sys.Fs.remove(at)? } catch { std.sys.IoError { .. } => () } }
+
+priv fn write_note(root: str, backup: str, path: str, base: str, text: str, keep: bool) -> Outcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let at = try { real(root, path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Changed { theirs: .None }
+        _ => ?
+    }
+    match text_at(at)? {
+        .None => return .Changed { theirs: .None }
+        // An earlier save may have got this far before something else failed.
+        .Some(now) => if now == text { return .Done } else if now != base { return .Changed { theirs: .Some(now) } }
+    }
+    // Without a place for the old version nothing is written.
+    std.sys.Fs.make_dir_all("$backup/$path")?
+    if keep { keep_text(backup, path, base)? }
+    let dir = folder_of(at)
+    let spare = spare_name(dir)
+    // Copying first gives the new file the note's permissions.
+    let _ = std.sys.Fs.copy_file_with(at, spare, std.sys.CopyOptions { overwrite: .FailIfExists })?
+    let swapped = false
+    defer { if !swapped { drop_file(spare) } }
+    put_text(spare, text, .Truncate)?
+    std.sys.Fs.exchange(spare, at)?
+    // From here on `spare` is the version that was replaced, and must not be dropped unread.
+    swapped = true
+    let old = try { text_at(spare)? } catch { std.sys.IoError { .. } => .None }
+    if !(old is .Some(o) && o == base) {
+        // Someone was faster. Their version goes back to its place.
+        std.sys.Fs.exchange(spare, at)?
+        let ours = try { text_at(spare)? } catch { std.sys.IoError { .. } => .None }
+        if ours is .Some(o) && o == text { drop_file(spare) } else { put_away(spare, "$backup/$path")? }
+        return .Changed { theirs: text_at(at)? }
+    }
+    sync_folder(dir)?
+    // Moving the old file, and not a copy of it, also catches a program that still has it open.
+    put_away(spare, "$backup/$path")?
+    .Done
+}
+
+/// Moves a replaced version to the backup folder, as the newest one.
+priv fn put_away(from: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        std.sys.Fs.rename(from, "$folder/newest.md")?
+    } catch {
+        std.sys.IoError { .. } => {
+            // On another disk a file cannot be moved.
+            let _ = std.sys.Fs.copy_file_with(from, "$folder/newest.md", std.sys.CopyOptions {})?
+            drop_file(from)
+        }
+    }
+}
+
+/// How many dated versions of a note are kept.
+const VERSIONS: u64 = 40
+
+/// Keeps `text` under the present time, and lets go of the oldest versions.
+priv fn keep_text(backup: str, path: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let folder = "$backup/$path"
+    std.sys.Fs.make_dir_all(folder)?
+    let name = stamp(std.sys.Clock.wall())
+    let n: u64 = 0
+    // Two versions within a second get a number.
+    while std.sys.Fs.exists("$folder/$name-$n.md")? { n += 1 }
+    put_text("$folder/$name-$n.md", text, .CreateNew)?
+    let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".md") && e.name != "newest.md"]
+    if names.len() <= VERSIONS { return }
+    names.sort()
+    for i in 0..names.len() - VERSIONS { drop_file("$folder/${names[i]}") }
+}
+
+priv fn create_note(root: str, path: str, text: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = free_place(root, path)?
+    // Written in full first, so that no program ever sees half a note.
+    let dir = folder_of(at)
+    let spare = spare_name(dir)
+    defer { drop_file(spare) }
+    put_text(spare, text, .CreateNew)?
+    // A link fails when the name is taken; a rename would replace what is there.
+    std.sys.Fs.link_os(std.path.OsPath.from_str(spare), std.path.OsPath.from_str(at))?
+    sync_folder(dir)?
+    .Done
+}
+
+priv fn move_note(root: str, from: str, to: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = real(root, from)?
+    // The note itself moves, also when it is a link.
+    let old = "$root/$from"
+    let new = free_place(root, to)?
+    give_name(old, new)?
+    .Done
+}
+
+/// Gives a file a new name without ever replacing another one.
+priv fn give_name(old: str, new: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.link_os(std.path.OsPath.from_str(old), std.path.OsPath.from_str(new))?
+    std.sys.Fs.remove(old)?
+    sync_folder(folder_of(new))?
+    if folder_of(old) != folder_of(new) { sync_folder(folder_of(old))? }
+}
+
+priv fn trash_note(root: str, path: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = real(root, path)?
+    std.sys.Fs.make_dir_all("$root/.trash")?
+    let name = std.path.file_name(path) ?? ""
+    let stem = name[0..name.len() - 3].clone()
+    let n: u64 = 1
+    let to = "$root/.trash/$name"
+    loop {
+        try {
+            give_name("$root/$path", to)?
+            return .Done
+        } catch {
+            std.sys.IoError { kind: .Exists, .. } => {
+                n += 1
+                to = "$root/.trash/$stem $n.md"
+            }
+            _ => ?
+        }
+    }
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// A time as `20261225-143012`, in the computer's own time zone.
+priv fn stamp(t: std.time.Timestamp) -> str needs { std.sys.Clock } {
+    let shift = try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
+    stamp_of(t.ns / 1_000_000_000 + shift)
+}
+
+fn stamp_of(seconds: i64) -> str {
+    let days = seconds / 86400
+    let rest = seconds % 86400
+    // Counting years from March puts the leap day last.
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z % 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 }
+    "$year${two(month)}${two(doy - (153 * mp + 2) / 5 + 1)}-${two(rest / 3600)}${two(rest / 60 % 60)}${two(rest % 60)}"
+}
