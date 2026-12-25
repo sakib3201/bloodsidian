@@ -152,6 +152,7 @@ priv fn State.agent_writes(mut s: State, i: u64, from: u64, to: u64, text: str) 
     if end != "\n" { plain = plain.replace("\n", end) }
     if s.drafts[i].text()[from..to] == plain { return refused("The note already says this.") }
     s.drafts[i].agent_swap(from, to, plain)
+    s.renamed = .None
     s.drafts[i].touch(s.now)
     s.touched = true
     s.names.on = false

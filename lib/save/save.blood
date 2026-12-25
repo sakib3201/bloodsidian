@@ -19,6 +19,10 @@ pub shareable service Notes {
     fn write(path: str, base: str, text: str, keep: bool) -> Outcome
     /// Makes a new note. An existing one is left alone.
     fn create(path: str, text: str) -> Outcome
+    /// Makes a new picture. An existing file is left alone.
+    fn picture(path: str, bytes: [u8]) -> Outcome
+    /// Makes a folder of the vault, with those above it. Done as well when it is there.
+    fn folder(path: str) -> Outcome
     fn rename(from: str, to: str) -> Outcome
     /// Moves a note to the vault's `.trash`, as Obsidian does.
     fn trash(path: str) -> Outcome
@@ -32,7 +36,16 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
         try { write_note(root, backup, Swap { path: path.clone(), base: base.clone(), text: text.clone(), keep })? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn create(path: str, text: str) -> Outcome {
-        try { create_note(root, path, text)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+        try { create_file(free_place(root, path)?, std.bytes.of_str(text).view_of())? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn picture(path: str, bytes: [u8]) -> Outcome {
+        try {
+            if !is_plain_picture(path) { fail std.sys.io(.Invalid, path) }
+            create_file(place_in(root, path)?, bytes)?
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn folder(path: str) -> Outcome {
+        try { make_folder(root, path)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn rename(from: str, to: str) -> Outcome {
         try { move_note(root, from, to)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
@@ -53,6 +66,8 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
 pub layer Notes.ReadOnly: Notes {
     fn write(_path: str, _base: str, _text: str, _keep: bool) -> Outcome { read_only() }
     fn create(_path: str, _text: str) -> Outcome { read_only() }
+    fn picture(_path: str, _bytes: [u8]) -> Outcome { read_only() }
+    fn folder(_path: str) -> Outcome { read_only() }
     fn rename(_from: str, _to: str) -> Outcome { read_only() }
     fn trash(_path: str) -> Outcome { read_only() }
     fn keep(_path: str, _text: str) -> Outcome { read_only() }
@@ -72,11 +87,16 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 }
 
 /// Whether `path` names a note inside the vault, outside hidden folders.
-pub fn is_plain(path: str) -> bool {
+pub fn is_plain(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".md") }
+
+/// The same for a picture. Only this kind is ever written.
+pub fn is_plain_picture(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".png") }
+
+priv fn stays_inside(path: str) -> bool {
     if path.is_empty() || path.contains("\\") { return false }
     for i in 0..path.len() { if path.byte(i) < 32 { return false } }
     for part in path.split("/") { if part.is_empty() || part.starts_with(".") || part.len() > 250 { return false } }
-    std.text.lower(path).ends_with(".md")
+    true
 }
 
 priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "/" }
@@ -92,6 +112,11 @@ priv fn real(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.I
 /// The place for a note that does not exist yet. Its folder must be in the vault.
 priv fn free_place(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if !is_plain(path) { fail std.sys.io(.Invalid, path) }
+    place_in(root, path)?
+}
+
+/// The place for a new file whose path was checked.
+priv fn place_in(root: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = std.sys.Fs.resolve(folder_of("$root/$path"))?
     if dir != root && !dir.starts_with("$root/") { fail std.sys.io(.Denied, path) }
     "$dir/${std.path.file_name(path) ?? ""}"
@@ -112,10 +137,12 @@ priv fn spare_name(dir: str) -> str needs { std.sys.Fs } {
     "$dir/.bloodsidian-$process-$number.tmp"
 }
 
-priv fn put_text(at: str, text: str, how: std.sys.OpenHow) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn put_text(at: str, text: str, how: std.sys.OpenHow) needs { std.sys.Fs } fails { std.sys.IoError } { put_bytes(at, std.bytes.of_str(text).view_of(), how)? }
+
+priv fn put_bytes(at: str, bytes: [u8], how: std.sys.OpenHow) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(at, how)?
     defer std.sys.Fs.close_quiet(move fd)
-    std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())?
+    std.sys.Fs.write_all(fd, bytes)?
     std.sys.Fs.sync(fd, .Stable)?
 }
 
@@ -201,13 +228,29 @@ priv fn keep_text(backup: str, path: str, text: str) needs { std.sys.Fs, std.sys
     for i in 0..names.len() - VERSIONS { let _ = drop_file("$folder/${names[i]}") }
 }
 
-priv fn create_note(root: str, path: str, text: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
-    let at = free_place(root, path)?
-    // Written in full first, so that no program ever sees half a note.
+/// Makes the folder `path`, one part after the other, so that no link can lead out of the vault.
+priv fn make_folder(root: str, path: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.is_empty() { return .Done }
+    if !stays_inside(path) { fail std.sys.io(.Invalid, path) }
+    let at = root.clone()
+    for part in path.split("/") {
+        let next = "$at/$part"
+        if !std.sys.Fs.exists(next)? {
+            std.sys.Fs.make_dir_all(next)?
+            sync_folder(at)?
+        }
+        at = std.sys.Fs.resolve(next)?
+        if !at.starts_with("$root/") { fail std.sys.io(.Denied, path) }
+    }
+    .Done
+}
+
+priv fn create_file(at: str, bytes: [u8]) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Written in full first, so that no program ever sees half a file.
     let dir = folder_of(at)
     let spare = spare_name(dir)
     defer { let _ = drop_file(spare) }
-    put_text(spare, text, .CreateNew)?
+    put_bytes(spare, bytes, .CreateNew)?
     // A link fails when the name is taken; a rename would replace what is there.
     std.sys.Fs.link_os(std.path.OsPath.from_str(spare), std.path.OsPath.from_str(at))?
     sync_folder(dir)?

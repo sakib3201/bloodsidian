@@ -25,6 +25,15 @@ pub enum Op {
     Tick { start: u64 }
     /// Changes a property at the top of the note.
     SetProp { at: u64, name: str, text: str }
+    /// Adds a property, or takes away the one at `at` with this name.
+    AddProp { name: str, text: str }
+    DropProp { at: u64, name: str }
+    /// Does several changes of the text with this number at once.
+    Replace { edits: Vec<index.Edit>, rev: u64 }
+    /// Puts text at the cursor, also when it is no longer in the note.
+    Put { text: str }
+    /// Goes to a place and chooses it.
+    Select { from: u64, to: u64 }
     /// Writes values into the first lines of the script block that starts at `start`.
     KeepValues { start: u64, values: Vec<script.Setting> }
     /// Replaces the inside of the code block that starts at `start` and says `was`.
@@ -44,7 +53,7 @@ pub enum Op {
 /// Whether it changes the text, and needs to know nothing about where letters are on the screen.
 fn Op.is_writing(op: Op) -> bool {
     match op {
-        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .KeepValues { .. } | .Rewrite { .. } | .AddBlock { .. } => true
+        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .AddProp { .. } | .DropProp { .. } | .Replace { .. } | .Put { .. } | .KeepValues { .. } | .Rewrite { .. } | .AddBlock { .. } => true
         _ => false
     }
 }
@@ -184,7 +193,7 @@ fn State.read_draft(mut s: State, path: str, view: f32) needs { vault.Files } {
     let i = s.draft_at(path) ?? return
     let page = make_page(s.drafts[i].note, path, s.lib, .None, mut s.inside)
     s.pane.reader = if page.note.blocks.is_empty() { Reader.say("This note is empty. Click here to write.") } else { Reader.open(move page, view, s.look) }
-    s.pane.reader.set_props(note.read_props(s.drafts[i].doc.to_str(), s.drafts[i].note.front), s.props, s.look, view)
+    s.pane.reader.set_props(note.read_props(s.drafts[i].doc.to_str(), s.drafts[i].note.front), PropsShown { open: s.props, may_add: s.may_edit }, s.look, view)
     s.pane.shown.rev = .Some(s.drafts[i].doc.rev())
 }
 
@@ -237,7 +246,7 @@ fn State.show_draft(mut s: State, i: u64, always: bool) needs { vault.Files } {
         let path = s.drafts[i].path.clone()
         s.pane.reader = Reader.say("This note is empty. Click here to write.")
         s.pane.reader.page.path = path
-        s.pane.reader.set_props(props, s.props, s.look, view)
+        s.pane.reader.set_props(props, PropsShown { open: s.props, may_add: s.may_edit }, s.look, view)
         return
     }
     s.pane.reader.props = move props
@@ -271,7 +280,7 @@ priv fn State.run_side(mut s: State, move ops: Vec<(str, Op)>) needs { vault.Fil
         let i: Option<u64> = if s.pane.reader.page.path == path { s.open_draft() } else { .None }
         if i is .Some(at) {
             // Saving, copying and letting go leave the view where it is.
-            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. } || op is .SetProp { .. } || op is .KeepValues { .. } || op is .Rewrite { .. }) { follow = true }
+            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. } || op is .SetProp { .. } || op is .AddProp { .. } || op is .DropProp { .. } || op is .Replace { .. } || op is .KeepValues { .. } || op is .Rewrite { .. }) { follow = true }
             s.run_op(at, op)
             done = true
         } else if path == here && s.pane.wanted is .Some(_) { s.ops.push(Wish { right: s.right, path, op }) }
@@ -329,10 +338,12 @@ fn State.mark_draft(mut s: State) needs { Ruler } {
         s.pane.reader.caret = .None
         s.pane.reader.glow = []
         s.mark_found()
+        s.mark_here()
         return
     }
     let i = s.open_draft() ?? return
     s.pane.reader.mark_places(s.drafts[i].text(), s.drafts[i].sel, s.pics, s.kind, s.look)
+    s.mark_here()
 }
 
 /// The byte under a point of the view.
@@ -403,7 +414,28 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
                 s.drafts[i].cut()
             }
         }
-        .Paste => s.drafts[i].paste(Board.read())
+        .Paste => {
+            let text = Board.read()
+            // Without text there may be a picture, which takes a moment to fetch.
+            if text.is_empty() { s.errands.picture = .Some(ClipAsk { path: s.drafts[i].path.clone(), right: s.right }) } else { s.drafts[i].paste(text) }
+        }
+        .Put { text } => s.drafts[i].paste(text)
+        .Replace { edits, rev: of } => { if of == rev { s.drafts[i].change(edits) } }
+        .Select { from, to } => {
+            s.pane.editing = true
+            s.drafts[i].go(from, false)
+            s.drafts[i].go(to, true)
+        }
+        .AddProp { name, text } => match note.add_prop(s.drafts[i].doc.to_str(), s.drafts[i].note.front, name, text) {
+            .Ok(p) => s.drafts[i].swap(p.from, p.to, p.text)
+            .Err(why) => { s.notice = why }
+        }
+        .DropProp { at, name } => {
+            let src = s.drafts[i].doc.to_str()
+            let front = s.drafts[i].note.front
+            let same = note.read_props(src, front).get_cloned(at) is .Some(p) && p.name == name
+            if same && note.drop_prop(src, front, at) is .Some(p) { s.drafts[i].swap(p.from, p.to, p.text) } else { s.notice = "The property $name changed in the meantime, so it was left alone." }
+        }
         .Undo => s.drafts[i].undo()
         .Redo => s.drafts[i].redo()
         .Tick { start } => {
@@ -443,6 +475,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         .Save => { s.drafts[i].due_ns = 1 }
     }
     if s.drafts[i].doc.rev() != rev {
+        s.renamed = .None
         s.drafts[i].touch(s.now)
         s.touched = true
         s.pane.copied = .None

@@ -5,35 +5,53 @@ namespace bloodsidian
 const TOP: f32 = 12.0
 const BUTTON: f32 = 26.0
 
+/// Whether the rows are open, and whether more can be added.
+@derive(Copy, Eq, Show)
+pub struct PropsShown { open: bool = false, may_add: bool = false }
+
 /// The room that open properties need beyond the usual space above a note.
-fn props_height(count: u64, open: bool, look: theme.Theme) -> f32 {
-    if !open || count == 0 { return 0.0 }
-    count.to_f32() * look.text.found.line + look.space.block
+fn props_height(count: u64, how: PropsShown, look: theme.Theme) -> f32 {
+    if !how.open || count == 0 { return 0.0 }
+    (count + if how.may_add { 1 } else { 0 }).to_f32() * look.text.found.line + look.space.block
 }
+
+/// How wide the button is that takes a property away.
+const DROP: f32 = 28.0
 
 /// How wide a word is, roughly.
 priv fn width_of(text: str, size: f32, s: State) -> f32 { rich.plain_width(text, .Body, s.kind.kit.adv) * size }
 
 /// Draws them at `y`, the top of the note.
 pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
-    if r.props.is_empty() { return }
+    let add = r.shown.may_add && r.shown.open
+    if r.props.is_empty() && !add { return }
     let look = s.look
     let c = look.color
     let n = r.props.len()
-    let label = if r.open { "⌄  Properties" } else if n == 1 { "›  1 property" } else { "›  $n properties" }
+    let label = if n == 0 { "+  Add a property" } else if r.shown.open { "⌄  Properties" } else if n == 1 { "›  1 property" } else { "›  $n properties" }
     let w = width_of(label, look.text.small.size, s) + 20.0
     let at = ui.Rect { x: 0.0, y: y + TOP, w, h: BUTTON }
-    if r.open {
+    if r.shown.open {
         for i in 0..n {
             let p = r.props.get_view(i) ?? break
             draw_prop(s, p, i, ui.Rect { x: 0.0, y: y + TOP + BUTTON + look.space.tight + i.to_f32() * look.text.found.line, w: r.width, h: look.text.found.line }, mut v)
+        }
+        if add && n > 0 {
+            let row = ui.Rect { x: 0.0, y: y + TOP + BUTTON + look.space.tight + n.to_f32() * look.text.found.line, w: width_of("+  Add a property", look.text.found.size, s) + 20.0, h: look.text.found.line }
+            let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)) })
+            v.stack("more", around(row)) { mut v =>
+                v.stack("on", within(row, style)) { mut v =>
+                    let _ = v.paint_text("+  Add a property", mark_at(0.0, row.w, look.text.found, rgb(c.muted), .Body))
+                    v.on_click(.Ask { question: .NewProperty })
+                }
+            }
         }
     }
     let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
     v.stack("props", around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
             let _ = v.paint_text(label, mark_at(0.0, w, theme.TextSize { size: look.text.small.size, line: BUTTON }, rgb(c.muted), .Body))
-            v.on_click(.Props)
+            if n == 0 { v.on_click(.Ask { question: .NewProperty }) } else { v.on_click(.Props) }
         }
     }
 }
@@ -45,10 +63,12 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
     let size = look.text.found
     let may = s.may_edit && p.value.may_change()
     let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: if may { .Some(rgb(c.panel)) } else { .None } })
-    let row = at
+    // At the end is the sign that takes it away.
+    let drops = s.may_edit && !p.name.is_empty()
+    let row = if drops { ui.Rect { w: at.w - DROP, ..at } } else { at }
     let named = if sp.prop > at.w * 0.4 { at.w * 0.4 } else { sp.prop }
     let x = named
-    let room = at.w - named
+    let room = row.w - named
     v.stack("p$i", around(row)) { mut v =>
         v.stack("on", within(row, style)) { mut v =>
             let _ = v.paint_text(p.name, mark_at(0.0, named - 12.0, size, rgb(c.muted), .Body))
@@ -83,6 +103,16 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
             if may {
                 if p.value is .YesNo { on } { v.on_click(.Edit { op: .SetProp { at: i, name: p.name.clone(), text: if on { "false" } else { "true" } } }) }
                 else { v.on_click(.Ask { question: .Property { at: i, name: p.name.clone() } }) }
+            }
+        }
+    }
+    if drops {
+        let place = ui.Rect { x: at.x + at.w - DROP, w: DROP, ..at }
+        let quiet = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(c.panel)) })
+        v.stack("d$i", around(place)) { mut v =>
+            v.stack("on", within(place, quiet)) { mut v =>
+                let _ = v.paint_text("×", mark_at(9.0, DROP, size, rgb(c.muted), .Body))
+                v.on_click(.Edit { op: .DropProp { at: i, name: p.name.clone() } })
             }
         }
     }

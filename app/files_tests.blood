@@ -5,7 +5,7 @@ priv fn on_disk(path: str) -> Option<str> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
-priv fn tell(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes } {
+priv fn tell(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
     let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
     for _ in 0..3 {
         turn(mut s)
@@ -18,7 +18,7 @@ priv fn tell(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, sav
     }
 }
 
-priv fn type_in(mut s: State, text: str) needs { vault.Files, Ruler, Board, save.Notes } { tell(mut s, .Edit { op: .Type { text: text.clone() } }) }
+priv fn type_in(mut s: State, text: str) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } { tell(mut s, .Edit { op: .Type { text: text.clone() } }) }
 
 test "a new note is made, written and saved" {
     provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
@@ -63,6 +63,9 @@ test "renaming saves first, and keeps the text, the undo and the tabs" {
             assert s.path() == "m.md" && on_disk("/e/n.md") is .None
             assert on_disk("/e/m.md") is .Some(t) && t == "My One"
             assert s.pane.reader.page.path == "m.md" && s.pane.reader.message.is_empty()
+            // The new name is the last step, and the words are the one before.
+            tell(mut s, .Edit { op: .Undo })
+            assert s.path() == "n.md" && draft_text(s) == "My One" && on_disk("/e/m.md") is .None
             tell(mut s, .Edit { op: .Undo })
             assert draft_text(s) == "One"
         }

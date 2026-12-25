@@ -81,6 +81,15 @@ pub enum Msg {
     Tick { start: u64 }
     Ask { question: Question }
     AskType { text: str }
+    /// Another template for the new note.
+    AskStep { down: bool }
+    AskPick { at: u64 }
+    /// Opens the note of this day or this week.
+    Diary { week: bool }
+    /// Finding and replacing in the open note.
+    Here { act: HereAct }
+    /// Takes the last renaming back.
+    Unrename
     AskEnter
     AskClose
     /// The user chose between two versions.
@@ -101,7 +110,7 @@ pub enum Msg {
 pub struct Goal { path: str, part: str = "", spot: Option<state.Spot> = .None, found: Option<(u64, u64)> = .None }
 
 /// Things that only the window loop can do.
-pub struct Errands { url: str = "", clip: Option<str> = .None }
+pub struct Errands { url: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None }
 
 pub struct State {
     lib: Library
@@ -143,6 +152,10 @@ pub struct State {
     /// The notes that are shown inside others, so that they are not read again after every key.
     inside: std.Map<str, note.Note> = std.Map.new()
     ask: Ask = Ask {}
+    here: Here = Here {}
+    /// What Obsidian's settings say about folders.
+    vault: vault.Settings = vault.Settings {}
+    renamed: Option<Renamed> = .None
     jobs: Vec<FileJob> = []
     /// The names on offer while a link is typed.
     names: Names = Names {}
@@ -374,7 +387,7 @@ priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault
         s.pane.reader = match vault.read_note(s.lib.root, path) {
             .Ok(src) => {
                 let r = Reader.open(read_page(src, path, s.lib), view, s.look)
-                r.set_props(note.read_props(src, note.front_end(src)), s.props, s.look, view)
+                r.set_props(note.read_props(src, note.front_end(src)), PropsShown { open: s.props, may_add: false }, s.look, view)
                 move r
             }
             .Err(why) => Reader.say(cannot_show(why))
@@ -399,6 +412,8 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     s.lib = Library.new(s.lib.root, all)
     s.inside = std.Map.new()
     s.find.check = true
+    s.here.stale = true
+    s.vault = vault.read_settings(s.lib.root)
     s.tree = Tree.new(move all.entries)
     s.tree.set_open(folders)
     if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
@@ -524,7 +539,7 @@ fn State.search(mut s: State, text: str) {
 priv fn State.show_props(mut s: State) {
     let view = s.note_view()
     let props = s.pane.reader.props.clone()
-    s.pane.reader.set_props(props, s.props, s.look, view)
+    s.pane.reader.set_props(props, PropsShown { open: s.props, may_add: s.may_edit }, s.look, view)
 }
 
 priv fn State.pick(mut s: State, hit: u64) {
@@ -738,6 +753,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Edit { op } => {
             if op is .Press { .. } { s.pane.press.held = true } else if op is .Release { s.pane.press.held = false }
             if op is .Leave { cmds.focus(ui.Id.none()) }
+            if op is .Undo && s.undo_rename() { return cmds }
             s.add_op(op)
         }
         .Begin => {
@@ -759,6 +775,21 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .AskType { text } => {
             s.ask.text = text
             s.ask.trouble = ""
+        }
+        .AskStep { down } => s.step_ask(down)
+        .AskPick { at } => {
+            s.ask.kind = at
+            cmds.focus(ask_field())
+        }
+        .Diary { week } => {
+            s.stop_writing()
+            s.jobs.push(.Diary { week })
+        }
+        .Unrename => { let _ = s.undo_rename() }
+        .Here { act } => {
+            let closes = act is .Close
+            if s.act_on_here(act) { cmds.focus(here_field()) }
+            if closes { cmds.focus(if s.pane.editing || s.here.writing { s.note_field() } else { ui.Id.none() }) }
         }
         .AskEnter => {
             let made = s.ask.on is .Some(.New)
@@ -853,6 +884,8 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     if s.ask.on is .Some(_) {
         v.key(.Escape, plain, .AskClose)
         v.key(.Enter, plain, .AskEnter)
+        v.key(.Up, plain, .AskStep { down: false })
+        v.key(.Down, plain, .AskStep { down: true })
         return
     }
     if s.may_edit {
@@ -861,22 +894,29 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         let here = s.path()
         if !here.is_empty() && s.pane.reader.page.path == here {
             v.key(.F { n: 2 }, plain, .Ask { question: .Rename { path: here.clone() } })
-            if !s.pane.editing && s.open_draft() is .Some(i) && s.drafts[i].agent_was_last() { v.key(.Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
-            if !s.pane.editing { v.key(.Delete, plain, .Ask { question: .Delete { path: here } }) }
+            // Properties, ticks, replaced words and what agents wrote are changed without the cursor in the note.
+            if !s.pane.editing && s.renamed is .None && s.open_draft() is .Some(i) && s.drafts[i].may_undo() { v.key(.Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
+            if !s.pane.editing && !s.here.on { v.key(.Delete, plain, .Ask { question: .Delete { path: here } }) }
         }
+        if !s.pane.editing && s.renamed is .Some(_) { v.key(.Char { ch: 'z' }, ctrl, .Unrename) }
+        v.key(.Char { ch: 'h' }, ctrl, .Here { act: .Open { replace: true } })
         if s.open_clash() is .Some(c) {
             v.key(.Char { ch: '1' }, ctrl, .Settle { choice: .Mine })
             v.key(.Char { ch: '2' }, ctrl, .Settle { choice: .Theirs })
             if c.theirs is .Some(_) { v.key(.Char { ch: '3' }, ctrl, .Settle { choice: .Both }) }
         }
     }
+    v.key(.Char { ch: 'f' }, ctrl, .Here { act: .Open { replace: false } })
+    v.key(.Char { ch: 'd' }, ctrl, .Diary { week: false })
+    v.key(.Char { ch: 'd' }, ctrl_shift, .Diary { week: true })
+    v.key(.Char { ch: 'D' }, ctrl_shift, .Diary { week: true })
     v.key(.Char { ch: 'l' }, ctrl_shift, .Look { act: .Open })
     v.key(.Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
     v.key(.Char { ch: 'g' }, ctrl, .Graph { act: .Open })
     v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
     v.key(.Char { ch: 'm' }, ctrl_shift, .Motion)
     v.key(.Char { ch: 'M' }, ctrl_shift, .Motion)
-    if s.pane.reveal is .Some(_) && !s.pane.editing {
+    if s.pane.reveal is .Some(_) && !s.pane.editing && !s.here.on {
         v.key(.Escape, plain, .Reveal { act: .End })
         v.key(.Right, plain, .Reveal { act: .Next })
         v.key(.Down, plain, .Reveal { act: .Next })
@@ -888,7 +928,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.PageUp, plain, .Reveal { act: .Back })
         return
     }
-    if !s.notice.is_empty() && !s.pane.editing { v.key(.Escape, plain, .Noted) }
+    if !s.notice.is_empty() && !s.pane.editing && !s.here.on { v.key(.Escape, plain, .Noted) }
     v.key(.Char { ch: 'p' }, ctrl_shift, .Props)
     v.key(.Char { ch: 'P' }, ctrl_shift, .Props)
     v.key(.Char { ch: '\\' }, ctrl_shift, .Split)
@@ -900,6 +940,11 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab)
     v.key(.Left, alt, .Travel { back: true })
     v.key(.Right, alt, .Travel { back: false })
+    if s.here.on {
+        // The bar has the keyboard, and what is typed there must not move the note.
+        if !s.pane.editing { v.key(.Escape, plain, .Here { act: .Close }) }
+        return
+    }
     v.key(.Up, plain, .Tree { step: .Up })
     v.key(.Down, plain, .Tree { step: .Down })
     v.key(.Left, plain, .Tree { step: .Left })
@@ -951,6 +996,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
+        if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }
         let said = s.message()

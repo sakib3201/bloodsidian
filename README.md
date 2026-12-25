@@ -25,6 +25,8 @@ sidebar's edge to resize it.
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+W | next tab, previous tab, close tab |
 | Ctrl+\ | hides or shows the sidebar |
 | Ctrl+Shift+O | hides or shows the list of sections |
+| Ctrl+F | finds words in the open note; Enter and Shift+Enter go on and back, Escape closes it |
+| Ctrl+D, Ctrl+Shift+D | today's note, this week's note |
 | Ctrl+Shift+F | searches the text of all notes; Enter opens the note at the line |
 | Ctrl+Shift+P | hides or shows the properties at the top of notes |
 | Ctrl+Shift+G | git: commits the files you tick, or puts a commit into the open note; it never pushes |
@@ -125,7 +127,9 @@ Click in a note and type. The block with the cursor shows its Markdown, the rest
 | Tab, Shift+Tab | move a list item in and out |
 | `[[` | offers the names of notes |
 | Ctrl+S | saves now; the app also saves by itself after a short pause |
-| Ctrl+N, F2, Delete | new note, rename or move, delete (Delete only while you are not writing) |
+| Ctrl+H | finds and replaces in the open note; properties are left alone |
+| Ctrl+V | pastes text, or a copied picture as a new file |
+| Ctrl+N, F2, Delete | new note, with a template if the vault has some, rename or move, delete (Delete only while you are not writing) |
 
 A dot on the tab means that something is not saved yet. When another program changed the same note, the app shows both
 versions and asks. Every version that is replaced goes to `~/.local/state/bloodsidian/backup/`, and a deleted note to
@@ -134,7 +138,17 @@ versions and asks. Every version that is replaced goes to `~/.local/state/bloods
 Click a property to change it: only its value is written, so comments, order and quotes stay. Nested or unusual ones are
 shown as they are and cannot be changed here.
 
-Not possible yet: adding or removing properties, and updating links when a note is renamed.
+"Add a property" adds a line, and × at the end of a row takes that property away.
+
+A new name or folder also goes into every link that would break, in all notes. The box says how many there are, and Ctrl+Z
+takes the name and the links back until something else is changed.
+
+Folders and templates come from the settings in the vault's `.obsidian` folder, which are only read: where pictures go, daily
+and weekly notes, and templates with `{{date}}`, `{{time}}` and `{{title}}`. In names such as `gggg-[W]ww`, weeks start on Sunday,
+as in Obsidian in English; `GGGG-[W]WW` is the ISO week.
+
+Pasting a picture needs the program `wl-paste` (from wl-clipboard), because Blood reads only text from the clipboard on Linux
+(anomalyco/blood issue 171). Dropping files into the window does not work yet, for the same reason.
 
 The app reopens where you stopped reading. It keeps that in `~/.local/state/bloodsidian/`, one file per vault.
 Without `--edit` it writes nowhere else. `--no-motion` turns movement off.

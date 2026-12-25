@@ -72,10 +72,12 @@ pub struct Reader {
     /// The cursor, and what is chosen: rows, and places in them.
     caret: Option<Mark> = .None
     glow: Vec<Mark> = []
+    /// Places with a fainter ground: what was looked for in this note.
+    near: Vec<Mark> = []
     /// The properties at the top of the note, and how much room they take above the text beyond the usual space.
     props: Vec<note.Prop> = []
     head: f32 = 0.0
-    open: bool = false
+    shown: PropsShown = PropsShown {}
 }
 
 /// Something drawn at a place in a row.
@@ -244,7 +246,7 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         spans[g].left = left
         spans[g].right = right
     }
-    r.head = props_height(r.props.len(), r.open, look)
+    r.head = props_height(r.props.len(), r.shown, look)
     let before: Option<u64> = .None
     let step: u64 = 0
     for i in 0..r.page.note.blocks.len() {
@@ -289,7 +291,7 @@ priv fn Reader.build_list(mut r: Reader, view: f32, look: theme.Theme) {
 /// Lays everything out again for another look. The same words stay at the top.
 fn Reader.dress(mut r: Reader, view: f32, look: theme.Theme) {
     if r.rows.is_empty() {
-        r.head = props_height(r.props.len(), r.open, look)
+        r.head = props_height(r.props.len(), r.shown, look)
         return
     }
     let spot = if r.goal is .Some(g) { g } else { r.spot() }
@@ -630,13 +632,13 @@ pub fn Reader.pictures(r: Reader) -> Vec<str> {
 }
 
 /// Shows the properties above the text, or only that there are some.
-pub fn Reader.set_props(mut r: Reader, props: Vec<note.Prop>, open: bool, look: theme.Theme, view: f32) {
-    let same = r.head == props_height(props.len(), open, look)
+pub fn Reader.set_props(mut r: Reader, props: Vec<note.Prop>, shown: PropsShown, look: theme.Theme, view: f32) {
+    let same = r.head == props_height(props.len(), shown, look)
     r.props = props.clone()
-    r.open = open
+    r.shown = shown
     if same { return }
     if r.rows.is_empty() {
-        r.head = props_height(props.len(), open, look)
+        r.head = props_height(props.len(), shown, look)
         return
     }
     let spot = r.spot()

@@ -7,6 +7,7 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     for name in missing { std.sys.Stdio.eprintln("bloodsidian: font not found: $name") }
     let s = State.new(args.root, vault.list_all(args.root), move kind, saved.width, saved.height)
     s.may_edit = args.edit
+    s.vault = vault.read_settings(args.root)
     s.folders = coderef.folders(args.root, std.sys.Env.var_non_empty("HOME") ?? "")
     s.restore(saved)
     if !args.note.is_empty() {
@@ -25,6 +26,8 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
         s.run_ops()
         let loaded = s.load()
         s.run_ops()
+        if s.run_here() { loaded = true }
+        if s.run_ask() { loaded = true }
         s.prepare()
         if s.look_at_refs() {
             s.prepare()
@@ -82,6 +85,12 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
     match name {
         "props" => {
             let _ = update(mut s, .Props, ui.Cmds.new<Msg>())
+            return
+        }
+        "here" => {
+            let _ = s.act_on_here(.Open { replace: true })
+            let _ = s.act_on_here(.Type { text: "the" })
+            let _ = s.act_on_here(.With { text: "our" })
             return
         }
         "split" => {
@@ -174,6 +183,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
     match name {
         "new" => s.ask(.New)
         "rename" => s.ask(.Rename { path: s.path() })
+        "newprop" => s.ask(.NewProperty)
         "delete" => s.ask(.Delete { path: s.path() })
         "property" => s.ask(.Property { at: 0, name: "title" })
         "names" => s.add_op(.Type { text: "[[wa" })
@@ -266,6 +276,7 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     let line = Workers {
         runs: std.sync.Channel.unbounded<runner.Job>(), stops: std.sync.Channel.unbounded<u64>(), news: std.sync.Channel.unbounded<runner.News>()
         webs: std.sync.Channel.unbounded<GraphJob>(), placed: std.sync.Channel.unbounded<GraphDone>()
+        clips: std.sync.Channel.unbounded<ClipAsk>(), clipped: std.sync.Channel.unbounded<ClipSaid>()
         gits: std.sync.Channel.unbounded<GitJob>(), said: std.sync.Channel.unbounded<GitSaid>()
     }
     // Checks run without a window, and must not take the socket of an app that is open.
@@ -281,15 +292,18 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
         let hand = fork { runner.serve(line.runs, line.stops, line.news) }
         let mapper = fork { place_graphs(line.webs, line.placed) }
         let clerk = fork { serve_git(line.gits, line.said) }
+        let paster = fork { provide { Clip.WlPaste } { serve_clip(line.clips, line.clipped) } }
         let ear = fork { hear_agents(socket, calls, replies) }
         run_loop(mut s, mut sh, args, name, from, jobs, done, changes, saves, saved_ones, scripts, shown, calls, replies, line)
         line.stops.close()
         line.runs.close()
         line.gits.close()
+        line.clips.close()
         line.webs.close()
         mapper.join_ok()
         hand.join_ok()
         clerk.join_ok()
+        paster.join_ok()
         replies.close()
         calls.close()
         ear.join_ok()
@@ -314,6 +328,8 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     line.stops.release()
     line.news.release()
     line.gits.release()
+    line.clips.release()
+    line.clipped.release()
     line.webs.release()
     line.placed.release()
     line.said.release()
@@ -329,6 +345,8 @@ priv struct Workers {
     news: std.sync.Channel<runner.News>
     webs: std.sync.Channel<GraphJob>
     placed: std.sync.Channel<GraphDone>
+    clips: std.sync.Channel<ClipAsk>
+    clipped: std.sync.Channel<ClipSaid>
     gits: std.sync.Channel<GitJob>
     said: std.sync.Channel<GitSaid>
 }
@@ -385,6 +403,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.hear_graph(move d)
             w.invalidate()
         }
+        while line.clipped.try_recv() is .Ok(a) {
+            s.hear_clip(move a)
+            w.invalidate()
+        }
         while line.said.try_recv() is .Ok(a) {
             s.hear_git(move a)
             w.invalidate()
@@ -424,6 +446,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         let asks: Vec<GitJob> = []
         std.mem.swap(mut asks, mut s.git.jobs)
         for job in move asks { let _ = line.gits.send(move job) }
+        if s.errands.picture is .Some(ask) {
+            let _ = line.clips.send(ask.clone())
+            s.errands.picture = .None
+        }
         for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
         run_errands(mut s, mut sh)
         if s.over != pointer {
@@ -461,7 +487,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     }
     // Keys that came together with the wish to close.
     let _ = ready(mut s, sh)
-    if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts") }
+    if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts, renamed ${typist.renamed} times, pasted ${typist.pasted} pictures") }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
     if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
 }

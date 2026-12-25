@@ -25,7 +25,7 @@ const KEEP_BOOKS_NS: u64 = 60_000_000_000
 
 /// Forgets the text of all notes when nobody has needed it for a while. True when it did.
 pub fn State.forget_books(mut s: State) -> bool {
-    if s.find.on || s.graph.on { s.find.used = s.now }
+    if s.find.on || s.graph.on || s.here.on { s.find.used = s.now }
     if s.books.docs.is_empty() || s.now < s.find.used + KEEP_BOOKS_NS { return false }
     s.books.close()
     s.find.unread = []

@@ -6,6 +6,8 @@ pub enum Question {
     New
     Rename { path: str }
     Delete { path: str }
+    /// A property that the open note does not have yet.
+    NewProperty
     /// A new value for property `at` of the open note.
     Property { at: u64, name: str }
     /// A number for a script block.
@@ -15,13 +17,29 @@ pub enum Question {
 }
 
 /// The box that asks. `trouble` says why the last answer did not work.
-pub struct Ask { on: Option<Question> = .None, text: str = "", trouble: str = "" }
+pub struct Ask {
+    on: Option<Question> = .None
+    text: str = ""
+    trouble: str = ""
+    /// The templates for a new note; the first one is empty and stands for none. `kind` is the chosen one.
+    kinds: Vec<str> = []
+    kind: u64 = 0
+    /// How many links a new name changes, in how many notes, and the name this was counted for.
+    links: Option<(u64, u64)> = .None
+    counted: str = ""
+}
 
 /// Something to do on disk, after everything typed so far is saved.
 @derive(Eq, Show)
 pub enum FileJob {
-    Create { path: str }
-    Rename { from: str, to: str }
+    /// `template` is a note, or empty.
+    Create { path: str, template: str }
+    /// With `undo`, a renaming is taken back.
+    Rename { from: str, to: str, undo: Vec<Followed> }
+    /// Opens the note of this day or week, and makes it if there is none.
+    Diary { week: bool }
+    /// Puts a picture beside the notes, and shows it at the cursor of the note at `path`.
+    Picture { path: str, right: bool, bytes: Vec<u8> }
     Trash { path: str }
     /// Settles a conflict: takes the version on disk, and puts the typed one in a new note or in the backups.
     Take { path: str, beside: bool }
@@ -34,16 +52,35 @@ pub fn ask_field() -> ui.Id { ui.key("root").child("ask").child("box").child("in
 
 fn State.ask(mut s: State, q: Question) {
     let folder = std.path.parent(s.path()) ?? ""
+    let kinds: Vec<str> = if q is .New { s.templates() } else { [] }
     s.ask = Ask {
+        // A plain note is what most new notes are.
+        kind: kinds.find_index() { k => std.text.lower(file_title(k)) == "note" } ?? 0
+        kinds: move kinds
         text: match q {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => path[0..path.len() - 3].clone()
-            .Delete { .. } => ""
+            .Delete { .. } | .NewProperty => ""
             .Number { .. } | .Run { .. } => ""
             .Property { at, .. } => match s.pane.reader.props.get_view(at) { .Some(p) => p.value.shown(), .None => "" }
         }
         on: .Some(q.clone())
     }
+}
+
+/// The notes in the vault's folder for templates, after an empty one for no template. Nothing when there are none.
+priv fn State.templates(s: State) -> Vec<str> {
+    if s.vault.templates.is_empty() { return [] }
+    let lead = "${s.vault.templates}/"
+    let out: Vec<str> = [""]
+    for p in s.notes() { if p.starts_with(lead) { out.push(p.clone()) } }
+    if out.len() == 1 { [] } else { out }
+}
+
+/// Chooses another template.
+fn State.step_ask(mut s: State, down: bool) {
+    let n = s.ask.kinds.len()
+    if n > 0 { s.ask.kind = (s.ask.kind + if down { 1 } else { n - 1 }) % n }
 }
 
 /// What was typed as a path in the vault, or why it cannot be one.
@@ -74,6 +111,18 @@ fn State.answer(mut s: State) -> bool {
         s.add_op(.SetProp { at, name: name.clone(), text: s.ask.text.clone() })
         return true
     }
+    if q is .NewProperty {
+        let i = s.open_draft() ?? return true
+        let typed = s.ask.text.clone()
+        let cut = typed.find(":") ?? typed.len()
+        let (name, text) = (typed[0..cut].trim(), if cut < typed.len() { typed[cut + 1..].trim() } else { "" })
+        if note.add_prop(s.drafts[i].doc.to_str(), s.drafts[i].note.front, name, text) is .Err(why) {
+            s.ask.trouble = why.clone()
+            return false
+        }
+        s.add_op(.AddProp { name, text })
+        return true
+    }
     if q is .Run { wanted } {
         s.agree_to_run(wanted)
         return true
@@ -94,24 +143,96 @@ fn State.answer(mut s: State) -> bool {
                 return false
             }
             match q {
-                .Rename { path } => { if path != to { s.jobs.push(.Rename { from: path.clone(), to }) } }
-                _ => s.jobs.push(.Create { path: to })
+                .Rename { path } => { if path != to { s.jobs.push(.Rename { from: path.clone(), to, undo: [] }) } }
+                _ => s.jobs.push(.Create { path: to, template: s.ask.kinds.get_cloned(s.ask.kind) ?? "" })
             }
             true
         }
     }
 }
 
+/// The time on the clock in the room, in seconds since 1970.
+priv fn local_seconds() -> i64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let shift = try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
+    t.ns / 1_000_000_000 + shift
+}
+
+/// The text of a new note at `path`.
+priv fn State.text_from(mut s: State, template: str, path: str) -> str needs { vault.Files, std.sys.Clock } {
+    if template.is_empty() { return "" }
+    let from = if std.text.lower(template).ends_with(".md") { template.clone() } else { "$template.md" }
+    match vault.read_note(s.lib.root, from) {
+        .Ok(src) => note.fill_template(src, note.Filling { title: file_title(path), seconds: local_seconds(), date: s.vault.date.clone(), time: s.vault.time.clone() })
+        .Err(_) => {
+            s.notice = "The template ${file_title(from)} cannot be read, so the note is empty."
+            ""
+        }
+    }
+}
+
+/// Opens the note of this day or week. True when it was made.
+priv fn State.open_diary(mut s: State, week: bool) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+    let d = if week { s.vault.week.clone() } else { s.vault.day.clone() }
+    let name = "${note.date_text(local_seconds(), d.format)}.md"
+    let path = if d.folder.is_empty() { name } else { "${d.folder}/$name" }
+    if s.tree.find(path) is .Some(_) {
+        s.open(path, "", false)
+        return false
+    }
+    if !s.may_edit {
+        s.notice = "There is no note ${file_title(path)} yet, and this vault is open for reading only."
+        return false
+    }
+    let _ = save.Notes.folder(std.path.parent(path) ?? "")
+    let outcome = save.Notes.create(path, s.text_from(d.template, path))
+    // Another program may have made it just now.
+    let there = outcome is .Failed { why } && why.contains("exists")
+    if !(outcome is .Done) && !there {
+        s.say_failed("Cannot make this note", outcome)
+        return false
+    }
+    s.refresh(vault.list_all(s.lib.root))
+    s.open(path, "", false)
+    true
+}
+
+/// Saves a pasted picture as a new file and shows it at the cursor. True when it was saved.
+priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+    let folder = s.vault.picture_folder(path)
+    let made = save.Notes.folder(folder)
+    if !(made is .Done) {
+        s.say_failed("Cannot save this picture", made)
+        return false
+    }
+    let stem = "Pasted image ${note.date_text(local_seconds(), "YYYYMMDDHHmmss")}"
+    for n in 1..100 {
+        let name = if n == 1 { "$stem.png" } else { "$stem $n.png" }
+        let at = if folder.is_empty() { name.clone() } else { "$folder/$name" }
+        let outcome = save.Notes.picture(at, bytes.view_of())
+        if outcome is .Done {
+            s.refresh(vault.list_all(s.lib.root))
+            let short = s.lib.path_for(name, path) is .Some(p) && p == at
+            s.ops.push(Wish { right, path: path.clone(), op: .Put { text: "![[${if short { name } else { at }}]]" } })
+            return true
+        }
+        if outcome is .Failed { why } && why.contains("exists") { continue }
+        s.say_failed("Cannot save this picture", outcome)
+        return false
+    }
+    false
+}
+
 /// Does what waits to be done on disk. True when the vault's files changed.
-pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files } {
+pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
     if s.jobs.is_empty() { return false }
     let jobs: Vec<FileJob> = []
     std.mem.swap(mut jobs, mut s.jobs)
     let changed = false
     for job in move jobs {
         match job {
-            .Create { path } => {
-                let outcome = save.Notes.create(path, "")
+            .Create { path, template } => {
+                let outcome = save.Notes.create(path, s.text_from(template, path))
                 if outcome is .Done {
                     changed = true
                     s.refresh(vault.list_all(s.lib.root))
@@ -119,22 +240,9 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files } {
                     s.add_op(.Begin)
                 } else { s.say_failed("Cannot make this note", outcome) }
             }
-            .Rename { from, to } => {
-                if s.waits_for(from) {
-                    s.jobs.push(.Rename { from, to })
-                    continue
-                }
-                if !s.is_settled(from) {
-                    s.notice = "This note has changes that are not saved yet, so it keeps its name."
-                    continue
-                }
-                let outcome = save.Notes.rename(from, to)
-                if outcome is .Done {
-                    changed = true
-                    s.moved(from, to)
-                    s.refresh(vault.list_all(s.lib.root))
-                } else { s.say_failed("Cannot rename this note", outcome) }
-            }
+            .Rename { from, to, undo } => { if s.rename_note(from, to, undo) { changed = true } }
+            .Diary { week } => { if s.open_diary(week) { changed = true } }
+            .Picture { path, right, bytes } => { if s.add_picture(path, right, bytes) { changed = true } }
             .Trash { path } => {
                 if s.waits_for(path) {
                     s.jobs.push(.Trash { path })
@@ -170,12 +278,12 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files } {
     changed
 }
 
-priv fn State.say_failed(mut s: State, what: str, outcome: save.Outcome) {
+fn State.say_failed(mut s: State, what: str, outcome: save.Outcome) {
     s.notice = match outcome { .Failed { why } => "$what: $why.", _ => "$what: it changed on disk." }
 }
 
 /// Whether a save of this note is still to come. It is asked for at once.
-priv fn State.waits_for(mut s: State, path: str) -> bool {
+fn State.waits_for(mut s: State, path: str) -> bool {
     let i = s.draft_at(path) ?? return false
     if s.drafts[i].sending is .Some(_) { return true }
     if !s.drafts[i].is_dirty() || s.drafts[i].needs_care() { return false }
@@ -183,7 +291,7 @@ priv fn State.waits_for(mut s: State, path: str) -> bool {
     true
 }
 
-priv fn State.is_settled(s: State, path: str) -> bool {
+fn State.is_settled(s: State, path: str) -> bool {
     let i = s.draft_at(path) ?? return true
     !s.drafts[i].is_dirty() && !s.drafts[i].needs_care()
 }
@@ -214,7 +322,7 @@ priv fn State.take_theirs(mut s: State, path: str, beside: bool) -> bool needs {
 }
 
 /// The note at `from` is now called `to`: tabs, their history, reading places and undo go along.
-priv fn State.moved(mut s: State, from: str, to: str) {
+fn State.moved(mut s: State, from: str, to: str) {
     s.pane.moved(from, to)
     if s.other is .Some(_) {
         s.flip()
@@ -318,6 +426,28 @@ priv fn draw_wanted(w: Wanted, room: f32, kind: Type, look: theme.Theme, mut v: 
     }
 }
 
+/// How many templates are on show at once.
+const KINDS_SHOWN: u64 = 8
+
+/// The templates for a new note.
+priv fn draw_kinds(s: State, room: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let size = look.text.found
+    let n = s.ask.kinds.len()
+    let shown = std.num.min(n, KINDS_SHOWN)
+    let top = std.num.min(s.ask.kind - std.num.min(s.ask.kind, shown / 2), n - shown)
+    for i in top..top + shown {
+        let on = i == s.ask.kind
+        let style = v.style(ui.Style { radius: look.space.row_corner, bg: if on { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
+        v.stack("k$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+            let name = if i == 0 { "No template" } else { file_title(s.ask.kinds[i]) }
+            let _ = v.paint_text(name, mark_at(12.0, room, size, rgb(if i == 0 { c.muted } else { c.text }), .Body))
+            v.on_click(.AskPick { at: i })
+        }
+    }
+}
+
 /// The box: a question, a field or none, and what it does.
 pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
     let look = s.look
@@ -330,8 +460,9 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true
     })
     let (title, hint) = match q {
-        .New => ("New note", "Enter makes the note. A folder in front, such as Projects/Name, puts it there.")
-        .Rename { .. } => ("Rename or move", "Links in other notes are not updated yet.")
+        .New => ("New note", if s.ask.kinds.is_empty() { "Enter makes the note. A folder in front, such as Projects/Name, puts it there." } else { "Enter makes the note. The arrow keys choose a template." })
+        .Rename { .. } => ("Rename or move", s.rename_hint())
+        .NewProperty => ("Add a property", "A name, a colon and a value, such as status: seed. Enter adds it.")
         .Delete { path } => ("Delete ${file_title(path)}?", "Enter moves it to the folder .trash in the vault. Escape keeps it.")
         .Property { at, name } => ("Change $name", s.prop_hint(at))
         .Run { .. } => ("Run this code?", "Enter runs it, Escape does not. This note asks again only for new or changed code.")
@@ -357,8 +488,11 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
                     v.field("field", "Name", s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)
+                    v.on_key(.Up, ui.Mods {}, .AskStep { down: false })
+                    v.on_key(.Down, ui.Mods {}, .AskStep { down: true })
                 }
             }
+            if !s.ask.kinds.is_empty() { draw_kinds(s, room, mut v) }
             v.stack("hint", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
                 let bad = !s.ask.trouble.is_empty()
                 let _ = v.paint_text(if bad { s.ask.trouble } else { hint }, mark_at(12.0, room, look.text.small, rgb(if bad { c.removed } else { c.muted }), .Body))

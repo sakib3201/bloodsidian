@@ -13,6 +13,15 @@ cp "$root/testdata/vault/Garden plan.md" "$tmp/vault/Play garden.md"
 cp "$root/testdata/vault/Windows line endings.md" "$tmp/vault/Play windows.md"
 cp "$root/testdata/vault/Properties.md" "$tmp/vault/Play properties.md"
 printf 'Short' > "$tmp/vault/Play short.md"
+# One note gets new names all the time, and only the app changes the notes that link to it.
+echo 'The target.' > "$tmp/vault/Target one.md"
+printf 'Links\n\n[[Target one]] and [[Target one|this]] and [t](Target%%20one.md)' > "$tmp/vault/Links.md"
+printf '[[Target one]] and [[Target one#Part|this]] and [t](../Target%%20one.md)' > "$tmp/vault/Projects/Links.md"
+# The app asks this program for a copied picture, so that the user's own clipboard is left alone.
+mkdir "$tmp/path"
+printf '#!/bin/sh\nif [ "$1" = --list-types ]; then echo image/png; else sleep 0.1; cat "%s"; fi\n' "$root/testdata/vault/attachments/square.png" > "$tmp/path/wl-paste"
+chmod +x "$tmp/path/wl-paste"
+export PATH=$tmp/path:$PATH
 chmod 640 "$tmp/vault/Play garden.md"
 mkdir -p "$tmp/state/bloodsidian/backup"
 "${BLOODSIDIAN:-$root/bin/bloodsidian}" "$tmp/vault" --edit --torture --off-screen "$seconds" > "$tmp/app" 2>&1 &
@@ -38,9 +47,25 @@ if (tmp / "vault/Play garden.md").stat().st_mode & 0o777 != 0o640:
     changed.append("the permissions of Play garden.md")
 if re.search(rb"[^\r]\n", (tmp / "vault/Play windows.md").read_bytes()):
     changed.append("the line endings of Play windows.md")
+renamed, pasted = map(int, re.search(r"renamed (\d+) times, pasted (\d+)", (tmp / "app").read_text()).groups())
+target = [p for p in (tmp / "vault").rglob("*.md") if p.stem in ("Target one", "Goal two", "Target three")]
+bad = [] if len(target) == 1 else [f"{len(target)} targets"]
+for name in ("Links.md", "Projects/Links.md"):
+    text = (tmp / "vault" / name).read_text()
+    stem = target[0].stem if target else "?"
+    wiki = len(re.findall(r"\[\[(?:Projects/)?" + stem + r"(?:#Part)?(?:\|this)?\]\]", text))
+    address = re.search(r"\[t\]\((.*?)\)", text)
+    where = (tmp / "vault" / name).parent / address[1].replace("%20", " ") if address else tmp / "none"
+    if wiki != 2 or not where.exists():
+        bad.append(f"{name}: {text[:200]}")
+pictures = list((tmp / "vault/attachments").glob("Pasted image*.png"))
+square = (samples / "attachments/square.png").read_bytes()
+if any(p.read_bytes() != square for p in pictures) or len(pictures) > pasted or len(pictures) < pasted - 2:
+    bad.append(f"{len(pictures)} pictures of {pasted}")
+print(f"renamed {renamed} times, {len(pictures)} of {pasted} pictures saved; broken: {bad}")
 print(f"the app typed {typed} words and settled {settled} conflicts; the script wrote {other['written']} words")
 print(f"lost: {len(lost)} {lost[:20]}; other notes changed: {changed}; temporary files left: {left}")
-sys.exit(1 if lost or changed or left or typed < 20 or other["written"] < 5 else 0)
+sys.exit(1 if bad or renamed < 3 or lost or changed or left or typed < 20 or other["written"] < 5 else 0)
 PY
 rm -rf "$tmp"
 echo "ok: nothing was lost in $seconds s"

@@ -1,0 +1,278 @@
+/// Renaming with links, finding and replacing, pasted pictures, templates, daily notes and new properties, on a vault in memory.
+namespace bloodsidian
+
+layer PictureBoard: Board {
+    fn read() -> str { "" }
+    fn write(_text: str) {}
+}
+
+priv fn linked_desk() -> State needs { std.sys.Fs, vault.Files } {
+    put("/e/.obsidian/app.json", "{\"attachmentFolderPath\": \"files/pics\"}")
+    put("/e/.obsidian/templates.json", "{\"folder\": \"forms\"}")
+    put("/e/.obsidian/daily-notes.json", "{\"folder\": \"diary\", \"template\": \"forms/Day\"}")
+    put("/e/.obsidian/periodic-notes.json", "{\"weekly\": {\"folder\": \"diary/weeks\", \"template\": \"forms/Gone\"}}")
+    put("/e/forms/Note.md", "---\ncreated: {{date}}\n---\n# {{title}}\n")
+    put("/e/forms/Day.md", "# {{date}}\n{{other}}")
+    put("/e/sub/a.md", "---\nup: \"[[n]]\"\n---\nSee [[n]] and [n](../n.md#x).")
+    put("/e/b.md", "`[[n]]` [[n|the note]]")
+    let s = desk("One [[other]] one ONE\n\n> [!tip]- Folded\n> one more\n\n[[n]]")
+    s.vault = vault.read_settings("/e")
+    s
+}
+
+/// A frame, with everything the window loop does for it.
+priv fn round(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    for _ in 0..4 {
+        s.run_ops()
+        let _ = s.load()
+        s.run_ops()
+        let _ = s.run_here()
+        let _ = s.run_ask()
+        s.prepare()
+        for job in s.take_saves(false) {
+            let outcome = save.Notes.write(job.path, job.base, job.text, job.keep)
+            s.save_done(job, outcome)
+        }
+        let _ = s.run_jobs()
+        s.now += 1000
+    }
+}
+
+priv fn said(path: str) -> str needs { std.sys.Fs } { on_disk(path) ?? "(gone)" }
+
+test "a new name goes into all links, and one step takes everything back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            // One of the notes is open on the other side, and has words that are not saved.
+            round(mut s, .Noted)
+            s.open("b.md", "", true)
+            round(mut s, .Begin)
+            round(mut s, .Edit { op: .Type { text: "Mine " } })
+            round(mut s, .Tab { at: 0 })
+            round(mut s, .Ask { question: .Rename { path: "n.md" } })
+            assert s.rename_hint().contains("No link")
+            round(mut s, .AskType { text: "sub/New name" })
+            assert s.rename_hint().contains("5 links in 3 notes")
+            round(mut s, .AskEnter)
+            assert s.path() == "sub/New name.md" && said("/e/n.md") == "(gone)"
+            assert said("/e/sub/a.md") == "---\nup: \"[[New name]]\"\n---\nSee [[New name]] and [n](New%20name.md#x)."
+            assert said("/e/b.md").contains("`[[n]]` [[New name|the note]]") && said("/e/b.md").contains("Mine ")
+            assert said("/e/sub/New name.md").contains("[[New name]]") && said("/e/sub/New name.md").contains("[[other]]")
+            assert s.notice.contains("5 links in 3 notes")
+            round(mut s, .Edit { op: .Undo })
+            assert s.path() == "n.md" && said("/e/sub/New name.md") == "(gone)"
+            assert said("/e/sub/a.md") == "---\nup: \"[[n]]\"\n---\nSee [[n]] and [n](../n.md#x)."
+            assert said("/e/b.md").contains("`[[n]]` [[n|the note]]") && said("/e/n.md").ends_with("[[n]]")
+            assert s.renamed is .None && s.notice.contains("again")
+        }
+    }
+}
+
+test "what others changed after a renaming stays when it is taken back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            round(mut s, .Noted)
+            round(mut s, .Ask { question: .Rename { path: "n.md" } })
+            round(mut s, .AskType { text: "m" })
+            round(mut s, .AskEnter)
+            assert said("/e/b.md") == "`[[n]]` [[m|the note]]"
+            put("/e/b.md", "More. [[m]]")
+            s.heard(["b.md"])
+            round(mut s, .Unrename)
+            assert said("/e/b.md") == "More. [[n]]" && said("/e/n.md").ends_with("[[n]]")
+        }
+    }
+}
+
+test "words are found from the place on show, and replaced as one step" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            let was = said("/e/n.md")
+            round(mut s, .Here { act: .Open { replace: true } })
+            assert s.here.on && s.here.hits.is_empty()
+            round(mut s, .Here { act: .Type { text: "one" } })
+            assert s.here.hits.len() == 4 && s.here.at == 0 && s.pane.reader.glow.len() == 1 && s.pane.reader.near.len() == 2
+            // A folded callout opens when its words are reached.
+            round(mut s, .Here { act: .Step { back: true } })
+            assert s.here.at == 3 && !s.pane.reader.glow.is_empty()
+            round(mut s, .Here { act: .Step { back: false } })
+            round(mut s, .Here { act: .With { text: "two" } })
+            round(mut s, .Here { act: .One })
+            assert draft_text(s).starts_with("two [[other]] one ONE") && s.here.hits.len() == 3 && s.here.at == 0
+            round(mut s, .Here { act: .All })
+            assert draft_text(s) == "two [[other]] two two\n\n> [!tip]- Folded\n> two more\n\n[[n]]" && s.here.hits.is_empty()
+            round(mut s, .Edit { op: .Undo })
+            round(mut s, .Edit { op: .Undo })
+            assert draft_text(s) == was
+            round(mut s, .Here { act: .Close })
+            assert !s.here.on && !s.pane.editing && s.pane.reader.near.is_empty()
+        }
+    }
+}
+
+test "the bar takes chosen words, and gives the cursor back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            round(mut s, .Begin)
+            s.drafts[0].go(14, false)
+            s.drafts[0].go(17, true)
+            round(mut s, .Here { act: .Open { replace: false } })
+            assert s.here.text == "one" && s.here.at == 1 && !s.pane.editing
+            round(mut s, .Here { act: .Step { back: false } })
+            round(mut s, .Here { act: .Close })
+            assert s.pane.editing && s.drafts[0].selected() == "ONE"
+        }
+    }
+}
+
+test "when the app only reads, words can be found but not replaced" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.ReadOnly } {
+            let s = linked_desk()
+            s.may_edit = false
+            round(mut s, .Here { act: .Open { replace: true } })
+            round(mut s, .Here { act: .Type { text: "ONE" } })
+            assert !s.here.replace && s.here.hits.len() == 4 && s.pane.reader.glow.len() == 1
+            round(mut s, .Here { act: .All })
+            assert s.ops.is_empty() && said("/e/n.md").starts_with("One")
+            round(mut s, .Diary { week: false })
+            assert s.path() == "n.md" && s.notice.contains("reading only")
+        }
+    }
+}
+
+test "keys reach the bar and not the note under it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            round(mut s, .Noted)
+            let was = draft_text(s)
+            let w = ui.Scene.new<Msg>(1200.0, 800.0)
+            let shell = ui.FakeShell {}
+            let ctrl = ui.Mods { cmd: true }
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ctrl }, draw, update)
+            round(mut s, .Noted)
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            for t in ["o", "n", "e"] { w.input_with(mut s, .Commit { text: t.clone() }, draw, update) }
+            round(mut s, .Noted)
+            assert s.here.text == "one" && s.here.hits.len() == 4
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Enter }, draw, update)
+            assert s.here.at == 1
+            w.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { shift: true } }, draw, update)
+            assert s.here.at == 0
+            w.input_with(mut s, .Key { key: .Space }, draw, update)
+            w.input_with(mut s, .Key { key: .Backspace }, draw, update)
+            w.input_with(mut s, .Key { key: .Delete }, draw, update)
+            assert s.here.text == "one" && s.ask.on is .None
+            w.input_with(mut s, .Key { key: .Char { ch: 'h' }, mods: ctrl }, draw, update)
+            assert s.here.replace
+            round(mut s, .Noted)
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Escape }, draw, update)
+            assert !s.here.on && draft_text(s) == was
+        }
+    }
+}
+
+test "a copied picture becomes a new file, shown at the cursor" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, PictureBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            s.open("sub/a.md", "", false)
+            round(mut s, .Begin)
+            round(mut s, .Edit { op: .Paste })
+            let .Some(ask) = s.errands.picture.clone() else { assert false; return }
+            assert ask == ClipAsk { path: "sub/a.md", right: false }
+            let png: Vec<u8> = [137, 'P', 'N', 'G', 13, 10, 26, 10, 0]
+            assert is_png(png.view_of())
+            // Twice within a second: neither replaces the other.
+            for _ in 0..2 {
+                s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Some(png.clone())) })
+                round(mut s, .Noted)
+            }
+            let files = [p.clone() for p in s.lib.index.paths if p.starts_with("files/pics/Pasted image ")]
+            assert files.len() == 2
+            for f in files { assert text_of(s, "sub/a.md").contains("![[${std.path.file_name(f) ?? ""}]]") }
+            let had = text_of(s, "sub/a.md")
+            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.None) })
+            s.hear_clip(ClipSaid { ask, got: .Err("no wl-paste") })
+            assert s.notice == "no wl-paste" && text_of(s, "sub/a.md") == had
+        }
+    }
+}
+
+test "a new note starts from a template" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            round(mut s, .Ask { question: .New })
+            assert s.ask.kinds == ["", "forms/Day.md", "forms/Note.md"] && s.ask.kind == 2
+            round(mut s, .AskType { text: "Fresh" })
+            round(mut s, .AskEnter)
+            assert said("/e/Fresh.md").starts_with("---\ncreated: ") && said("/e/Fresh.md").ends_with("\n---\n# Fresh\n")
+            assert s.path() == "Fresh.md" && s.pane.editing
+            round(mut s, .Ask { question: .New })
+            round(mut s, .AskStep { down: true })
+            assert s.ask.kind == 0
+            round(mut s, .AskType { text: "Bare" })
+            round(mut s, .AskEnter)
+            assert said("/e/Bare.md") == ""
+        }
+    }
+}
+
+test "today's note is made once, and then only opened" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            round(mut s, .Diary { week: false })
+            let path = s.path()
+            assert path.starts_with("diary/") && said("/e/$path") == "# ${file_title(path)}\n{{other}}"
+            put("/e/$path", "Written elsewhere")
+            s.open("n.md", "", false)
+            round(mut s, .Noted)
+            round(mut s, .Diary { week: false })
+            assert s.path() == path && said("/e/$path") == "Written elsewhere"
+            // A template that is gone does not stop anything.
+            round(mut s, .Diary { week: true })
+            assert s.path().starts_with("diary/weeks/") && s.path().contains("-W") && said("/e/${s.path()}") == "" && s.notice.contains("Gone")
+        }
+    }
+}
+
+test "properties are added and taken away, and undo works without the cursor" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = linked_desk()
+            let was = said("/e/n.md")
+            round(mut s, .Props)
+            round(mut s, .Ask { question: .NewProperty })
+            round(mut s, .AskType { text: "a?b: 1" })
+            round(mut s, .AskEnter)
+            assert !s.ask.trouble.is_empty()
+            round(mut s, .AskType { text: "status: seed: x" })
+            round(mut s, .AskEnter)
+            assert draft_text(s) == "---\nstatus: \"seed: x\"\n---\n$was"
+            assert s.pane.reader.props.len() == 1 && s.pane.reader.head > 0.0
+            round(mut s, .Ask { question: .NewProperty })
+            round(mut s, .AskType { text: "tags: a, b" })
+            round(mut s, .AskEnter)
+            round(mut s, .Edit { op: .DropProp { at: 0, name: "status" } })
+            assert draft_text(s) == "---\ntags: [a, b]\n---\n$was"
+            round(mut s, .Edit { op: .DropProp { at: 0, name: "tags" } })
+            assert draft_text(s) == was && s.pane.reader.head == 0.0
+            for _ in 0..4 { round(mut s, .Edit { op: .Undo }) }
+            assert draft_text(s) == was && s.pane.reader.props.is_empty()
+        }
+    }
+}

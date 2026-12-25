@@ -1,0 +1,29 @@
+namespace note
+
+priv fn day(year: i64, days: i64) -> i64 { (new_year(year) + days) * 86400 }
+
+test "dates are written in the usual ways" {
+    // 2026-12-25 14:03:09 was a Friday.
+    let t = day(2026, 358) + 14 * 3600 + 3 * 60 + 9
+    assert date_text(t, "YYYY-MM-DD") == "2026-12-25"
+    assert date_text(t, "dddd, D MMMM YY [at] HH:mm:ss, h A") == "Friday, 25 December 26 at 14:03:09, 2 PM"
+    assert date_text(t, "gggg-[W]ww") == "2026-W52" && date_text(t, "GGGG-[W]WW") == "2026-W52"
+    assert date_text(t, "ü·YYYY[open") == "ü·2026[open"
+    assert date_text(0, "YYYY-MM-DD HH:mm ddd") == "1970-01-01 00:00 Thu"
+    assert date_text(day(2028, 59), "YYYY-MM-DD") == "2028-02-29"
+}
+
+test "weeks at the turn of a year" {
+    // The first of January 2027 is a Friday.
+    assert date_text(day(2027, 0), "gggg-ww GGGG-WW") == "2027-01 2026-53"
+    assert date_text(day(2027, 2), "ddd gggg-ww GGGG-WW") == "Sun 2027-02 2026-53"
+    assert date_text(day(2027, 3), "ddd gggg-ww GGGG-WW") == "Mon 2027-02 2027-01"
+    assert date_text(day(2025, 363), "gggg-ww GGGG-WW") == "2026-01 2026-01"
+}
+
+test "only known places of a template are filled" {
+    let f = Filling { title: "My plan", seconds: day(2026, 0) + 3600 }
+    assert fill_template("# {{title}}\n{{date}} {{ time }} {{date:YYYY/MM}}\n", f) == "# My plan\n2026-01-01 01:00 2026/01\n"
+    assert fill_template("{{other}} {{ open {{title}}", f) == "{{other}} {{ open {{title}}" || fill_template("{{other}}", f) == "{{other}}"
+    assert fill_template("a {{", f) == "a {{" && fill_template("", f) == ""
+}

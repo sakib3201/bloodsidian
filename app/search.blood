@@ -98,10 +98,7 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
     if s.find.stale {
         s.find.stale = false
         // What was typed and is not saved yet counts as well, and what was undone no longer does.
-        for d in s.drafts {
-            let text = d.doc.to_str()
-            if s.books.has(d.path, text) is .Some(same) && !same { s.books.put(d.path, text, note.tags_of(text, d.note.front)) }
-        }
+        s.sync_books()
         s.find.hits = s.books.search(index.read_query(s.find.text))
         s.find.rows = []
         s.find.placed = []
@@ -148,7 +145,7 @@ fn State.pick_found(mut s: State, row: u64) {
 }
 
 /// The text of a note as it is shown.
-priv fn State.source_of(s: State, path: str) -> Option<str> {
+fn State.source_of(s: State, path: str) -> Option<str> {
     if s.may_edit && s.draft_at(path) is .Some(i) { return .Some(s.drafts[i].doc.to_str()) }
     for d in s.books.docs { if d.path == path { return .Some(d.text()) } }
     .None
@@ -162,7 +159,7 @@ fn State.show_found(mut s: State, from: u64, to: u64) {
     if from < s.pane.reader.page.note.front {
         // It is in the properties.
         s.props = true
-        s.pane.reader.set_props(s.pane.reader.props.clone(), true, s.look, view)
+        s.pane.reader.set_props(s.pane.reader.props.clone(), PropsShown { open: true, may_add: s.may_edit }, s.look, view)
         s.pane.reader.goal = .None
         let _ = s.pane.reader.list.scroll_to(0)
         return

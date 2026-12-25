@@ -1,4 +1,4 @@
-/// Opens web links outside the app.
+/// Opens web links outside the app, and asks for a copied picture.
 namespace bloodsidian
 
 pub service Browser {
@@ -17,5 +17,62 @@ pub layer Browser.Desktop: Browser needs { std.sys.Process } {
         c.stdout = .Null
         c.stderr = .Null
         let _ = try { std.sys.Process.run_status(c)? } catch { std.sys.IoError { .. } => return }
+    }
+}
+
+/// The picture on the clipboard. Blood reads only text from it on Linux.
+pub service Clip {
+    /// A PNG file, or nothing when no picture was copied.
+    fn picture() -> Result<Option<Vec<u8>>, str>
+}
+
+/// No copied picture may be larger.
+const CLIP_BYTES: u64 = 64 * 1024 * 1024
+const CLIP_WAIT_NS: u64 = 5_000_000_000
+
+pub layer Clip.WlPaste: Clip needs { std.sys.Process } {
+    fn picture() -> Result<Option<Vec<u8>>, str> {
+        // Asking for the kinds first never waits for the other program.
+        let kinds = match wl_paste(["--list-types"]) { .Ok(b) => std.text.from_utf8_lossy(b.view_of()), .Err(why) => return .Err(why) }
+        if !kinds.lines().contains("image/png") { return .Ok(.None) }
+        match wl_paste(["--no-newline", "--type", "image/png"]) {
+            .Ok(b) => if is_png(b.view_of()) { .Ok(.Some(b)) } else { .Err("The copied picture cannot be read.") }
+            .Err(why) => .Err(why)
+        }
+    }
+}
+
+fn is_png(b: [u8]) -> bool { b.len > 8 && b[0] == 137 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' }
+
+priv fn wl_paste(args: Vec<str>) -> Result<Vec<u8>, str> needs { std.sys.Process } {
+    let c = std.sys.command("wl-paste")
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.timeout(mut c, CLIP_WAIT_NS)
+    let out = try { std.sys.run_bytes(c, CLIP_BYTES)? } catch { std.sys.IoError { .. } => return .Err("Pasting pictures needs the program wl-paste, which could not be started. It comes with wl-clipboard.") }
+    if out.truncated { return .Err("The copied picture is larger than 64 MB.") }
+    if out.timed_out { return .Err("The copied picture did not arrive in time.") }
+    // It also ends like this when nothing was copied.
+    if out.status is .Code { code: 0 } { .Ok(out.stdout.clone()) } else { .Ok([]) }
+}
+
+/// A note that wants the copied picture, and what came of it.
+@derive(Eq, Show)
+pub struct ClipAsk { path: str, right: bool }
+pub struct ClipSaid { ask: ClipAsk, got: Result<Option<Vec<u8>>, str> }
+
+/// Runs on its own thread, because the program that holds the picture may be slow.
+pub fn serve_clip(asks: std.sync.Channel<ClipAsk>, said: std.sync.Channel<ClipSaid>) needs { Clip } {
+    loop {
+        let ask = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let got = Clip.picture()
+        if said.send(ClipSaid { ask: move ask, got: move got }) is .Err(_) { return }
+    }
+}
+
+pub fn State.hear_clip(mut s: State, move said: ClipSaid) {
+    match move said.got {
+        .Ok(.Some(bytes)) => s.jobs.push(.Picture { path: said.ask.path.clone(), right: said.ask.right, bytes })
+        .Ok(.None) => ()
+        .Err(why) => { s.notice = why }
     }
 }

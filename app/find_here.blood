@@ -1,0 +1,247 @@
+/// Finding and replacing in the open note. The bar stands above the note and leaves it in view.
+namespace bloodsidian
+
+pub struct Here {
+    on: bool = false
+    replace: bool = false
+    text: str = ""
+    with: str = ""
+    /// All places in the text of the note at `path`, as bytes.
+    hits: Vec<(u64, u64)> = []
+    at: u64 = 0
+    /// Where the next search starts.
+    from: u64 = 0
+    path: str = ""
+    rev: Option<u64> = .None
+    stale: bool = false
+    /// The chosen place is to be scrolled to.
+    show: bool = false
+    /// The cursor was in the note, and goes back there.
+    writing: bool = false
+    said: str = ""
+}
+
+@derive(Eq, Show)
+pub enum HereAct { Open { replace: bool }, Type { text: str }, With { text: str }, Step { back: bool }, One, All, Close }
+
+/// No more places than this are looked for.
+const HERE_MAX: u64 = 10000
+
+/// Every place of `words` in `src` from byte `from` on. Large and small letters count as the same.
+pub fn places_of(src: str, words: str, from: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if words.is_empty() { return out }
+    let (low, want) = (std.text.ascii_lower_str(src), std.text.ascii_lower_str(words))
+    let at = from
+    while out.len() < HERE_MAX {
+        let i = try { low.find_from(want, at)? } catch { std.NotFound { .. } => break }
+        at = i + want.len()
+        out.push((i, at))
+    }
+    out
+}
+
+/// Where the keyboard goes when the bar appears.
+pub fn here_field() -> ui.Id { ui.key("root").child("here").child("box").child("find").child("input").child("field") }
+
+/// The first byte on show, or where the cursor is.
+priv fn State.reading_from(s: State) -> u64 {
+    if s.pane.editing && s.open_draft() is .Some(i) { return s.drafts[i].low() }
+    if s.pane.reader.rows.is_empty() { return 0 }
+    let b = s.pane.reader.page.note.blocks.get_view(s.pane.reader.spot().block) ?? return 0
+    if s.pane.reader.page.note.is_embedded(b) { 0 } else { b.start }
+}
+
+/// True when the keyboard should go to the bar.
+fn State.act_on_here(mut s: State, act: HereAct) -> bool {
+    if !(act is .Open { .. }) { s.here.said = "" }
+    match act {
+        .Open { replace } => {
+            if s.path().is_empty() || s.open_clash() is .Some(_) { return false }
+            s.here.replace = (replace || (s.here.on && s.here.replace)) && s.may_edit
+            if !s.here.on || s.pane.editing {
+                s.here.from = s.reading_from()
+                // Chosen words are most likely what is looked for.
+                if s.pane.editing && s.open_draft() is .Some(i) && s.drafts[i].has_selection() && !s.drafts[i].selected().contains("\n") { s.here.text = s.drafts[i].selected() }
+            }
+            s.here.writing = s.pane.editing
+            s.here.on = true
+            s.here.stale = true
+            s.here.show = !s.here.text.is_empty()
+            s.stop_writing()
+            return true
+        }
+        .Type { text } => {
+            s.here.text = text.clone()
+            s.here.stale = true
+            s.here.show = true
+        }
+        .With { text } => { s.here.with = text.clone() }
+        .Step { back } => {
+            let n = s.here.hits.len()
+            if n == 0 { return false }
+            if s.pane.editing {
+                s.here.writing = true
+                s.stop_writing()
+            }
+            s.here.at = (s.here.at + if back { n - 1 } else { 1 }) % n
+            s.here.from = s.here.hits[s.here.at].0
+            s.here.show = true
+        }
+        .One => {
+            if !s.may_edit || s.here.at >= s.here.hits.len() { return false }
+            let (from, to) = s.here.hits[s.here.at]
+            s.replace_here([index.Edit { from, to, text: s.here.with.clone() }])
+            // What was put in is not looked at again.
+            s.here.from = from + s.here.with.len()
+            s.here.show = true
+        }
+        .All => {
+            if !s.may_edit || s.here.hits.is_empty() { return false }
+            let n = s.here.hits.len()
+            s.replace_here([index.Edit { from: h.0, to: h.1, text: s.here.with.clone() } for h in s.here.hits])
+            s.here.said = "Replaced ${count_of(n, "match").replace("matchs", "matches")}. Ctrl+Z takes it back."
+        }
+        .Close => {
+            s.here.on = false
+            s.pane.found = .None
+            if s.here.writing && !s.pane.editing && s.here.at < s.here.hits.len() {
+                let (from, to) = s.here.hits[s.here.at]
+                s.add_op(.Select { from, to })
+                s.pane.editing = true
+            } else if s.here.writing && !s.pane.editing { s.add_op(.Begin) }
+        }
+    }
+    false
+}
+
+/// The change is done before the next frame, and only if the text is still the one that was searched.
+priv fn State.replace_here(mut s: State, edits: Vec<index.Edit>) {
+    let rev = s.here.rev ?? return
+    if s.here.path == s.path() { s.add_op(.Replace { edits: edits.clone(), rev }) }
+}
+
+/// Brings the places up to date before a frame. True when something changed.
+pub fn State.run_here(mut s: State) -> bool needs { vault.Files } {
+    if !s.here.on || s.pane.wanted is .Some(_) { return false }
+    let path = s.pane.reader.page.path.clone()
+    if path.is_empty() || path != s.path() { return false }
+    let rev: Option<u64> = match s.open_draft() { .Some(i) => .Some(s.drafts[i].doc.rev()), .None => .None }
+    if s.here.stale || s.here.path != path || s.here.rev != rev {
+        if s.here.path != path && !s.here.path.is_empty() { s.here.from = 0 }
+        s.find.used = s.now
+        if s.source_of(path) is .None && vault.read_note(s.lib.root, path) is .Ok(text) {
+            s.books.add(path, text, note.tags_of(text, note.front_end(text)))
+            s.find.unread.retain() { p => p != path }
+        }
+        let src = s.source_of(path) ?? ""
+        s.here.stale = false
+        s.here.path = path.clone()
+        s.here.rev = rev
+        // Properties are left alone: they are changed in their own rows.
+        s.here.hits = places_of(src, s.here.text, note.front_end(src))
+        s.here.at = 0
+        for i in 0..s.here.hits.len() { if s.here.hits[i].0 >= s.here.from { s.here.at = i; break } }
+        if s.here.hits.is_empty() { s.pane.found = .None }
+    } else if !s.here.show { return false }
+    if s.here.show && s.here.at < s.here.hits.len() && !s.pane.editing {
+        let (from, to) = s.here.hits[s.here.at]
+        s.show_found(from, to)
+    }
+    s.here.show = false
+    true
+}
+
+/// Puts a faint ground behind all other places in view.
+fn State.mark_here(mut s: State) needs { Ruler } {
+    s.pane.reader.near = []
+    if !s.here.on || s.here.hits.is_empty() || s.here.path != s.pane.reader.page.path || s.pane.reader.rows.is_empty() { return }
+    let src = s.source_of(s.here.path) ?? return
+    let on = s.pane.reader.list.shown()
+    let (low, high) = (src.len(), 0u64)
+    for i in on.first..std.num.min(on.end, s.pane.reader.rows.len()) {
+        let b = s.pane.reader.page.note.blocks.get_view(s.pane.reader.rows[i].block) ?? continue
+        if s.pane.reader.page.note.is_embedded(b) { continue }
+        low = std.num.min(low, b.start)
+        high = std.num.max(high, b.end)
+    }
+    let kept: Vec<Mark> = []
+    std.mem.swap(mut kept, mut s.pane.reader.glow)
+    let chosen: Option<(u64, u64)> = s.pane.found
+    for h in s.here.hits {
+        if h.1 < low || h.0 > high || h.1 > src.len() || chosen == .Some(h) { continue }
+        s.pane.reader.mark_range(src, h.0, h.1, s.pics, s.kind, s.look)
+    }
+    std.mem.swap(mut kept, mut s.pane.reader.glow)
+    s.pane.reader.near = move kept
+}
+
+priv fn Here.count(h: Here) -> str {
+    if !h.said.is_empty() { return h.said.clone() }
+    if h.text.is_empty() { return "" }
+    if h.hits.is_empty() { return "Not found" }
+    "${h.at + 1} of ${h.hits.len()}"
+}
+
+/// How wide the bar is, and one button in it.
+const BAR: f32 = 480.0
+const BAR_BUTTON: f32 = 34.0
+
+pub fn draw_here(s: State, h: Here, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let (left, room) = s.pane_box(s.right)
+    let w = std.num.min(BAR, room - 2.0 * sp.sidebar_pad)
+    let line = look.text.hit.line
+    let lines: f32 = if h.replace { 2.0 } else { 1.0 }
+    let at = ui.Rect { x: left + room - w - sp.sidebar_pad, y: sp.tabs + sp.tight, w, h: lines * line + 2.0 * sp.tight }
+    v.stack("here", around(at)) { mut v =>
+        let style = v.style(ui.Style { radius: sp.row_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule)), pad: ui.Insets { top: sp.tight, bottom: sp.tight, left: 2.0 } })
+        v.col("box", within(at, style)) { mut v =>
+            v.row("find", ui.Box { h: .Fixed(line) }) { mut v =>
+                bar_field(look, "Find in this note", h.text, w - 3.0 * BAR_BUTTON - 98.0, mut v, { move text => .Here { act: .Type { text } } }, .Here { act: .Step { back: false } }, .Here { act: .Step { back: true } })
+                let told = h.count()
+                let long = !h.said.is_empty()
+                v.stack("count", ui.Box { w: .Fixed(96.0), h: .Fill }) { mut v =>
+                    if !long { let _ = v.paint_text(told, mark_to(0.0, 88.0, theme.TextSize { size: look.text.small.size, line }, rgb(if h.hits.is_empty() { c.removed } else { c.muted }), .Body, .Right)) }
+                }
+                bar_button("back", "‹", BAR_BUTTON, look, mut v, .Here { act: .Step { back: true } })
+                bar_button("on", "›", BAR_BUTTON, look, mut v, .Here { act: .Step { back: false } })
+                bar_button("close", "×", BAR_BUTTON, look, mut v, .Here { act: .Close })
+            }
+            if h.replace {
+                v.row("with", ui.Box { h: .Fixed(line) }) { mut v =>
+                    bar_field(look, "Replace with", h.with, w - 3.0 * BAR_BUTTON - 98.0, mut v, { move text => .Here { act: .With { text } } }, .Here { act: .One }, .Here { act: .All })
+                    bar_button("one", "Replace", 96.0, look, mut v, .Here { act: .One })
+                    bar_button("all", "All", 3.0 * BAR_BUTTON, look, mut v, .Here { act: .All })
+                }
+            }
+        }
+    }
+}
+
+/// A field of the bar. Enter sends `enter`, and Shift+Enter `other`.
+priv fn bar_field(look: theme.Theme, name: str, text: str, w: f32, mut v: ui.View<Msg>, change: |move str| -> Msg, move enter: Msg, move other: Msg) {
+    let c = look.color
+    let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 8.0 } })
+    let size = look.text.hit
+    let h = size.size * 1.5
+    v.stack("input", ui.Box { w: .Fixed(w), h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
+        v.field("field", name, text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }, change)
+        v.on_key(.Enter, ui.Mods {}, move enter)
+        v.on_key(.Enter, ui.Mods { shift: true }, move other)
+        v.on_key(.Escape, ui.Mods {}, .Here { act: .Close })
+    }
+}
+
+priv fn bar_button(key: str, label: str, w: f32, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let c = look.color
+    let size = look.text.hit
+    let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.chosen)) })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fill, style }) { mut v =>
+        let mark = mark_at(0.0, w, size, rgb(c.link), .Body)
+        let _ = v.paint_text(label, ui.PaintText { font: ui.Font.aligned(size.size, slot(.Body), .Center), ..mark })
+        v.on_click(move msg)
+    }
+}
