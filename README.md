@@ -2,9 +2,16 @@
 
 **A light, native note app for your Obsidian vault — written in [Blood](https://github.com/anomalyco/blood).**
 
+**[bloodsidian.pages.dev](https://bloodsidian.pages.dev/)** · [Try it in your browser](https://bloodsidian.pages.dev/demo/) ·
+[Documentation](https://bloodsidian.pages.dev/docs/)
+
 Bloodsidian opens a folder of plain Markdown notes as they are. No conversion, no database, no web view, no account:
 just a native GPU window built with Blood's own `ui` library, made for reading long notes, writing when you want to,
 and keeping code in notes alive.
+
+[![Moving a slider, playing a diagram, stepping through a code change and opening the graph](docs/images/demo.gif)](https://bloodsidian.pages.dev/demo/)
+
+*The app in a browser, recorded in the [demo](https://bloodsidian.pages.dev/demo/): nothing to install.*
 
 ![Bloodsidian reading the Job queue note](docs/images/reading.png)
 
@@ -15,7 +22,7 @@ and keeping code in notes alive.
 ### A calm place to read
 
 - Opens an existing Obsidian vault in place, with the same files, links, folders and properties Obsidian sees.
-- Tabs, back and forward history, quick open, a resizable sidebar, a section list, two side-by-side panes and
+- Tabs, back and forward history, quick open, a resizable sidebar that one click hides, a section list, two side-by-side panes and
   remembered reading positions.
 - Built for long notes: full-width text, quiet dark theme, fast layout and smooth scrolling.
 - The window is native and GPU-drawn. Nothing is rendered in a browser.
@@ -127,7 +134,7 @@ text("In", years, "years")
 | `Alt+Left`, `Alt+Right` | Back and forward |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` | Next tab, previous tab, close tab |
 | `Ctrl+click` | Open a link or note in a new tab |
-| `Ctrl+\` | Show or hide the sidebar |
+| `Ctrl+\` | Show or hide the sidebar, like the button beside the tabs |
 | `Ctrl+Shift+O` | Show or hide the list of sections |
 | `Ctrl+Shift+P` | Show or hide properties at the top of notes |
 | `Ctrl+Shift+\`, `Alt+1`, `Alt+2` | Open a second side; go to the left or right side |
