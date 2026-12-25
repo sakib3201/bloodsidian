@@ -150,6 +150,7 @@ fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v
                     .Leave => if listens { .Send(.Unpoint) } else { .Pass }
                     .Down { button: .Left, .. } => if edits { .Pass } else { .Take }
                     .Up { button: .Left } => if edits { .Pass } else { .Send(.Enlarge { row }) }
+                    .Wheel { dy, .. } => .Send(.ScrollNote { dy })
                     _ => .Pass
                 }
             }

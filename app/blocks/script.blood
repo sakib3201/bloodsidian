@@ -457,6 +457,7 @@ priv fn draw_slider(row: u64, item: u64, at: ui.Rect, share: f32, held: bool, lo
                 .Down { button: .Left, .. } => .Send(.Slide { row, item, share: to })
                 .Move => if held { .Send(.Slide { row, item, share: to }) } else { .Pass }
                 .Up { .. } | .Cancel => if held { .Send(.SlideEnd) } else { .Pass }
+                .Wheel { dy, .. } => .Send(.ScrollNote { dy })
                 _ => .Pass
             }
         }

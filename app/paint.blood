@@ -194,6 +194,7 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
                     } else { .Take }
                     .Move => if over { .Pass } else { .Send(.Over { on: true }) }
                     .Leave => .Send(.Over { on: false })
+                    .Wheel { dy, .. } => .Send(.ScrollNote { dy })
                     _ => .Pass
                 }
             }
