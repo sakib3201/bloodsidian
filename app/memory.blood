@@ -1,0 +1,34 @@
+/// Gives memory that is no longer needed back to the system.
+namespace bloodsidian
+
+/// The C library's own settings for memory.
+pub extern service Heap {
+    fn set(what: i32, value: i32) -> i32 = "mallopt";
+    fn trim(keep: std.ffi.CSize) -> i32 = "malloc_trim";
+}
+
+const TRIM_THRESHOLD: i32 = -1
+const MMAP_THRESHOLD: i32 = -3
+const LARGE: i32 = 131072
+
+/// Call it before anything large is loaded. Without it, the C library keeps ever larger pieces for itself once a picture
+/// was opened, and the app stays about 16 MB larger. Setting a limit by hand turns that off.
+pub fn keep_small() needs { Heap } {
+    let _ = Heap.set(MMAP_THRESHOLD, LARGE)
+    let _ = Heap.set(TRIM_THRESHOLD, LARGE)
+}
+
+pub fn give_back() needs { Heap } { let _ = Heap.trim(std.ffi.CSize.from_u64(0)) }
+
+/// How long the text of all notes is kept after the last search or look at the graph.
+const KEEP_BOOKS_NS: u64 = 60_000_000_000
+
+/// Forgets the text of all notes when nobody has needed it for a while. True when it did.
+pub fn State.forget_books(mut s: State) -> bool {
+    if s.find.on || s.graph.on { s.find.used = s.now }
+    if s.books.docs.is_empty() || s.now < s.find.used + KEEP_BOOKS_NS { return false }
+    s.books.close()
+    s.find.unread = []
+    s.find.check = true
+    true
+}

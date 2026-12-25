@@ -1,8 +1,9 @@
 /// Finds text in all notes at once. The notes are kept in memory, and a search simply reads through them.
 namespace index
 
-/// A note as the search sees it. `low` is `text` with small letters, byte for byte in the same places.
-pub struct Doc { path: str, text: str, low: str, low_path: str, tags: Vec<str>, links: Vec<str> = [] }
+/// A note as the search sees it. `low` is its text with small letters, and `caps` tells which letters were large: the
+/// distance from each one to the next, where 255 means 255 further and none there. So a note is kept only once.
+pub struct Doc { path: str, low: str, caps: Vec<u8>, low_path: str, tags: Vec<str>, links: Vec<str> = [] }
 
 /// `rev` grows whenever something in it changes.
 pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
@@ -56,9 +57,53 @@ pub fn read_query(text: str) -> Query {
     q
 }
 
+priv fn read_doc(path: str, text: str, tags: Vec<str>) -> Doc {
+    Doc { path: path.clone(), low: std.text.ascii_lower_str(text), caps: caps_of(text), low_path: std.text.ascii_lower_str(path), tags: [std.text.lower(t) for t in tags], links: links_in(text) }
+}
+
+priv fn caps_of(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let gap: u64 = 0
+    for c in text {
+        if gap == 255 {
+            out.push(255)
+            gap = 0
+        }
+        if c >= 'A' && c <= 'Z' {
+            out.push(gap.to_u8())
+            gap = 0
+        }
+        gap += 1
+    }
+    out
+}
+
+/// The text from `from` to `to`, as it is written in the note. Both lie between letters.
+fn Doc.part(d: Doc, from: u64, to: u64) -> str {
+    // Only the letters are put back; everything else is the same in both.
+    let out: Vec<u8> = Vec.with_capacity<u8>(to - from)
+    out.push_str_range(d.low, from, to - from)
+    let at: u64 = 0
+    for gap in d.caps {
+        at += gap.to_u64()
+        if at >= to { break }
+        if gap != 255 && at >= from { out[at - from] = out[at - from] - 32 }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The whole text, as it is written in the note.
+pub fn Doc.text(d: Doc) -> str { d.part(0, d.low.len()) }
+
+/// Puts a note in that is not there yet.
+pub fn Books.add(mut l: Books, path: str, text: str, tags: Vec<str>) {
+    l.rev += 1
+    l.docs.push(read_doc(path, text, tags))
+}
+
 /// Puts a note in, or replaces it.
 pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
-    let doc = Doc { path: path.clone(), text: text.clone(), low: std.text.ascii_lower_str(text), low_path: std.text.ascii_lower_str(path), tags: [std.text.lower(t) for t in tags], links: links_in(text) }
+    let doc = read_doc(path, text, tags)
     l.rev += 1
     let known = l.docs.find_index() { d => d.path == path }
     if known is .Some(i) { l.docs[i] = move doc } else { l.docs.push(move doc) }
@@ -67,7 +112,7 @@ pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
 /// Whether the note at `path` has this text here. Nothing when the note is not known.
 pub fn Books.has(l: Books, path: str, text: str) -> Option<bool> {
     let i = l.docs.find_index() { d => d.path == path } ?? return .None
-    .Some(l.docs[i].text == text)
+    .Some(l.docs[i].low.len() == text.len() && l.docs[i].text() == text)
 }
 
 /// Forgets all notes that are not in `paths`. Returns those of `paths` that are not known yet.
@@ -88,6 +133,12 @@ pub fn Books.drop(mut l: Books, path: str) {
     l.docs.retain() { d => !(path.is_empty() || d.path == path || d.path.starts_with(inside)) }
 }
 
+/// Forgets everything, and gives the memory back.
+pub fn Books.close(mut l: Books) {
+    l.rev += 1
+    l.docs = []
+}
+
 priv fn next_match(low: str, what: str, from: u64) -> Option<u64> { try { .Some(low.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
 
 /// A tag also stands for those below it: `work` finds `work/plan`.
@@ -99,19 +150,19 @@ priv fn has_tag(d: Doc, want: str) -> bool {
 /// The part of the line around `at` that is shown, with every word marked in it.
 priv fn line_at(d: Doc, at: u64, q: Query) -> HitLine {
     let from = at
-    while from > 0 && d.text.byte(from - 1) != '\n' { from -= 1 }
+    while from > 0 && d.low.byte(from - 1) != '\n' { from -= 1 }
     let to = at
-    while to < d.text.len() && d.text.byte(to) != '\n' { to += 1 }
-    let number: u64 = 1 + d.text[0..from].count("\n")
-    while from < at && d.text.byte(from) <= 32 { from += 1 }
+    while to < d.low.len() && d.low.byte(to) != '\n' { to += 1 }
+    let number: u64 = 1 + d.low[0..from].count("\n")
+    while from < at && d.low.byte(from) <= 32 { from += 1 }
     let (cut_front, cut_end) = (at - from > WIDTH / 2, to - from > WIDTH)
     if cut_front {
         from = at - WIDTH / 3
-        while !d.text.is_char_boundary(from) { from += 1 }
+        while !d.low.is_char_boundary(from) { from += 1 }
     }
     if to - from > WIDTH {
         to = from + WIDTH
-        while !d.text.is_char_boundary(to) { to -= 1 }
+        while !d.low.is_char_boundary(to) { to -= 1 }
     }
     let lead: str = if cut_front { "…" } else { "" }
     let marks: Vec<(u64, u64)> = []
@@ -129,14 +180,14 @@ priv fn line_at(d: Doc, at: u64, q: Query) -> HitLine {
             clean[clean.len() - 1].1 = std.num.max(clean[clean.len() - 1].1, m.1)
         } else { clean.push(m) }
     }
-    let shown = d.text[from..to].clone()
+    let shown = d.part(from, to)
     if shown.contains("\t") || shown.contains("\r") { shown = shown.replace("\t", " ").replace("\r", " ") }
-    let more = cut_end && to < d.text.len() && d.text.byte(to) != '\n'
+    let more = cut_end && to < d.low.len() && d.low.byte(to) != '\n'
     HitLine { at, line: number, text: "$lead$shown${if more { "…" } else { "" }}", marks: clean }
 }
 
-/// The match of `q` in one note.
-pub fn Doc.match_with(d: Doc, q: Query) -> Option<Hit> {
+/// Whether `q` matches the note: if so, how often, and whether all words are in its name.
+priv fn Doc.count(d: Doc, q: Query) -> Option<(u64, bool)> {
     for p in q.paths { if !d.low_path.contains(p) { return .None } }
     for t in q.tags { if !has_tag(d, t) { return .None } }
     let name = std.path.file_name(d.low_path) ?? d.low_path.clone()
@@ -146,13 +197,25 @@ pub fn Doc.match_with(d: Doc, q: Query) -> Option<Hit> {
         if !in_name { named = false }
         if !in_name && !d.low.contains(w) { return .None }
     }
-    let hit = Hit { path: d.path.clone(), lines: [], total: 0, named }
+    let total: u64 = 0
+    for w in q.words {
+        let i: u64 = 0
+        while total < COUNT_MAX && next_match(d.low, w, i) is .Some(m) {
+            total += 1
+            i = m + w.len()
+        }
+    }
+    .Some((total, named))
+}
+
+/// The lines that show the match of `q` in this note.
+priv fn Doc.show(d: Doc, q: Query, total: u64, named: bool) -> Hit {
+    let hit = Hit { path: d.path.clone(), lines: [], total, named }
     // Lines in the order of the note. A line with several words is shown once.
     let ats: Vec<u64> = []
     for w in q.words {
         let i: u64 = 0
-        while hit.total < COUNT_MAX && next_match(d.low, w, i) is .Some(m) {
-            hit.total += 1
+        while ats.len() < COUNT_MAX && next_match(d.low, w, i) is .Some(m) {
             ats.push(m)
             i = m + w.len()
         }
@@ -164,20 +227,23 @@ pub fn Doc.match_with(d: Doc, q: Query) -> Option<Hit> {
         if !hit.lines.is_empty() && at < line_end { continue }
         hit.lines.push(line_at(d, at, q))
         line_end = at
-        while line_end < d.text.len() && d.text.byte(line_end) != '\n' { line_end += 1 }
+        while line_end < d.low.len() && d.low.byte(line_end) != '\n' { line_end += 1 }
     }
-    .Some(hit)
+    hit
 }
+
+@derive(Copy)
+priv struct Found { doc: u64, total: u64, named: bool }
 
 /// The best notes first: those with the words in their name, then those with most matches.
 pub fn Books.search(l: Books, q: Query) -> Vec<Hit> {
     if q.is_empty() { return [] }
-    let hits: Vec<Hit> = []
-    for d in l.docs { if d.match_with(q) is .Some(h) { hits.push(h.clone()) } }
-    hits.sort_by { a, b =>
+    // Most notes that match are never shown, so their lines are only put together for the best ones.
+    let found: Vec<Found> = []
+    for i in 0..l.docs.len() { if l.docs[i].count(q) is .Some((total, named)) { found.push(Found { doc: i, total, named }) } }
+    found.sort_by { a, b =>
         if a.named != b.named { if a.named { std.Ordering.Less } else { std.Ordering.Greater } }
-        else if a.total != b.total { std.Ord.cmp(b.total, a.total) } else { std.Ord.cmp(a.path, b.path) }
+        else if a.total != b.total { std.Ord.cmp(b.total, a.total) } else { std.Ord.cmp(l.docs[a.doc].path, l.docs[b.doc].path) }
     }
-    if hits.len() > NOTES_MAX { hits.truncate(NOTES_MAX) }
-    hits
+    [l.docs[f.doc].show(q, f.total, f.named) for f in found[0..std.num.min(found.len(), NOTES_MAX)]]
 }

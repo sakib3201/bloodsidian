@@ -233,6 +233,10 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
 /// Wait this long before saving, so that scrolling does not write all the time.
 const SAVE_AFTER_NS: u64 = 1_000_000_000
 
+/// After this long without a frame the app wakes up less often, and a while later it gives unused memory back.
+const REST_AFTER_NS: u64 = 2_000_000_000
+const TRIM_AFTER_NS: u64 = 10_000_000_000
+
 /// Runs on its own thread: decodes one picture after another until the channel closes.
 priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, root: str) needs { vault.Files } {
     loop {
@@ -241,7 +245,7 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
     }
 }
 
-priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser } {
+priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     let name = state.name_for(args.root)
     let saved = sized(args, state.load(name))
     let from = std.perf.now_ns()
@@ -329,7 +333,7 @@ priv struct Workers {
     said: std.sync.Channel<GitSaid>
 }
 
-priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser } {
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     let _ = s.tend_look(std.sys.Clock.now())
     s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
@@ -342,6 +346,8 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let open = true
     let typist = Typist {}
     let (frames, refreshes, first) = (0u64, 0u64, 0u64)
+    // When something was last drawn, and whether unused memory was given back since.
+    let (active, trimmed) = (0u64, false)
     while open && !w.quit {
         if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
         s.resize(w.slab.v.vw, w.slab.v.vh)
@@ -428,6 +434,8 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if !(kind is .Idle) {
             let _ = if args.off_screen > 0 { sh.present_offscreen(mut w, kind, false) } else { sh.present(mut w, kind, w.wants_frame() || s.is_moving()) }
             frames += 1
+            active = now
+            trimmed = false
             if first == 0 { first = std.perf.now_ns() - from }
         }
         if s.touched {
@@ -439,8 +447,13 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             let _ = state.save(name, s.to_save())
         }
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
-        // Changes on disk and pictures arrive between events, so never wait long.
-        let wait: u64 = if w.wants_frame() || s.is_moving() { 8 } else { 50 }
+        if s.forget_books() || (!trimmed && now > active + TRIM_AFTER_NS) {
+            trimmed = true
+            give_back()
+        }
+        // Keys and the pointer end the wait at once. Changes on disk, pictures and agents do not, so while something is
+        // going on the wait is short. When nothing has been drawn for a while the app wakes up rarely.
+        let wait: u64 = if w.wants_frame() || s.is_moving() { 8 } else if now < active + REST_AFTER_NS { 50 } else { 250 }
         for e in mut into { e.kind = 0u32 }
         open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
         // The user went to another window: save at once.
@@ -500,7 +513,8 @@ priv fn look_folder(args: Args) -> Option<str> needs { std.sys.Env } {
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, Heap, std.tasks.Tasks = std.tasks.PoolTasks } {
+        keep_small()
         let args = match read_args(std.os.args()) {
             .Ok(a) => a
             .Err(why) => {
@@ -510,7 +524,7 @@ pub fn main() -> u8 {
         }
         let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
             args.root = vault.real_path(args.root)
-            if args.check { check_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
+            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
                 match state_folder(args.root) {
                     .Some(folder) => provide { state.Shelf.Disk(folder) } {
                         let backup = "$folder/backup/${state.name_for(args.root)}"

@@ -149,6 +149,7 @@ Without `--edit` it writes nowhere else. `--no-motion` turns movement off.
 | `just torture` | lets the app and a script change the same notes for a minute, and looks for lost words |
 | `just light-graphics` | builds a graphics library that reserves 47 MB instead of 211 MB; needs Rust and some minutes |
 | `just scroll-test` | opens a 2,000-block note to scroll by hand |
+| `just bench VAULT` | times every operation without a window and shows the memory after each; with another program behind it, compares the two |
 | `just scroll-measure` | scrolls that note by script and prints frame times |
 | `just vendor --verify` | checks that the copied Blood packages are unchanged |
 

@@ -74,6 +74,10 @@ light-graphics:
 scroll-measure: build _big-note
     ./bin/bloodsidian bin/big --check --size 1920x1080
 
+# Time everything the app does and show its memory, also side by side with another build: just bench VAULT OTHER_PROGRAM
+bench VAULT="testdata/vault" *ARGS: build
+    tools/bench.sh {{quote(VAULT)}} {{ARGS}}
+
 # Open the 2,000-block note to scroll by hand
 scroll-test: build _big-note
     ./bin/bloodsidian bin/big --note big-note.md

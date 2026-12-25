@@ -52,3 +52,16 @@ test "notes come and go" {
     assert all.docs.is_empty()
     assert l.docs.len() == 1 && hits_of(l, "painted").is_empty() && hits_of(l, "changed") == ["work/Log.md"]
 }
+
+test "a note is kept once, and still known as it was written" {
+    let l = Books {}
+    for text in ["", "A", "aB", "${"x".repeat(254)}A", "${"x".repeat(255)}A", "${"x".repeat(256)}A${"é".repeat(300)}ÉZ", "ABC def GHI\n"] {
+        l.put("a.md", text, [])
+        assert l.docs[0].text() == text && l.has("a.md", text) == .Some(true)
+        assert l.has("a.md", "${text}a") == .Some(false)
+    }
+    assert l.has("a.md", "ABC def GHi\n") == .Some(false)
+    let rev = l.rev
+    l.close()
+    assert l.docs.is_empty() && l.rev > rev
+}

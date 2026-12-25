@@ -204,3 +204,26 @@ test "properties change only their own bytes, also with undo" {
         assert text_of(s, "plan.md") == PROPS && !s.notice.is_empty()
     }
 }
+
+test "the text of all notes is forgotten after a while, and read again when it is needed" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = table()
+        beat(mut s)
+        ask_for(mut s, .FindOpen)
+        ask_for(mut s, .FindType { text: "FOX" })
+        let n = s.books.docs.len()
+        assert n > 0
+        s.now += 2 * KEEP_BOOKS_NS
+        assert !s.forget_books()
+        ask_for(mut s, .FindClose)
+        s.now += KEEP_BOOKS_NS / 2
+        assert !s.forget_books() && s.books.docs.len() == n
+        s.now += KEEP_BOOKS_NS
+        assert s.forget_books() && s.books.docs.is_empty() && !s.forget_books()
+        ask_for(mut s, .FindOpen)
+        ask_for(mut s, .FindType { text: "FOX" })
+        assert s.books.docs.len() == n && s.find.hits.len() == 3
+        ask_for(mut s, .FindEnter)
+        assert !s.pane.reader.glow.is_empty()
+    }
+}
