@@ -92,3 +92,16 @@ test "points and letters answer each other" {
     let none = place(note.Text {}, set, 85.0, each)
     assert none.byte_near("", 5.0, 0) { _, _, _ => 1.0 } == 0
 }
+
+test "a formula takes the room it needs, and the words after it stay in place" {
+    let text = note.read("ab $$x^2 + y$$ cd **ef**").blocks[0].text.clone()
+    let p = place(text, set20(), 200.0, Advances.fixed(0.5), [55.0, 0.0])
+    assert lines_of(text, p) == ["ab x^2 + y cd ef"]
+    let i = p.runs.find_index() { r => r.face is .Math } ?? 99
+    assert p.runs[i].w == 55.0 && p.runs[i].x == 30.0 && p.runs[i + 1].x == 85.0
+    p.settle(text) { _, _, _ => 7.0 }
+    assert p.runs[i].w == 55.0
+    // Without a width the source is shown.
+    let raw = place(text, set20(), 200.0, Advances.fixed(0.5))
+    assert raw.runs[i].face is .Code && lines_of(text, raw) == lines_of(text, p)
+}

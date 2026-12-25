@@ -20,6 +20,12 @@ pub enum Msg {
     Over { on: bool }
     Fold { group: u64 }
     Copy { block: u64 }
+    /// The pointer is over a picture in row `row`, at a point of the picture, or it left.
+    Point { row: u64, x: f32, y: f32 }
+    Unpoint
+    /// Shows a picture as large as the window, or closes it.
+    Enlarge { row: u64 }
+    Shrink
     CopyDone
     Travel { back: bool }
     Tab { at: u64 }
@@ -92,6 +98,8 @@ pub struct State {
     errands: Errands = Errands {}
     quick: Quick = Quick {}
     find: Find = Find {}
+    /// The picture that fills the window.
+    large: Option<draw.Drawing> = .None
     /// The text of all notes, once something was searched.
     books: index.Books = index.Books {}
     /// Whether notes show their properties.
@@ -174,7 +182,7 @@ pub fn State.note_width(s: State) -> f32 {
 pub fn State.note_view(s: State) -> f32 { std.num.max(s.height - s.look.space.tabs, 0.0) }
 
 /// Roughly how wide a tab's title is.
-pub fn State.title_width(s: State, title: str) -> f32 { rich.plain_width(title, .Body, s.kind.adv) * s.look.text.tab.size }
+pub fn State.title_width(s: State, title: str) -> f32 { rich.plain_width(title, .Body, s.kind.kit.adv) * s.look.text.tab.size }
 
 priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap, 0.0) }
 
@@ -511,6 +519,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         }
         .ScrollNote { dy } => {
             s.touched = true
+            s.pane.pointed = .None
             let _ = s.pane.reader.list.scroll_by(dy)
         }
         .Page { by } => {
@@ -539,6 +548,16 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
                 cmds.after(std.time.millis(1200), .CopyDone)
             }
         }
+        .Point { row, x, y } => {
+            s.pane.pointed = .None
+            if row < s.pane.reader.rows.len() && s.pane.reader.rows[row].extra.picture is .Some(d) && d.spot_at(x, y) is .Some(n) { s.pane.pointed = .Some((row, n)) }
+        }
+        .Unpoint => { s.pane.pointed = .None }
+        .Enlarge { row } => {
+            if row < s.pane.reader.rows.len() { s.large = s.pane.reader.rows[row].extra.picture.clone() }
+            s.pane.pointed = .None
+        }
+        .Shrink => { s.large = .None }
         .CopyDone => {
             s.pane.copied = .None
             if s.other is .Some(_) {
@@ -679,6 +698,10 @@ priv fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'O' }, ctrl_shift, .Sections)
     v.key(.Char { ch: 'f' }, ctrl_shift, .FindOpen)
     v.key(.Char { ch: 'F' }, ctrl_shift, .FindOpen)
+    if s.large is .Some(_) {
+        v.key(.Escape, plain, .Shrink)
+        return
+    }
     if s.find.on {
         v.key(.Escape, plain, .FindClose)
         v.key(.Up, plain, .FindStep { down: false })
@@ -767,5 +790,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.quick.on { draw_quick(s, s.quick, mut v) }
         if s.find.on { draw_find(s, s.find, mut v) }
         if s.ask.on is .Some(q) { draw_ask(s, q, mut v) }
+        if s.large is .Some(d) { draw_large(s, d, mut v) }
     }
 }

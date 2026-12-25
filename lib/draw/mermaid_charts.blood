@@ -1,0 +1,306 @@
+/// The charts that Mermaid can write: `xychart-beta`, `pie` and `quadrantChart`.
+namespace draw
+
+/// One line of the source without its comment, and its number.
+@derive(Eq)
+priv struct Line { at: u64, text: str }
+
+priv fn find(s: view str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
+
+/// The lines that say something. Settings at the top, comments and empty lines are left out.
+priv fn lines_of(src: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let all = src.split("\n")
+    let i: u64 = 0
+    while i < all.len() && all[i].trim().is_empty() { i += 1 }
+    if i < all.len() && all[i].trim() == "---" {
+        let end = i + 1
+        while end < all.len() && all[end].trim() != "---" { end += 1 }
+        if end < all.len() { i = end + 1 }
+    }
+    while i < all.len() {
+        let text = all[i].trim()
+        if !text.is_empty() && !text.starts_with("%%") { out.push(Line { at: i + 1, text }) }
+        i += 1
+    }
+    out
+}
+
+/// The first word of a line, and what follows it.
+priv fn head_of(text: str) -> (str, str) {
+    let i: u64 = 0
+    while i < text.len() && text.byte(i) != ' ' && text.byte(i) != '\t' { i += 1 }
+    (text[0..i].clone(), text[i..text.len()].trim())
+}
+
+priv fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1].clone() } else { t }
+}
+
+/// A title in front of the rest: `"Two words" 0 --> 10` or `Two words [a, b]`. `end` is where the rest starts.
+priv fn title_before(s: str, end: u64) -> str { unquote(s[0..end].clone()) }
+
+/// The parts of `[a, "b, c", d]`, or why it is no list.
+priv fn list_in(s: str) -> Result<Vec<str>, str> {
+    let t = s.trim()
+    if !t.starts_with("[") || !t.ends_with("]") { return .Err("a list must stand between [ and ]") }
+    let out: Vec<str> = []
+    let part: str = ""
+    let quoted = false
+    for i in 1..t.len() - 1 {
+        let c = t.byte(i)
+        if c == '"' { quoted = !quoted }
+        if c == ',' && !quoted {
+            out.push(unquote(part))
+            part = ""
+        } else if t.is_char_boundary(i) {
+            let end = i + 1
+            while !t.is_char_boundary(end) { end += 1 }
+            part.push(t[i..end])
+        }
+    }
+    if quoted { return .Err("a quote is not closed") }
+    out.push(unquote(part))
+    .Ok(out)
+}
+
+priv fn number(s: str) -> Option<f64> {
+    try {
+        let n = std.num.parse_f64(s.trim())?
+        if std.f64.is_finite(n) { .Some(n) } else { .None }
+    } catch { std.Malformed { .. } => .None }
+}
+
+/// Reads `title 0 --> 10`: the title and the two ends.
+priv fn range_in(s: str) -> Result<(str, f64, f64), str> {
+    let arrow = find(s, "-->", 0) ?? return .Err("a range is written `0 --> 10`")
+    let before = s[0..arrow].trim()
+    let start = before.len()
+    while start > 0 && before.byte(start - 1) != ' ' && before.byte(start - 1) != '"' { start -= 1 }
+    let low = number(before[start..before.len()].clone()) ?? return .Err("a range is written `0 --> 10`")
+    let high = number(s[arrow + 3..s.len()].clone()) ?? return .Err("a range is written `0 --> 10`")
+    .Ok((title_before(before, start), low, high))
+}
+
+priv fn wrong(at: u64, why: str) -> Trouble { Trouble { line: at, why: sentence(why) } }
+
+priv fn read_xy(lines: Vec<Line>) -> Result<note.Chart, Trouble> {
+    let (_, options) = head_of(lines[0].text)
+    let c = note.Chart { sideways: options == "horizontal" }
+    let along: Option<(f64, f64)> = .None
+    for l in lines[1..lines.len()] {
+        let (word, rest) = head_of(l.text)
+        // `bar[1, 2]` needs no space.
+        if find(word, "[", 0) is .Some(i) {
+            rest = l.text[i..l.text.len()].clone()
+            word = word[0..i].clone()
+        }
+        match word {
+            "title" => { c.title = unquote(rest) }
+            "accTitle:" | "accDescr:" | "accTitle" | "accDescr" => ()
+            "x-axis" => {
+                if find(rest, "[", 0) is .Some(i) {
+                    c.x_title = title_before(rest, i)
+                    c.names = match list_in(rest[i..rest.len()].clone()) { .Ok(v) => v, .Err(why) => return .Err(wrong(l.at, why)) }
+                } else if rest.contains("-->") {
+                    match range_in(rest) {
+                        .Ok((title, a, b)) => {
+                            c.x_title = title
+                            along = .Some((a, b))
+                        }
+                        .Err(why) => return .Err(wrong(l.at, why))
+                    }
+                } else { c.x_title = unquote(rest) }
+            }
+            "y-axis" => {
+                if rest.contains("-->") {
+                    match range_in(rest) {
+                        .Ok((title, a, b)) => {
+                            c.y_title = title
+                            c.low = .Some(a)
+                            c.high = .Some(b)
+                        }
+                        .Err(why) => return .Err(wrong(l.at, why))
+                    }
+                } else { c.y_title = unquote(rest) }
+            }
+            "bar" | "line" => {
+                let i = find(rest, "[", 0) ?? return .Err(wrong(l.at, "the numbers must stand between [ and ]"))
+                let parts = match list_in(rest[i..rest.len()].clone()) { .Ok(v) => v, .Err(why) => return .Err(wrong(l.at, why)) }
+                let values: Vec<Option<f64>> = []
+                for p in parts {
+                    values.push(.Some(number(p) ?? return .Err(wrong(l.at, "“$p” is not a number"))))
+                }
+                c.series.push(note.Series { name: title_before(rest, i), shape: if word == "bar" { .Bar } else { .Line }, values: move values })
+            }
+            _ => return .Err(wrong(l.at, "“$word” is not known in this chart"))
+        }
+    }
+    let most: u64 = 0
+    for s in c.series { most = std.num.max(most, s.values.len()) }
+    if c.names.is_empty() {
+        for i in 0..most {
+            let (a, b) = along ?? (1.0, most.to_f64())
+            c.names.push(full_number(if most < 2 { a } else { a + (b - a) * i.to_f64() / (most - 1).to_f64() }))
+        }
+    }
+    // Numbers without a name of their own are still drawn.
+    while c.names.len() < most { c.names.push("${c.names.len() + 1}") }
+    .Ok(c)
+}
+
+priv fn read_pie(lines: Vec<Line>) -> Result<note.Chart, Trouble> {
+    let c = note.Chart { pie: true }
+    let (_, rest) = head_of(lines[0].text)
+    if rest.starts_with("showData") {
+        c.show_values = true
+        rest = rest["showData".len()..rest.len()].trim()
+    }
+    if rest.starts_with("title ") { c.title = unquote(rest[6..rest.len()].clone()) }
+    let row = note.Series {}
+    for l in lines[1..lines.len()] {
+        let (word, after) = head_of(l.text)
+        if word == "title" { c.title = unquote(after); continue }
+        if word == "showData" { c.show_values = true; continue }
+        if word.starts_with("accTitle") || word.starts_with("accDescr") { continue }
+        let colon = l.text.len()
+        while colon > 0 && l.text.byte(colon - 1) != ':' { colon -= 1 }
+        if colon == 0 || !l.text.starts_with("\"") { return .Err(wrong(l.at, "a slice is written `\"name\" : 12`")) }
+        let value = l.text[colon..l.text.len()].trim()
+        let v = number(value) ?? return .Err(wrong(l.at, "“$value” is not a number"))
+        if v < 0.0 { return .Err(wrong(l.at, "a pie cannot show a number below 0")) }
+        c.names.push(unquote(l.text[0..colon - 1].clone()))
+        row.values.push(.Some(v))
+    }
+    c.series.push(move row)
+    .Ok(c)
+}
+
+/// A thing in a quadrant chart. Both places go from 0 to 1, and `y` grows upwards.
+priv struct Item { name: str, x: f32, y: f32 }
+
+priv struct Quadrants { title: str = "", left: str = "", right: str = "", bottom: str = "", top: str = "", names: Vec<str> = [], items: Vec<Item> = [] }
+
+priv fn two_ends(s: str) -> (str, str) {
+    match find(s, "-->", 0) { .Some(i) => (unquote(s[0..i].clone()), unquote(s[i + 3..s.len()].clone())), .None => (unquote(s), "") }
+}
+
+priv fn read_quadrants(lines: Vec<Line>) -> Result<Quadrants, Trouble> {
+    let q = Quadrants { names: ["" for _ in 0..4] }
+    for l in lines[1..lines.len()] {
+        let (word, rest) = head_of(l.text)
+        match word {
+            "title" => { q.title = unquote(rest) }
+            "x-axis" => {
+                let (low, high) = two_ends(rest)
+                q.left = low
+                q.right = high
+            }
+            "y-axis" => {
+                let (low, high) = two_ends(rest)
+                q.bottom = low
+                q.top = high
+            }
+            "quadrant-1" => { q.names[0] = unquote(rest) }
+            "quadrant-2" => { q.names[1] = unquote(rest) }
+            "quadrant-3" => { q.names[2] = unquote(rest) }
+            "quadrant-4" => { q.names[3] = unquote(rest) }
+            "classDef" | "accTitle:" | "accDescr:" => ()
+            _ => {
+                let why = "a point is written `name: [0.3, 0.6]`"
+                // The name may hold a colon, so look for the last one in front of the bracket.
+                let open = find(l.text, "[", 0) ?? return .Err(wrong(l.at, why))
+                let close = find(l.text, "]", open) ?? return .Err(wrong(l.at, why))
+                let colon = open
+                while colon > 0 && l.text.byte(colon - 1) != ':' { colon -= 1 }
+                if colon == 0 { return .Err(wrong(l.at, why)) }
+                let place = l.text[open + 1..close].clone().split(",")
+                if place.len() != 2 { return .Err(wrong(l.at, why)) }
+                let x = number(place[0]) ?? return .Err(wrong(l.at, why))
+                let y = number(place[1]) ?? return .Err(wrong(l.at, why))
+                if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { return .Err(wrong(l.at, "places go from 0 to 1")) }
+                let name = unquote(l.text[0..colon - 1].clone())
+                // `Name:::style: [..]` names a style, which is left out.
+                if find(name, ":::", 0) is .Some(i) { name = name[0..i].clone() }
+                q.items.push(Item { name, x: x.to_f32(), y: y.to_f32() })
+            }
+        }
+    }
+    .Ok(q)
+}
+
+priv fn quadrants(q: Quadrants, room: f32, k: Kit) -> Drawing {
+    let t = k.look.text.chart
+    let c = k.look.color
+    let (muted, plain) = (ink(c.muted), ink(c.text))
+    let d = Drawing { w: std.f32.min(std.f32.max(room, 160.0), 720.0) }
+    let top = d.head(q.title, [], k)
+    let (low, high) = (q.bottom.clone(), q.top.clone())
+    let left: f32 = if low.is_empty() && high.is_empty() { 0.0 } else { std.f32.min(std.f32.max(k.width(low, t.size, .Body), k.width(high, t.size, .Body)) + 14.0, d.w * 0.2) }
+    // Dots on the edge need a little room outside it.
+    let plot = Area { x: left + 7.0, y: top + 7.0, w: d.w - left - 14.0, h: std.f32.min((d.w - left) * 0.68, 420.0) }
+    let (half_w, half_h) = (plot.w / 2.0, plot.h / 2.0)
+    // The first quadrant is at the top right, and they go round to the left.
+    let corners = [Pt { x: half_w, y: 0.0 }, Pt { x: 0.0, y: 0.0 }, Pt { x: 0.0, y: half_h }, Pt { x: half_w, y: half_h }]
+    let taken: Vec<Area> = []
+    for i in 0..4 {
+        let at = Area { x: plot.x + corners[i].x, y: plot.y + corners[i].y, w: half_w, h: half_h }
+        d.fill_box("quadrant ${i + 1}", at, ink(if i % 2 == 0 { c.code_ground } else { c.ground }), 0.0)
+        let words = k.wrap(q.names[i], t.size, half_w - 24.0, 2)
+        for l in 0..words.len() {
+            let w = k.width(words[l], t.size, .Body) + 2.0
+            let spot = Area { x: at.x + 12.0, y: at.y + 8.0 + l.to_f32() * 17.0, w, h: t.line }
+            taken.push(spot)
+            d.label("quadrant ${i + 1} text $l", spot, words[l], t.size, .Left, muted)
+        }
+    }
+    d.add("frame", .Box { at: plot, fill: Ink {}, border: Pen { ink: ink(c.strong_rule) }, corner: 0.0 })
+    d.line("middle across", Pt { x: plot.x, y: plot.y + half_h }, Pt { x: plot.right(), y: plot.y + half_h }, Pen { ink: ink(c.rule), round: false })
+    d.line("middle up", Pt { x: plot.x + half_w, y: plot.y }, Pt { x: plot.x + half_w, y: plot.bottom() }, Pen { ink: ink(c.rule), round: false })
+    for (name, words, y) in [("up high", high, plot.y), ("up low", low, plot.y + half_h)] {
+        let parts = k.wrap(words, t.size, left - 12.0, 3)
+        // One stands at the top of its half, the other at the bottom.
+        let from = if name == "up high" { y } else { plot.bottom() - parts.len().to_f32() * 17.0 - 3.0 }
+        for l in 0..parts.len() { d.label("$name $l", Area { y: from + l.to_f32() * 17.0, w: left - 10.0, h: t.line }, parts[l], t.size, .Right, muted) }
+    }
+    if !q.left.is_empty() { d.label("across low", Area { x: plot.x, y: plot.bottom() + 6.0, w: half_w - 6.0, h: t.line }, k.cut(q.left, t.size, .Body, half_w - 6.0), t.size, .Left, muted) }
+    if !q.right.is_empty() { d.label("across high", Area { x: plot.x + half_w + 6.0, y: plot.bottom() + 6.0, w: half_w - 6.0, h: t.line }, k.cut(q.right, t.size, .Body, half_w - 6.0), t.size, .Right, muted) }
+    let dots: Vec<Pt> = [Pt { x: plot.x + p.x * plot.w, y: plot.y + (1.0 - p.y) * plot.h } for p in q.items]
+    for p in dots { taken.push(Area { x: p.x - 6.0, y: p.y - 6.0, w: 12.0, h: 12.0 }) }
+    for i in 0..dots.len() {
+        let p = dots[i]
+        let name = q.items[i].name.clone()
+        d.dot("dot $name", p, ink(c.blue), k)
+        let w = k.width(name, t.size, .Body) + 2.0
+        let y = p.y - t.line / 2.0
+        // The name stands where it covers nothing: right, left, above, below, and then a little further away.
+        for (x, by) in [(p.x + 10.0, y), (p.x - 10.0 - w, y), (p.x - w / 2.0, y - 17.0), (p.x - w / 2.0, y + 17.0), (p.x + 10.0, y - 13.0), (p.x + 10.0, y + 13.0), (p.x - 10.0 - w, y - 13.0), (p.x - 10.0 - w, y + 13.0)] {
+            let at = Area { x, y: by, w, h: t.line }
+            let inside = at.x >= plot.x + 2.0 && at.right() <= plot.right() - 2.0 && at.y >= plot.y && at.bottom() <= plot.bottom()
+            let free = taken.all() { a => !a.meets(at) }
+            if inside && free {
+                taken.push(at)
+                d.label("name $name", at, name, t.size, .Left, plain)
+                break
+            }
+        }
+        d.spots.push(Spot { at: Area { x: p.x - 12.0, y: p.y - 12.0, w: 24.0, h: 24.0 }, lines: [name, "${full_number(q.items[i].x.to_f64())}, ${full_number(q.items[i].y.to_f64())}"] })
+    }
+    d.h = plot.bottom() + if q.left.is_empty() && q.right.is_empty() { 7.0 } else { 6.0 + t.line }
+    d
+}
+
+/// Draws any Mermaid diagram the app knows, or says why it cannot.
+pub fn mermaid_picture(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    let lines = lines_of(src)
+    if lines.is_empty() { return .Err(Trouble { why: "This diagram is empty." }) }
+    let (kind, _) = head_of(lines[0].text)
+    match kind {
+        "xychart-beta" | "xychart" => match read_xy(lines) { .Ok(c) => chart(c, room, k), .Err(t) => .Err(t) }
+        "pie" => match read_pie(lines) { .Ok(c) => chart(c, room, k), .Err(t) => .Err(t) }
+        "quadrantChart" => match read_quadrants(lines) { .Ok(q) => .Ok(quadrants(q, room, k)), .Err(t) => .Err(t) }
+        "flowchart" | "graph" | "flowchart-elk" => flowchart(src, room, k)
+        _ => .Err(Trouble { line: lines[0].at, why: "Diagrams of the type “$kind” cannot be drawn yet." })
+    }
+}

@@ -29,7 +29,7 @@ priv fn Builder.add_as(mut b: Builder, text: [u8], given: Style, move link: Link
     let end = b.out.len()
     if !b.marks.is_empty() {
         let last = b.marks.len() - 1
-        if b.marks[last].end == start && b.marks[last].style == style && b.marks[last].link == link {
+        if b.marks[last].end == start && !style.math && b.marks[last].style == style && b.marks[last].link == link {
             b.marks[last].end = end
             return
         }
@@ -59,8 +59,97 @@ priv fn Builder.take(mut b: Builder, x: md.Inline) {
     }
 }
 
+/// Where the formula that starts at the `$` at `at` ends, as the ranges of its source and of all of it.
+/// Prices are not formulas: the first `$` must touch what follows it, the last one what is before it, and neither may
+/// touch a letter or digit outside.
+fn formula_at(s: view str, at: u64) -> Option<(u64, u64, u64)> {
+    let n: u64 = if at + 1 < s.len() && s.byte(at + 1) == '$' { 2 } else { 1 }
+    let from = at + n
+    if from >= s.len() || s.byte(from) == '$' || (n == 1 && is_space(s.byte(from))) { return .None }
+    if at > 0 && (std.text.is_ascii_alnum(s.byte(at - 1)) || s.byte(at - 1) == '$') { return .None }
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '\n' && i + 1 < s.len() && s.byte(i + 1) == '\n' { return .None }
+        if c != '$' { i += 1; continue }
+        if n == 2 {
+            if i + 1 < s.len() && s.byte(i + 1) == '$' { return if s[from..i].trim_view().is_empty() { .None } else { .Some((from, i, i + 2)) } }
+            return .None
+        }
+        let touches = i + 1 < s.len() && (std.text.is_ascii_alnum(s.byte(i + 1)) || s.byte(i + 1) == '$')
+        return if is_space(s.byte(i - 1)) || touches { .None } else { .Some((from, i, i + 1)) }
+    }
+    .None
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// The first letter that stands in for a formula while the text around it is read. Nobody types these.
+const STAND_IN: u32 = 0xe000
+const MOST_FORMULAS: u64 = 4000
+
+/// Takes the formulas out of the source, because their signs mean something else in Markdown.
+priv fn hide_formulas(src: str) -> (str, Vec<str>) {
+    let found: Vec<str> = []
+    let out = std.bytes.Bytes.new()
+    let (at, i) = (0u64, 0u64)
+    while i < src.len() && found.len() < MOST_FORMULAS {
+        let c = src.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '`' {
+            let n: u64 = 1
+            while i + n < src.len() && src.byte(i + n) == '`' { n += 1 }
+            i = match find_from(src, src[i..i + n].clone(), i + n) { .Some(e) => e + n, .None => i + n }
+            continue
+        }
+        if c == '$' && formula_at(src, i) is .Some((from, to, end)) {
+            out.push_str(src[at..i].clone())
+            out.push_str(std.text.from_scalar(STAND_IN + found.len().to_u32()))
+            found.push(src[from..to].clone())
+            at = end
+            i = end
+            continue
+        }
+        i += 1
+    }
+    out.push_str(src[at..src.len()].clone())
+    (std.text.from_utf8_lossy(out.view_of()), found)
+}
+
+/// Puts the formulas back, each with a mark of its own.
+priv fn show_formulas(t: Text, found: Vec<str>) -> Text {
+    let b = Builder {}
+    let (at, i) = (0u64, 0u64)
+    while i < t.plain.len() {
+        let d = std.text.decode_char(t.plain, i)
+        if d.len == 0 { break }
+        if d.c >= STAND_IN && (d.c - STAND_IN).to_u64() < found.len() {
+            copy_part(mut b, t, at, i)
+            let style = style_at(t, i)
+            b.add_as(found[(d.c - STAND_IN).to_u64()], Style { math: true, strike: style.strike }, .None)
+            at = i + d.len
+        }
+        i += d.len
+    }
+    copy_part(mut b, t, at, t.plain.len())
+    Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
+}
+
 /// Reads one paragraph, heading or table cell.
 fn read_inline(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
+    if std.bytes.find_byte(src, 0, src.len, '$') < src.len {
+        let whole = std.text.from_utf8_lossy(src)
+        // Text that already holds such letters is left alone.
+        if !whole.contains("\u{e000}") {
+            let (rest, found) = hide_formulas(whole)
+            if !found.is_empty() { return show_formulas(read_words(mut inl, rest, cell), found) }
+        }
+    }
+    read_words(mut inl, src, cell)
+}
+
+priv fn read_words(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
     let b = Builder {}
     if cell { inl.parse_cell(src) { x => b.take(x) } } else { inl.parse(src) { x => b.take(x) } }
     let text = Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }

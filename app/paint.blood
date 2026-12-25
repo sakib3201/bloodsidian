@@ -24,7 +24,7 @@ priv fn lines_in_view(p: rich.Placed, y: f32, top: f32, bottom: f32) -> (u64, u6
 @derive(Copy)
 struct Pen { x: f32, y: f32, top: f32, bottom: f32, ink: u32 }
 
-fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind: Type, look: theme.Theme, mut v: ui.View<Msg>) {
+fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind: Type, look: theme.Theme, mut v: ui.View<Msg>, formulas: Vec<Option<draw.Formula>> = []) {
     let base: rich.Face = if set.code { .Code } else if set.bold { .Bold } else { .Body }
     let (first, end) = lines_in_view(p, at.y, at.top, at.bottom)
     let (from, to) = p.runs_between(first, end)
@@ -61,6 +61,11 @@ fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind:
             }
             if mark.style.mark { color = look.color.on_blue }
             strike = mark.style.strike
+        }
+        if r.face is .Math && r.mark is .Some(m) {
+            let one: Option<draw.Formula> = formulas.get_cloned(m.to_u64()) ?? .None
+            if one is .Some(f) { paint_formula(f, at.x + r.x + 1.0, line_y + p.line / 2.0 + kind.rise[base.index()] * set.size.size, color, kind, mut v) }
+            continue
         }
         let drop = kind.drop(base, set.size.size, r.face, r.size)
         // Two more points than measured, so that rounding never cuts the last letter.
@@ -227,7 +232,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         draw_marker(b, r.spans[own].left, y, look, mut v)
     } else { draw_marker(b, x, y, look, mut v) }
     let here = Pen { x, y, top, bottom, ink: if quoted || b.kind is .Html { c.muted } else { c.text } }
-    if !(b.kind is .Code || b.kind is .Raw { .. }) { draw_glow(r, at, look, mut v) }
+    if !(b.kind is .Code || b.kind is .Raw { .. } || row.extra.picture is .Some(_)) { draw_glow(r, at, look, mut v) }
     if b.kind is .Rule {
         rule(x, y, w, c.rule, look, mut v)
     } else if b.kind is .Raw { code, .. } {
@@ -246,9 +251,13 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
             }
             line_y += q.height()
         }
+    } else if row.extra.picture is .Some(d) {
+        draw_glow(r, at, look, mut v)
+        draw_picture(d, at, ui.Rect { x, y, w: d.w, h: d.h }, s, p, mut v)
     } else if b.kind is .Code {
         let pad = sp.code_pad
-        let box_h = height - y - row.pad_bottom
+        let box_h = row.placed[0].height() + 2.0 * pad
+        if row.extra.why is .Some((text, q)) { paint_runs(q, text, Pen { x, y: y + box_h + sp.tight, ink: c.muted, ..here }, why_setting(look), kind, look, mut v) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: box_h }, fill: rgb(c.code_ground), radius: sp.corner })
         draw_glow(r, at, look, mut v)
         draw_diff_lines(row.placed[0], b, x, y + pad, w, top, bottom, look, mut v)
@@ -259,7 +268,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         rule(x, line, row.cols[cols], if row.line == 0 { c.strong_rule } else { c.rule }, look, mut v)
         let ink = if row.line == 0 { c.muted } else { here.ink }
         for i in 0..row.placed.len() {
-            paint_runs(row.placed[i], b.cells[row.line * cols + i], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ink, ..here }, set, kind, look, mut v)
+            paint_runs(row.placed[i], b.cells[row.line * cols + i], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ink, ..here }, set, kind, look, mut v, row.extra.formulas[i])
         }
         for i in 0..row.placed.len() {
             let n = row.line * cols + i
@@ -281,7 +290,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         }
     } else {
         let ink = if b.kind is .Embed { c.muted } else { here.ink }
-        paint_runs(row.placed[0], b.text, Pen { ink, ..here }, set, kind, look, mut v)
+        paint_runs(row.placed[0], b.text, Pen { ink, ..here }, set, kind, look, mut v, row.extra.formulas.get_cloned(0) ?? [])
         if b.kind is .Title && b.group is .Some(own) && r.page.note.groups[own].kind is .Callout { style, folds, .. } {
             draw_callout_title(r, own, style, folds, row, look, mut v)
         }

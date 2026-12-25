@@ -18,6 +18,17 @@ pub struct Row {
     placed: Vec<rich.Placed> = []
     /// Where each table column starts, and where the last one ends.
     cols: Vec<f32> = []
+    extra: Extra = Extra {}
+}
+
+/// What a row shows beside its text.
+pub struct Extra {
+    /// The picture that stands for a diagram, a chart or a formula.
+    picture: Option<draw.Drawing> = .None
+    /// Why there is no picture.
+    why: Option<(note.Text, rich.Placed)> = .None
+    /// The formulas in each text of the row, in the order of its marks.
+    formulas: Vec<Vec<Option<draw.Formula>>> = []
 }
 
 /// Where a group is: its sides, and its first and last row on show.
@@ -173,6 +184,9 @@ pub fn Reader.change(mut r: Reader, move page: Page, view: f32, look: theme.Them
         r.rows[i].room = rows[at].room
         std.mem.swap(mut r.rows[i].placed, mut rows[at].placed)
         std.mem.swap(mut r.rows[i].cols, mut rows[at].cols)
+        std.mem.swap(mut r.rows[i].extra, mut rows[at].extra)
+        // The table above may have changed.
+        if is_chart(r.page.note.blocks[block]) { r.rows[i].laid = false }
     }
     r.build_list(view, look)
     let _ = r.list.scroll_to(offset)
@@ -243,7 +257,7 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
 priv fn Reader.build_list(mut r: Reader, view: f32, look: theme.Theme) {
     let heights: Vec<i64> = []
     for row in r.rows {
-        let tall = if row.laid { row.tall } else { guess_height(r.page.note.blocks[row.block], look) }
+        let tall = if row.tall > 0.0 { row.tall } else { guess_height(r.page.note.blocks[row.block], look) }
         heights.push(ui.engine.units(row.above + row.pad_top + row.pad_bottom + tall))
     }
     // The space under the note is a last, empty row.
@@ -281,8 +295,23 @@ priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting 
     }
 }
 
-fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type) -> rich.Placed needs { Ruler } {
-    let p = rich.place(text, set, width, kind.adv)
+/// The formulas in a text, one entry for each mark. A text without any gives an empty list.
+fn formulas_in(text: note.Text, set: rich.Setting, kind: Type) -> Vec<Option<draw.Formula>> {
+    let out: Vec<Option<draw.Formula>> = []
+    let any = text.marks.any() { m => m.style.math }
+    if !any { return out }
+    for m in text.marks {
+        out.push(if !m.style.math { .None } else {
+            match draw.formula(text.plain[m.start..m.end].clone(), set.size.size, false, draw.ink(kind.kit.look.color.text), kind.kit) { .Ok(f) => .Some(f), .Err(_) => .None }
+        })
+    }
+    out
+}
+
+fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type, formulas: Vec<Option<draw.Formula>> = []) -> rich.Placed needs { Ruler } {
+    // A little room on both sides, like the space around a word.
+    let wide = [match f { .Some(x) => x.drawing.w + 2.0, .None => 0.0 } for f in formulas]
+    let p = rich.place(text, set, width, kind.kit.adv, wide)
     p.settle(text) { s, size, face => Ruler.width(s, size, face) }
     // Lines are broken with rounded letter widths. If one came out too long, break again a little earlier.
     let room = width
@@ -292,7 +321,7 @@ fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type) -> rich.Pla
         if over <= 0.0 { break }
         room -= over + step
         step *= 2.0
-        p = rich.place(text, set, room, kind.adv)
+        p = rich.place(text, set, room, kind.kit.adv, wide)
         p.settle(text) { s, size, face => Ruler.width(s, size, face) }
     }
     p
@@ -335,7 +364,8 @@ priv fn table_columns(b: note.Block, cols: u64, width: f32, kind: Type, look: th
         let cell = b.cells.get_view(i) ?? continue
         let set = setting_of(b, i / cols, look)
         // One wide line, with a little room because real widths differ slightly.
-        let w = rich.place(cell, set, 100000.0, kind.adv).width * 1.02 + 2.0 * look.space.cell_x + 2.0
+        let wide = [match f { .Some(x) => x.drawing.w + 2.0, .None => 0.0 } for f in formulas_in(cell, set, kind)]
+        let w = rich.place(cell, set, 100000.0, kind.kit.adv, wide).width * 1.02 + 2.0 * look.space.cell_x + 2.0
         natural[i % cols] = std.num.max(natural[i % cols], w)
     }
     column_edges(natural, width)
@@ -359,7 +389,7 @@ fn picture_size(full: (f32, f32), wish: str, room: f32) -> (f32, f32) {
     if w > room { (room, h * room / w) } else { (w, h) }
 }
 
-priv struct Laid { placed: Vec<rich.Placed> = [], cols: Vec<f32> = [], height: f32 = 0.0 }
+priv struct Laid { placed: Vec<rich.Placed> = [], cols: Vec<f32> = [], height: f32 = 0.0, extra: Extra = Extra {} }
 
 /// What stands in for a picture that is not there.
 priv fn picture_note(b: note.Block, pics: Pictures) -> str {
@@ -380,7 +410,9 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
         out.cols = if known.is_empty() { table_columns(b, cols, width, kind, look) } else { known.clone() }
         for c in 0..cols {
             let inside = out.cols[c + 1] - out.cols[c] - 2.0 * look.space.cell_x
-            let p = place(b.cells[line * cols + c], set, inside, kind)
+            let formulas = formulas_in(b.cells[line * cols + c], set, kind)
+            let p = place(b.cells[line * cols + c], set, inside, kind, formulas)
+            out.extra.formulas.push(move formulas)
             p.align(inside, b.aligns.get_cloned(c) ?? .Left)
             out.height = std.num.max(out.height, p.height())
             out.placed.push(move p)
@@ -397,11 +429,30 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
         }
     } else {
         let pad = if b.kind is .Code { look.space.code_pad } else { 0.0 }
-        let p = place(b.text, set, width - 2.0 * pad, kind)
+        let formulas = formulas_in(b.text, set, kind)
+        let p = place(b.text, set, width - 2.0 * pad, kind, formulas)
         out.height = p.height() + 2.0 * pad
         out.placed.push(move p)
+        out.extra.formulas.push(move formulas)
     }
     out
+}
+
+/// Lays out a diagram, a chart or a formula. One that cannot be drawn shows its code, and why.
+priv fn lay_picture(n: note.Note, at: u64, room: f32, pics: Pictures, kind: Type, look: theme.Theme) -> Laid needs { Ruler } {
+    let b = n.blocks.get_view(at) ?? return Laid {}
+    match picture_of(n, at, std.num.max(room, 80.0), kind.kit) {
+        .Ok(d) => Laid { height: d.h, extra: Extra { picture: .Some(d) } }
+        .Err(t) => {
+            let out = lay(b, 0, [], room, pics, kind, look)
+            let set = why_setting(look)
+            let text = note.Text { plain: t.text() }
+            let p = place(text, set, std.num.max(room, 80.0), kind)
+            out.height += look.space.tight + p.height()
+            out.extra.why = .Some((text, p))
+            out
+        }
+    }
 }
 
 /// Lays out raw text, each line of the file on its own. Lines seen before are taken from `known`.
@@ -433,13 +484,15 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return
     let (left, right) = r.sides(b, look)
     let room = r.width - left - right
-    let laid = if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
+    let laid = if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if draws_picture(b) { lay_picture(r.page.note, r.rows[at].block, room, pics, kind, look) }
+        else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
     r.rows[at].tall = laid.height
     r.rows[at].room = room
     let height = laid.height + r.rows[at].above + r.rows[at].pad_top + r.rows[at].pad_bottom
     if r.rows[first].cols.is_empty() { r.rows[first].cols = laid.cols.clone() }
     r.rows[at].placed = move laid.placed
     r.rows[at].cols = move laid.cols
+    r.rows[at].extra = move laid.extra
     r.rows[at].laid = true
     let _ = r.list.resize(at, height)
 }

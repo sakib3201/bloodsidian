@@ -2,6 +2,7 @@ Workspace {
     toolchain: "0.0.22"
     members: [
         "app",
+        "lib/draw",
         "lib/index",
         "lib/note",
         "lib/rich",
@@ -14,7 +15,9 @@ Workspace {
         "pkg/color",
         "pkg/fuzzy",
         "pkg/image",
+        "pkg/math/tex",
         "pkg/md",
+        "pkg/mermaid",
         "pkg/svg",
         "pkg/syntax",
         "pkg/ui",

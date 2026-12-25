@@ -1,0 +1,343 @@
+/// Flowcharts. Blood's `mermaid` package reads and places them; this gives them the app's look.
+namespace draw
+
+
+const FLOW_TEXT: f32 = 16.0
+const FLOW_LABEL: f32 = 14.0
+/// Room beside the words on an arrow, where the arrow can be seen.
+const LABEL_ROOM: f32 = 32.0
+
+impl mermaid.TextMeasure for Kit {
+    fn measure_line(k: Kit, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        let face: rich.Face = if font.weight >= 600 { .Bold } else { .Body }
+        // Words on an arrow keep some of the arrow in sight on both sides.
+        let room: f32 = if font.size_pt == FLOW_LABEL && face is .Body { LABEL_ROOM } else { 0.0 }
+        mermaid.TextBox { w: k.width(text, font.size_pt, face) + room, h: font.size_pt * 1.35 }
+    }
+    fn measure_wrap(k: Kit, text: str, font: mermaid.FontSpec, _max_w: f32) -> mermaid.TextBox { k.measure_line(text, font) }
+}
+
+priv fn rgba(rgb: u32, alpha: u32) -> color.Rgba { color.from_rgba_u32(rgb * 256 + alpha) }
+
+priv fn ink_of(c: color.Rgba) -> Ink { Ink { rgb: color.to_rgba_u32(c) / 256, alpha: c.a } }
+
+/// Whether dark letters read better than light ones on this colour.
+priv fn is_light(c: Ink) -> bool {
+    let (r, g, b) = (c.rgb / 65536 % 256, c.rgb / 256 % 256, c.rgb % 256)
+    c.alpha > 0.5 && r * 299 + g * 587 + b * 114 > 128000
+}
+
+priv fn flow_style(k: Kit, room: f32) -> mermaid.Style {
+    let c = k.look.color
+    mermaid.Style {
+        text: rgba(c.text, 255), muted: rgba(c.muted, 255), surface: rgba(c.ground, 255), surface_border: rgba(c.ground, 255)
+        node_fill: rgba(c.ground, 255), node_border: rgba(c.strong_rule, 255), line: rgba(c.muted, 255)
+        cluster_fill: rgba(c.code_ground, 255), cluster_border: rgba(c.rule, 255), label_bg: rgba(c.ground, 0)
+        font_pt: FLOW_TEXT, edge_font_pt: FLOW_LABEL, title_font_pt: k.look.text.table.size
+        max_width: room, padding: 2.0, rank_spacing: 58.0, node_pad_x: 18.0, node_pad_y: 11.0, wrap_width: 230.0
+        stroke_width: 1.25, thick_stroke_width: 2.5
+    }
+}
+
+/// `A:::key` makes a box solid blue, as long as the author gives `key` no colours of their own.
+priv fn with_key(src: str, look: theme.Theme) -> str {
+    let used = src.contains(":::key") || src.contains(" key\n") || src.trim_end_view().ends_with(" key")
+    if !used || src.contains("classDef key") { return src.clone() }
+    let c = look.color
+    "$src\nclassDef key fill:#${hex(c.blue)},stroke:#${hex(c.blue)},color:#${hex(c.on_blue)}"
+}
+
+priv fn hex(rgb: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out: str = ""
+    for i in 0..6 {
+        let d = (rgb >> (20 - 4 * i).to_u32() & 15).to_u64()
+        out.push(digits[d..d + 1])
+    }
+    out
+}
+
+priv fn flow_trouble(e: mermaid.Error) -> Trouble {
+    match e {
+        .Empty => Trouble { why: "This diagram is empty." }
+        .UnsupportedDiagram { header, line, .. } => Trouble { line: line.to_u64(), why: "Diagrams of the type “$header” cannot be drawn yet." }
+        .Syntax { line, message, .. } => Trouble { line: line.to_u64(), why: sentence(message) }
+        .LimitExceeded { line, limit, .. } => Trouble { line: line.to_u64(), why: "This diagram is too large to draw (more than $limit)." }
+    }
+}
+
+priv fn spot_of(p: mermaid.Pt) -> Pt { Pt { x: p.x, y: p.y } }
+priv fn area_of(r: mermaid.Rect) -> Area { Area { x: r.x, y: r.y, w: r.w, h: r.h } }
+
+/// How many filled parts the package makes for a box of this shape.
+priv fn fills_for(s: mermaid.NodeShape) -> u64 { if s is .Cylinder { 3 } else { 1 } }
+
+priv fn is_plain_box(s: mermaid.NodeShape) -> bool { s is .Rect | .Rounded | .Stadium }
+
+priv fn add_fill(mut d: Drawing, name: str, f: mermaid.Fill, scene: mermaid.Scene) {
+    match f {
+        .Rect { x, y, w, h, radius, color: c, .. } => if c.a > 0.0 { d.fill_box(name, Area { x, y, w, h }, ink_of(c), radius) }
+        .Tris { from, len, color: c, .. } => {
+            let tris: Vec<Tri> = []
+            for i in from.to_u64()..(from + len).to_u64() {
+                let t = scene.tris[i]
+                // The package marks inner sides with 8, 16 and 32.
+                tris.push(Tri { a: spot_of(t.a), b: spot_of(t.b), c: spot_of(t.c), inner: t.sharp_bits / 8 })
+            }
+            d.fill(name, tris, ink_of(c))
+        }
+    }
+}
+
+priv fn add_stroke(mut d: Drawing, name: str, s: mermaid.Stroke) {
+    let pen = Pen { ink: ink_of(s.color), width: s.width, dash: s.dash_period, round: s.round_cap }
+    d.add(name, match s.kind {
+        .Line => .Line { a: spot_of(s.p0), b: spot_of(s.p1), pen }
+        .QuadBezier => .Curve { a: spot_of(s.p0), by: spot_of(s.ctrl), b: spot_of(s.p1), pen }
+        .Arc => .Arc { center: spot_of(s.p0), radius: s.p1.x, from: s.ctrl.x, to: s.ctrl.y, pen }
+    })
+}
+
+/// What each group of strokes and labels stands for: first the frames, then the boxes, then the arrows.
+priv fn group_names(scene: mermaid.Scene) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in scene.subgraphs { out.push("frame ${g.key}") }
+    for n in scene.nodes { out.push("node ${n.key}") }
+    let seen: std.Map<str, u64> = std.Map.new()
+    for e in scene.edges {
+        let name = "arrow ${end_key(scene, e.from, e.from_subgraph)} to ${end_key(scene, e.to, e.to_subgraph)}"
+        let n = (seen.get_cloned(name) ?? 0) + 1
+        seen.insert(name.clone(), n)
+        out.push(if n == 1 { name } else { "$name again $n" })
+    }
+    out
+}
+
+priv fn end_key(scene: mermaid.Scene, id: mermaid.NodeId, frame: Option<mermaid.SubgraphId>) -> str {
+    if frame is .Some(f) { for g in scene.subgraphs { if g.id == f { return g.key.clone() } } }
+    for n in scene.nodes { if n.id == id { return n.key.clone() } }
+    "?"
+}
+
+/// Which arrow a tip belongs to: the one that ends nearest.
+priv fn arrow_near(scene: mermaid.Scene, tip: Pt) -> u64 {
+    let (best, near) = (0u64, 1.0e12f32)
+    for i in 0..scene.edges.len() {
+        let points = scene.edges[i].waypoints.clone()
+        if points.is_empty() { continue }
+        for p in [points[0], points[points.len() - 1]] {
+            let far = (p.x - tip.x) * (p.x - tip.x) + (p.y - tip.y) * (p.y - tip.y)
+            if far < near {
+                near = far
+                best = i
+            }
+        }
+    }
+    best
+}
+
+/// The package leaves a wide gap around the words on an arrow. On a level arrow the line goes on up to the words.
+priv fn add_reach(mut d: Drawing, name: str, e: mermaid.LayoutEdge, k: Kit) {
+    let .Some(r) = e.label_rect else { return }
+    if e.waypoints.is_empty() || !(e.line is .Solid) { return }
+    let y = r.y + r.h / 2.0
+    for p in e.waypoints { if std.f32.abs(p.y - y) > 0.6 { return } }
+    let words: f32 = 0.0
+    for l in e.label_lines { words = std.f32.max(words, k.width(l, FLOW_LABEL, .Body)) }
+    let (a, b) = (e.waypoints[0].x, e.waypoints[e.waypoints.len() - 1].x)
+    let (left, right) = (std.f32.min(a, b), std.f32.max(a, b))
+    let mid = r.x + r.w / 2.0
+    let pen = Pen { ink: ink(k.look.color.muted), width: 1.25 }
+    // The tips keep their own ends.
+    let (from, to) = (mid - words / 2.0 - 7.0, mid + words / 2.0 + 7.0)
+    if from > left + 9.0 { d.line("$name left", Pt { x: left + (if a > b { 9.0 } else { 0.0 }), y }, Pt { x: from, y }, pen) }
+    if to < right - 9.0 { d.line("$name right", Pt { x: to, y }, Pt { x: right - (if a > b { 0.0 } else { 9.0 }), y }, pen) }
+}
+
+/// A new way for an arrow that would run behind a box: out of its start, along a shared upright line, and level into its end.
+@derive(Copy)
+priv struct Bend {
+    from: Pt
+    turn: f32
+    to: Pt
+}
+
+priv fn hits(a: Pt, b: Pt, r: mermaid.Rect) -> bool {
+    // Enough for lines this short: look at points along the way.
+    for i in 0..101 {
+        let t = i.to_f32() / 100.0
+        let (x, y) = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        if x > r.x + 1.0 && x < r.x + r.w - 1.0 && y > r.y + 1.0 && y < r.y + r.h - 1.0 { return true }
+    }
+    false
+}
+
+/// Whether a line through these points runs behind a box it does not belong to.
+priv fn runs_behind(scene: mermaid.Scene, points: Vec<Pt>, e: mermaid.LayoutEdge) -> bool {
+    for n in scene.nodes {
+        if n.id == e.from || n.id == e.to { continue }
+        for i in 1..points.len() { if hits(points[i - 1], points[i], n.rect) { return true } }
+    }
+    false
+}
+
+priv fn bend_for(scene: mermaid.Scene, e: mermaid.LayoutEdge) -> Option<Bend> {
+    if !(e.line is .Solid) || !(e.head_to is .Normal) || !(e.head_from is .None) || e.reversed || e.self_loop { return .None }
+    if e.from_subgraph is .Some(_) || e.to_subgraph is .Some(_) { return .None }
+    let from = scene.nodes.find() { n => n.id == e.from } ?? return .None
+    let to = scene.nodes.find() { n => n.id == e.to } ?? return .None
+    let a = Pt { x: from.rect.x + from.rect.w, y: from.rect.y + from.rect.h / 2.0 }
+    let b = Pt { x: to.rect.x, y: to.rect.y + to.rect.h / 2.0 }
+    let turn = a.x + 18.0
+    if b.x < turn + 18.0 { return .None }
+    if runs_behind(scene, [a, Pt { x: turn, y: a.y }, Pt { x: turn, y: b.y }, b], e) { return .None }
+    .Some(Bend { from: a, turn, to: b })
+}
+
+/// New ways for all arrows out of a box, if one of them runs behind another box. Only for charts that go to the right.
+priv fn bends(scene: mermaid.Scene) -> Vec<Option<Bend>> {
+    let out: Vec<Option<Bend>> = [.None for _ in 0..scene.edges.len()]
+    if !(scene.dir is .Right) { return out }
+    for e in scene.edges {
+        let way: Vec<Pt> = []
+        for p in e.waypoints { way.push(spot_of(p)) }
+        if !runs_behind(scene, way, e) { continue }
+        for i in 0..scene.edges.len() {
+            if scene.edges[i].from == e.from { out[i] = bend_for(scene, scene.edges[i]) }
+        }
+    }
+    out
+}
+
+priv fn add_bend(mut d: Drawing, name: str, b: Bend, e: mermaid.LayoutEdge, k: Kit) {
+    let shade = ink(k.look.color.muted)
+    let pen = Pen { ink: shade, width: 1.25 }
+    let y = b.to.y
+    d.line("$name out", b.from, Pt { x: b.turn, y: b.from.y }, pen)
+    if std.f32.abs(y - b.from.y) > 0.5 { d.line("$name along", Pt { x: b.turn, y: b.from.y }, Pt { x: b.turn, y }, pen) }
+    let end = b.to.x - 8.0
+    let words: f32 = 0.0
+    for l in e.label_lines { words = std.f32.max(words, k.width(l, FLOW_LABEL, .Body)) }
+    if words > 0.0 {
+        let mid = (b.turn + b.to.x) / 2.0
+        let (left, right) = (mid - words / 2.0 - 7.0, mid + words / 2.0 + 7.0)
+        if left > b.turn { d.line("$name in", Pt { x: b.turn, y }, Pt { x: left, y }, pen) }
+        if right < end { d.line("$name on", Pt { x: right, y }, Pt { x: end, y }, pen) }
+    } else {
+        d.line("$name in", Pt { x: b.turn, y }, Pt { x: end, y }, pen)
+    }
+    d.fill("$name tip", [Tri { a: b.to, b: Pt { x: b.to.x - 9.0, y: y - 4.5 }, c: Pt { x: b.to.x - 9.0, y: y + 4.5 }, inner: 0 }], shade)
+}
+
+/// Draws a Mermaid flowchart, at most `room` wide.
+pub fn flowchart(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    let d = placed(src, room, false, k)?
+    if d.w <= room { return .Ok(d) }
+    // Too wide. The other direction may need less shrinking, and then its words are easier to read.
+    if d.w * 0.8 > room && placed(src, room, true, k) is .Ok(turned) && turned.w < d.w { d = turned.clone() }
+    .Ok(if d.w > room { d.scaled(room / d.w) } else { d })
+}
+
+/// Places a flowchart at its natural size. With `turn`, one that goes down goes to the right, and the other way round.
+priv fn placed(src: str, room: f32, turn: bool, k: Kit) -> Result<Drawing, Trouble> {
+    let scene = try {
+        let .Flowchart(chart) = mermaid.parse(with_key(src, k.look))?
+        let style = flow_style(k, room)
+        if turn {
+            chart.dir = match chart.dir { .Down | .Up => .Right, .Right | .Left => .Down }
+            style.auto_turn = false
+        }
+        mermaid.layout_with(.Flowchart(move chart), style, k)?
+    } catch { e => return .Err(flow_trouble(e)) }
+    let d = Drawing { w: scene.width, h: scene.height }
+    let names = group_names(scene)
+    let frames = scene.subgraphs.len()
+    let nodes = scene.nodes.len()
+    let ways = bends(scene)
+    // Frames, then arrows, then boxes, then words.
+    for i in 0..frames {
+        let g = scene.subgraphs.get_view(i) ?? break
+        let fill = ink_of(g.style.fill ?? rgba(k.look.color.code_ground, 255))
+        let border = Pen { ink: ink_of(g.style.stroke ?? rgba(k.look.color.rule, 255)), width: g.style.stroke_width ?? 1.0 }
+        d.add(names[i], .Box { at: area_of(g.rect), fill, border, corner: k.look.space.corner })
+    }
+    // Lines are numbered within the thing they belong to, so that names stay when another thing changes.
+    let count: std.Map<str, u64> = std.Map.new()
+    for layer in [1u8, 2u8] {
+        if layer == 2 {
+            let at = scene.fills.find_index() { f => fill_layer(f) == 2 } ?? scene.fills.len()
+            for n in scene.nodes {
+                if is_plain_box(n.shape) {
+                    let fill = ink_of(n.style.fill ?? rgba(k.look.color.ground, 255))
+                    let border = Pen { ink: ink_of(n.style.stroke ?? rgba(k.look.color.strong_rule, 255)), width: n.style.stroke_width ?? 1.25 }
+                    let corner = match n.shape { .Stadium => n.rect.h / 2.0, .Rounded => 8.0f32, _ => 0.0f32 }
+                    d.add("node ${n.key}", .Box { at: area_of(n.rect), fill, border, corner })
+                } else {
+                    for i in 0..fills_for(n.shape) {
+                        if at + i < scene.fills.len() { add_fill(mut d, "node ${n.key} ground $i", scene.fills[at + i], scene) }
+                    }
+                }
+                at += fills_for(n.shape)
+            }
+        }
+        for s in scene.strokes {
+            if s.layer != layer { continue }
+            let g = s.group.to_u64()
+            if layer == 2 && g >= frames && g < frames + nodes && is_plain_box(scene.nodes[g - frames].shape) { continue }
+            if g >= frames + nodes && g < names.len() && ways[g - frames - nodes] is .Some(_) { continue }
+            let name = names.get_cloned(g) ?? "line"
+            let n = count.get_cloned(name) ?? 0
+            count.insert(name.clone(), n + 1)
+            add_stroke(mut d, "$name line $n", s)
+        }
+        if layer == 1 {
+            for i in 0..scene.edges.len() {
+                let name = names[frames + nodes + i].clone()
+                match ways[i] {
+                    .Some(b) => add_bend(mut d, name, b, scene.edges[i], k)
+                    .None => add_reach(mut d, "$name reach", scene.edges[i], k)
+                }
+            }
+            for f in scene.fills {
+                if fill_layer(f) != 1 { continue }
+                let name = match f {
+                    .Tris { from, .. } => {
+                        let nearest = arrow_near(scene, spot_of(scene.tris[from.to_u64()].a))
+                        if ways[nearest] is .Some(_) { continue }
+                        let owner = names[frames + nodes + nearest].clone()
+                        let n = count.get_cloned("$owner tip") ?? 0
+                        count.insert("$owner tip", n + 1)
+                        "$owner tip $n"
+                    }
+                    .Rect { .. } => "label ground"
+                }
+                add_fill(mut d, name, f, scene)
+            }
+        }
+    }
+    for l in scene.labels {
+        let g = l.group.to_u64()
+        let name = names.get_cloned(g) ?? "title"
+        let n = count.get_cloned("$name text") ?? 0
+        count.insert("$name text", n + 1)
+        let color = ink_of(l.color)
+        // A box the author coloured needs letters that can be read on it.
+        if g >= frames && g < frames + nodes {
+            let style = scene.nodes[g - frames].style.clone()
+            if style.text_color is .None && style.fill is .Some(f) && is_light(ink_of(f)) { color = ink(k.look.color.on_blue) }
+        }
+        let (x, y) = (l.x, l.y)
+        if g >= frames + nodes && g < names.len() && ways[g - frames - nodes] is .Some(b) && scene.edges[g - frames - nodes].label_rect is .Some(r) {
+            x += (b.turn + b.to.x) / 2.0 - r.x - r.w / 2.0
+            y += b.to.y - r.y - r.h / 2.0
+        }
+        d.add("$name text $n", .Label {
+                at: Area { x, y, w: l.w, h: l.h }, text: l.text.clone(), size: l.font.size_pt
+                face: if l.font.weight >= 600 { .Bold } else { .Body }
+                side: match l.align { .Left => .Left, .Center => .Center, .Right => .Right }, ink: color
+        })
+    }
+    .Ok(d)
+}
+
+priv fn fill_layer(f: mermaid.Fill) -> u8 { match f { .Rect { layer, .. } => layer, .Tris { layer, .. } => layer } }

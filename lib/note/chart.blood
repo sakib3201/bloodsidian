@@ -1,0 +1,137 @@
+/// Charts: what one shows, and reading one from a `chart` code block and the table above it.
+///
+///     ```chart
+///     type: bar
+///     x: Month
+///     y: Sales, Costs
+///     title: The first half
+///     ```
+namespace note
+
+@derive(Copy, Eq, Show)
+pub enum Shape { Bar, Line, Area, Points }
+
+/// One row of numbers. `.None` stands for a missing one.
+@derive(Eq, Show)
+pub struct Series { name: str = "", shape: Shape = .Bar, values: Vec<Option<f64>> = [] }
+
+/// A chart of numbers over names. `sideways` lays the bars down. `low` and `high` are the axis' ends, if the author set them.
+@derive(Eq, Show)
+pub struct Chart {
+    title: str = ""
+    names: Vec<str> = []
+    series: Vec<Series> = []
+    pie: bool = false
+    sideways: bool = false
+    x_title: str = ""
+    y_title: str = ""
+    low: Option<f64> = .None
+    high: Option<f64> = .None
+    /// For pies: the numbers stand beside the shares.
+    show_values: bool = false
+}
+
+/// Why a block is no chart. `line` counts from 1 in the block; 0 means all of it.
+@derive(Eq, Show)
+pub struct Problem { line: u64 = 0, why: str }
+
+/// Reads a number as people write it in tables: `1,200`, `$5`, `12 %`, `-3.5`. Anything else is no number.
+pub fn read_number(cell: str) -> Option<f64> {
+    let digits: str = ""
+    let text = cell.trim()
+    if text.starts_with("−") { text = "-${text["−".len()..text.len()]}" }
+    let number = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if std.text.is_ascii_digit(c) || c == '.' || c == '-' || c == '+' || (number && (c == 'e' || c == 'E') && i + 1 < text.len()) {
+            digits.push(text[i..i + 1])
+            if std.text.is_ascii_digit(c) { number = true }
+        } else if c == ',' && number { continue }
+        else if c == ' ' || c == '$' || c == '%' || c >= 128 { continue }
+        else { return .None }
+    }
+    if !number { return .None }
+    try {
+        let n = std.num.parse_f64(digits)?
+        if std.f64.is_finite(n) { .Some(n) } else { .None }
+    } catch { std.Malformed { .. } => .None }
+}
+
+priv fn yes(value: str) -> bool { value == "yes" || value == "true" }
+
+/// The column with this name. Capital letters do not matter.
+priv fn column(table: Block, cols: u64, name: str) -> Option<u64> {
+    let want = std.text.lower(name.trim())
+    for c in 0..cols { if std.text.lower(table.cells[c].plain.trim()) == want { return .Some(c) } }
+    .None
+}
+
+priv fn column_list(table: Block, cols: u64) -> str {
+    let out: str = ""
+    for c in 0..cols {
+        if c > 0 { out.push(", ") }
+        out.push(table.cells[c].plain)
+    }
+    out
+}
+
+/// Reads the chart in block `at` of the note. The table it shows is the block just above it.
+pub fn Note.read_chart(n: Note, at: u64) -> Result<Chart, Problem> {
+    let b = n.blocks.get_view(at) ?? return .Err(Problem { why: "There is no chart here." })
+    let out = Chart {}
+    let shape: Shape = .Bar
+    let x: str = ""
+    let y: Vec<str> = []
+    let (x_line, y_line) = (0u64, 0u64)
+    let lines = b.text.plain.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let colon = next_of(line, ":", 0) ?? return .Err(Problem { line: i + 1, why: "Write a name and a value, such as `type: bar`." })
+        let value = line[colon + 1..line.len()].trim()
+        match std.text.lower(line[0..colon].trim()) {
+            "type" => match std.text.lower(value) {
+                "bar" | "bars" => { shape = .Bar }
+                "line" | "lines" => { shape = .Line }
+                "area" => { shape = .Area }
+                "points" | "point" | "scatter" => { shape = .Points }
+                "pie" => { out.pie = true }
+                _ => return .Err(Problem { line: i + 1, why: "“$value” is no chart type. Use bar, line, area, points or pie." })
+            }
+            "x" => { x = value; x_line = i + 1 }
+            "y" => {
+                y_line = i + 1
+                for part in value.split(",") { if !part.trim().is_empty() { y.push(part.trim()) } }
+            }
+            "title" => { out.title = value }
+            "sideways" => { out.sideways = yes(std.text.lower(value)) }
+            "values" => { out.show_values = yes(std.text.lower(value)) }
+            _ => return .Err(Problem { line: i + 1, why: "“${line[0..colon].trim()}” is not known here. Use type, x, y, title, sideways or values." })
+        }
+    }
+    if at == 0 { return .Err(Problem { why: "A chart needs a table just above it." }) }
+    let table = n.blocks.get_view(at - 1) ?? return .Err(Problem { why: "A chart needs a table just above it." })
+    let .Table { cols } = table.kind else { return .Err(Problem { why: "A chart needs a table just above it." }) }
+    if table.group != b.group { return .Err(Problem { why: "A chart needs a table just above it." }) }
+    let names_at: u64 = 0
+    if !x.is_empty() {
+        names_at = column(table, cols, x) ?? return .Err(Problem { line: x_line, why: "The table has no column “$x”. It has: ${column_list(table, cols)}." })
+    }
+    let picked: Vec<u64> = []
+    for name in y { picked.push(column(table, cols, name) ?? return .Err(Problem { line: y_line, why: "The table has no column “$name”. It has: ${column_list(table, cols)}." })) }
+    let rows = table.cells.len() / std.num.max(cols, 1)
+    let all = y.is_empty()
+    if all { for c in 0..cols { if c != names_at { picked.push(c) } } }
+    for r in 1..rows { out.names.push(table.cells[r * cols + names_at].plain.replace("\n", " ")) }
+    for c in picked {
+        let head = table.cells[c].plain.clone()
+        let values: Vec<Option<f64>> = []
+        for r in 1..rows { values.push(read_number(table.cells[r * cols + c].plain)) }
+        let some = values.any() { v => v is .Some(_) }
+        if !some && !all { return .Err(Problem { line: y_line, why: "The column “$head” has no numbers." }) }
+        if some { out.series.push(Series { name: head, shape, values: move values }) }
+    }
+    if out.series.is_empty() { return .Err(Problem { why: "The table above has no column with numbers." }) }
+    if out.pie && out.series.len() > 1 { return .Err(Problem { line: y_line, why: "A pie shows one column. Name it with `y:`." }) }
+    .Ok(out)
+}

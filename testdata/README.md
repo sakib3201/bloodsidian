@@ -15,8 +15,9 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Embeds itself.md` | must stop at one level |
 | `Embed loop A.md` | two notes that embed each other, with B |
 | `Code.md` | Go, PHP, Blood, unknown language, diff, nested and unclosed fences |
-| `Diagrams.md` | one Mermaid diagram drawn in S5, one chart |
-| `Math.md` | math next to prices |
+| `Diagrams.md` | flowcharts, pie, bars and lines, a quadrant chart, and two diagrams that cannot be drawn |
+| `Charts.md` | charts from the table above them, a missing value, a column that does not exist |
+| `Math.md` | formulas in text, in a table and on their own, next to prices; two that are not finished |
 | `Frontmatter only.md` | no body |
 | `Frontmatter broken.md` | never closed |
 | `Frontmatter odd.md` | comments and quoting to preserve |

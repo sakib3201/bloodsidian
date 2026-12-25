@@ -1,6 +1,7 @@
 /// The command line: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check] [--size 1200x800] [--no-motion]`.
 /// A picture may also show the section list, with `--sections`, quick open, with `--quick TEXT`,
 /// the search in all notes, with `--find TEXT`, two sides or the properties, with `--show split|props`,
+/// a picture as large as the window, with `--show large`, what the pointer is told about one, with `--show told`,
 /// or with `--edit` the cursor in front of some words, with `--at TEXT`,
 /// and one of the boxes with `--show new|rename|delete|names|conflict|selection|property`.
 namespace bloodsidian

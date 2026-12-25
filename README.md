@@ -2,7 +2,7 @@
 
 A light, native note app written in [Blood](https://github.com/anomalyco/blood). It opens an existing
 Obsidian vault of plain Markdown files. It shows links, tabs, callouts,
-embeds, pictures and coloured code. With `--edit` it also writes; without it, it cannot change a note.
+embeds, pictures, coloured code, diagrams, charts and formulas. With `--edit` it also writes; without it, it cannot change a note.
 
 ## Run it
 
@@ -32,6 +32,32 @@ sidebar's edge to resize it.
 
 In the search, all words must be in the note. `"exact words"` must stand together; `path:folder` and `tag:name` narrow it
 down. Drag the line between two sides to resize them.
+
+## Diagrams, charts and formulas
+
+Mermaid blocks of the kinds `flowchart`, `graph`, `xychart-beta`, `pie` and `quadrantChart` are drawn. Other kinds show
+their code and one line that says why, with the line number. `A[Text]:::key` makes a box solid blue. Point at a chart to
+read its numbers; click a picture to enlarge it, and press Escape to close it.
+
+A `chart` block draws the table just above it. All lines are optional:
+
+````md
+| Month | Beans | Peas |
+|---|--:|--:|
+| May | 12 | 9 |
+| June | 35 | 28 |
+
+```chart
+type: line
+x: Month
+y: Beans, Peas
+title: Harvest in kilograms
+```
+````
+
+`type` is `bar`, `line`, `area`, `points` or `pie`. Change a cell and the chart changes.
+
+Formulas are written as `$a^2$` in text or between `$$` lines. A price such as $5 stays text.
 
 ## Write
 
@@ -83,8 +109,8 @@ The plan and task cards are in the Obsidian vault next door; `AGENTS.md` links t
 | Path | What it is |
 |---|---|
 | `app/` | the window: tree, reader, editor (`app/editor/`), tabs, two sides, search, properties, messages |
-| `lib/` | reading and saving files, Markdown, links, properties, search, line layout, remembered places and the look; none of it needs a window |
-| `assets/fonts/` | Inter and JetBrains Mono |
+| `lib/` | reading and saving files, Markdown, links, properties, search, line layout, diagrams, charts and formulas, remembered places and the look; none of it needs a window |
+| `assets/fonts/` | Inter, JetBrains Mono and STIX Two Math |
 | `pkg/` | unmodified Blood packages, see `pkg/README.md` |
 | `testdata/` | an invented vault for tests |
 | `tools/` | setup, package copying, long note generator |

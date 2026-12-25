@@ -7,7 +7,7 @@ priv fn table() -> State needs { std.sys.Fs, vault.Files } {
     put("/p/plan.md", PROPS)
     put("/p/long.md", "${paragraph_lines(80)}\n> [!tip]- Folded\n> a hidden fox\n\n${paragraph_lines(60)}")
     put("/p/sub/c.md", "See [[plan]].\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| fox | 4 |\n")
-    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
     let s = State.new("/p", vault.list_all("/p"), move kind, 1400.0, 800.0)
     s.may_edit = true
     s.open("plan.md", "", false)

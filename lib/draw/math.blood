@@ -1,0 +1,66 @@
+/// Formulas, from TeX. Blood's `math.tex` places the letters; the widths come from the app's own math font.
+namespace draw
+
+impl math.tex.MathMetrics for Kit {
+    fn constants(_k: Kit) -> math.tex.MathConstants { math.tex.MathConstants.default() }
+    fn glyph_metrics(k: Kit, codepoint: u32) -> math.tex.GlyphMetrics {
+        let m = math.tex.fallback_glyph_metrics(codepoint)
+        let advance = k.adv.sign(codepoint)
+        math.tex.GlyphMetrics { advance, accent_attachment: advance / 2.0, ..m }
+    }
+    fn glyph_metrics_by_id(k: Kit, _glyph_id: u16, fallback_cp: u32) -> math.tex.GlyphMetrics { k.glyph_metrics(fallback_cp) }
+    fn text_metrics(k: Kit, text: str) -> math.tex.TextMetrics { math.tex.TextMetrics { width: k.width(text, 1.0, .Body), ascent: 0.68, descent: 0.22 } }
+    // One size of each letter: larger brackets are drawn with larger text.
+    fn min_connector_overlap(_k: Kit) -> f32 { 0.0 }
+    fn vert_variant_count(_k: Kit, _glyph_id: u16) -> u64 { 0 }
+    fn vert_variant(_k: Kit, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphVariantRecord> { .None }
+    fn vert_assembly_info(_k: Kit, _glyph_id: u16) -> Option<math.tex.AssemblyInfo> { .None }
+    fn vert_assembly_part(_k: Kit, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphPartRecord> { .None }
+}
+
+/// A formula, and how far below its top the line is that its letters stand on.
+@derive(Eq, Show)
+pub struct Formula { drawing: Drawing, base: f32 }
+
+priv fn math_trouble(src: str, e: math.tex.Error) -> Trouble {
+    match e {
+        .Parse { error } => {
+            let line: u64 = 1
+            for i in 0..std.num.min(error.offset, src.len()) { if src.byte(i) == '\n' { line += 1 } }
+            Trouble { line, why: match error.kind {
+                    .UnknownCommand => "This formula uses a command that is not known."
+                    .UnknownEnvironment => "This formula uses an environment that is not known."
+                    .UnclosedGroup | .UnexpectedEof | .UnclosedLeft | .UnclosedEnvironment | .MissingArgument => "Something in this formula is not finished."
+                    .InputTooLarge | .TooManyTokens | .TooManyNodes | .DepthExceeded | .TooManyMatrixCells => "This formula is too large to draw."
+                    _ => "This formula has a part that cannot be read."
+                } }
+        }
+        .Layout { .. } => Trouble { why: "This formula is too large to draw." }
+    }
+}
+
+/// Places a formula. `display` is the large style of formulas on a line of their own.
+pub fn formula(src: str, size: f32, display: bool, color: Ink, k: Kit) -> Result<Formula, Trouble> {
+    let how = if display { math.tex.LayoutOptions.display(size) } else { math.tex.LayoutOptions.inline(size) }
+    let m = try { math.tex.typeset_with(src, how, k)? } catch { e => return .Err(math_trouble(src, e)) }
+    if m.items.is_empty() { return .Err(Trouble { why: "This formula is empty." }) }
+    let d = Drawing { w: m.width, h: m.height + m.depth }
+    for i in 0..m.items.len() {
+        match m.items[i] {
+            .Glyph { x, y, size: tall, codepoint, .. } => d.add("letter $i", .Glyph { x, y: m.height - y, text: std.text.from_scalar(codepoint), size: tall, face: .Math, ink: color })
+            .Rule { x, y, width, height } => d.fill_box("rule $i", Area { x, y: m.height - y - height, w: width, h: std.f32.max(height, 1.0) }, color, 0.0)
+            .Text { x, y, size: tall, byte_off, byte_len } => {
+                if m.text_at(byte_off, byte_len) is .Some(words) { d.add("words $i", .Glyph { x, y: m.height - y, text: words.clone(), size: tall, face: .Body, ink: color }) }
+            }
+        }
+    }
+    .Ok(Formula { drawing: move d, base: m.height })
+}
+
+/// A formula on a line of its own. One that is wider than `room` gets smaller.
+pub fn math_picture(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    match formula(src, k.look.text.body.size * 1.1, true, ink(k.look.color.text), k) {
+        .Ok(f) => .Ok(if f.drawing.w > room { f.drawing.scaled(room / f.drawing.w) } else { f.drawing.clone() })
+        .Err(t) => .Err(t)
+    }
+}

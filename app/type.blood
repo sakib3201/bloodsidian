@@ -17,7 +17,8 @@ pub layer Ruler.Window(host: u64): Ruler needs { ui.WindowHost } {
 }
 
 /// What the app knows about its fonts. `rise` moves a run so that all fonts on a line share a baseline.
-pub struct Type { adv: rich.Advances, rise: Vec<f32> }
+/// `kit` is what pictures are made with.
+pub struct Type { kit: draw.Kit, rise: Vec<f32> }
 
 pub fn slot(face: rich.Face) -> u8 { FIRST_FACE + face.index().to_u8() }
 
@@ -28,7 +29,7 @@ pub fn Type.drop(t: Type, base: rich.Face, base_size: f32, face: rich.Face, size
     t.rise[base.index()] * base_size - t.rise[face.index()] * size
 }
 
-const FILES: [str; 6] = ["Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Italic.ttf"]
+const FILES: [str; 7] = ["Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Italic.ttf", "STIXTwoMath-Regular.otf"]
 
 /// The folder with the app's fonts: next to the program's folder.
 pub fn font_folder() -> str needs { std.sys.Fs } {
@@ -51,5 +52,5 @@ pub fn load_fonts(mut sh: ui.Window, folder: str) -> (Type, Vec<str>) needs { ui
     let adv = provide { Ruler.Window(sh.host_handle()) } {
         rich.Advances.new() { face, letter => Ruler.width(letter, 100.0, face) / 100.0 }
     }
-    (Type { adv: move adv, rise: move rise }, move missing)
+    (Type { kit: draw.Kit { adv: move adv, look: theme.Theme.dark() }, rise: move rise }, move missing)
 }

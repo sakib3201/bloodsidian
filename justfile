@@ -35,7 +35,7 @@ build:
 
 # Run all tests, a few packages at a time
 test:
-    @printf '%s\n' app lib/index lib/note lib/rich lib/save lib/state lib/theme lib/vault \
+    @printf '%s\n' app lib/draw lib/index lib/note lib/rich lib/save lib/state lib/theme lib/vault \
         | xargs -P 3 -I{} sh -c 'out=$(blood test {} 2>&1) && echo "{}: $(echo "$out" | tail -1)" || { echo "{}: FAILED"; echo "$out"; exit 1; }'
 
 # Type check and lint everything we wrote, and check that only lib/save writes notes

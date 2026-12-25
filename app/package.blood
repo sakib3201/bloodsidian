@@ -8,6 +8,7 @@ Package {
         Dep { name: "ui.tokens" },
         Dep { name: "ui.doc" },
         Dep { name: "save", caps: [.Clock, .Fs] },
+        Dep { name: "draw" },
         Dep { name: "note" },
         Dep { name: "rich" },
         Dep { name: "theme" },

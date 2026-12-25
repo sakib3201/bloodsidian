@@ -25,7 +25,7 @@ priv fn sample() -> State needs { std.sys.Fs, vault.Files } {
     put("/v/empty.md", "")
     put("/v/long.md", long_note())
     try { std.sys.Fs.write("/v/odd.md", [0xffu8])? } catch { std.sys.IoError { .. } => assert false }
-    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
     State.new("/v", vault.list_all("/v"), move kind, 1200.0, 800.0)
 }
 

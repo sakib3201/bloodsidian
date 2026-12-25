@@ -1,0 +1,434 @@
+/// Charts: bars, lines, areas, points and pies.
+namespace draw
+
+/// The most rows of numbers a chart can tell apart by colour.
+const MOST_SERIES: u64 = 6
+
+/// Bars get no thicker than this.
+const BAR: f32 = 24.0
+/// The gap between things that would touch.
+const GAP: f32 = 2.0
+const DOT: f32 = 9.0
+
+/// The ends of an axis, and its numbers: steps that people like to read, 1, 2, 2.5 or 5 times a power of ten.
+@derive(Copy, Eq, Show)
+pub struct Scale { low: f64, high: f64, step: f64 }
+
+pub fn scale_for(low: f64, high: f64, steps: u64) -> Scale {
+    let (a, b) = (low, high)
+    if !(b > a) {
+        b = a + 1.0
+        if !(b > a) { b = a + std.f64.abs(a) * 0.1 }
+    }
+    let raw = (b - a) / std.num.max(steps, 1).to_f64()
+    let ten = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let step = 10.0 * ten
+    for nice in [1.0f64, 2.0, 2.5, 5.0] { if nice * ten >= raw * 0.999 { step = nice * ten; break } }
+    Scale { low: std.f64.floor(a / step + 1.0e-9) * step, high: std.f64.ceil(b / step - 1.0e-9) * step, step }
+}
+
+/// How many numbers the axis shows.
+pub fn Scale.count(s: Scale) -> u64 { std.num.max(std.f64.floor((s.high - s.first()) / s.step + 1.0e-6), 0.0).to_u64() + 1 }
+
+/// The lowest number that is shown. It is not the axis' end when the author chose an uneven one.
+priv fn Scale.first(s: Scale) -> f64 { std.f64.ceil(s.low / s.step - 1.0e-6) * s.step }
+
+pub fn Scale.tick(s: Scale, i: u64) -> f64 {
+    let t = s.first() + i.to_f64() * s.step
+    // Adding up steps can miss 0 by a hair.
+    if std.f64.abs(t) < s.step * 1.0e-6 { 0.0 } else { t }
+}
+
+/// Where a number lies between the ends, from 0 to 1.
+priv fn Scale.share(s: Scale, v: f64) -> f32 { std.f64.clamp((v - s.low) / (s.high - s.low), 0.0, 1.0).to_f32() }
+
+priv fn with_commas(digits: str) -> str {
+    let start: u64 = if digits.starts_with("-") { 1 } else { 0 }
+    let dot = digits.find(".") ?? digits.len()
+    let out = digits[0..start].clone()
+    for i in start..dot {
+        if i > start && (dot - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out.push(digits[dot..digits.len()])
+    out
+}
+
+/// A number in full: `12,345.6`.
+pub fn full_number(v: f64) -> str {
+    let out: str = ""
+    let size = std.f64.abs(v)
+    if size > 0.0 && (size >= 1.0e15 || size < 1.0e-6) { std.text.push_f64_sci(mut out, v, 3); return out }
+    std.text.push_f64_trimmed(mut out, v, if size >= 1000.0 { 2 } else if size >= 1.0 { 4 } else { 8 })
+    with_commas(out)
+}
+
+/// A number for an axis: large ones are short, such as `12K` or `1.5M`.
+pub fn short_number(v: f64) -> str {
+    let size = std.f64.abs(v)
+    for (over, by, sign) in [(1.0e12f64, 1.0e12f64, "T"), (1.0e9, 1.0e9, "B"), (1.0e6, 1.0e6, "M"), (1.0e4, 1.0e3, "K")] {
+        if size >= over && size < 1.0e15 {
+            let out: str = ""
+            std.text.push_f64_trimmed(mut out, v / by, 2)
+            return "$out$sign"
+        }
+    }
+    full_number(v)
+}
+
+/// The numbers of a chart from the lowest to the highest.
+priv fn ends(c: note.Chart) -> Option<(f64, f64)> {
+    let out: Option<(f64, f64)> = .None
+    for s in c.series {
+        for v in s.values {
+            let .Some(n) = v else { continue }
+            out = match out { .Some((a, b)) => .Some((std.f64.min(a, n), std.f64.max(b, n))), .None => .Some((n, n)) }
+        }
+    }
+    out
+}
+
+priv fn axis(c: note.Chart, steps: u64) -> Option<Scale> {
+    let (low, high) = ends(c) ?? return .None
+    // Bars and areas are read by their length, so they start at 0. Lines do too, unless that would flatten them.
+    let long = c.series.any() { s => s.shape is .Bar | .Area }
+    if c.low is .None && c.high is .None && (long || (low > 0.0 && low < 0.5 * high) || (high < 0.0 && high > 0.5 * low)) {
+        low = std.f64.min(low, 0.0)
+        high = std.f64.max(high, 0.0)
+    }
+    if c.low is .None && c.high is .Some(_) { low = std.f64.min(low, 0.0) }
+    // The author's ends count, but never hide a number.
+    if c.low is .Some(l) { low = std.f64.min(low, l) }
+    if c.high is .Some(h) { high = std.f64.max(high, h) }
+    let s = scale_for(low, high, steps)
+    // An end the author chose stays as it is, unless a number lies beyond it.
+    if c.low is .Some(l) && l <= low && low < high { s.low = l }
+    if c.high is .Some(h) && h >= high && low < high { s.high = h }
+    .Some(s)
+}
+
+/// Breaks a name into at most `lines` lines of `room`. What does not fit is cut.
+fn Kit.wrap(k: Kit, text: str, size: f32, room: f32, lines: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+        if line.is_empty() || k.width(longer, size, .Body) <= room || out.len() + 1 == lines { line = longer } else {
+            out.push(line)
+            line = word.clone()
+        }
+    }
+    if !line.is_empty() { out.push(line) }
+    [k.cut(l, size, .Body, room) for l in out]
+}
+
+priv fn Kit.series_ink(k: Kit, i: u64) -> Ink { ink(k.look.color.series[i % MOST_SERIES]) }
+
+fn Drawing.label(mut d: Drawing, name: str, at: Area, text: str, size: f32, side: Side, color: Ink) {
+    d.add(name, .Label { at, text: text.clone(), size, face: .Body, side, ink: color })
+}
+
+/// The title, and what each colour means. Returns where the plot may start.
+fn Drawing.head(mut d: Drawing, title: str, names: Vec<str>, k: Kit) -> f32 {
+    let t = k.look.text
+    let y: f32 = 0.0
+    if !title.is_empty() {
+        d.add("title", .Label { at: Area { w: d.w, h: t.chart_title.line }, text: k.cut(title, t.chart_title.size, .Bold, d.w), size: t.chart_title.size, face: .Bold, side: .Left, ink: ink(k.look.color.text) })
+        y += t.chart_title.line + 8.0
+    }
+    // One row of numbers needs no key: the title or the axis says what it is.
+    if names.len() < 2 { return y }
+    let x: f32 = 0.0
+    for i in 0..names.len() {
+        let shown = k.cut(names[i], t.chart.size, .Body, 240.0)
+        let w = k.width(shown, t.chart.size, .Body)
+        if x > 0.0 && x + w + 18.0 > d.w {
+            x = 0.0
+            y += t.chart.line
+        }
+        d.fill_box("key ${names[i]}", Area { x, y: y + (t.chart.line - 10.0) / 2.0, w: 10.0, h: 10.0 }, k.series_ink(i), 2.0)
+        d.label("key ${names[i]} text", Area { x: x + 16.0, y, w: w + 2.0, h: t.chart.line }, shown, t.chart.size, .Left, ink(k.look.color.text))
+        x += w + 36.0
+    }
+    y + t.chart.line + 10.0
+}
+
+/// A bar from the base to its number. Only the end away from the base is round.
+priv fn Drawing.bar(mut d: Drawing, name: str, base: Pt, end: Pt, thick: f32, color: Ink) {
+    let flat = base.y == end.y
+    let at = if flat { Area { x: std.f32.min(base.x, end.x), y: base.y, w: std.f32.abs(end.x - base.x), h: thick } } else { Area { x: base.x, y: std.f32.min(base.y, end.y), w: thick, h: std.f32.abs(end.y - base.y) } }
+    let long = if flat { at.w } else { at.h }
+    if long <= 0.0 { return }
+    let corner = std.f32.min(4.0, std.f32.min(long, thick / 2.0))
+    d.fill_box(name, at, color, corner)
+    // A second, square box covers the round corners at the base.
+    let half = std.f32.min(long, corner)
+    let square = if flat { Area { x: if end.x > base.x { base.x } else { base.x - half }, w: half, ..at } } else { Area { y: if end.y > base.y { base.y } else { base.y - half }, h: half, ..at } }
+    if long > corner { d.fill_box("$name base", square, color, 0.0) }
+}
+
+fn Drawing.dot(mut d: Drawing, name: str, at: Pt, color: Ink, k: Kit) {
+    let ring = DOT + 2.0 * GAP
+    d.fill_box("$name ring", Area { x: at.x - ring / 2.0, y: at.y - ring / 2.0, w: ring, h: ring }, ink(k.look.color.ground), ring / 2.0)
+    d.fill_box(name, Area { x: at.x - DOT / 2.0, y: at.y - DOT / 2.0, w: DOT, h: DOT }, color, DOT / 2.0)
+}
+
+/// What the pointer shows at one name: every number there.
+priv fn told(c: note.Chart, i: u64) -> Vec<str> {
+    let out: Vec<str> = [c.names.get_cloned(i) ?? ""]
+    for s in c.series {
+        let v = match s.values.get_cloned(i) ?? .None { .Some(n) => full_number(n), .None => "no number" }
+        out.push(if s.name.is_empty() { v } else { "${s.name}: $v" })
+    }
+    out
+}
+
+priv fn has_bars(c: note.Chart) -> u64 { c.series.filter() { s => s.shape is .Bar }.len() }
+
+/// Draws a chart at most `room` wide.
+pub fn chart(c: note.Chart, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    if c.pie { return pie(c, room, k) }
+    if c.series.len() > MOST_SERIES { return .Err(Trouble { why: "A chart shows at most $MOST_SERIES rows of numbers, because more colours cannot be told apart. This one has ${c.series.len()}." }) }
+    if c.names.is_empty() { return .Err(Trouble { why: "This chart has no names along its axis." }) }
+    if c.names.len() > 2000 { return .Err(Trouble { why: "This chart has more than 2,000 numbers in a row." }) }
+    let d = Drawing { w: std.f32.min(std.f32.max(room, 120.0), k.look.space.chart) }
+    let named = c.series.all() { s => !s.name.is_empty() }
+    let top = d.head(c.title, if named { [s.name.clone() for s in c.series] } else { [] }, k)
+    // Bars lie down only when nothing but bars is there.
+    if c.sideways && has_bars(c) == c.series.len() { lying(c, top, k, mut d)? } else { standing(c, top, k, mut d)? }
+    .Ok(d)
+}
+
+priv fn no_numbers() -> Trouble { Trouble { why: "This chart has no numbers." } }
+
+priv fn standing(c: note.Chart, from: f32, k: Kit, mut d: Drawing) -> Result<(), Trouble> {
+    let t = k.look.text.chart
+    let muted = ink(k.look.color.muted)
+    let s = axis(c, 5) ?? return .Err(no_numbers())
+    let top = from
+    if !c.y_title.is_empty() {
+        d.label("y title", Area { y: top, w: d.w, h: t.line }, k.cut(c.y_title, t.size, .Body, d.w), t.size, .Left, muted)
+        top += t.line + 6.0
+    }
+    // Half a line above the plot, for the highest number.
+    top += t.line / 2.0
+    let high = k.look.space.plot
+    let left: f32 = 0.0
+    for i in 0..s.count() { left = std.f32.max(left, k.width(short_number(s.tick(i)), t.size, .Body)) }
+    left += 10.0
+    let wide = d.w - left
+    let y_of = 0.0f32
+    for i in 0..s.count() {
+        let v = s.tick(i)
+        let y = std.f32.round(top + high * (1.0 - s.share(v)))
+        let shown = short_number(v)
+        d.line("grid $shown", Pt { x: left, y: y + 0.5 }, Pt { x: d.w, y: y + 0.5 }, Pen { ink: ink(if v == 0.0 || (i == 0 && s.low > 0.0) { k.look.color.strong_rule } else { k.look.color.rule }), round: false })
+        d.label("tick $shown", Area { y: y - t.line / 2.0, w: left - 10.0, h: t.line }, shown, t.size, .Right, muted)
+    }
+    let base_v = if s.low > 0.0 { s.low } else if s.high < 0.0 { s.high } else { 0.0 }
+    y_of = top + high * (1.0 - s.share(base_v))
+    let n = c.names.len()
+    let band = wide / n.to_f32()
+    // Bars first, so that lines stay in front of them.
+    let bars = std.num.max(has_bars(c), 1).to_f32()
+    let thick = std.f32.max(std.f32.min((band * 0.72 - GAP * (bars - 1.0)) / bars, BAR), 1.0)
+    let group = thick * bars + GAP * (bars - 1.0)
+    let bar: u64 = 0
+    for si in 0..c.series.len() {
+        let row = c.series.get_view(si) ?? break
+        if !(row.shape is .Bar) { continue }
+        for i in 0..std.num.min(n, row.values.len()) {
+            let .Some(v) = row.values[i] else { continue }
+            let x = left + band * (i.to_f32() + 0.5) - group / 2.0 + bar.to_f32() * (thick + GAP)
+            d.bar("bar ${row.name} ${c.names[i]}", Pt { x, y: y_of }, Pt { x, y: top + high * (1.0 - s.share(v)) }, thick, k.series_ink(si))
+        }
+        bar += 1
+    }
+    for si in 0..c.series.len() {
+        let row = c.series.get_view(si) ?? break
+        if row.shape is .Bar { continue }
+        let color = k.series_ink(si)
+        // A missing number breaks the line.
+        let points: Vec<Option<Pt>> = [match row.values.get_cloned(i) ?? .None {
+                .Some(v) => .Some(Pt { x: left + band * (i.to_f32() + 0.5), y: top + high * (1.0 - s.share(v)) })
+                .None => .None
+            } for i in 0..n]
+        if row.shape is .Area {
+            let tris: Vec<Tri> = []
+            for i in 1..n {
+                if points[i - 1] is .Some(a) && points[i] is .Some(b) {
+                    let (low_a, low_b) = (Pt { x: a.x, y: y_of }, Pt { x: b.x, y: y_of })
+                    tris.push(Tri { a, b, c: low_a, inner: 7 })
+                    tris.push(Tri { a: b, b: low_b, c: low_a, inner: 7 })
+                }
+            }
+            d.fill("area ${row.name}", tris, Ink { alpha: 0.05, ..color })
+        }
+        if !(row.shape is .Points) {
+            for i in 1..n {
+                if points[i - 1] is .Some(a) && points[i] is .Some(b) { d.line("line ${row.name} to ${c.names[i]}", a, b, Pen { ink: color, width: 2.0 }) }
+            }
+        }
+        for i in 0..n {
+            let .Some(p) = points[i] else { continue }
+            let alone = (i == 0 || points[i - 1] is .None) && (i + 1 == n || points[i + 1] is .None)
+            // Many dots would hide the line.
+            if row.shape is .Points || alone || band >= 34.0 { d.dot("dot ${row.name} ${c.names[i]}", p, color, k) }
+        }
+    }
+    // Names under the axis: broken into lines while there is room, or only every second, third and so on.
+    let y = top + high + 8.0
+    let every: u64 = if band >= 44.0 { 1 } else {
+        let widest: f32 = 0.0
+        for name in c.names { widest = std.f32.max(widest, std.f32.min(k.width(name, t.size, .Body), 90.0)) }
+        std.num.max(std.f32.ceil((widest + 10.0) / band).to_u64(), 1)
+    }
+    let lines: u64 = 1
+    for i in 0..n {
+        if i % every != 0 { continue }
+        let share = band * every.to_f32()
+        let words = k.wrap(c.names[i], t.size, share - 8.0, if every == 1 { 3 } else { 1 })
+        lines = std.num.max(lines, words.len())
+        // A name that is wider than its place stays inside the picture.
+        let x = std.f32.max(std.f32.min(left + band * (i.to_f32() + 0.5) - share / 2.0, d.w - share), 0.0)
+        for l in 0..words.len() { d.label("name ${c.names[i]} $l", Area { x, y: y + l.to_f32() * 17.0, w: share, h: t.line }, words[l], t.size, .Center, muted) }
+    }
+    d.h = y + (lines - 1).to_f32() * 17.0 + t.line
+    if !c.x_title.is_empty() {
+        d.label("x title", Area { x: left, y: d.h + 4.0, w: wide, h: t.line }, k.cut(c.x_title, t.size, .Body, wide), t.size, .Center, muted)
+        d.h += 4.0 + t.line
+    }
+    for i in 0..n { d.spots.push(Spot { at: Area { x: left + band * i.to_f32(), y: top, w: band, h: high }, lines: told(c, i) }) }
+    .Ok(())
+}
+
+/// Bars that lie down, with their names on the left.
+priv fn lying(c: note.Chart, top: f32, k: Kit, mut d: Drawing) -> Result<(), Trouble> {
+    let t = k.look.text.chart
+    let (muted, plain) = (ink(k.look.color.muted), ink(k.look.color.text))
+    let s = axis(c, 5) ?? return .Err(no_numbers())
+    let n = c.names.len()
+    let bars = c.series.len().to_f32()
+    let thick: f32 = if bars == 1.0 { 18.0 } else { 13.0 }
+    let group = thick * bars + GAP * (bars - 1.0)
+    let band = std.f32.max(group + 12.0, t.line + 8.0)
+    let names: f32 = 0.0
+    for name in c.names { names = std.f32.max(names, k.width(name, t.size, .Body)) }
+    names = std.f32.min(names + 1.0, d.w * 0.36)
+    let left = names + 12.0
+    // Numbers stand at the ends of single bars, and need room there.
+    let show = bars == 1.0 && n <= 24
+    let spare: f32 = if show { 8.0 } else { 0.0 }
+    if show { for v in c.series[0].values { if v is .Some(x) { spare = std.f32.max(spare, k.width(full_number(x), t.size, .Body) + 10.0) } } }
+    let wide = std.f32.max(d.w - left - std.f32.max(spare, k.width(short_number(s.high), t.size, .Body) / 2.0), 40.0)
+    let bottom = top + band * n.to_f32()
+    let x_of = 0.0f32
+    // Numbers under the axis never touch.
+    let last: f32 = -1.0e6
+    for i in 0..s.count() {
+        let v = s.tick(i)
+        let shown = short_number(v)
+        let x = std.f32.round(left + wide * s.share(v))
+        d.line("grid $shown", Pt { x: x + 0.5, y: top }, Pt { x: x + 0.5, y: bottom }, Pen { ink: ink(if v == 0.0 || (i == 0 && s.low > 0.0) { k.look.color.strong_rule } else { k.look.color.rule }), round: false })
+        let w = k.width(shown, t.size, .Body) + 2.0
+        if x - w / 2.0 < last + 6.0 { continue }
+        last = x + w / 2.0
+        d.label("tick $shown", Area { x: x - w / 2.0, y: bottom + 4.0, w, h: t.line }, shown, t.size, .Center, muted)
+    }
+    let base_v = if s.low > 0.0 { s.low } else if s.high < 0.0 { s.high } else { 0.0 }
+    x_of = left + wide * s.share(base_v)
+    for i in 0..n {
+        let y = top + band * i.to_f32()
+        d.label("name ${c.names[i]}", Area { y: y + (band - t.line) / 2.0, w: names, h: t.line }, k.cut(c.names[i], t.size, .Body, names), t.size, .Right, plain)
+        for si in 0..c.series.len() {
+            let row = c.series.get_view(si) ?? break
+            let .Some(v) = row.values.get_cloned(i) ?? .None else { continue }
+            let by = y + (band - group) / 2.0 + si.to_f32() * (thick + GAP)
+            let end = left + wide * s.share(v)
+            d.bar("bar ${row.name} ${c.names[i]}", Pt { x: x_of, y: by }, Pt { x: end, y: by }, thick, k.series_ink(si))
+            if show { d.label("value ${c.names[i]}", Area { x: std.f32.max(end, x_of) + 6.0, y: y + (band - t.line) / 2.0, w: spare, h: t.line }, full_number(v), t.size, .Left, muted) }
+        }
+        d.spots.push(Spot { at: Area { y, w: d.w, h: band }, lines: told(c, i) })
+    }
+    d.h = bottom + 4.0 + t.line
+    if !c.y_title.is_empty() {
+        d.label("y title", Area { x: left, y: d.h + 2.0, w: d.w - left, h: t.line }, k.cut(c.y_title, t.size, .Body, d.w - left), t.size, .Center, muted)
+        d.h += 2.0 + t.line
+    }
+    .Ok(())
+}
+
+/// One slice of a pie.
+priv struct Slice { name: str, value: f64 }
+
+/// The most slices with a colour of their own. The last colour is for all the others.
+const MOST_SLICES: u64 = 6
+
+priv fn pie(c: note.Chart, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    let row = c.series.get_view(0) ?? return .Err(no_numbers())
+    let all: Vec<Slice> = []
+    let sum: f64 = 0.0
+    for i in 0..c.names.len() {
+        let .Some(v) = row.values.get_cloned(i) ?? .None else { continue }
+        if v < 0.0 { return .Err(Trouble { why: "A pie cannot show “${c.names[i]}”, because its number is below 0." }) }
+        if v == 0.0 { continue }
+        all.push(Slice { name: c.names[i].clone(), value: v })
+        sum += v
+    }
+    if all.is_empty() { return .Err(no_numbers()) }
+    // Slices keep the author's order. With too many, the largest stay and the rest become one.
+    let rest: f64 = 0.0
+    let folded: u64 = 0
+    while all.len() > MOST_SLICES - (if folded > 0 { 1 } else { 0 }) {
+        let least: u64 = 0
+        for i in 1..all.len() { if all[i].value < all[least].value { least = i } }
+        rest += all[least].value
+        folded += 1
+        all = [Slice { name: all[i].name.clone(), value: all[i].value } for i in 0..all.len() if i != least]
+    }
+    if folded > 0 { all.push(Slice { name: "$folded others", value: rest }) }
+    let t = k.look.text.chart
+    let d = Drawing { w: std.f32.min(std.f32.max(room, 120.0), k.look.space.chart) }
+    let top = d.head(c.title, [], k)
+    let size = std.f32.min(220.0, d.w)
+    let center = Pt { x: size / 2.0, y: top + size / 2.0 }
+    let ground = ink(k.look.color.ground)
+    let at = -std.f32.PI / 2.0
+    let cuts: Vec<f32> = []
+    for i in 0..all.len() {
+        let turn = (all[i].value / sum).to_f32() * std.f32.TAU
+        // A pen half as wide as the circle fills the slice up to the middle.
+        d.add("slice ${all[i].name}", .Arc { center, radius: size / 4.0, from: at, to: at + turn, pen: Pen { ink: k.slice_ink(i, folded > 0 && i + 1 == all.len()), width: size / 2.0, round: false } })
+        cuts.push(at)
+        at += turn
+    }
+    if all.len() > 1 {
+        for i in 0..cuts.len() {
+            let end = Pt { x: center.x + std.f32.cos(cuts[i]) * (size / 2.0 + 1.0), y: center.y + std.f32.sin(cuts[i]) * (size / 2.0 + 1.0) }
+            d.line("cut ${all[i].name}", center, end, Pen { ink: ground, width: GAP, round: false })
+        }
+    }
+    // The names stand beside the pie, or below it where there is no room.
+    let beside = d.w - size >= 220.0
+    let x = if beside { size + 32.0 } else { 0.0 }
+    let line = t.line + 6.0
+    let y = if beside { top + std.f32.max((size - line * all.len().to_f32()) / 2.0, 0.0) } else { top + size + 14.0 }
+    for i in 0..all.len() {
+        let s = all.get_view(i) ?? break
+        let part: str = ""
+        std.text.push_f64_trimmed(mut part, s.value / sum * 100.0, 1)
+        let told = if c.show_values { "$part %  (${full_number(s.value)})" } else { "$part %" }
+        let told_w = k.width(told, t.size, .Body) + 2.0
+        d.fill_box("key ${s.name}", Area { x, y: y + (line - 10.0) / 2.0, w: 10.0, h: 10.0 }, k.slice_ink(i, folded > 0 && i + 1 == all.len()), 2.0)
+        let name = k.cut(s.name, t.size, .Body, std.f32.max(d.w - x - 30.0 - told_w, 40.0))
+        let name_w = k.width(name, t.size, .Body) + 2.0
+        d.label("key ${s.name} text", Area { x: x + 18.0, y, w: name_w, h: line }, name, t.size, .Left, ink(k.look.color.text))
+        d.label("key ${s.name} share", Area { x: x + 18.0 + name_w + 10.0, y, w: told_w, h: line }, told, t.size, .Left, ink(k.look.color.muted))
+        y += line
+    }
+    d.h = std.f32.max(top + size, y)
+    .Ok(d)
+}
+
+priv fn Kit.slice_ink(k: Kit, i: u64, others: bool) -> Ink { if others { ink(k.look.color.strong_rule) } else { k.series_ink(i) } }

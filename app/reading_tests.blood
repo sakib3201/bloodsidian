@@ -11,7 +11,7 @@ priv fn garden() -> State needs { std.sys.Fs, vault.Files } {
     put("/g/a.md", "# A\n\nSee [[b]], [[b#Deep]], [[nowhere]], [web](https://example.org/x) and [bad](file:///etc/passwd).\n\n${paragraphs("A", 80)}")
     put("/g/b.md", "${paragraphs("B", 60)}\n## Deep\n\n${paragraphs("C", 60)}")
     put("/g/sub/c.md", "> [!tip]- Folded\n> inside\n> > [!note] Inner\n> > deeper\n\n![[b#Deep]]\n\n![[no.png]]\n\n| l | r |\n|:--|--:|\n| x | [[a]] |\n")
-    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
     State.new("/g", vault.list_all("/g"), move kind, 1200.0, 800.0)
 }
 
@@ -169,7 +169,7 @@ test "everything comes back after closing, except notes that are gone" {
 }
 
 priv fn garden_without_a() -> State needs { vault.Files } {
-    let kind = Type { adv: rich.Advances.fixed(0.5), rise: [0.3 for _ in 0..rich.FACES] }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
     State.new("/g", vault.list_all("/g"), move kind, 1200.0, 800.0)
 }
 
