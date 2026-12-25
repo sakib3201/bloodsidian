@@ -1,0 +1,22 @@
+---
+paths:
+  - "lib/draw/**"
+  - "lib/rich/**"
+  - "lib/motion_steps/**"
+  - "app/blocks/**"
+  - "app/{pictures,player,paint,graph,page,reader,icons}.blood"
+---
+
+# Pictures, movement and the graph
+
+- **Pictures:** `lib/draw` turns a Mermaid block, a table with a `chart` block or a formula into a `Drawing`: a list of
+  named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
+  drawn returns a `Trouble` with a line number, never a half picture. `--show large|told` draws an enlarged picture or a
+  chart's numbers; `just open-all` counts what is drawn per kind.
+- **Movement:** state changes at once and only the picture follows; `app/player.blood` holds all of it. `lib/motion_steps` is
+  the clock for steps, `lib/draw/tween.blood` what lies between two pictures. `Pictures.still` turns everything off.
+  Panels fade with `State.risen`, never with `fade_enter`: Blood gives no keyboard to what is not visible yet.
+  `--show playing|played|steps` draws a moment of it; `app/motion_tests.blood` presses keys during every movement.
+- **Graph:** `lib/index/links.blood` finds the links, `lib/draw/graph_layout.blood` places the notes on a thread of its own, always
+  the same way, and `app/graph.blood` draws them. `--show graph|near` draws it; `just open-all` times it.
+- Run `just open-all` after changing what is drawn, and `just scroll-measure` after changing how rows are drawn.

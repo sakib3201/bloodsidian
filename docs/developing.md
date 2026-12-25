@@ -105,6 +105,11 @@ bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench]
 `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
 opens a match.
 
+## Branches
+
+Start from `develop` and merge back into it; `main` only takes releases from `develop`. `just setup` turns on the git hooks in
+`.githooks/`, which guard both. [../AGENTS.md](../AGENTS.md) has the rules, for people and for coding agents.
+
 ## Tests and checks
 
 ```sh

@@ -1,0 +1,21 @@
+---
+paths:
+  - "app/*.blood"
+  - "lib/theme/**"
+  - "lib/state/**"
+---
+
+# The window, its panels and its look
+
+- **Two sides:** `State.pane` is always the side with the keyboard, `State.other` the second one. To work on the other one,
+  call `s.flip()`, do it, and flip back. Drafts are shared by both sides; what is typed is an `Op` for one side.
+- **Small windows:** below `space.slim` (640) `State.is_slim` lays the sidebar over the note (`State.drawer`, `--show drawer`), makes rows
+  44 high and shows one tab. Look at 390x780 as well after changing how something is laid out.
+- **Keys in panels:** a panel that covers the window holds back all other keys, so call `draw_keys` inside each panel.
+- **The look:** `lib/theme/settings.blood` names every setting that may change and refuses what could not be read or used; add new
+  colours and sizes there as well. `app/look.blood` wears, undoes and lists changes; `lib/state/look_file.blood` alone writes
+  `~/.config/bloodsidian/look.json`. Runs without a window touch it only when `XDG_CONFIG_HOME` is set. `--show look` draws the list.
+- **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
+  after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
+  a note once, in small letters; `Doc.text()` puts the large ones back.
+- Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.
