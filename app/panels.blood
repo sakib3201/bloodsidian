@@ -31,6 +31,24 @@ pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
 /// The width of the button that shows a note step by step.
 const STEPS_WIDE: f32 = 96.0
 
+/// The button beside the sidebar that hides it and brings it back: a small window whose side is filled while the sidebar is there.
+priv fn draw_side_button(s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let sp = look.space
+    let (w, h) = (sp.side_button, sp.tabs - 2.0 * sp.tight)
+    let (wide, high): (f32, f32) = (18.0, 14.0)
+    let (x, y) = (((w - wide) / 2.0).floor(), ((look.text.tab.line - high) / 2.0).floor())
+    let ink = rgb(if s.sidebar { look.color.text } else { look.color.muted })
+    let part: f32 = 6.0
+    let from = if look.layout.sidebar_right { x + wide - part } else if s.sidebar { x } else { x + part - 1.5 }
+    let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(look.color.panel)), transition: .Curve(gentle(look)), animate: true })
+    v.stack("side-button", ui.Box { w: .Fixed(w), h: .Fixed(std.num.min(look.text.tab.line, h)), style }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w: wide, h: high }, fill: ui.Color.clear(), radius: 3.0, border_w: 1.5, border_color: ink })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: from, y, w: if s.sidebar { part } else { 1.5 }, h: high }, fill: ink, radius: if s.sidebar { 3.0 } else { 0.0 } })
+        v.on_click(.Sidebar)
+    }
+}
+
 /// How wide each tab is. They all shrink alike when there is no room.
 pub fn tab_width(room: f32, count: u64, look: theme.Theme) -> f32 {
     std.num.clamp(room / std.num.max(count, 1).to_f32() - look.space.tab_gap, 40.0, look.space.tab_max)
@@ -41,10 +59,11 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     let c = look.color
     let sp = look.space
     let tool: f32 = 76.0
-    let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if s.may_show_sections() && s.shows("sections") { tool } else { 0.0 }) - (if p.reader.steps > 0 && s.shows("step-by-step") { STEPS_WIDE } else { 0.0 })
+    let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if right { 0.0 } else { sp.side_button }) - (if s.may_show_sections() && s.shows("sections") { tool } else { 0.0 }) - (if p.reader.steps > 0 && s.shows("step-by-step") { STEPS_WIDE } else { 0.0 })
     // Of two sides, only the one with the keyboard shows the blue line.
     let has_keys = s.other is .None || s.right == right
-    v.row("tabs", ui.Box { h: .Fixed(sp.tabs), pad: ui.Insets { left: sp.tab_gap, top: sp.tight, right: sp.sidebar_pad } }) { mut v =>
+    v.row("tabs", ui.Box { h: .Fixed(sp.tabs), pad: ui.Insets { left: if right { sp.tab_gap } else { sp.tight }, top: sp.tight, right: sp.sidebar_pad } }) { mut v =>
+        if !right { draw_side_button(s, mut v) }
         v.row("list", ui.Box { h: .Fill, gap: sp.tab_gap }) { mut v =>
             for i in 0..p.tabs.len() {
                 let on = i == p.active

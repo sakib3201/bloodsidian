@@ -249,3 +249,24 @@ test "quick open works with the keyboard alone" {
         assert !s.quick.on && s.path() == wanted
     }
 }
+
+test "the button beside the tabs hides the sidebar and brings it back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = garden()
+        s.open("b.md", "", false)
+        for width in [1400.0f32, 500.0] {
+            s.resize(width, 800.0)
+            s.prepare()
+            let w = ui.Scene.new<Msg>(width, 800.0)
+            let shell = ui.FakeShell {}
+            for want in [false, true] {
+                w.invalidate()
+                let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+                let x = s.side_width() + 20.0
+                w.input_with(mut s, .Down { x, y: 16.0 }, draw, update)
+                w.input_with(mut s, .Up { x, y: 16.0 }, draw, update)
+                assert s.sidebar == want
+            }
+        }
+    }
+}

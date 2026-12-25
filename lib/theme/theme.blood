@@ -103,6 +103,8 @@ pub struct Spaces {
     /// The row of tabs, and the gap between two.
     tabs: f32 = 42.0
     tab_gap: f32 = 24.0
+    /// The button that hides the sidebar and brings it back.
+    side_button: f32 = 36.0
     tab_max: f32 = 240.0
     tab_line: f32 = 3.0
     sections: f32 = 230.0
