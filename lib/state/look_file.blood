@@ -1,0 +1,61 @@
+/// The file with the changed look, in `~/.config/bloodsidian/`, and the list of all changes, which the shelf keeps.
+namespace state
+
+/// The app writes one file here, and only to change the look.
+pub service LookFile {
+    /// The file's text. Empty when there is no file.
+    fn read() -> str fails { std.sys.IoError, std.Malformed }
+    fn write(text: str) fails { std.sys.IoError }
+}
+
+pub layer LookFile.Disk(folder: str): LookFile needs { std.sys.Fs } {
+    fn read() -> str fails { std.sys.IoError, std.Malformed } {
+        if !std.sys.Fs.exists("$folder/look.json")? { return "" }
+        std.sys.Fs.read_text("$folder/look.json")?
+    }
+    fn write(text: str) fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic("$folder/look.json", text)?
+    }
+}
+
+/// The default look, which nothing changes on disk. For pictures, checks and `--plain-look`.
+pub layer LookFile.None: LookFile {
+    fn read() -> str fails { std.sys.IoError, std.Malformed } { "" }
+    fn write(_text: str) fails { std.sys.IoError } {}
+}
+
+/// One change of the look: who made it, when, in seconds since 1970, and the file's text before and after it.
+@derive(Eq, Show, std.Json)
+pub struct LookStep { who: str, at: u64, what: str, before: str, after: str }
+
+/// All changes. Those from `now` on were taken back.
+@derive(Eq, Show, std.Json)
+pub struct LookLog { version: u64 = 1, now: u64 = 0, steps: Vec<LookStep> = [] }
+
+/// How many changes are kept.
+const STEPS_KEPT: u64 = 100
+const LOG_NAME: str = "look-history"
+
+/// Adds a change after those that count now.
+pub fn LookLog.add(mut l: LookLog, move step: LookStep) {
+    l.steps.truncate(std.num.min(l.now, l.steps.len()))
+    l.steps.push(move step)
+    if l.steps.len() > STEPS_KEPT { l.steps = [l.steps[i].clone() for i in l.steps.len() - STEPS_KEPT..l.steps.len()] }
+    l.now = l.steps.len()
+}
+
+/// The list as it was saved, or an empty one when there is none or it is damaged.
+pub fn load_log() -> LookLog needs { Shelf } {
+    let text = try { Shelf.load(LOG_NAME)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return LookLog {} }
+    let l = try { std.json.decode<LookLog>(text)? } catch { std.json.Bad { .. } => return LookLog {} }
+    if l.version != 1 || l.now > l.steps.len() { LookLog {} } else { l }
+}
+
+/// False when it could not be saved.
+pub fn save_log(l: LookLog) -> bool needs { Shelf } {
+    try {
+        Shelf.save(LOG_NAME, std.json.encode(l))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

@@ -1,0 +1,354 @@
+/// The graph: every note is a dot, and every link a line.
+namespace bloodsidian
+
+/// Notes to place. It is done beside the window, because a large vault takes a moment.
+pub struct GraphJob { id: u64, count: u64, ties: Vec<(u64, u64)> }
+pub struct GraphDone { id: u64, at: Vec<draw.Pt> }
+
+pub fn place_job(job: GraphJob) -> GraphDone { GraphDone { id: job.id, at: draw.place_graph(job.count, job.ties) } }
+
+/// Runs on its own thread.
+fn place_graphs(jobs: std.sync.Channel<GraphJob>, done: std.sync.Channel<GraphDone>) {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if done.send(place_job(job)) is .Err(_) { return }
+    }
+}
+
+pub struct Graph {
+    on: bool = false
+    /// Only what is near the open note.
+    near: bool = false
+    /// What is on show, where each note was before it moved, and since when it moves.
+    web: index.Web = index.Web {}
+    at: Vec<draw.Pt> = []
+    old: Vec<draw.Pt> = []
+    since: u64 = 0
+    /// The notes with the most links first, for their names.
+    order: Vec<u64> = []
+    /// What is being placed now.
+    next: index.Web = index.Web {}
+    id: u64 = 0
+    busy: bool = false
+    jobs: Vec<GraphJob> = []
+    /// The books when the web was made. A new wish makes it again.
+    rev: Option<u64> = .None
+    /// The point in the middle of the window, and how large everything is.
+    mid: draw.Pt = draw.Pt {}
+    scale: f32 = 1.0
+    /// Show all of it as soon as it is placed.
+    fit: bool = true
+    over: Option<u64> = .None
+    /// Where the pointer went down, or was last, while it drags.
+    held: Option<draw.Pt> = .None
+    dragged: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum GraphAct { Open, Close, Near, Fit, Down { x: f32, y: f32 }, Move { x: f32, y: f32 }, Up, Leave, Zoom { x: f32, y: f32, by: f32 }, Grow { by: f32 }, Pan { x: f32, y: f32 }, Enter }
+
+const SMALLEST: f32 = 0.03
+const LARGEST: f32 = 4.0
+/// How far around the open note the small graph reaches, in links.
+const NEAR_STEPS: u64 = 2
+/// How many names are shown at once.
+const NAMES_SHOWN: u64 = 40
+
+fn Graph.radius(g: Graph, i: u64) -> f32 {
+    let size = 3.2 + 1.5 * std.f32.sqrt(g.web.near[i].len().to_f32())
+    // Dots shrink less than the distances between them, so that they can still be seen from far away.
+    std.num.max(std.num.min(size, 16.0) * std.f32.pow(std.num.min(g.scale, 1.6), 0.75), 1.2)
+}
+
+/// Where a note is in the window.
+fn State.graph_point(s: State, i: u64, share: f32) -> draw.Pt {
+    let g = s.graph
+    let p = g.at[i]
+    if share < 1.0 { p = draw.Pt { x: draw.mix(g.old[i].x, p.x, share), y: draw.mix(g.old[i].y, p.y, share) } }
+    draw.Pt { x: (p.x - g.mid.x) * g.scale + s.width / 2.0, y: (p.y - g.mid.y) * g.scale + s.height / 2.0 }
+}
+
+/// The note under a point of the window, or very near it.
+priv fn State.dot_at(s: State, x: f32, y: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 0.0
+    for i in 0..s.graph.at.len() {
+        let p = s.graph_point(i, 1.0)
+        let far = std.f32.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)) - s.graph.radius(i)
+        if far > 5.0 || (best is .Some(_) && far >= least) { continue }
+        best = .Some(i)
+        least = far
+    }
+    best
+}
+
+priv fn State.fit_graph(mut s: State) {
+    if s.graph.at.is_empty() { return }
+    let (a, b) = (s.graph.at[0], s.graph.at[0])
+    for p in s.graph.at {
+        a = draw.Pt { x: std.num.min(a.x, p.x), y: std.num.min(a.y, p.y) }
+        b = draw.Pt { x: std.num.max(b.x, p.x), y: std.num.max(b.y, p.y) }
+    }
+    s.graph.mid = draw.Pt { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
+    let fits = std.num.min((s.width - 160.0) / std.num.max(b.x - a.x, 1.0), (s.height - 160.0) / std.num.max(b.y - a.y, 1.0))
+    s.graph.scale = std.num.clamp(fits, SMALLEST, 1.6)
+}
+
+/// Makes everything larger or smaller. What is at the point stays there.
+priv fn State.zoom_graph(mut s: State, x: f32, y: f32, by: f32) {
+    let new = std.num.clamp(s.graph.scale * by, SMALLEST, LARGEST)
+    let (dx, dy) = (x - s.width / 2.0, y - s.height / 2.0)
+    s.graph.mid.x += dx / s.graph.scale - dx / new
+    s.graph.mid.y += dy / s.graph.scale - dy / new
+    s.graph.scale = new
+}
+
+fn State.act_on_graph(mut s: State, act: GraphAct) {
+    match act {
+        .Open => {
+            s.quick.on = false
+            s.find.on = false
+            s.git.on = false
+            s.looks.on = false
+            s.graph.on = true
+            s.graph.fit = true
+            s.graph.over = .None
+            s.graph.rev = .None
+            s.find.check = true
+        }
+        .Close => {
+            s.graph.on = false
+            s.graph.held = .None
+        }
+        .Near => {
+            if s.path().is_empty() { return }
+            s.graph.near = !s.graph.near
+            s.graph.rev = .None
+            s.graph.fit = true
+            s.graph.over = .None
+        }
+        .Fit => s.fit_graph()
+        .Down { x, y } => {
+            s.graph.held = .Some(draw.Pt { x, y })
+            s.graph.dragged = false
+        }
+        .Move { x, y } => {
+            if s.graph.held is .Some(from) {
+                // A hand that shakes a little still clicks.
+                if !s.graph.dragged && std.f32.abs(x - from.x) + std.f32.abs(y - from.y) < 5.0 { return }
+                s.graph.dragged = true
+                s.graph.mid.x -= (x - from.x) / s.graph.scale
+                s.graph.mid.y -= (y - from.y) / s.graph.scale
+                s.graph.held = .Some(draw.Pt { x, y })
+            } else { s.graph.over = s.dot_at(x, y) }
+        }
+        .Up => {
+            let click = s.graph.held is .Some(_) && !s.graph.dragged
+            let from = s.graph.held
+            s.graph.held = .None
+            if click && from is .Some(p) {
+                s.graph.over = s.dot_at(p.x, p.y)
+                s.act_on_graph(.Enter)
+            }
+        }
+        .Leave => { if s.graph.held is .None { s.graph.over = .None } }
+        .Zoom { x, y, by } => s.zoom_graph(x, y, by)
+        .Grow { by } => s.zoom_graph(s.width / 2.0, s.height / 2.0, by)
+        .Pan { x, y } => {
+            s.graph.mid.x += x / s.graph.scale
+            s.graph.mid.y += y / s.graph.scale
+        }
+        .Enter => {
+            let i = s.graph.over ?? return
+            if i >= s.graph.web.paths.len() { return }
+            let path = s.graph.web.paths[i].clone()
+            s.graph.on = false
+            s.stop_writing()
+            if s.tree.find(path) is .Some(_) { s.open(path, "", false) }
+        }
+    }
+}
+
+/// Reads notes and their links, and asks for places when something changed. True when there is more to read.
+pub fn State.run_graph(mut s: State) -> bool needs { vault.Files } {
+    if !s.graph.on { return false }
+    if s.read_books() { return true }
+    if s.graph.rev == .Some(s.books.rev) { return false }
+    s.graph.rev = .Some(s.books.rev)
+    let web = s.books.web(s.lib.index)
+    if s.graph.near { web = web.around(s.path(), NEAR_STEPS) }
+    // Most changes of a note change no link.
+    if s.graph.id > 0 && web == s.graph.next {
+        if s.graph.fit && !s.graph.busy {
+            s.graph.fit = false
+            s.fit_graph()
+        }
+        return false
+    }
+    s.graph.id += 1
+    s.graph.busy = true
+    s.graph.jobs.push(GraphJob { id: s.graph.id, count: web.paths.len(), ties: [(t.a, t.b) for t in web.ties] })
+    s.graph.next = move web
+    false
+}
+
+/// The notes have their places. Those that were on show move there.
+fn State.hear_graph(mut s: State, move d: GraphDone) {
+    if d.id != s.graph.id { return }
+    let was: std.Map<str, draw.Pt> = std.Map.new()
+    for i in 0..s.graph.at.len() { was.insert(s.graph.web.paths[i].clone(), s.graph.at[i]) }
+    s.graph.busy = false
+    s.graph.web = s.graph.next.clone()
+    s.graph.old = [was.get_cloned(s.graph.web.paths[i]) ?? d.at[i] for i in 0..d.at.len()]
+    s.graph.at = move d.at
+    s.graph.since = s.now
+    s.graph.over = .None
+    let order = [(s.graph.web.near[i].len(), i) for i in 0..s.graph.at.len()]
+    order.sort_by { a, b => if a.0 == b.0 { std.Ord.cmp(a.1, b.1) } else { std.Ord.cmp(b.0, a.0) } }
+    s.graph.order = [o.1 for o in order]
+    if s.graph.fit {
+        s.graph.fit = false
+        s.fit_graph()
+    }
+}
+
+/// How many windows full of boxes around lines the graphics chip has time for.
+const COVER_MOST: f32 = 14.0
+
+/// The share of the window's side between two places.
+priv fn seen_part(a: f32, b: f32, side: f32) -> f32 {
+    (std.num.clamp(std.num.max(a, b), 0.0, side) - std.num.clamp(std.num.min(a, b), 0.0, side) + 4.0) / std.num.max(side, 1.0)
+}
+
+/// A line made of two triangles, for when there are many. A stroke would make the graphics chip look at the whole box around the line, and
+/// thousands of long lines then take so long that the chip gives up.
+priv fn thin_line(p: draw.Pt, q: draw.Pt, width: f32, ink: ui.Color, mut ctx: ui.canvas.Ctx) {
+    let (dx, dy) = (q.x - p.x, q.y - p.y)
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    if long < 0.5 { return }
+    let (x, y) = (-dy / long * width / 2.0, dx / long * width / 2.0)
+    let (a, b) = (ui.canvas.Pt { x: p.x + x, y: p.y + y }, ui.canvas.Pt { x: q.x + x, y: q.y + y })
+    let (c, d) = (ui.canvas.Pt { x: q.x - x, y: q.y - y }, ui.canvas.Pt { x: p.x - x, y: p.y - y })
+    ctx.tri_solid(a, b, c, ink, ui.engine.TRI_SHARP_CA)
+    ctx.tri_solid(a, c, d, ink, ui.engine.TRI_SHARP_AB)
+}
+
+pub fn draw_graph(s: State, g: Graph, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let share = settled(g.since, s.now, look, s.pics.still)
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(rgb(c.ground)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
+    let here = s.path()
+    let all = [s.graph_point(i, share) for i in 0..g.at.len()]
+    let lit: Vec<bool> = [false for _ in all]
+    if g.over is .Some(o) && o < all.len() {
+        lit[o] = true
+        for n in g.web.near[o] { lit[n] = true }
+    }
+    let chosen = g.over ?? all.len()
+    let calm = chosen >= all.len()
+    let size = ui.Size { w: s.width, h: s.height }
+    v.stack("graph", ui.Box { h: .Fill, style: veil }) { mut v =>
+        draw_keys(s, mut v)
+        // Lines that cannot be seen are left out. Those of the chosen note come last, on top.
+        for top in [false, true] {
+            let lines: Vec<u64> = []
+            let cover: f32 = 0.0
+            for t in 0..g.web.ties.len() {
+                let (a, b) = (g.web.ties[t].a, g.web.ties[t].b)
+                if (a == chosen || b == chosen) != top { continue }
+                let (p, q) = (all[a], all[b])
+                if std.num.max(p.x, q.x) < 0.0 || std.num.max(p.y, q.y) < 0.0 || std.num.min(p.x, q.x) > s.width || std.num.min(p.y, q.y) > s.height { continue }
+                lines.push(t)
+                cover += seen_part(p.x, q.x, s.width) * seen_part(p.y, q.y, s.height)
+            }
+            // The more lines there are, the fainter each one is.
+            let faint = std.num.clamp(std.f32.sqrt(1200.0 / std.num.max(lines.len(), 1).to_f32()), 0.3, 1.0)
+            let ink = if top { ui.Color.from_rgb(c.blue, 0.9) } else { ui.Color.from_rgb(c.muted, faint * if calm { 0.42 } else { 0.14 }) }
+            let smooth = cover < COVER_MOST && lines.len() < 4 * draw.MAX_STROKES
+            let from: u64 = 0
+            while from < lines.len() {
+                let end = std.num.min(from + (if smooth { draw.MAX_STROKES } else { draw.MAX_TRIS / 2 }), lines.len())
+                v.canvas_static("l$top$from", size) { mut ctx =>
+                    for n in from..end {
+                        let t = g.web.ties[lines[n]]
+                        let width = std.num.min(0.9 + 0.3 * t.count.to_f32(), 2.4) * std.num.clamp(g.scale, 0.7, 1.4)
+                        if smooth { ctx.line(point(all[t.a]), point(all[t.b]), ui.canvas.StrokeStyle { width, ink }) } else { thin_line(all[t.a], all[t.b], std.num.max(width, 1.2), ink, mut ctx) }
+                    }
+                }
+                from = end
+            }
+        }
+        v.stack("dots", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..all.len() {
+                let (p, r) = (all[i], g.radius(i))
+                if p.x + r < 0.0 || p.y + r < 0.0 || p.x - r > s.width || p.y - r > s.height { continue }
+                let own = g.web.paths[i] == here
+                let fill = if own || i == chosen { rgb(c.blue) } else { ui.Color.from_rgb(c.muted, if calm || lit[i] { 1.0 } else { 0.25 }) }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: p.x - r, y: p.y - r, w: 2.0 * r, h: 2.0 * r }, fill, radius: r })
+            }
+            draw_dot_names(s, g, all, lit, mut v)
+        }
+        draw_graph_head(s, g, mut v)
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Down { .. } => .Send(.Graph { act: .Down { x: e.x, y: e.y } })
+            .Move => .Send(.Graph { act: .Move { x: e.x, y: e.y } })
+            .Up { .. } => .Send(.Graph { act: .Up })
+            .Leave | .Cancel => .Send(.Graph { act: .Leave })
+            .Wheel { dy, .. } => .Send(.Graph { act: .Zoom { x: e.x, y: e.y, by: std.f32.exp(-dy * 0.0025) } })
+            _ => .Pass
+        }
+    }
+}
+
+/// Names beside the dots: those of the chosen note and its neighbours, or of the notes with the most links. None covers another.
+priv fn draw_dot_names(s: State, g: Graph, all: Vec<draw.Pt>, lit: Vec<bool>, mut v: ui.View<Msg>) {
+    let look = s.look
+    let size = look.text.small.size
+    let line = size * 1.5
+    let taken: Vec<draw.Area> = []
+    let calm = g.over is .None
+    let order: Vec<u64> = []
+    if g.over is .Some(o) { order.push(o) }
+    let tried: u64 = 0
+    for i in g.order {
+        let p = all[i]
+        if p.x < 0.0 || p.y < 0.0 || p.x > s.width || p.y > s.height || (!calm && !lit[i]) { continue }
+        order.push(i)
+        tried += 1
+        if tried >= 8 * NAMES_SHOWN { break }
+    }
+    for i in order {
+        if taken.len() >= NAMES_SHOWN { break }
+        let name = s.kind.kit.cut(file_title(g.web.paths[i]), size, .Body, 220.0)
+        let w = s.kind.kit.width(name, size, .Body) + 4.0
+        let at = draw.Area { x: all[i].x + g.radius(i) + 4.0, y: all[i].y - line / 2.0, w, h: line }
+        if taken.any({ t => t.meets(at) }) { continue }
+        // In a small graph there is time to keep names off the other dots as well.
+        if all.len() <= 600 && all.any({ q => at.holds(q.x, q.y) }) { continue }
+        taken.push(at)
+        let box = ui.Rect { x: at.x, y: at.y, w: at.w, h: at.h }
+        let _ = v.paint_text(name, ui.PaintText { at: box, color: rgb(if g.over == .Some(i) || !calm { look.color.text } else { look.color.muted }), font: font(.Body, size) })
+    }
+}
+
+priv fn draw_graph_head(s: State, g: Graph, mut v: ui.View<Msg>) {
+    let look = s.look
+    let line = look.text.hit.line
+    v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0) }) { mut v =>
+        let said = if g.busy && g.at.is_empty() { "Placing the notes…" } else {
+            let (n, m) = (g.web.paths.len(), g.web.ties.len())
+            let base = "$n ${if n == 1 { "note" } else { "notes" }}, $m ${if m == 1 { "link" } else { "links" }}"
+            if g.over is .Some(o) && o < n { "${file_title(g.web.paths[o])}: ${g.web.near[o].len()} linked" } else { base }
+        }
+        v.stack("said", ui.Box { w: .Fixed(std.num.max(s.width - 24.0 - 330.0, 80.0)), h: .Fixed(line) }) { mut v =>
+            let w = std.num.max(s.width - 24.0 - 340.0, 70.0)
+            let _ = v.paint_text(s.kind.kit.cut(said, look.text.hit.size, .Body, w), mark_at(8.0, w, look.text.hit, rgb(look.color.text), .Body))
+        }
+        draw_tool("near", if g.near { "All notes" } else { "Around this note" }, 140.0, g.near, look, mut v, .Graph { act: .Near })
+        draw_tool("fit", "Show all", 90.0, false, look, mut v, .Graph { act: .Fit })
+        draw_tool("close", "Close", 90.0, false, look, mut v, .Graph { act: .Close })
+    }
+}

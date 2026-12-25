@@ -41,6 +41,7 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
             s.flip()
         }
         if s.run_find() { loaded = true }
+        if s.run_graph() { loaded = true }
         loaded
     }
 }
@@ -77,7 +78,7 @@ fn sized(args: Args, saved: state.Saved) -> state.Saved {
 }
 
 /// Brings up a box for a picture.
-priv fn show_box(mut s: State, name: str) needs { std.sys.Process } {
+priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files } {
     match name {
         "props" => {
             let _ = update(mut s, .Props, ui.Cmds.new<Msg>())
@@ -85,6 +86,26 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process } {
         }
         "split" => {
             s.split()
+            return
+        }
+        "graph" | "near" => {
+            s.act_on_graph(.Open)
+            if name == "near" { s.act_on_graph(.Near) }
+            while s.run_graph() {}
+            let jobs: Vec<GraphJob> = []
+            std.mem.swap(mut jobs, mut s.graph.jobs)
+            for job in move jobs { s.hear_graph(place_job(job)) }
+            s.now += 1_000_000_000
+            return
+        }
+        "look" => {
+            let all: Vec<theme.Change> = [theme.Change { name: "color.heading", value: "#ffb38a" }]
+            let _ = s.change_look("An agent", all)
+            all.push(theme.Change { name: "layout.sidebar_width", value: "220" })
+            all.push(theme.Change { name: "layout.sidebar_side", value: "right" })
+            let _ = s.change_look("You", all)
+            s.act_on_look(.Open)
+            s.now += 1_000_000_000
             return
         }
         "git" | "commits" => {
@@ -220,7 +241,7 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
     }
 }
 
-priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, save.Notes, Browser } {
+priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser } {
     let name = state.name_for(args.root)
     let saved = sized(args, state.load(name))
     let from = std.perf.now_ns()
@@ -240,6 +261,7 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     let replies: std.sync.Channel<bridge.Reply> = std.sync.Channel.unbounded<bridge.Reply>()
     let line = Workers {
         runs: std.sync.Channel.unbounded<runner.Job>(), stops: std.sync.Channel.unbounded<u64>(), news: std.sync.Channel.unbounded<runner.News>()
+        webs: std.sync.Channel.unbounded<GraphJob>(), placed: std.sync.Channel.unbounded<GraphDone>()
         gits: std.sync.Channel.unbounded<GitJob>(), said: std.sync.Channel.unbounded<GitSaid>()
     }
     // Checks run without a window, and must not take the socket of an app that is open.
@@ -253,12 +275,15 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
         // Script blocks run beside the window, so that none of them can hold it up.
         let player = fork { run_scripts(scripts, shown) }
         let hand = fork { runner.serve(line.runs, line.stops, line.news) }
+        let mapper = fork { place_graphs(line.webs, line.placed) }
         let clerk = fork { serve_git(line.gits, line.said) }
         let ear = fork { hear_agents(socket, calls, replies) }
         run_loop(mut s, mut sh, args, name, from, jobs, done, changes, saves, saved_ones, scripts, shown, calls, replies, line)
         line.stops.close()
         line.runs.close()
         line.gits.close()
+        line.webs.close()
+        mapper.join_ok()
         hand.join_ok()
         clerk.join_ok()
         replies.close()
@@ -285,6 +310,8 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     line.stops.release()
     line.news.release()
     line.gits.release()
+    line.webs.release()
+    line.placed.release()
     line.said.release()
     calls.release()
     replies.release()
@@ -296,11 +323,15 @@ priv struct Workers {
     runs: std.sync.Channel<runner.Job>
     stops: std.sync.Channel<u64>
     news: std.sync.Channel<runner.News>
+    webs: std.sync.Channel<GraphJob>
+    placed: std.sync.Channel<GraphDone>
     gits: std.sync.Channel<GitJob>
     said: std.sync.Channel<GitSaid>
 }
 
-priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, save.Notes, Browser } {
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser } {
+    let _ = s.tend_look(std.sys.Clock.now())
+    s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { s.pics.still = true }
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
@@ -344,6 +375,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.hear_run(n)
             w.invalidate()
         }
+        while line.placed.try_recv() is .Ok(d) {
+            s.hear_graph(move d)
+            w.invalidate()
+        }
         while line.said.try_recv() is .Ok(a) {
             s.hear_git(move a)
             w.invalidate()
@@ -358,6 +393,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             w.invalidate()
         }
         if s.run_jobs() { w.invalidate() }
+        if s.tend_look(now) { w.invalidate() }
         if ready(mut s, sh) {
             w.invalidate()
             let keep = s.pictures()
@@ -376,6 +412,9 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         for job in move starts { let _ = line.runs.send(move job) }
         for id in s.pics.run_stops { let _ = line.stops.send(id) }
         s.pics.run_stops = []
+        let webs: Vec<GraphJob> = []
+        std.mem.swap(mut webs, mut s.graph.jobs)
+        for job in move webs { let _ = line.webs.send(move job) }
         let asks: Vec<GitJob> = []
         std.mem.swap(mut asks, mut s.git.jobs)
         for job in move asks { let _ = line.gits.send(move job) }
@@ -448,6 +487,17 @@ priv fn state_folder(root: str) -> Option<str> needs { std.sys.Env } {
     if folder == root || folder.starts_with("$root/") || root == "/" { .None } else { .Some(folder) }
 }
 
+/// The folder with the file for the look. Checks run without a window, and must not touch the user's own look.
+priv fn look_folder(args: Args) -> Option<str> needs { std.sys.Env } {
+    if args.plain { return .None }
+    let base = match std.sys.Env.var_non_empty("XDG_CONFIG_HOME") {
+        .Some(p) => if p.starts_with("/") { p } else { return .None }
+        .None => if args.off_screen > 0 { return .None } else { "${std.sys.Env.var_non_empty("HOME") ?? return .None}/.config" }
+    }
+    let folder = "$base/bloodsidian"
+    if folder == args.root || folder.starts_with("${args.root}/") || args.root == "/" { .None } else { .Some(folder) }
+}
+
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
@@ -464,13 +514,21 @@ pub fn main() -> u8 {
                 match state_folder(args.root) {
                     .Some(folder) => provide { state.Shelf.Disk(folder) } {
                         let backup = "$folder/backup/${state.name_for(args.root)}"
-                        if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
-                        else { provide { save.Notes.ReadOnly } { run_window(args) } }
+                        match look_folder(args) {
+                            .Some(looks) => provide { state.LookFile.Disk(looks) } {
+                                if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
+                                else { provide { save.Notes.ReadOnly } { run_window(args) } }
+                            }
+                            .None => provide { state.LookFile.None } {
+                                if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
+                                else { provide { save.Notes.ReadOnly } { run_window(args) } }
+                            }
+                        }
                     }
                     .None => {
                         // Without a place for backups nothing is changed.
                         args.edit = false
-                        provide { state.Shelf.None, save.Notes.ReadOnly } { run_window(args) }
+                        provide { state.Shelf.None, state.LookFile.None, save.Notes.ReadOnly } { run_window(args) }
                     }
                 }
             }

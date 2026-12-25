@@ -1,0 +1,175 @@
+/// Which note links to which.
+namespace index
+
+/// The end of the line that byte `at` is in.
+priv fn line_end(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && text.byte(i) != '\n' { i += 1 }
+    i
+}
+
+/// How many of the byte `what` stand at `at`.
+priv fn run_of(text: str, at: u64, what: u8) -> u64 {
+    let n: u64 = 0
+    while at + n < text.len() && text.byte(at + n) == what { n += 1 }
+    n
+}
+
+/// The names of all notes and files that a note links to or shows, in order, as they are written. Code is left out.
+pub fn links_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let fresh = true
+    while i < text.len() {
+        let c = text.byte(i)
+        if fresh {
+            // A fence: skip to the line that closes it.
+            let at = i
+            while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '>') { at += 1 }
+            let mark: u8 = if at < text.len() && text.byte(at) == '~' { '~' } else { '`' }
+            let n = run_of(text, at, mark)
+            fresh = false
+            if n >= 3 {
+                i = line_end(text, at) + 1
+                while i < text.len() {
+                    let from = i
+                    while from < text.len() && (text.byte(from) == ' ' || text.byte(from) == '>') { from += 1 }
+                    let closes = run_of(text, from, mark) >= n
+                    i = line_end(text, from) + 1
+                    if closes { break }
+                }
+                fresh = true
+                continue
+            }
+        }
+        if c == '\n' {
+            fresh = true
+            i += 1
+            continue
+        }
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '`' {
+            // Code in a line ends with as many marks as it began with. Without an end it is no code.
+            let n = run_of(text, i, '`')
+            let j = i + n
+            let end = i + n
+            while j < text.len() && !(text.byte(j) == '\n' && j + 1 < text.len() && text.byte(j + 1) == '\n') {
+                let m = run_of(text, j, '`')
+                if m == n {
+                    end = j + m
+                    break
+                }
+                j += std.num.max(m, 1)
+            }
+            i = end
+            continue
+        }
+        if c == '[' && i + 1 < text.len() && text.byte(i + 1) == '[' {
+            let j = i + 2
+            while j < text.len() && text.byte(j) != ']' && text.byte(j) != '\n' { j += 1 }
+            if j + 1 < text.len() && text.byte(j) == ']' && text.byte(j + 1) == ']' {
+                let inner = text[i + 2..j].clone()
+                let cut = (inner.find("|") ?? inner.len())
+                if cut > 0 && inner.byte(cut - 1) == '\\' { cut -= 1 }
+                let name = split_target(inner[0..cut].clone()).name
+                if !name.is_empty() { out.push(name) }
+                i = j + 2
+                continue
+            }
+        }
+        if c == ']' && i + 1 < text.len() && text.byte(i + 1) == '(' {
+            let j = i + 2
+            while j < text.len() && text.byte(j) != ')' && text.byte(j) != '\n' { j += 1 }
+            if aim_of(text[i + 2..j].trim()) is .File { target } && !target.name.is_empty() {
+                out.push(target.name)
+            }
+            i = j
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+/// A link between two notes, and how often it is written, in either direction.
+@derive(Copy, Eq, Show)
+pub struct Tie { a: u64, b: u64, count: u64 }
+
+/// All notes, in the order of their paths, and the links between them.
+@derive(Eq, Show)
+pub struct Web { paths: Vec<str> = [], ties: Vec<Tie> = [], near: Vec<Vec<u64>> = [] }
+
+/// Finds what each link means. A link to a missing note, or to the note itself, is left out.
+pub fn Books.web(l: Books, x: Index) -> Web {
+    let w = Web { paths: [d.path.clone() for d in l.docs] }
+    w.paths.sort()
+    let at: std.Map<str, u64> = std.Map.new()
+    for i in 0..w.paths.len() { at.insert(w.paths[i].clone(), i) }
+    w.near = [[] for _ in w.paths]
+    let known: std.Map<u64, u64> = std.Map.new()
+    let n = w.paths.len()
+    // By path and not by when a note was read, so that the same vault always gives the same web.
+    let order: std.Map<str, u64> = std.Map.new()
+    for i in 0..l.docs.len() { order.insert(l.docs[i].path.clone(), i) }
+    for from in 0..n {
+        let doc = order.get_cloned(w.paths[from]) ?? continue
+        for name in l.docs[doc].links {
+            let found = x.find(name, w.paths[from]) ?? continue
+            if found >= x.paths.len() { continue }
+            let to = at.get_cloned(x.paths[found]) ?? continue
+            if to == from { continue }
+            let (a, b) = (std.num.min(from, to), std.num.max(from, to))
+            match known.get_cloned(a * n + b) {
+                .Some(t) => { w.ties[t].count += 1 }
+                .None => {
+                    known.insert(a * n + b, w.ties.len())
+                    w.ties.push(Tie { a, b, count: 1 })
+                    w.near[a].push(b)
+                    w.near[b].push(a)
+                }
+            }
+        }
+    }
+    w
+}
+
+/// The part of the web around one note: everything at most `steps` links away.
+pub fn Web.around(w: Web, path: str, steps: u64) -> Web {
+    let middle = w.paths.find_index() { p => p == path } ?? return Web {}
+    let far: Vec<Option<u64>> = [.None for _ in w.paths]
+    far[middle] = .Some(0)
+    let line: Vec<u64> = [middle]
+    let i: u64 = 0
+    while i < line.len() {
+        let here = line[i]
+        let d = far[here] ?? 0
+        i += 1
+        if d == steps { continue }
+        for n in w.near[here] {
+            if far[n] is .None {
+                far[n] = .Some(d + 1)
+                line.push(n)
+            }
+        }
+    }
+    let out = Web {}
+    let new: Vec<u64> = [0 for _ in w.paths]
+    for i in 0..w.paths.len() {
+        if far[i] is .Some(_) {
+            new[i] = out.paths.len()
+            out.paths.push(w.paths[i].clone())
+            out.near.push([])
+        }
+    }
+    for t in w.ties {
+        if far[t.a] is .None || far[t.b] is .None { continue }
+        let (a, b) = (new[t.a], new[t.b])
+        out.ties.push(Tie { a, b, count: t.count })
+        out.near[a].push(b)
+        out.near[b].push(a)
+    }
+    out
+}

@@ -28,6 +28,10 @@ sidebar's edge to resize it.
 | Ctrl+Shift+F | searches the text of all notes; Enter opens the note at the line |
 | Ctrl+Shift+P | hides or shows the properties at the top of notes |
 | Ctrl+Shift+G | git: commits the files you tick, or puts a commit into the open note; it never pushes |
+| Ctrl+G | the graph of all notes: drag, zoom with the wheel, click a note to open it; Tab shows only what is near this note |
+| Ctrl+Shift+L | the list of changes of the look |
+| Ctrl+Alt+Z | undoes the last change of the look, whatever is open |
+| Ctrl+Alt+0 | brings back the default look, whatever is open |
 | F5 | shows a note step by step: the arrow keys go on and back, Escape ends it |
 | Ctrl+Shift+M | turns all movement off, or on |
 | Ctrl+Shift+\ | opens a second side with the same note, or closes the side in use |
@@ -89,6 +93,16 @@ text("In", years, "years")
 - A `diff` block with steps, a drawing with `steps` from a script, and every flowchart can be played, stepped and dragged.
 - A line `%% step %%` between two paragraphs starts a new step of the note. Obsidian does not show this line.
 - When numbers in a table change, the chart below moves to them.
+
+## The look
+
+`~/.config/bloodsidian/look.json` changes colours, sizes and the arrangement, and counts as soon as it is saved:
+
+    {"color.heading": "#ffb38a", "layout.sidebar_width": 230, "layout.sidebar_side": "right"}
+
+`lib/theme/settings.blood` lists every setting. An agent can change them too ("make the sidebar narrower and the headings
+warmer"). A look with letters that are hard to read is refused, and so is a damaged file: then the last good look stays.
+`--plain-look` starts the app without this file.
 
 ## Agents
 

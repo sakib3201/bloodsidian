@@ -2,9 +2,10 @@
 namespace index
 
 /// A note as the search sees it. `low` is `text` with small letters, byte for byte in the same places.
-pub struct Doc { path: str, text: str, low: str, low_path: str, tags: Vec<str> }
+pub struct Doc { path: str, text: str, low: str, low_path: str, tags: Vec<str>, links: Vec<str> = [] }
 
-pub struct Books { docs: Vec<Doc> = [] }
+/// `rev` grows whenever something in it changes.
+pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
 
 /// What to look for. All of it must be in a note. Everything is in small letters.
 @derive(Eq, Show)
@@ -57,7 +58,8 @@ pub fn read_query(text: str) -> Query {
 
 /// Puts a note in, or replaces it.
 pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
-    let doc = Doc { path: path.clone(), text: text.clone(), low: std.text.ascii_lower_str(text), low_path: std.text.ascii_lower_str(path), tags: [std.text.lower(t) for t in tags] }
+    let doc = Doc { path: path.clone(), text: text.clone(), low: std.text.ascii_lower_str(text), low_path: std.text.ascii_lower_str(path), tags: [std.text.lower(t) for t in tags], links: links_in(text) }
+    l.rev += 1
     let known = l.docs.find_index() { d => d.path == path }
     if known is .Some(i) { l.docs[i] = move doc } else { l.docs.push(move doc) }
 }
@@ -72,7 +74,9 @@ pub fn Books.has(l: Books, path: str, text: str) -> Option<bool> {
 pub fn Books.keep(mut l: Books, paths: Vec<str>) -> Vec<str> {
     let there: std.Map<str, bool> = std.Map.new()
     for p in paths { there.insert(p.clone(), false) }
+    let had = l.docs.len()
     l.docs.retain() { d => there.contains(d.path) }
+    if l.docs.len() != had { l.rev += 1 }
     for d in l.docs { there.insert(d.path.clone(), true) }
     [p.clone() for p in paths if there.get_cloned(p) is .Some(known) && !known]
 }
@@ -80,6 +84,7 @@ pub fn Books.keep(mut l: Books, paths: Vec<str>) -> Vec<str> {
 /// Forgets a note, or all notes in a folder, or everything when `path` is empty.
 pub fn Books.drop(mut l: Books, path: str) {
     let inside = "$path/"
+    l.rev += 1
     l.docs.retain() { d => !(path.is_empty() || d.path == path || d.path.starts_with(inside)) }
 }
 

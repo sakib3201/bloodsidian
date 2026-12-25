@@ -338,6 +338,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .Number { name, .. } => (name.clone(), "Enter takes the number. It is not written into the note.")
     }
     v.col("ask", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
+        draw_keys(s, mut v)
         let box = v.style(ui.Style {
             pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true

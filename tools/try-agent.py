@@ -8,10 +8,10 @@ vault = tmp / "vault"
 shutil.copytree(root / "testdata/vault", vault)
 before = {p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
 sock = tmp / "bloodsidian.sock"
-env = dict(os.environ, XDG_STATE_HOME=str(tmp / "state"), XDG_RUNTIME_DIR=str(tmp), BLOODSIDIAN_SOCKET=str(sock))
+env = dict(os.environ, XDG_STATE_HOME=str(tmp / "state"), XDG_CONFIG_HOME=str(tmp / "config"), XDG_RUNTIME_DIR=str(tmp), BLOODSIDIAN_SOCKET=str(sock))
 app = subprocess.Popen([root / "bin/bloodsidian", vault, "--edit", "--note", "Garden plan.md", "--off-screen", "14"], env=env)
 mcp = subprocess.Popen([root / "bin/bloodsidian-mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+META = {"io.modelcontextprotocol/clientInfo": {"name": "trial", "version": "1"}, "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
 count = 0
 
 
@@ -62,6 +62,32 @@ try:
     said, bad = tool("insert_block", text="Again", version=here["version"])
     assert bad and "slider" in said, "an old version was accepted"
     assert tool("read_note", path="../state")[1] and tool("open_note", path="Nothing.md")[1]
+    # The look: read it, change it, and be refused what cannot be used.
+    said, bad = tool("get_look")
+    assert said.startswith("{"), (said[:300], bad)
+    names = {t["name"]: t for t in json.loads(said)["settings"]}
+    assert not bad and names["layout.sidebar_width"]["now"] == "292" and names["color.heading"]["kind"] == "colour", said
+    said, bad = tool("change_look", changes={"color.heading": "#ffb38a", "layout.sidebar_width": 230})
+    assert not bad and "230" in said, said
+    said, bad = tool("change_look", changes={"color.text": "#222222"})
+    assert bad and "hard to see" in said, said
+    assert tool("change_look", changes={"layout.hide": "sidebar"})[1] and tool("change_look", changes={})[1]
+    look = tmp / "config/bloodsidian/look.json"
+    for _ in range(100):
+        if look.exists():
+            break
+        time.sleep(0.05)
+    assert json.loads(look.read_text()) == {"color.heading": "#ffb38a", "layout.sidebar_width": 230}, look.read_text()
+    # A change in an editor counts too, and shows up for the agent.
+    look.write_text('{"size.body": 22}')
+    for _ in range(60):
+        if json.loads(tool("get_look")[0])["changes"][-1]["who"] == "The file":
+            break
+        time.sleep(0.05)
+    seen = {t["name"]: t["now"] for t in json.loads(tool("get_look")[0])["settings"]}
+    assert seen["size.body"] == "22" and seen["color.heading"] == "#e8e8ea", seen
+    history = json.loads((tmp / "state/bloodsidian/look-history.json").read_text())
+    assert history["steps"][0]["who"] == "trial", history
     # The app saves by itself, and nothing else changed.
     want = f"```psycho\n{script}\n```"
     for _ in range(100):

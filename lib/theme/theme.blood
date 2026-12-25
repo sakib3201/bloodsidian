@@ -11,6 +11,7 @@ pub struct Colors {
     rule: u32 = 0x2a2a2f
     strong_rule: u32 = 0x55555d
     text: u32 = 0xe8e8ea
+    heading: u32 = 0xe8e8ea
     muted: u32 = 0x9a9aa3
     blue: u32 = 0x6b93ff
     on_blue: u32 = 0x0b0b0d
@@ -148,12 +149,16 @@ pub struct Spaces {
     row_corner: f32 = 3.0
 }
 
+/// Where things are, and which buttons are not shown. The keys always work.
+@derive(Eq, Show)
+pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [] }
+
 /// Movement, in seconds.
 @derive(Copy, Eq, Show)
 pub struct Motion { gentle: f32 = 0.22 }
 
 @derive(Eq, Show)
-pub struct Theme { color: Colors = Colors {}, text: Texts = Texts {}, space: Spaces = Spaces {}, motion: Motion = Motion {} }
+pub struct Theme { color: Colors = Colors {}, text: Texts = Texts {}, space: Spaces = Spaces {}, motion: Motion = Motion {}, layout: Layout = Layout {} }
 
 pub fn Theme.dark() -> Theme { Theme {} }
 

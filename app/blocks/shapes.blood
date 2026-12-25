@@ -33,7 +33,7 @@ priv fn stroke_of(p: draw.Pen) -> ui.canvas.StrokeStyle {
     }
 }
 
-priv fn point(p: draw.Pt) -> ui.canvas.Pt { ui.canvas.Pt { x: p.x, y: p.y } }
+fn point(p: draw.Pt) -> ui.canvas.Pt { ui.canvas.Pt { x: p.x, y: p.y } }
 
 /// Paints one stroke or area. Boxes and words are painted without a canvas.
 priv fn stroke_shape(s: draw.Shape, mut ctx: ui.canvas.Ctx) {
@@ -216,9 +216,10 @@ fn draw_large(s: State, d: draw.Drawing, mut v: ui.View<Msg>) {
     let fit = std.num.min((s.width - 2.0 * room) / std.num.max(d.w, 1.0), (s.height - 2.0 * room) / std.num.max(d.h, 1.0))
     // Larger than this, the letters look odd beside the rest of the app.
     let big = d.scaled(std.num.min(fit, 2.5))
-    let veil = v.style(ui.Style { overlay: true, bg: .Some(rgb(look.color.ground)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(rgb(look.color.ground)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
     let at = ui.Rect { x: (s.width - big.w) / 2.0, y: (s.height - big.h) / 2.0, w: big.w, h: big.h }
     v.stack("large", ui.Box { h: .Fill, style: veil }) { mut v =>
+        draw_keys(s, mut v)
         v.stack("at", around(at)) { mut v =>
             v.stack("on", within(at, ui.StyleId.none())) { mut v => draw_shapes(big, s.kind, mut v) }
         }

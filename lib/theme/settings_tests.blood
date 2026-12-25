@@ -1,0 +1,57 @@
+namespace theme
+
+priv fn change(name: str, value: str) -> Change { Change { name: name.clone(), value: value.clone() } }
+
+priv fn why_not(name: str, value: str) -> str { match with_changes([change(name, value)]) { .Ok(_) => "", .Err(why) => why } }
+
+test "the default look keeps its own rules, and every setting can be set to its default" {
+    assert Theme.dark().trouble() is .None
+    let t = Theme.dark()
+    for s in settings() {
+        let v = t.value(s.name)
+        if s.name == "layout.hide" { continue }
+        assert !v.is_empty()
+        assert with_changes([change(s.name, v)]) == .Ok(Theme.dark())
+    }
+}
+
+test "settings are read, merged, written and read again" {
+    let all = (match read_changes("{\"color.heading\": \"#FFB38A\", \"layout.sidebar_width\": 230, \"layout.hide\": \"sections, quick-open\"}") { .Ok(l) => l, .Err(_) => [] })
+    assert all.len() == 3
+    let t = match with_changes(all) { .Ok(u) => u, .Err(_) => Theme.dark() }
+    assert t.color.heading == 0xffb38a && t.space.sidebar == 230.0 && t.layout.hidden == ["sections", "quick-open"]
+    assert read_changes(write_changes(all)) == .Ok(all.clone())
+    let less = merge(all, (match read_changes("{\"layout.sidebar_width\": null, \"layout.sidebar_side\": \"right\"}") { .Ok(l) => l, .Err(_) => [] }))
+    assert less.len() == 3 && with_changes(less) is .Ok(u) && u.space.sidebar == 292.0 && u.layout.sidebar_right
+    assert read_changes("") == .Ok([]) && write_changes([]) == "{}\n"
+    assert difference(Theme.dark(), t) == "color.heading: #e8e8ea → #ffb38a, layout.sidebar_width: 292 → 230, layout.hide: nothing → sections, quick-open"
+}
+
+test "a size brings its line along, whatever the order" {
+    let t = match with_changes([change("line.body", "40"), change("size.body", "24")]) { .Ok(u) => u, .Err(_) => Theme.dark() }
+    assert t.text.body == TextSize { size: 24.0, line: 40.0 }
+    assert with_changes([change("size.title", "72")]) is .Err(_)
+    assert with_changes([change("size.title", "48")]) is .Ok(u) && u.text.title.line == 55.0
+}
+
+test "what cannot be read or used is refused, with a reason" {
+    assert why_not("color.text", "#222222").contains("hard to see")
+    assert why_not("color.ground", "#e0e0e0").contains("hard to see")
+    assert why_not("color.text", "red").contains("needs a colour")
+    assert why_not("size.body", "4").contains("from 12 to 32")
+    assert why_not("size.body", "nan").contains("size.body")
+    assert why_not("size.body", "big").contains("needs a number")
+    assert why_not("line.body", "20").contains("touch")
+    assert why_not("layout.hide", "sidebar").contains("cannot be hidden")
+    assert why_not("layout.hide", "everything").contains("does not know")
+    assert why_not("layout.sidebar_side", "").contains("one of")
+    assert why_not("color.nothing", "#ffffff").contains("no setting")
+    assert with_changes([change("layout.sidebar_width", "480"), change("layout.note_side", "200")]) is .Err(_)
+}
+
+test "a damaged file says what is wrong" {
+    assert read_changes("{\"size.body\": ") is .Err(_)
+    assert read_changes("[1, 2]") is .Err(_)
+    assert read_changes("{\"size.body\": [1]}") is .Err(_)
+    assert read_changes("{} and more") is .Err(_)
+}
