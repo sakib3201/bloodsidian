@@ -337,18 +337,21 @@ priv fn draw_dot_names(s: State, g: Graph, all: Vec<draw.Pt>, lit: Vec<bool>, mu
 priv fn draw_graph_head(s: State, g: Graph, mut v: ui.View<Msg>) {
     let look = s.look
     let line = look.text.hit.line
+    let slim = s.is_slim()
+    let (near, fit, close): (f32, f32, f32) = if slim { (76.0, 72.0, 56.0) } else { (140.0, 90.0, 90.0) }
+    let tools = near + fit + close
     v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0) }) { mut v =>
         let said = if g.busy && g.at.is_empty() { "Placing the notes…" } else {
             let (n, m) = (g.web.paths.len(), g.web.ties.len())
             let base = "$n ${if n == 1 { "note" } else { "notes" }}, $m ${if m == 1 { "link" } else { "links" }}"
             if g.over is .Some(o) && o < n { "${file_title(g.web.paths[o])}: ${g.web.near[o].len()} linked" } else { base }
         }
-        v.stack("said", ui.Box { w: .Fixed(std.num.max(s.width - 24.0 - 330.0, 80.0)), h: .Fixed(line) }) { mut v =>
-            let w = std.num.max(s.width - 24.0 - 340.0, 70.0)
+        v.stack("said", ui.Box { w: .Fixed(std.num.max(s.width - 24.0 - tools - 10.0, 80.0)), h: .Fixed(line) }) { mut v =>
+            let w = std.num.max(s.width - 24.0 - tools - 20.0, 70.0)
             let _ = v.paint_text(s.kind.kit.cut(said, look.text.hit.size, .Body, w), mark_at(8.0, w, look.text.hit, rgb(look.color.text), .Body))
         }
-        draw_tool("near", if g.near { "All notes" } else { "Around this note" }, 140.0, g.near, look, mut v, .Graph { act: .Near })
-        draw_tool("fit", "Show all", 90.0, false, look, mut v, .Graph { act: .Fit })
-        draw_tool("close", "Close", 90.0, false, look, mut v, .Graph { act: .Close })
+        draw_tool("near", if g.near { "All notes" } else if slim { "Nearby" } else { "Around this note" }, near, g.near, look, mut v, .Graph { act: .Near })
+        draw_tool("fit", "Show all", fit, false, look, mut v, .Graph { act: .Fit })
+        draw_tool("close", "Close", close, false, look, mut v, .Graph { act: .Close })
     }
 }

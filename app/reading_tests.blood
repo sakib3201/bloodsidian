@@ -254,7 +254,7 @@ test "the button beside the tabs hides the sidebar and brings it back" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
         let s = garden()
         s.open("b.md", "", false)
-        for width in [1400.0f32, 500.0] {
+        for width in [1400.0f32, 700.0] {
             s.resize(width, 800.0)
             s.prepare()
             let w = ui.Scene.new<Msg>(width, 800.0)
@@ -268,5 +268,45 @@ test "the button beside the tabs hides the sidebar and brings it back" {
                 assert s.sidebar == want
             }
         }
+    }
+}
+
+priv fn press_at(mut s: State, mut w: ui.Scene<Msg>, mut shell: ui.FakeShell, x: f32, y: f32) {
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x, y }, draw, update)
+    w.input_with(mut s, .Up { x, y }, draw, update)
+}
+
+test "in a window as small as a phone's the sidebar lies over the note, and goes when a note is chosen" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = garden()
+        s.open("b.md", "", false)
+        s.resize(390.0, 780.0)
+        s.prepare()
+        assert s.side_width() == 0.0 && !s.shows_sidebar() && s.note_width() == 390.0 - 2.0 * s.look.space.side_slim
+        let w = ui.Scene.new<Msg>(390.0, 780.0)
+        let shell = ui.FakeShell {}
+        press_at(mut s, mut w, mut shell, 20.0, 16.0)
+        assert s.drawer && s.sidebar
+        // Beside it, and with Escape.
+        press_at(mut s, mut w, mut shell, 380.0, 400.0)
+        assert !s.drawer && s.path() == "b.md"
+        send(mut s, .Sidebar)
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, update)
+        assert !s.drawer
+        // A folder keeps it open, a note closes it.
+        send(mut s, .Sidebar)
+        let row = 0u64
+        for i in 0..s.tree.rows.len() { if s.tree.entries[s.tree.rows[i]].path == "a.md" { row = i } }
+        send(mut s, .Row { row: 0, tab: false })
+        assert s.drawer
+        send(mut s, .Row { row: 0, tab: false })
+        send(mut s, .Row { row, tab: false })
+        assert !s.drawer && s.path() == "a.md"
+        s.resize(1200.0, 800.0)
+        assert s.side_width() > 0.0
     }
 }
