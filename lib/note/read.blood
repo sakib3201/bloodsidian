@@ -21,6 +21,11 @@ priv fn front_end(src: str) -> u64 {
 
 priv struct Reader {
     blocks: Vec<Block> = []
+    groups: Vec<Group> = []
+    /// The quotes and callouts that are open, outermost first.
+    within: Vec<u64> = []
+    /// True until the innermost open quote gets its first block.
+    fresh: bool = false
     front: u64 = 0
     depth: u64 = 0
     quote: u64 = 0
@@ -29,12 +34,18 @@ priv struct Reader {
     item: Option<md.Span> = .None
 }
 
+priv fn Reader.innermost(r: Reader) -> Option<u64> {
+    if r.within.is_empty() { .None } else { .Some(r.within[r.within.len() - 1]) }
+}
+
 priv fn Reader.put(mut r: Reader, move b: Block, src: md.Span) {
     b.start = src.start + r.front
     b.end = src.end + r.front
     b.depth = r.depth
     b.quote = r.quote
+    b.group = r.innermost()
     b.marker = r.marker
+    r.fresh = false
     r.marker = .None
     r.item = .None
     r.blocks.push(move b)
@@ -43,6 +54,135 @@ priv fn Reader.put(mut r: Reader, move b: Block, src: md.Span) {
 /// An item with nothing in it still gets a line of its own.
 priv fn Reader.close_item(mut r: Reader) {
     if r.item is .Some(src) { r.put(Block { kind: .Para, start: 0, end: 0, tight: true }, src) }
+}
+
+/// Cuts ` ^name` off the end of a paragraph and returns the name.
+priv fn cut_id(raw: view str) -> (view str, str) {
+    let text = raw.trim_end_view()
+    let at = text.len()
+    while at > 0 && (std.text.is_ascii_alnum(text.byte(at - 1)) || text.byte(at - 1) == '-') { at -= 1 }
+    if at == 0 || at == text.len() || text.byte(at - 1) != '^' { return (raw, "") }
+    let alone = at == 1 || text.byte(at - 2) == ' ' || text.byte(at - 2) == '\n'
+    if alone { (raw[0..at - 1], text[at..text.len()].clone()) } else { (raw, "") }
+}
+
+/// Something shown in place, found in a paragraph's source at `start..end`.
+priv struct Shown { start: u64, end: u64, target: str, label: str, info: str }
+
+priv fn next_of(s: view str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
+
+/// The next `![[target]]` or `![label](address)` at or after `from`, outside inline code.
+priv fn next_shown(s: view str, from: u64) -> Option<Shown> {
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '`' {
+            let n: u64 = 0
+            while i + n < s.len() && s.byte(i + n) == '`' { n += 1 }
+            let ticks = s[i..i + n].clone()
+            i = match next_of(s, ticks, i + n) { .Some(e) => e + n, .None => i + n }
+            continue
+        }
+        if c != '!' || i + 1 >= s.len() || s.byte(i + 1) != '[' { i += 1; continue }
+        let wiki = i + 2 < s.len() && s.byte(i + 2) == '['
+        if wiki && next_of(s, "]]", i + 3) is .Some(e) {
+            let inside = s[i + 3..e].clone()
+            let bar = next_of(inside, "|", 0) ?? inside.len()
+            let target = inside[0..bar].trim()
+            if !target.is_empty() && !inside.contains("\n") {
+                let label = if bar < inside.len() { inside[bar + 1..inside.len()].trim() } else { "" }
+                return .Some(Shown { start: i, end: e + 2, target, label: label.clone(), info: label })
+            }
+        }
+        if !wiki && next_of(s, "](", i + 2) is .Some(mid) && next_of(s, ")", mid) is .Some(e) {
+            let label = s[i + 2..mid].clone()
+            let address = s[mid + 2..e].trim()
+            // A title may follow the address: ![label](address "title").
+            if next_of(address, " \"", 0) is .Some(q) { address = address[0..q].trim() }
+            if address.starts_with("<") && address.ends_with(">") { address = address[1..address.len() - 1].clone() }
+            if !address.is_empty() && !label.contains("\n") && !address.contains("\n") {
+                let info = match next_of(label, "|", 0) { .Some(b) => label[b + 1..label.len()].trim(), .None => "" }
+                return .Some(Shown { start: i, end: e + 1, target: address, label, info })
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// `[!warning]- Title`: the type, whether it folds, whether it starts open, and where the title starts.
+priv fn callout_head(line: view str) -> Option<(str, bool, bool, u64)> {
+    if !line.starts_with("[!") { return .None }
+    let .Some(end) = next_of(line, "]", 2) else { return .None }
+    let style = std.text.lower(line[2..end].clone())
+    if next_of(style, "|", 0) is .Some(bar) { style = style[0..bar].clone() }
+    if style.trim().is_empty() { return .None }
+    let at = end + 1
+    let sign: u8 = if at < line.len() { line.byte(at) } else { ' ' }
+    let folds = sign == '-' || sign == '+'
+    .Some((style.trim(), folds, sign != '-', if folds { at + 1 } else { at }))
+}
+
+/// "made-up-type" becomes "Made up type".
+priv fn title_of(style: str) -> str {
+    let words = style.replace("-", " ")
+    "${std.text.upper(words[0..1].clone())}${words[1..words.len()]}"
+}
+
+/// The source range of a paragraph's text from `from` to `to`. Its first and last piece reach to the paragraph's own ends.
+priv fn piece(b: md.Batch, span: md.Span, src: md.Span, from: u64, to: u64, last: u64) -> md.Span {
+    let s = b.source_span(md.Span { start: span.start + from, end: span.start + to })
+    let start = if from == 0 { src.start } else { std.num.max(s.start, src.start) }
+    md.Span { start, end: if to >= last { src.end } else { std.num.min(s.end, src.end) } }
+}
+
+/// Reads a paragraph: it may open a callout, carry a `^name`, and hold embeds, which become blocks of their own.
+priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlines, tight: bool, src: md.Span) {
+    let whole = std.text.from_utf8_lossy(span.slice(b.text))
+    // Broken letters would shift every position, so such text is kept in one piece.
+    if whole.len() != span.end - span.start {
+        let t = read_inline(mut inl, span.slice(b.text), false)
+        r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight }, src)
+        return
+    }
+    let at: u64 = 0
+    if r.fresh && callout_head(whole) is .Some((style, folds, open, title)) {
+        let line = next_of(whole, "\n", 0) ?? whole.len()
+        let words = whole[std.num.min(title, line)..line].trim()
+        let t = read_inline(mut inl, if words.is_empty() { title_of(style) } else { words }, false)
+        if r.innermost() is .Some(g) { r.groups[g].kind = .Callout { style, folds, open } }
+        let used = b.source_span(md.Span { start: span.start, end: span.start + line })
+        r.put(Block { kind: .Title, start: 0, end: 0, text: move t }, md.Span { start: src.start, end: std.num.min(used.end, src.end) })
+        at = std.num.min(line + 1, whole.len())
+        if at == whole.len() { return }
+    }
+    let (kept, id) = cut_id(whole)
+    let end = std.num.max(kept.len(), at)
+    if !id.is_empty() && whole[at..end].trim_view().is_empty() {
+        // A name on a line of its own belongs to the block before it.
+        if !r.blocks.is_empty() && r.item is .None {
+            let last = r.blocks.len() - 1
+            r.blocks[last].id = id
+            return
+        }
+    }
+    let first = r.blocks.len()
+    loop {
+        let shown = next_shown(whole[0..end], at)
+        let stop = match shown { .Some(s) => s.start, .None => end }
+        if !whole[at..stop].trim_view().is_empty() || (shown is .None && r.blocks.len() == first) {
+            let t = read_inline(mut inl, whole[at..stop].trim_view(), false)
+            r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight }, piece(b, span, src, at, stop, end))
+        }
+        let .Some(s) = shown else { break }
+        let label = if s.label.is_empty() || s.label == s.info { s.target.clone() } else { s.label.clone() }
+        let link = Inline { start: 0, end: label.len(), link: .Note { target: s.target.clone() } }
+        r.put(Block { kind: .Embed, start: 0, end: 0, text: Text { plain: label, marks: [link] }, target: s.target, info: s.info, tight }, piece(b, span, src, s.start, s.end, end))
+        at = s.end
+        if whole[at..end].trim_view().is_empty() { break }
+    }
+    if !id.is_empty() && r.blocks.len() > first { r.blocks[first].id = id }
 }
 
 priv fn code_text(bytes: [u8]) -> Text {
@@ -73,8 +213,19 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
     for i in 0..b.events.len {
         let src = b.sources[i]
         match b.events[i] {
-            .Quote { count } => { r.quote += count }
-            .EndQuote { count } => { r.quote -= count }
+            .Quote { count } => {
+                for _ in 0..count {
+                    r.groups.push(Group { kind: .Quote, parent: r.innermost(), depth: r.depth })
+                    r.within.push(r.groups.len() - 1)
+                }
+                r.quote += count
+                r.fresh = true
+            }
+            .EndQuote { count } => {
+                r.within.truncate(r.within.len() - std.num.min(count, r.within.len()))
+                r.quote -= count
+                r.fresh = false
+            }
             .Item { kind, task, .. } => {
                 r.close_item()
                 r.depth += 1
@@ -97,19 +248,19 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
                 let t = read_inline(mut inl, text.slice(b.text), false)
                 r.put(Block { kind: .Heading { level }, start: 0, end: 0, text: move t }, src)
             }
-            .Para { text, .. } => {
-                let t = read_inline(mut inl, text.slice(b.text), false)
-                r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight: md.is_tight_para(b.events, i) }, src)
-            }
+            .Para { text, .. } => r.para(b, text, mut inl, md.is_tight_para(b.events, i), src)
             .Rule => r.put(Block { kind: .Rule, start: 0, end: 0 }, src)
             .Code { info, text } => {
                 let word = std.text.from_utf8_lossy(info.slice(b.text)).trim()
-                r.put(Block { kind: .Code, start: 0, end: 0, text: code_text(text.slice(b.text)), info: word }, src)
+                let code = code_text(text.slice(b.text))
+                colour_code(mut code, word)
+                r.put(Block { kind: .Code, start: 0, end: 0, text: move code, info: word }, src)
             }
             .Raw { text } => r.put(Block { kind: .Html, start: 0, end: 0, text: code_text(text.slice(b.text)) }, src)
             .Table { text, layout } => {
                 let cells = read_table(mut inl, b, text.slice(b.text), layout)
-                r.put(Block { kind: .Table { cols: layout.end - layout.start }, start: 0, end: 0, cells: move cells }, src)
+                let aligns = [match c.align { .Right => Align.Right, .Center => Align.Center, _ => Align.Left } for c in b.columns[layout.start..layout.end]]
+                r.put(Block { kind: .Table { cols: layout.end - layout.start }, start: 0, end: 0, cells: move cells, aligns }, src)
             }
         }
     }
@@ -120,5 +271,5 @@ pub fn read(src: str) -> Note {
     let front = front_end(src)
     let r = Reader { front }
     md.parse_events(src[front..src.len()], .Gfm) { b, mut inl => r.take(b, mut inl) }
-    Note { blocks: move r.blocks, front }
+    Note { blocks: move r.blocks, groups: move r.groups, front }
 }

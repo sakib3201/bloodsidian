@@ -1,0 +1,119 @@
+/// Colours for code. Blood's `syntax` package knows ten languages; Go and PHP are read here.
+namespace note
+
+priv fn tone_of(t: syntax.Tone) -> Tone {
+    match t {
+        .Keyword => .Keyword
+        .StringLit => .Quoted
+        .Comment => .Comment
+        .Type => .Type
+        .Addition => .Added
+        .Deletion => .Removed
+        _ => .Plain
+    }
+}
+
+priv struct Paint { marks: Vec<Inline> = [] }
+
+priv fn Paint.add(mut p: Paint, start: u64, end: u64, tone: Tone) {
+    if tone is .Plain || start >= end { return }
+    if !p.marks.is_empty() {
+        let last = p.marks.len() - 1
+        if p.marks[last].end == start && p.marks[last].tone == tone {
+            p.marks[last].end = end
+            return
+        }
+    }
+    p.marks.push(Inline { start, end, tone })
+}
+
+/// Marks what is what in a code block. A language nobody here knows stays plain.
+fn colour_code(mut text: Text, info: str) {
+    // `go title=x` and `{.go}` both mean Go.
+    let name = std.text.lower(info.split(" ")[0]).replace("{", "").replace("}", "").replace(".", "")
+    let p = Paint {}
+    match small_language(name) {
+        .Some(lang) => lang.read(text.plain, mut p)
+        .None => {
+            if syntax.lang_from_name(name) is .Plain { return }
+            let lexer = syntax.start(name)
+            let at: u64 = 0
+            for line in text.plain.lines() {
+                let spans: Vec<syntax.Span> = []
+                syntax.lex_line(mut lexer, line, mut spans)
+                for s in spans {
+                    let tone = tone_of(s.tone)
+                    // In a diff only the sign is coloured. The line gets a ground instead.
+                    let end = if tone is .Added || tone is .Removed { s.start + 1 } else { s.end }
+                    p.add(at + s.start, at + end, tone)
+                }
+                at += line.len() + 1
+            }
+        }
+    }
+    text.marks = move p.marks
+}
+
+/// A language that needs only its words, comments and strings.
+priv struct Small { keywords: Vec<str>, types: Vec<str>, hash: bool, raw: bool }
+
+priv fn small_language(name: str) -> Option<Small> {
+    if name == "go" || name == "golang" {
+        return .Some(Small {
+            keywords: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false iota".split(" ")
+            types: "any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr".split(" ")
+            hash: false, raw: true
+        })
+    }
+    if name == "php" {
+        return .Some(Small {
+            keywords: "abstract and as break case catch class clone const continue declare default do echo else elseif empty enum extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield null true false self parent".split(" ")
+            types: "array bool callable float int iterable mixed never object string void".split(" ")
+            hash: true, raw: false
+        })
+    }
+    .None
+}
+
+priv fn word_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c >= 128 }
+
+/// Where the string that opens at `at` ends. Without `lines` it stops at the end of its line.
+priv fn string_end(s: str, at: u64, escapes: bool, lines: bool) -> u64 {
+    let quote = s.byte(at)
+    let i = at + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == quote { return i + 1 }
+        if c == '\n' && !lines { return i }
+        i += if c == '\\' && escapes { 2 } else { 1 }
+    }
+    s.len()
+}
+
+priv fn Small.read(lang: Small, s: str, mut p: Paint) {
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { ' ' }
+        let start = i
+        if (c == '/' && next == '/') || (c == '#' && lang.hash && next != '[') {
+            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+            p.add(start, i, .Comment)
+        } else if c == '/' && next == '*' {
+            i = match find_from(s, "*/", i + 2) { .Some(e) => e + 2, .None => s.len() }
+            p.add(start, i, .Comment)
+        } else if c == '"' || c == '\'' || (c == '`' && lang.raw) {
+            i = string_end(s, i, c != '`', c == '`' || lang.hash)
+            p.add(start, i, .Quoted)
+        } else if word_byte(c) {
+            while i < s.len() && word_byte(s.byte(i)) { i += 1 }
+            let before: u8 = if start > 0 { s.byte(start - 1) } else { ' ' }
+            // `$list` and `x.type` are names, not keywords.
+            if before == '$' || before == '.' || before == '>' { continue }
+            let word = s[start..i].clone()
+            if lang.keywords.contains(word) { p.add(start, i, .Keyword) } else if lang.types.contains(word) { p.add(start, i, .Type) }
+        } else {
+            i += 1
+        }
+    }
+}

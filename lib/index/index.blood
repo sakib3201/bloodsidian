@@ -1,0 +1,132 @@
+namespace index
+
+/// Every file a link may lead to. A file is known by its place in the list given to `Index.new`.
+pub struct Index { paths: Vec<str> = [], by_name: std.Map<str, Vec<u64>> = std.Map.new() }
+
+/// Where a link leads: `name` of a file, and `part` of it, such as a heading or `^name`. Both may be empty.
+@derive(Eq, Show)
+pub struct Target { name: str, part: str = "" }
+
+/// What a web address or path in a link means.
+@derive(Eq, Show)
+pub enum Aim {
+    /// Safe to hand to the browser or the mail program.
+    Web { url: str }
+    /// A place in the vault.
+    File { target: Target }
+    /// Another kind of address, such as `file:` or `javascript:`. It is never opened.
+    Refused { scheme: str }
+}
+
+/// The name as links compare it: lower case, and without `.md`.
+priv fn key_of(path: str) -> str {
+    let low = std.text.lower(path)
+    if low.ends_with(".md") { low[0..low.len() - 3].clone() } else { low }
+}
+
+priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "" }
+
+pub fn Index.new(paths: Vec<str>) -> Index {
+    let x = Index { paths: paths.clone() }
+    for i in 0..paths.len() { x.by_name.push_entry(key_of(last_part(paths[i])), i) }
+    x
+}
+
+/// Removes `.` and `..` from a path. Empty when it would leave the vault.
+priv fn tidy(path: str) -> str {
+    let out: Vec<str> = []
+    for p in path.split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p == ".." { if out.is_empty() { return "" }
+            out.truncate(out.len() - 1)
+        } else { out.push(p.clone()) }
+    }
+    std.text.join(out, "/")
+}
+
+/// Whether `path` ends with the whole folders and name of `want`.
+priv fn ends_in(path: str, want: str) -> bool { path == want || path.ends_with("/$want") }
+
+/// The file that `name` means in a link inside the file `from`.
+/// A full path wins, then a path that starts at `from`'s folder. Otherwise the end of the path must match, and of
+/// several matches the one in `from`'s folder wins, then the one in the fewest folders, then the first in the alphabet.
+pub fn Index.find(x: Index, name: str, from: str) -> Option<u64> {
+    let want = key_of(tidy(name))
+    let beside = key_of(tidy("${folder_of(from)}/$name"))
+    let last = last_part(if want.is_empty() { beside } else { want })
+    let all = x.by_name.lookup(last) ?? return .None
+    for i in all { if key_of(x.paths[i]) == want { return .Some(i) } }
+    for i in all { if key_of(x.paths[i]) == beside { return .Some(i) } }
+    if want.is_empty() || name.starts_with("../") || name.starts_with("./") { return .None }
+    let home = folder_of(from)
+    let best: Option<u64> = .None
+    for i in all {
+        if !ends_in(key_of(x.paths[i]), want) { continue }
+        if best is .Some(b) && !x.comes_first(i, b, home) { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+priv fn Index.comes_first(x: Index, a: u64, b: u64, home: str) -> bool {
+    let a_home = folder_of(x.paths[a]) == home
+    let b_home = folder_of(x.paths[b]) == home
+    if a_home != b_home { return a_home }
+    let a_deep = x.paths[a].count("/")
+    let b_deep = x.paths[b].count("/")
+    if a_deep != b_deep { a_deep < b_deep } else { x.paths[a] < x.paths[b] }
+}
+
+/// Splits `note#heading` or `note#^name`.
+pub fn split_target(target: str) -> Target {
+    let at = target.find_byte_from(0, |c: u8| c == '#') ?? return Target { name: target.trim() }
+    Target { name: target[0..at].trim(), part: target[at + 1..target.len()].trim() }
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { .Some(c - '0') } else if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else if c >= 'A' && c <= 'F' { .Some(c - 'A' + 10) } else { .None }
+}
+
+/// Turns `%20` and the like back into letters.
+priv fn decode(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 2 < s.len() && hex(s.byte(i + 1)) is .Some(a) && hex(s.byte(i + 2)) is .Some(b) {
+            out.push(a * 16 + b)
+            i += 3
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    try { std.text.from_utf8(out)? } catch { std.Malformed { .. } => s.clone() }
+}
+
+/// The scheme of an address, in lower case, such as `https`. One letter is a drive or a slip, not a scheme.
+priv fn scheme_of(url: str) -> str {
+    let i: u64 = 0
+    while i < url.len() {
+        let c = url.byte(i)
+        if c == ':' { return if i > 1 { std.text.lower(url[0..i].clone()) } else { "" } }
+        if !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') { return "" }
+        i += 1
+    }
+    ""
+}
+
+/// Decides what the address of a Markdown link means.
+pub fn aim_of(address: str) -> Aim {
+    let url = address.trim()
+    let scheme = scheme_of(url)
+    if scheme == "http" || scheme == "https" || scheme == "mailto" {
+        for i in 0..url.len() { if url.byte(i) < 33 || url.byte(i) == 127 { return .Refused { scheme } } }
+        return .Web { url }
+    }
+    if !scheme.is_empty() { return .Refused { scheme } }
+    if url.starts_with("//") { return .Refused { scheme: "//" } }
+    .File { target: split_target(decode(url)) }
+}

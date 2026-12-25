@@ -1,0 +1,87 @@
+/// What surrounds the note: the vault's name, the tabs, and the section list.
+namespace bloodsidian
+
+/// Movement as the look asks for it: a fast start and a soft stop.
+pub fn gentle(look: theme.Theme) -> ui.motion.Spring { ui.motion.Spring { duration: look.motion.gentle, bounce: 0.0 } }
+
+/// A small text button.
+priv fn draw_tool(key: str, label: str, w: f32, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let c = look.color
+    let size = look.text.small
+    let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(size.line), style }) { mut v =>
+        let _ = v.paint_text(label, mark_to(0.0, w, size, rgb(if on { c.text } else { c.muted }), .Body, .Center))
+        v.on_click(move msg)
+    }
+}
+
+/// The vault's name and the quick open button, above the tree.
+pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let size = look.text.vault
+    let tool: f32 = 84.0
+    v.row("vault", ui.Box { h: .Fixed(size.line + look.space.vault_gap) }) { mut v =>
+        v.stack("name", ui.Box { w: .Fixed(width - tool), h: .Fixed(size.line) }) { mut v =>
+            let _ = v.paint_text(s.title, mark_at(look.space.row_corner * 2.0, width - tool - 12.0, size, rgb(look.color.text), .Bold))
+        }
+        draw_tool("quick", "Quick open", tool, false, look, mut v, .QuickOpen)
+    }
+}
+
+/// How wide each tab is. They all shrink alike when there is no room.
+pub fn tab_width(room: f32, count: u64, look: theme.Theme) -> f32 {
+    std.num.clamp(room / std.num.max(count, 1).to_f32() - look.space.tab_gap, 40.0, look.space.tab_max)
+}
+
+pub fn draw_tabs(s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let tool: f32 = 76.0
+    let room = s.width - s.side_width() - 2.0 * sp.tab_gap - tool
+    v.row("tabs", ui.Box { h: .Fixed(sp.tabs), pad: ui.Insets { left: sp.tab_gap, top: sp.tight, right: sp.sidebar_pad } }) { mut v =>
+        v.row("list", ui.Box { h: .Fill, gap: sp.tab_gap }) { mut v =>
+            for i in 0..s.tabs.len() {
+                let on = i == s.active
+                let title = file_title(s.tabs[i].path)
+                let w = std.num.min(tab_width(room, s.tabs.len(), look), s.title_width(title) + 2.0)
+                let size = look.text.tab
+                v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
+                    let _ = v.paint_text(title, mark_at(0.0, w, size, rgb(if on { c.text } else { c.muted }), .Body))
+                    let line = if on { sp.tab_line } else { sp.rule }
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: size.line, w, h: line }, fill: rgb(if on { c.blue } else { c.strong_rule }) })
+                    v.on_click(.Tab { at: i })
+                }
+            }
+        }
+        if s.may_show_sections() { draw_tool("sections", "Sections", tool, s.sections, look, mut v, .Sections) }
+    }
+}
+
+/// The headings of the open note.
+pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let sp = look.space
+    let all = s.reader.sections()
+    let now = s.reader.section_now(all, look)
+    let size = look.text.section
+    let pad = v.style(ui.Style { pad: ui.Insets { top: sp.jump, right: sp.sidebar_pad, bottom: sp.jump } })
+    v.scroll("sections", ui.Box { w: .Fixed(sp.sections), h: .Fill, style: pad }) { mut v =>
+        for i in 0..all.len() {
+            let (block, level, name) = all[i].clone()
+            let on = now is .Some(n) && n == i
+            let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(look.color.panel)), transition: .Curve(gentle(look)), animate: true })
+            v.stack("s$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+                let x = sp.row_corner * 2.0 + (std.num.min(level, 5) - 1).to_f32() * sp.sidebar_pad
+                let mark = mark_at(x, sp.sections - sp.sidebar_pad - x - 4.0, size, rgb(if on { look.color.link } else { look.color.muted }), .Body)
+                let _ = v.paint_text(name, mark)
+                v.on_click(.Section { block })
+            }
+        }
+        if all.is_empty() {
+            v.stack("none", ui.Box { h: .Fixed(size.line) }) { mut v =>
+                let _ = v.paint_text("No headings.", mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
+            }
+        }
+    }
+}

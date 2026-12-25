@@ -5,13 +5,14 @@ priv fn put(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write(path, std.bytes.of_str("# x\n"))?
 }
 
-priv fn shown(all: Vec<Entry>) -> Vec<str> { ["${e.depth} ${e.path}" for e in all] }
+priv fn shown(all: Listing) -> Vec<str> { ["${e.depth} ${e.path}" for e in all.entries] }
 
 test "folders come first, then names, ignoring case, and hidden or other files are left out" {
     provide { std.sys.MemFs, Files.Disk } {
         for p in ["/v/b.md", "/v/A.md", "/v/.hidden.md", "/v/.obsidian/x.md", "/v/pic.png", "/v/zoo/n.md", "/v/Den/deep/c.MD"] { put(p)? }
         assert shown(list_all("/v")) == ["0 Den", "1 Den/deep", "2 Den/deep/c.MD", "0 zoo", "1 zoo/n.md", "0 A.md", "0 b.md"]
-        assert list_all("/v")[2].name == "c"
+        assert list_all("/v").entries[2].name == "c"
+        assert list_all("/v").pictures == ["pic.png"]
     }
 }
 
@@ -24,14 +25,17 @@ test "a link that leaves the vault is not followed" {
         std.sys.Fs.symlink("/v2/t.md", "/v/near.md")?
         std.sys.Fs.symlink("/v/a.md", "/v/in.md")?
         std.sys.Fs.symlink("/secret", "/v/folder")?
+        put("/secret/p.png")?
+        std.sys.Fs.symlink("/secret/p.png", "/v/p.png")?
         assert shown(list_all("/v")) == ["0 a.md", "0 in.md"]
+        assert list_all("/v").pictures.is_empty()
     }
 }
 
 test "a vault that cannot be listed becomes an entry with an error" {
     provide { std.sys.MemFs, Files.Disk } {
         let all = list_all("/nowhere")
-        assert all.len() == 1 && all[0].error == "it no longer exists"
+        assert all.entries.len() == 1 && all.entries[0].error == "it no longer exists"
     }
 }
 
@@ -44,4 +48,17 @@ test "reading says why a note cannot be shown" {
         assert read_note("/v", "bad.md") == .Err(.NotText)
         assert read_note("/v", "gone.md") == .Err(.Missing { why: "it no longer exists" })
     }
+}
+
+test "a burst of changes becomes one refresh, and a long one does not wait for ever" {
+    let b = Burst {}
+    assert !b.is_due(0)
+    for i in 0..500 {
+        b.add("n$i.md", i * 1_000_000)
+        assert !b.is_due(i * 1_000_000)
+    }
+    assert !b.is_due(550_000_000) && b.is_due(650_000_000)
+    assert b.take().len() == 500 && !b.is_due(900_000_000)
+    for i in 0..100 { b.add("same.md", i * 50_000_000) }
+    assert b.is_due(1_000_000_000) && b.take() == ["same.md"]
 }

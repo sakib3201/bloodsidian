@@ -10,6 +10,8 @@ pub struct Tree {
     /// The row the arrow keys are on.
     cursor: u64 = 0
     list: ui.VList
+    /// The folder that was opened last. Its rows glide in.
+    opened: Option<u64> = .None
 }
 
 @derive(Copy, Eq, Show)
@@ -48,7 +50,29 @@ pub fn Tree.fit(mut t: Tree, row: f32, view: f32) {
 
 pub fn Tree.toggle(mut t: Tree, entry: u64) {
     t.open[entry] = !t.open[entry]
+    t.opened = if t.open[entry] { .Some(entry) } else { .None }
     t.show_rows()
+}
+
+/// The paths of the open folders.
+pub fn Tree.open_folders(t: Tree) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..t.open.len() { if t.open[i] { out.push(t.entries[i].path.clone()) } }
+    out
+}
+
+/// Opens these folders, and no others.
+pub fn Tree.set_open(mut t: Tree, folders: Vec<str>) {
+    let known: std.Map<str, bool> = std.Map.new()
+    for f in folders { known.insert(f.clone(), true) }
+    for i in 0..t.open.len() { t.open[i] = t.entries[i].kind is .Folder && known.contains(t.entries[i].path) }
+    t.show_rows()
+}
+
+/// Whether `entry` lies in the folder that was just opened.
+priv fn Tree.is_fresh(t: Tree, entry: u64) -> bool {
+    let .Some(f) = t.opened else { return false }
+    entry > f && f < t.entries.len() && t.entries[entry].path.starts_with("${t.entries[f].path}/")
 }
 
 /// The row that shows `entry`, if its folders are open.
@@ -108,12 +132,12 @@ pub fn draw_tree(t: Tree, open: Option<u64>, width: f32, look: theme.Theme, mut 
         for r in at.first..at.end {
             let i = t.rows[r]
             let here = open is .Some(o) && o == i
-            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor, width, look, mut v)
+            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor, t.is_fresh(i), width, look, mut v)
         }
     }
 }
 
-priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, width: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, fresh: bool, width: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     let c = look.color
     let size = look.text.sidebar
     let folder = e.kind is .Folder
@@ -123,10 +147,12 @@ priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: 
         hover_bg: .Some(rgb(if here { c.blue } else { c.panel }))
         border_w: if cursor && !here { 1.0 } else { 0.0 }
         border: if cursor && !here { .Some(rgb(c.rule)) } else { .None }
+        transition: .Curve(gentle(look)), animate: true
+        fade_enter: fresh, enter_dy: if fresh { -look.space.quick_drop } else { 0.0 }
     })
     let ink = if here { c.on_blue } else if folder && open { c.text } else { c.muted }
     let face: rich.Face = if here || folder { .Bold } else { .Body }
-    v.stack("r$row", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+    v.stack("r${e.path}", ui.Box { h: .Fixed(size.line), style }) { mut v =>
         let left = look.space.row_corner * 2.0 + e.depth.to_f32() * look.space.row_indent
         let text = left + look.space.row_indent
         if folder {
@@ -134,11 +160,27 @@ priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: 
         }
         let name = if e.error.is_empty() { e.name.clone() } else { "${e.name} (${e.error})" }
         let _ = v.paint_text(name, mark_at(text, std.num.max(width - text, 1.0), size, rgb(ink), face))
-        v.on_click(.Row { row })
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => .Take
+            .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) { .Send(.Row { row, tab: e.mods.cmd }) } else { .Take }
+            _ => .Pass
+        }
     }
 }
 
+/// Whether a press ended on the thing where it began. `x` and `y` are measured from its corner.
+fn is_inside(x: f32, y: f32, r: ui.Rect) -> bool { x >= 0.0 && x < r.w && y >= 0.0 && y < r.h }
+
 /// Where one line of text goes in a row: `x` from the left and `w` wide. Text that is too long gets an ellipsis.
 fn mark_at(x: f32, w: f32, size: theme.TextSize, color: ui.Color, face: rich.Face) -> ui.PaintText {
-    ui.PaintText { at: ui.Rect { x, y: 0.0, w, h: size.line }, color, font: font(face, size.size) }
+    mark_to(x, w, size, color, face, .Left)
+}
+
+/// The same, with the text to one side or in the middle.
+fn mark_to(x: f32, w: f32, size: theme.TextSize, color: ui.Color, face: rich.Face, align: ui.TextAlign) -> ui.PaintText {
+    // Blood wraps text, from the top and to the left, in a box that has room for two lines.
+    let h = std.num.min(size.line, size.size * 1.5)
+    ui.PaintText { at: ui.Rect { x, y: (size.line - h) / 2.0, w, h }, color, font: ui.Font.aligned(size.size, slot(face), align) }
 }

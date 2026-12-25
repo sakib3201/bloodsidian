@@ -2,21 +2,38 @@
 namespace note
 
 @derive(Copy, Eq, Show)
-pub struct Style { bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false }
+pub struct Style { bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false, mark: bool = false }
+
+/// What a stretch of code is, for its colour.
+@derive(Copy, Eq, Show)
+pub enum Tone { Plain, Keyword, Quoted, Comment, Type, Added, Removed }
 
 @derive(Eq, Show)
-pub enum Link { None, Web { url: str }, Note { target: str } }
+pub enum Link {
+    None, Web { url: str }, Note { target: str }
+    /// Leads nowhere: the note does not exist, or the address is not safe to open. The app sets this, not `read`.
+    Missing
+}
 
 /// A stretch of `Text.plain`, from `start` up to `end` in bytes, that looks special or leads somewhere.
 @derive(Eq, Show)
-pub struct Inline { start: u64, end: u64, style: Style = Style {}, link: Link = .None }
+pub struct Inline { start: u64, end: u64, style: Style = Style {}, link: Link = .None, tone: Tone = .Plain }
 
 /// Text without its Markdown marks. `marks` are in order and do not overlap.
 @derive(Eq, Show)
 pub struct Text { plain: str = "", marks: Vec<Inline> = [] }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Para, Heading { level: u64 }, Code, Html, Rule, Table { cols: u64 } }
+pub enum Kind {
+    Para, Heading { level: u64 }, Code, Html, Rule, Table { cols: u64 }
+    /// The title line of a callout.
+    Title
+    /// Another note, a part of one, or an image, shown in place. `Block.target` names it.
+    Embed
+}
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
 
 /// What stands in front of a list item's first block.
 @derive(Copy, Eq, Show)
@@ -31,7 +48,11 @@ pub struct Block {
     text: Text = Text {}
     /// A table's cells, row by row, the head first.
     cells: Vec<Text> = []
-    /// The word after a code fence, such as `go`.
+    /// How each column of a table is aligned.
+    aligns: Vec<Align> = []
+    /// What an embed shows: a link target or an address.
+    target: str = ""
+    /// The word after a code fence, such as `go`, or the width given for an image.
     info: str = ""
     marker: Marker = .None
     /// How many lists and quotes the block is in.
@@ -39,8 +60,25 @@ pub struct Block {
     quote: u64 = 0
     /// In a list without blank lines between its items.
     tight: bool = false
+    /// The name in `^name`, which links can point to.
+    id: str = ""
+    /// The innermost quote, callout or embedded note the block is in.
+    group: Option<u64> = .None
 }
+
+@derive(Eq, Show)
+pub enum GroupKind {
+    Quote
+    /// `style` is Obsidian's type in lower case, such as `warning`.
+    Callout { style: str, folds: bool, open: bool }
+    /// Blocks that come from another note. Their byte ranges belong to that note.
+    Embed
+}
+
+/// Something that holds blocks. `depth` counts the lists around it.
+@derive(Eq, Show)
+pub struct Group { kind: GroupKind, parent: Option<u64> = .None, depth: u64 = 0 }
 
 /// `front` is the end of the frontmatter in bytes, or 0 without one.
 @derive(Eq, Show)
-pub struct Note { blocks: Vec<Block> = [], front: u64 = 0 }
+pub struct Note { blocks: Vec<Block> = [], groups: Vec<Group> = [], front: u64 = 0 }

@@ -1,5 +1,13 @@
 abi
 ansi
+color
+fuzzy
+image
 md
+svg
+syntax
 ui
 verify
+walk
+watch
+xml

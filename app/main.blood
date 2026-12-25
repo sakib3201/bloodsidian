@@ -1,13 +1,15 @@
 /// Bloodsidian: a light, native note app. It reads a folder of Markdown notes and cannot change it.
 namespace bloodsidian
 
-fn start(args: Args, mut sh: ui.Window) -> State needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
+/// Everything `main` provides to the rest of the app.
+fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let (kind, missing) = load_fonts(mut sh, font_folder())
     for name in missing { std.sys.Stdio.eprintln("bloodsidian: font not found: $name") }
-    let s = State.new(args.root, vault.list_all(args.root), move kind, args.w, args.h)
+    let s = State.new(args.root, vault.list_all(args.root), move kind, saved.width, saved.height)
+    s.restore(saved)
     if !args.note.is_empty() {
         match s.tree.find(args.note) {
-            .Some(entry) => s.show(entry)
+            .Some(_) => s.open(args.note, "", false)
             .None => { s.reader = Reader.say("There is no note called ${args.note}.") }
         }
     }
@@ -21,41 +23,178 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
     loaded
 }
 
+/// Decodes the wanted pictures at once. For pictures and checks, which have no window loop.
+fn load_pictures_now(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, vault.Files } {
+    let jobs: Vec<str> = []
+    std.mem.swap(mut jobs, mut s.pics.jobs)
+    for path in jobs {
+        s.pics.put(load_picture(s.lib.root, path), mut sh)
+        s.reader.picture_changed(path)
+    }
+}
+
+/// The size to open with: the one asked for, or the last one.
+fn sized(args: Args, saved: state.Saved) -> state.Saved {
+    let out = saved.clone()
+    if args.w > 0.0 {
+        out.width = args.w
+        out.height = args.h
+    }
+    out
+}
+
 /// Draws the app once, off screen, and writes a PNG.
 priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
-    let sh = ui.Window.open(args.w, args.h, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    let saved = sized(args, state.Saved {})
+    let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }
     defer sh.close()
-    let s = start(args, mut sh)
+    let s = start(args, saved, mut sh)
+    s.sections = args.sections
+    // A second round, because pictures change the heights.
+    for _ in 0..3 {
+        let _ = ready(mut s, sh)
+        load_pictures_now(mut s, mut sh)
+    }
     let _ = ready(mut s, sh)
-    let scene = ui.Scene.new<Msg>(args.w, args.h)
+    let scene = ui.Scene.new<Msg>(saved.width, saved.height)
+    scene.prefer(.Instant)
+    if args.quick is .Some(text) { s.search(text) }
     let kind = scene.step_host_with(s, mut sh, draw)
     let _ = sh.present_offscreen(mut scene, kind, false)
     sh.screenshot(args.shot)
 }
 
-priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files } {
-    let sh = ui.Window.open(args.w, args.h, "Bloodsidian", .Dark, .Standard { min_w_pt: 480.0, min_h_pt: 320.0 })
+/// Wait this long before saving, so that scrolling does not write all the time.
+const SAVE_AFTER_NS: u64 = 1_000_000_000
+
+/// Runs on its own thread: decodes one picture after another until the channel closes.
+priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, root: str) needs { vault.Files } {
+    loop {
+        let path = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if done.send(load_picture(root, path)) is .Err(_) { return }
+    }
+}
+
+priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, Browser } {
+    let name = state.name_for(args.root)
+    let saved = sized(args, state.load(name))
+    let from = std.perf.now_ns()
+    let mode: ui.SurfaceMode = if args.off_screen > 0 { .Headless { scale: .Scale1x } } else { .Standard { min_w_pt: 480.0, min_h_pt: 320.0 } }
+    let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, mode)
     if !sh.is_open() { return false }
     defer sh.close()
-    let s = start(args, mut sh)
-    let w = ui.Scene.new<Msg>(args.w, args.h)
-    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
-    let open = true
-    while open && !w.quit {
-        s.resize(w.slab.v.vw, w.slab.v.vh)
-        if ready(mut s, sh) { w.invalidate() }
-        let kind = w.step_host_with(s, mut sh, draw)
-        if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
-        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
-        open = sh.poll_inputs_with(16, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
+    let s = start(args, saved, mut sh)
+    let jobs: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    let done: std.sync.Channel<Decoded> = std.sync.Channel.unbounded<Decoded>()
+    let changes: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    let root = args.root.clone()
+    scope {
+        let worker = fork { decode_pictures(jobs, done, root) }
+        // Without it the app still works; changes on disk then show when a note is opened again.
+        let eye = fork { vault.watch_vault(root, changes) }
+        run_loop(mut s, mut sh, args, name, from, jobs, done, changes)
+        jobs.close()
+        changes.close()
+        worker.join_ok()
+        let _ = eye.join_ok()
     }
+    jobs.release()
+    done.release()
+    changes.release()
     true
+}
+
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, Browser } {
+    let w = ui.Scene.new<Msg>(s.width, s.height)
+    if args.still { w.prefer(.Instant) }
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let burst = vault.Burst {}
+    let save_at: u64 = 0
+    let pointer = false
+    let shown = s.path()
+    let open = true
+    let (frames, refreshes, first) = (0u64, 0u64, 0u64)
+    while open && !w.quit {
+        if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
+        s.resize(w.slab.v.vw, w.slab.v.vh)
+        let now = std.sys.Clock.now()
+        while changes.try_recv() is .Ok(path) { burst.add(path, now) }
+        if burst.is_due(now) {
+            for path in burst.take() { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } }
+            refreshes += 1
+            s.refresh(vault.list_all(args.root))
+            w.invalidate()
+        }
+        while done.try_recv() is .Ok(d) {
+            let path = d.path.clone()
+            s.pics.put(move d, mut sh)
+            s.reader.picture_changed(path)
+            w.invalidate()
+        }
+        if ready(mut s, sh) {
+            w.invalidate()
+            let keep = s.reader.pictures()
+            s.pics.keep_only(keep, mut sh)
+            if s.path() != shown {
+                shown = s.path()
+                let _ = sh.set_title(if shown.is_empty() { "Bloodsidian" } else { "${file_title(shown)} – Bloodsidian" })
+            }
+        }
+        for path in s.pics.jobs { let _ = jobs.send(path.clone()) }
+        s.pics.jobs = []
+        run_errands(mut s, mut sh)
+        if s.over != pointer {
+            pointer = s.over
+            let _ = sh.set_cursor(if pointer { .Pointer } else { .Default })
+        }
+        let kind = w.step_host_with(s, mut sh, draw)
+        if !(kind is .Idle) {
+            let _ = if args.off_screen > 0 { sh.present_offscreen(mut w, kind, false) } else { sh.present(mut w, kind, w.wants_frame()) }
+            frames += 1
+            if first == 0 { first = std.perf.now_ns() - from }
+        }
+        if s.touched {
+            s.touched = false
+            save_at = now + SAVE_AFTER_NS
+        }
+        if save_at > 0 && now >= save_at {
+            save_at = 0
+            let _ = state.save(name, s.to_save())
+        }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        // Changes on disk and pictures arrive between events, so never wait long.
+        let wait: u64 = if w.wants_frame() { 8 } else { 50 }
+        open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
+    }
+    if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
+    if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
+}
+
+priv fn run_errands(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Browser } {
+    if !s.errands.url.is_empty() {
+        Browser.open(s.errands.url)
+        s.errands.url = ""
+    }
+    if s.errands.clip is .Some(text) {
+        let _ = sh.clipboard_write(text)
+        s.errands.clip = .None
+    }
+}
+
+/// The folder for what the app remembers. Nothing is remembered when it would lie inside the vault itself.
+priv fn state_folder(root: str) -> Option<str> needs { std.sys.Env } {
+    let base = match std.sys.Env.var_non_empty("XDG_STATE_HOME") {
+        .Some(p) => if p.starts_with("/") { p } else { return .None }
+        .None => "${std.sys.Env.var_non_empty("HOME") ?? return .None}/.local/state"
+    }
+    let folder = "$base/bloodsidian"
+    if folder == root || folder.starts_with("$root/") || root == "/" { .None } else { .Some(folder) }
 }
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = match read_args(std.os.args()) {
             .Ok(a) => a
             .Err(why) => {
@@ -63,8 +202,14 @@ pub fn main() -> u8 {
                 return 2
             }
         }
-        let ok = provide { ui.WindowHost, vault.Files.Disk, std.os.Libc } {
-            if args.check { check_vault(args) } else if args.shot.is_empty() { run_window(args) } else { take_shot(args) }
+        let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
+            args.root = vault.real_path(args.root)
+            if args.check { check_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
+                match state_folder(args.root) {
+                    .Some(folder) => provide { state.Shelf.Disk(folder) } { run_window(args) }
+                    .None => provide { state.Shelf.None } { run_window(args) }
+                }
+            }
         }
         if !ok { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
         if ok { 0 } else { 1 }

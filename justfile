@@ -18,13 +18,10 @@ build:
     mkdir -p bin
     blood build bloodsidian.main -o ./bin/bloodsidian
 
-# Run all tests
+# Run all tests, a few packages at a time
 test:
-    blood test app/
-    blood test lib/note
-    blood test lib/rich
-    blood test lib/theme
-    blood test lib/vault
+    @printf '%s\n' app lib/index lib/note lib/rich lib/state lib/theme lib/vault \
+        | xargs -P 3 -I{} sh -c 'out=$(blood test {} 2>&1) && echo "{}: $(echo "$out" | tail -1)" || { echo "{}: FAILED"; echo "$out"; exit 1; }'
 
 # Type check and lint everything we wrote, and check that it cannot change files
 check:
@@ -43,6 +40,14 @@ shot OUT NOTE="Every block.md" *ARGS: build
 # Open every note of a vault without a window, time it, and prove that nothing changed
 open-all VAULT="testdata/vault": build
     tools/open-all.sh {{quote(VAULT)}}
+
+# Run the window loop off screen while files change, and check saving and reopening
+try-loop: build
+    tools/try-loop.sh
+
+# Build a graphics library that reserves less memory (needs Rust, takes minutes)
+light-graphics:
+    tools/light-wgpu.sh
 
 # Time scrolling through a 2,000-block note, without a window
 scroll-measure: build _big-note

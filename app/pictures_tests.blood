@@ -1,0 +1,33 @@
+/// Pictures: sizes, and files that are damaged, huge or drawings.
+namespace bloodsidian
+
+priv fn why_not(path: str, bytes: [u8]) -> str { match decode(path, bytes) { .Ok(r) => "${r.w}x${r.h} of ${r.full_w}x${r.full_h}", .Err(why) => why } }
+
+/// The start of a PNG that claims to be `side` pixels wide and high.
+priv fn png_header(side: u32) -> Vec<u8> {
+    let out: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
+    for _ in 0..2 { for shift in [24u32, 16, 8, 0] { out.push(((side >> shift) & 255).to_u8()) } }
+    for b in [8u8, 6, 0, 0, 0, 0, 0, 0, 0] { out.push(b) }
+    out
+}
+
+test "a damaged or huge picture says so" {
+    assert why_not("a.png", std.bytes.of_str("not a picture")).contains("damaged")
+    assert why_not("a.png", []).contains("damaged")
+    let huge = why_not("a.png", png_header(60000).view_of())
+    assert huge.contains("too large") || huge.contains("damaged")
+    // Blood draws a cut-off drawing as an empty one.
+    assert why_not("a.svg", std.bytes.of_str("<svg")).contains(" of ")
+}
+
+test "a drawing keeps its shape when it is made smaller" {
+    assert why_not("a.svg", std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"red\"/></svg>")) == "40x20 of 40x20"
+}
+
+test "pictures follow the size in the note, and never grow past the room" {
+    assert picture_size((400.0, 200.0), "", 1000.0) == (400.0, 200.0)
+    assert picture_size((400.0, 200.0), "100", 1000.0) == (100.0, 50.0)
+    assert picture_size((400.0, 200.0), "100x90", 1000.0) == (100.0, 90.0)
+    assert picture_size((400.0, 200.0), "nonsense", 300.0) == (300.0, 150.0)
+    assert picture_size((400.0, 200.0), "99999999999999999999", 300.0) == (300.0, 150.0)
+}

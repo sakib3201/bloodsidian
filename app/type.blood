@@ -28,7 +28,7 @@ pub fn Type.drop(t: Type, base: rich.Face, base_size: f32, face: rich.Face, size
     t.rise[base.index()] * base_size - t.rise[face.index()] * size
 }
 
-const FILES: [str; 5] = ["Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf", "JetBrainsMono-Regular.ttf"]
+const FILES: [str; 6] = ["Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Italic.ttf"]
 
 /// The folder with the app's fonts: next to the program's folder.
 pub fn font_folder() -> str needs { std.sys.Fs } {

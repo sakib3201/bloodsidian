@@ -1,0 +1,57 @@
+/// A place in a note that survives edits and a change of width.
+namespace state
+
+/// `block` is the block at the top of the view and `at` a byte in its text, or a table row. The prints recognise the
+/// block, and its neighbours, after the note changed.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Spot { block: u64 = 0, at: u64 = 0, down: f32 = 0.0, print: u32 = 0, before: u32 = 0, after: u32 = 0 }
+
+/// A short number for a text. Equal texts have equal prints.
+pub fn print_of(text: str) -> u32 {
+    let h: u32 = 0x811c9dc5
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u32()).wrapping_mul(0x01000193) }
+    if h == 0 { 1 } else { h }
+}
+
+priv fn near(prints: Vec<u32>, i: u64) -> u32 { if i < prints.len() { prints[i] } else { 0 } }
+
+pub fn Spot.new(prints: Vec<u32>, block: u64, at: u64, down: f32) -> Spot {
+    Spot { block, at, down, print: near(prints, block), before: if block > 0 { near(prints, block - 1) } else { 0 }, after: near(prints, block + 1) }
+}
+
+priv fn distance(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// The index closest to `from` that holds `want`.
+priv fn closest(prints: Vec<u32>, want: u32, from: u64) -> Option<u64> {
+    if want == 0 { return .None }
+    let best: Option<u64> = .None
+    for i in 0..prints.len() {
+        if prints[i] == want && (best is .None || distance(i, from) < distance(best ?? 0, from)) { best = .Some(i) }
+    }
+    best
+}
+
+/// Where the block itself is now. Of equal blocks, such as rules, the one between the same neighbours wins.
+priv fn Spot.same_block(s: Spot, prints: Vec<u32>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_kept: u64 = 0
+    for i in 0..prints.len() {
+        if prints[i] != s.print || s.print == 0 { continue }
+        let there = Spot.new(prints, i, 0, 0.0)
+        let kept: u64 = (if there.before == s.before { 1 } else { 0 }) + (if there.after == s.after { 1 } else { 0 })
+        if best is .Some(b) && (kept < best_kept || (kept == best_kept && distance(i, s.block) >= distance(b, s.block))) { continue }
+        best = .Some(i)
+        best_kept = kept
+    }
+    best
+}
+
+/// Finds the spot again in a note whose blocks now have `prints`. A deleted block gives the place where it was.
+pub fn Spot.find_in(s: Spot, prints: Vec<u32>) -> Spot {
+    if prints.is_empty() { return Spot {} }
+    if s.same_block(prints) is .Some(i) { return Spot.new(prints, i, s.at, s.down) }
+    if closest(prints, s.after, s.block) is .Some(i) { return Spot.new(prints, i, 0, 0.0) }
+    if closest(prints, s.before, s.block) is .Some(i) { return Spot.new(prints, std.num.min(i + 1, prints.len() - 1), 0, 0.0) }
+    // The block itself was edited, or everything was.
+    Spot.new(prints, std.num.min(s.block, prints.len() - 1), 0, 0.0)
+}

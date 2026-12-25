@@ -1,0 +1,52 @@
+/// Notices when files change, with Blood's `watch`.
+namespace vault
+
+/// Collects changes until they stop, so that a git checkout causes one refresh and not hundreds.
+pub struct Burst { paths: Vec<str> = [], first_ns: u64 = 0, last_ns: u64 = 0 }
+
+/// A burst is over after this long without a change.
+const QUIET_NS: u64 = 120_000_000
+
+/// Changes that never stop are shown at least this often.
+const LONGEST_NS: u64 = 600_000_000
+
+pub fn Burst.add(mut b: Burst, path: str, now_ns: u64) {
+    if b.paths.is_empty() { b.first_ns = now_ns }
+    b.last_ns = now_ns
+    if b.paths.len() < 1000 && b.paths.contains(path) { return }
+    b.paths.push(path.clone())
+}
+
+pub fn Burst.is_due(b: Burst, now_ns: u64) -> bool {
+    !b.paths.is_empty() && (now_ns >= b.last_ns + QUIET_NS || now_ns >= b.first_ns + LONGEST_NS)
+}
+
+pub fn Burst.take(mut b: Burst) -> Vec<str> {
+    let out: Vec<str> = []
+    std.mem.swap(mut out, mut b.paths)
+    out
+}
+
+/// Sends the path of everything that changes to `out`, relative to the vault, until `out` is closed. Hidden files and
+/// folders are left out. An empty path means that too much changed to name it. `root` must be the vault's real path.
+/// False when watching is not possible. Run it as a task of its own: it waits for changes.
+pub fn watch_vault(root: str, out: std.sync.Channel<str>) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let config = watch.Config.new()
+    config.ignore.push(".*")
+    let w = try { watch.Watch.open(move config)? } catch { std.sys.IoError { .. } => return false }
+    defer watch.Watch.close(move w)
+    if w.attach(root) is .None { return false }
+    let start = root.len() + 1
+    let events: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    while !out.is_closed() {
+        let _ = try { w.next_batch(mut events, 100)? } catch { std.sys.IoError { .. } => return false }
+        for e in events { if e.path.len() > start { let _ = out.send(e.path[start..e.path.len()].clone()) } }
+        events.clear()
+        if w.take_overflow(mut lost) > 0 {
+            let _ = out.send("")
+            lost.clear()
+        }
+    }
+    true
+}

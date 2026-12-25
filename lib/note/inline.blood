@@ -9,6 +9,7 @@ priv struct Builder {
     italic: u64 = 0
     strike: u64 = 0
     link: Link = .None
+    mark: bool = false
 }
 
 priv fn Builder.add(mut b: Builder, text: [u8], code: bool) {
@@ -17,7 +18,10 @@ priv fn Builder.add(mut b: Builder, text: [u8], code: bool) {
     b.add_as(text, style, b.link.clone())
 }
 
-priv fn Builder.add_as(mut b: Builder, text: [u8], style: Style, move link: Link) {
+priv fn Builder.add_as(mut b: Builder, text: [u8], given: Style, move link: Link) {
+    if text.len == 0 { return }
+    let style = given
+    if b.mark { style.mark = true }
     let start = b.out.len()
     b.out.push_bytes(text)
     let plain = style == (Style {})
@@ -60,7 +64,8 @@ fn read_inline(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
     let b = Builder {}
     if cell { inl.parse_cell(src) { x => b.take(x) } } else { inl.parse(src) { x => b.take(x) } }
     let text = Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
-    if text.plain.contains("[[") { find_note_links(text) } else { text }
+    if text.plain.contains("[[") { text = find_note_links(text) }
+    if text.plain.contains("==") { find_highlights(text) } else { text }
 }
 
 priv fn find_from(s: str, what: str, from: u64) -> Option<u64> { try { .Some(s.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
@@ -78,14 +83,15 @@ priv fn copy_part(mut b: Builder, t: Text, from: u64, to: u64) {
         if m.end <= at || m.start >= to { continue }
         let start = std.num.max(m.start, at)
         let end = std.num.min(m.end, to)
-        if start > at { b.out.push_bytes(t.plain[at..start]) }
+        b.add_as(t.plain[at..std.num.max(start, at)], Style {}, .None)
         b.add_as(t.plain[start..end], m.style, m.link.clone())
         at = end
     }
-    if at < to { b.out.push_bytes(t.plain[at..to]) }
+    if at < to { b.add_as(t.plain[at..to], Style {}, .None) }
 }
 
-/// Turns `[[note]]` and `[[note|label]]` into links. `![[note]]` becomes one too, until notes can be embedded.
+/// Turns `[[note]]` and `[[note|label]]` into links. `![[note]]` becomes one too where
+/// it cannot be shown in place, such as in a table.
 priv fn find_note_links(t: Text) -> Text {
     let b = Builder {}
     let at: u64 = 0
@@ -117,4 +123,33 @@ priv fn find_note_links(t: Text) -> Text {
 priv fn style_at(t: Text, at: u64) -> Style {
     for m in t.marks { if m.start <= at && at < m.end { return m.style } }
     Style {}
+}
+
+/// Turns `==text==` into highlighted text. As in Obsidian, the marks must touch the text.
+priv fn find_highlights(t: Text) -> Text {
+    let b = Builder {}
+    let at: u64 = 0
+    let look: u64 = 0
+    loop {
+        let .Some(open) = find_from(t.plain, "==", look) else { break }
+        let from = open + 2
+        if from >= t.plain.len() { break }
+        let first = t.plain.byte(from)
+        if in_code(t, open) || first == ' ' || first == '=' || first == '\n' {
+            look = from
+            while look < t.plain.len() && t.plain.byte(look) == '=' { look += 1 }
+            continue
+        }
+        let end = find_from(t.plain, "==", from + 1)
+        while end is .Some(e) && (in_code(t, e) || t.plain.byte(e - 1) == ' ') { end = find_from(t.plain, "==", e + 1) }
+        let .Some(close) = end else { break }
+        copy_part(mut b, t, at, open)
+        b.mark = true
+        copy_part(mut b, t, from, close)
+        b.mark = false
+        at = close + 2
+        look = at
+    }
+    copy_part(mut b, t, at, t.plain.len())
+    Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
 }

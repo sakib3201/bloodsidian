@@ -1,0 +1,55 @@
+namespace index
+
+priv fn sample() -> Index {
+    Index.new([
+        "Home.md", "Projects/Boat/Notes.md", "Projects/Kiln/Notes.md", "Projects/Kiln/Plan.md", "a/deep/Plan.md",
+        "pics/square.png", "Notes on v1.2.md", "z/One.md", "b/One.md",
+    ])
+}
+
+priv fn found(name: str, from: str) -> str {
+    let x = sample()
+    match x.find(name, from) { .Some(i) => x.paths[i].clone(), .None => "-" }
+}
+
+test "names match as in Obsidian: any case, with or without folders and .md" {
+    assert found("home", "") == "Home.md"
+    assert found("HOME.md", "z/One.md") == "Home.md"
+    assert found("kiln/notes", "") == "Projects/Kiln/Notes.md"
+    assert found("Projects/Boat/Notes", "") == "Projects/Boat/Notes.md"
+    assert found("iln/Notes", "") == "-"
+    assert found("square.png", "") == "pics/square.png"
+    assert found("square", "") == "-"
+    assert found("Notes on v1.2", "") == "Notes on v1.2.md"
+    assert found("nothing", "") == "-"
+}
+
+test "of two notes with one name, the nearest wins, then the shallowest, then the first" {
+    assert found("Notes", "Projects/Kiln/Plan.md") == "Projects/Kiln/Notes.md"
+    assert found("Notes", "Home.md") == "Projects/Boat/Notes.md"
+    assert found("One", "Home.md") == "b/One.md"
+    assert found("Plan", "Home.md") == "Projects/Kiln/Plan.md"
+}
+
+test "paths may start at the note's own folder, and never leave the vault" {
+    assert found("../Boat/Notes.md", "Projects/Kiln/Plan.md") == "Projects/Boat/Notes.md"
+    assert found("./Notes.md", "Projects/Kiln/Plan.md") == "Projects/Kiln/Notes.md"
+    assert found("../../../Home.md", "Projects/Kiln/Plan.md") == "-"
+    assert found("../Home.md", "Projects/Kiln/Plan.md") == "-"
+}
+
+test "headings and names are split off" {
+    assert split_target("A b#C d#E") == Target { name: "A b", part: "C d#E" }
+    assert split_target("#^x") == Target { name: "", part: "^x" }
+}
+
+test "only web and mail addresses may leave the app" {
+    assert aim_of("https://e.com/a?b#c") == .Web { url: "https://e.com/a?b#c" }
+    assert aim_of("MAILTO:a@b.c") == .Web { url: "MAILTO:a@b.c" }
+    assert aim_of("javascript:alert(1)") == .Refused { scheme: "javascript" }
+    assert aim_of("file:///etc/passwd") == .Refused { scheme: "file" }
+    assert aim_of("//host/x") is .Refused
+    assert aim_of("https://e.com/a b") is .Refused
+    assert aim_of("My%20note.md#Top") == .File { target: Target { name: "My note.md", part: "Top" } }
+    assert aim_of("50%.md") == .File { target: Target { name: "50%.md" } }
+}

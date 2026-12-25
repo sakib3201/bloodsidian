@@ -1,0 +1,53 @@
+namespace state
+
+priv fn prints(names: Vec<str>) -> Vec<u32> { [print_of(n) for n in names] }
+
+test "a spot is found again after the note changed" {
+    let old = prints(["a", "b", "c", "d"])
+    let s = Spot.new(old, 2, 40, 6.0)
+    let grew = s.find_in(prints(["new", "a", "x", "b", "c", "d"]))
+    assert grew.block == 4 && grew.at == 40 && grew.down == 6.0
+    let deleted = s.find_in(prints(["a", "b", "d"]))
+    assert deleted.block == 2 && deleted.at == 0
+    let last_gone = Spot.new(old, 3, 9, 0.0).find_in(prints(["a", "b", "c"]))
+    assert last_gone.block == 2
+    assert s.find_in(prints(["q", "r"])).block == 1
+    assert s.find_in([]) == Spot {}
+}
+
+test "of equal blocks the nearest is taken" {
+    let s = Spot.new(prints(["-", "x", "-", "y", "-"]), 4, 0, 0.0)
+    assert s.find_in(prints(["n", "-", "x", "-", "y", "-"])).block == 5
+}
+
+test "what was saved comes back" {
+    provide { std.sys.MemFs, Shelf.Disk("/state") } {
+        let s = Saved {
+            width: 900.0, sections: true, tabs: ["a \"b\".md", "ü.md"], active: 1, folders: ["x/y"]
+            readings: [Reading { path: "ü.md", spot: Spot.new(prints(["k", "l"]), 1, 7, 2.5) }]
+        }
+        assert load("v") == Saved {}
+        assert save("v", s) && load("v") == s
+        // Only the one file is left, and no half-written copy.
+        assert std.sys.Fs.list("/state")?.len() == 1
+    }
+}
+
+test "a damaged file starts fresh" {
+    provide { std.sys.MemFs, Shelf.Disk("/state") } {
+        std.sys.Fs.make_dir_all("/state")?
+        for text in ["", "{", "[1]", "{\"version\":2}", "{\"width\":\"x\"}", "\u{0}\u{1}"] {
+            std.sys.Fs.write("/state/v.json", std.bytes.of_str(text))?
+            assert load("v") == Saved {}
+        }
+        std.sys.Fs.write("/state/v.json", [0xffu8, 0xfeu8])?
+        assert load("v") == Saved {}
+        std.sys.Fs.write("/state/v.json", std.bytes.of_str("{\"version\":1,\"width\":-5,\"tabs\":[\"a\"]}"))?
+        assert load("v").width == 1200.0 && load("v").tabs == ["a"]
+    }
+}
+
+test "names cannot leave the folder, and equal names of two vaults differ" {
+    assert safe("../a/b") == "---a-b"
+    assert name_for("/x/notes") != name_for("/y/notes")
+}

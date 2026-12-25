@@ -1,0 +1,21 @@
+/// Opens web links outside the app.
+namespace bloodsidian
+
+pub service Browser {
+    fn open(url: str)
+}
+
+pub layer Browser.Desktop: Browser needs { std.sys.Process } {
+    /// `xdg-open` picks the browser or mail program. `setsid` lets it live on without the app waiting for it.
+    fn open(url: str) {
+        // Checked here as well, so that no other kind of address can ever leave the app.
+        let .Web { url: safe } = index.aim_of(url) else { return }
+        let c = std.sys.command("setsid")
+        std.sys.arg(mut c, "-f")
+        std.sys.arg(mut c, "xdg-open")
+        std.sys.arg(mut c, safe)
+        c.stdout = .Null
+        c.stderr = .Null
+        let _ = try { std.sys.Process.run_status(c)? } catch { std.sys.IoError { .. } => return }
+    }
+}

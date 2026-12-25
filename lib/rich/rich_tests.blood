@@ -62,3 +62,15 @@ test "runs can be found by line" {
     let (from, to) = p.runs_between(1, 3)
     assert from == 1 && to == 3
 }
+
+test "lines move to the right or the middle, each by its own free space" {
+    let p = Placed { line: 10.0, lines: 2, runs: [
+        Run { x: 0.0, w: 30.0, line: 0u32, start: 0u32, end: 3u32, size: 10.0, face: .Body },
+        Run { x: 30.0, w: 20.0, line: 0u32, start: 3u32, end: 5u32, size: 10.0, face: .Bold },
+        Run { x: 0.0, w: 10.0, line: 1u32, start: 6u32, end: 7u32, size: 10.0, face: .Body },
+    ] }
+    p.align(100.0, .Right)
+    assert [r.x for r in p.runs] == [50.0, 80.0, 90.0]
+    assert p.line_of(4) == 0 && p.line_of(6) == 1 && p.line_of(99) == 1
+    assert p.byte_at(1) == 6 && p.byte_at(0) == 0
+}

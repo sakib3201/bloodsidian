@@ -1,0 +1,65 @@
+/// Finds the part of a note that a link points to.
+namespace note
+
+/// True for a block that was put in from another note.
+pub fn Note.is_embedded(n: Note, b: Block) -> bool {
+    let at = b.group
+    while at is .Some(g) {
+        if n.groups[g].kind is .Embed { return true }
+        at = n.groups[g].parent
+    }
+    false
+}
+
+/// A heading as links compare it: letters and digits only, in lower case.
+priv fn plain_words(s: str) -> str {
+    let out: str = ""
+    let gap = false
+    let low = std.text.lower(s)
+    let at: u64 = 0
+    while at < low.len() {
+        let c = low.byte(at)
+        let end = at + 1
+        while end < low.len() && !low.is_char_boundary(end) { end += 1 }
+        if c < 128 && !std.text.is_ascii_alnum(c) { gap = !out.is_empty() } else {
+            if gap { out.push(" ") }
+            gap = false
+            out.push(low[at..end].clone())
+        }
+        at = end
+    }
+    out
+}
+
+/// The blocks that `part` names, as a range. `part` is what follows `#` in a link: a heading, headings under each
+/// other such as `Beds#South`, or `^name` for one block.
+pub fn Note.find_part(n: Note, part: str) -> Option<(u64, u64)> {
+    if part.starts_with("^") {
+        let id = std.text.lower(part[1..part.len()].clone())
+        let at = n.blocks.find_index() { b => !b.id.is_empty() && std.text.lower(b.id) == id && !n.is_embedded(b) } ?? return .None
+        return .Some((at, at + 1))
+    }
+    let from: u64 = 0
+    let found: Option<(u64, u64)> = .None
+    for name in part.split("#") {
+        let want = plain_words(name)
+        if want.is_empty() { continue }
+        found = .None
+        for i in from..n.blocks.len() {
+            let b = n.blocks.get_view(i) ?? break
+            let level = match b.kind { .Heading { level } => level, _ => 0 }
+            if level == 0 || plain_words(b.text.plain) != want || n.is_embedded(b) { continue }
+            let end = i + 1
+            while end < n.blocks.len() {
+                let e = n.blocks.get_view(end) ?? break
+                if e.kind is .Heading { level: other } && other <= level && !n.is_embedded(e) { break }
+                end += 1
+            }
+            found = .Some((i, end))
+            from = i + 1
+            break
+        }
+        if found is .None { return .None }
+    }
+    found
+}

@@ -1,0 +1,6 @@
+/// Finds the note or picture a link means. It touches no files.
+Package {
+    name: "index"
+    version: "0.1.0"
+    caps: []
+}

@@ -2,7 +2,7 @@
 Package {
     name: "note"
     version: "0.1.0"
-    deps: [Dep { name: "md" }]
+    deps: [Dep { name: "md" }, Dep { name: "syntax" }]
     caps: []
     test_caps: [.Fs]
 }

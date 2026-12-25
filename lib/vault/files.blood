@@ -1,9 +1,11 @@
 /// The only door to the disk. The app gets this service and not `std.sys.Fs`, so it cannot write.
 namespace vault
 
-pub service Files {
+pub shareable service Files {
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError }
+    /// Reads an ordinary file of at most `most` bytes.
+    fn read_small(path: str, most: u64) -> std.bytes.Bytes fails { std.sys.IoError }
     /// The real path, with every link followed.
     fn resolve(path: str) -> str fails { std.sys.IoError }
 }
@@ -11,5 +13,6 @@ pub service Files {
 pub layer Files.Disk: Files needs { std.sys.Fs } {
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { std.sys.Fs.list(dir)? }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read(path)? }
+    fn read_small(path: str, most: u64) -> std.bytes.Bytes fails { std.sys.IoError } { std.sys.Fs.read_regular_bounded(path, most)? }
     fn resolve(path: str) -> str fails { std.sys.IoError } { std.sys.Fs.resolve(path)? }
 }
