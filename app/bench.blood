@@ -1,0 +1,199 @@
+/// `--bench`: does everything the app can do a few times, off screen, and prints how long it took, how much it asked of the
+/// memory, and how much memory the app holds afterwards. Nothing is saved; the notes are only read.
+namespace bloodsidian
+
+/// What was measured so far. A line per operation, with tabs, so that two runs can be compared.
+priv struct Bench { from: u64 = 0, allocs: u64 = 0, away: u64 = 0, times: Vec<u64> = [], asked: Vec<u64> = [] }
+
+priv fn Bench.begin(mut b: Bench) {
+    b.allocs = std.perf.heap_allocs()
+    b.away = 0
+    b.from = std.perf.now_ns()
+}
+
+priv fn Bench.end(mut b: Bench) {
+    b.times.push(std.perf.now_ns() - b.from - b.away)
+    b.asked.push(std.perf.heap_allocs() - b.allocs)
+}
+
+/// Memory of the app alone, in kB: without the files of libraries and fonts, which the system shares.
+priv fn own_memory() -> u64 needs { std.sys.Fs } {
+    let status = try { std.sys.Fs.read_text("/proc/self/status")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return 0 }
+    let kb: u64 = 0
+    for line in status.lines() {
+        if !line.starts_with("RssAnon:") { continue }
+        for i in 0..line.len() { if line.byte(i) >= '0' && line.byte(i) <= '9' { kb = kb * 10 + (line.byte(i) - '0').to_u64() } }
+    }
+    kb
+}
+
+/// Ends an operation: writes its line, and starts afresh.
+priv fn Bench.tell(mut b: Bench, name: str) needs { std.sys.Stdio, std.sys.Fs } {
+    if b.times.is_empty() { return }
+    b.times.sort()
+    b.asked.sort()
+    let n = b.times.len()
+    let us = b.times[n / 2] / 1000
+    let worst = b.times[n - 1] / 1000
+    std.sys.Stdio.eprintln("$name\t$n\t$us\t$worst\t${b.asked[n / 2]}\t${own_memory()}")
+    b.times = []
+    b.asked = []
+}
+
+/// Draws a frame. The time that the graphics chip takes does not count.
+priv fn frame(mut b: Bench, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, vault.Files } {
+    let _ = ready(mut s, sh)
+    w.invalidate()
+    let kind = w.step_host_with(s, mut sh, draw)
+    let from = std.perf.now_ns()
+    let _ = sh.present_offscreen(mut w, kind, false)
+    b.away += std.perf.now_ns() - from
+}
+
+/// Sends one event and draws what comes of it.
+priv fn poke(mut b: Bench, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>, e: ui.Input) needs { ui.WindowHost, vault.Files } {
+    w.input_with(mut s, e, draw, update)
+    frame(mut b, mut s, mut sh, mut w)
+}
+
+pub fn bench_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, Heap } {
+    let b = Bench {}
+    std.sys.Stdio.eprintln("operation\ttimes\thalf within us\tworst us\tallocations\tmemory after kB")
+    let saved = sized(args, state.Saved {})
+    b.begin()
+    let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return false }
+    defer sh.close()
+    b.end()
+    b.tell("open the window")
+    b.begin()
+    let s = start(args, saved, mut sh)
+    b.end()
+    b.tell("load fonts and list notes")
+    let w = ui.Scene.new<Msg>(saved.width, saved.height)
+    b.begin()
+    frame(mut b, mut s, mut sh, mut w)
+    b.end()
+    b.tell("first frame")
+    let notes = s.notes()
+    if notes.is_empty() { return true }
+    // At most 400 notes, spread over the whole vault.
+    let step = std.num.max(notes.len() / 400, 1)
+    let longest = (0u64, notes[0].clone())
+    for i in 0..notes.len() {
+        if i % step != 0 { continue }
+        b.begin()
+        s.pane.wanted = .Some(Goal { path: notes[i].clone() })
+        frame(mut b, mut s, mut sh, mut w)
+        b.end()
+        if s.pane.reader.rows.len() > longest.0 { longest = (s.pane.reader.rows.len(), notes[i].clone()) }
+        for path in s.pane.reader.pictures() { s.pics.want(path) }
+        load_pictures_now(mut s, mut sh)
+        let keep = s.pictures()
+        s.pics.keep_only(keep, mut sh)
+    }
+    b.tell("open a note")
+    s.open(longest.1, "", false)
+    frame(mut b, mut s, mut sh, mut w)
+    for i in 0..300 {
+        b.begin()
+        poke(mut b, mut s, mut sh, mut w, .Wheel { x: s.width - 100.0, y: 300.0, dy: if i % 100 < 50 { 60.0 + i.to_f32() * 3.0 } else { -60.0 - i.to_f32() * 3.0 } })
+        b.end()
+    }
+    b.tell("scroll, per frame")
+    for i in 0..100 {
+        b.begin()
+        poke(mut b, mut s, mut sh, mut w, .Move { x: 100.0 + i.to_f32() * 11.0, y: 200.0 + i.to_f32() * 3.0 })
+        b.end()
+    }
+    b.tell("move the pointer")
+    for _ in 0..10 {
+        b.begin()
+        s.refresh(vault.list_all(args.root))
+        frame(mut b, mut s, mut sh, mut w)
+        b.end()
+    }
+    b.tell("a file changed")
+    for _ in 0..5 {
+        let _ = update(mut s, .QuickOpen, ui.Cmds.new<Msg>())
+        frame(mut b, mut s, mut sh, mut w)
+        for text in ["n", "o", "t", "e"] {
+            b.begin()
+            poke(mut b, mut s, mut sh, mut w, .Commit { text: text.clone() })
+            b.end()
+        }
+        let _ = update(mut s, .QuickClose, ui.Cmds.new<Msg>())
+    }
+    b.tell("quick open, per letter")
+    b.begin()
+    s.find.check = true
+    while s.read_books() {}
+    b.end()
+    b.tell("read all notes for the search")
+    for text in ["t", "th", "the", "the p", "bean", "\"in the\"", "zzzz", "e a i"] {
+        let q = index.read_query(text)
+        for _ in 0..5 {
+            b.begin()
+            let _ = s.books.search(q)
+            b.end()
+        }
+    }
+    b.tell("search all notes")
+    s.act_on_graph(.Open)
+    b.begin()
+    while s.run_graph() {}
+    let jobs: Vec<GraphJob> = []
+    std.mem.swap(mut jobs, mut s.graph.jobs)
+    for job in move jobs { s.hear_graph(place_job(job)) }
+    b.end()
+    b.tell("find links and place the graph")
+    s.now += 1_000_000_000
+    for i in 0..150 {
+        b.begin()
+        let _ = update(mut s, .Graph { act: .Pan { x: if i % 40 < 20 { 12.0 } else { -12.0 }, y: 4.0 } }, ui.Cmds.new<Msg>())
+        frame(mut b, mut s, mut sh, mut w)
+        b.end()
+    }
+    b.tell("graph, per frame")
+    s.act_on_graph(.Close)
+    s.now += 100_000_000_000
+    b.begin()
+    let _ = s.forget_books()
+    give_back()
+    b.end()
+    b.tell("give memory back")
+    // Typing changes only the draft in memory: no thread for saving runs here.
+    s.may_edit = true
+    s.pane.reader = Reader.say("")
+    s.open(longest.1, "", true)
+    frame(mut b, mut s, mut sh, mut w)
+    let _ = s.pane.reader.list.scroll_to(s.pane.reader.list.rows.total() / 2)
+    frame(mut b, mut s, mut sh, mut w)
+    let (x, y) = (s.side_width() + s.look.space.side + 40.0, s.height / 2.0)
+    poke(mut b, mut s, mut sh, mut w, .Down { x, y })
+    poke(mut b, mut s, mut sh, mut w, .Up { x, y })
+    poke(mut b, mut s, mut sh, mut w, .Key { key: .Char { ch: 'e' }, mods: ui.Mods { cmd: true } })
+    frame(mut b, mut s, mut sh, mut w)
+    if s.pane.editing {
+        for i in 0..400 {
+            b.begin()
+            if i % 40 == 39 { poke(mut b, mut s, mut sh, mut w, .Key { key: .Enter }) } else { poke(mut b, mut s, mut sh, mut w, .Commit { text: "a" }) }
+            b.end()
+        }
+        b.tell("type a letter")
+        for _ in 0..100 {
+            b.begin()
+            poke(mut b, mut s, mut sh, mut w, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+            b.end()
+        }
+        b.tell("undo")
+    }
+    let _ = update(mut s, .Split, ui.Cmds.new<Msg>())
+    for _ in 0..50 {
+        b.begin()
+        frame(mut b, mut s, mut sh, mut w)
+        b.end()
+    }
+    b.tell("draw two sides")
+    true
+}

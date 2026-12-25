@@ -1,4 +1,4 @@
-/// The command line: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check] [--size 1200x800] [--no-motion] [--plain-look]`.
+/// The command line: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench] [--size 1200x800] [--no-motion] [--plain-look]`.
 /// A picture may also show the section list, with `--sections`, quick open, with `--quick TEXT`,
 /// the search in all notes, with `--find TEXT`, two sides or the properties, with `--show split|props`,
 /// a picture as large as the window, with `--show large`, what the pointer is told about one, with `--show told`,
@@ -12,7 +12,7 @@ namespace bloodsidian
 /// With `edit`, notes may be changed; without it the app only reads.
 /// With `check`, the app opens every note and times itself, also without a window.
 @derive(Eq, Show)
-pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, edit: bool = false, still: bool = false, plain: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, find: Option<str> = .None, at: Option<str> = .None, show: str = "", w: f32 = 0.0, h: f32 = 0.0 }
+pub struct Args { root: str = ".", note: str = "", shot: str = "", check: bool = false, bench: bool = false, edit: bool = false, still: bool = false, plain: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, find: Option<str> = .None, at: Option<str> = .None, show: str = "", w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn side(text: str) -> Option<f32> {
     let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
@@ -30,8 +30,8 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
             i += 1
             continue
         }
-        if name == "--check" || name == "--edit" || name == "--torture" || name == "--no-motion" || name == "--plain-look" || name == "--sections" {
-            if name == "--check" { out.check = true } else if name == "--plain-look" { out.plain = true } else if name == "--edit" { out.edit = true } else if name == "--torture" { out.torture = true } else if name == "--sections" { out.sections = true } else { out.still = true }
+        if name == "--check" || name == "--bench" || name == "--edit" || name == "--torture" || name == "--no-motion" || name == "--plain-look" || name == "--sections" {
+            if name == "--check" { out.check = true } else if name == "--bench" { out.bench = true } else if name == "--plain-look" { out.plain = true } else if name == "--edit" { out.edit = true } else if name == "--torture" { out.torture = true } else if name == "--sections" { out.sections = true } else { out.still = true }
             i += 1
             continue
         }

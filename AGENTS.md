@@ -12,6 +12,9 @@
     the picture after every visible change. Do not open windows or capture the screen.
   - `just open-all [VAULT]` opens every note without a window, times it, and proves that nothing changed.
   - `just scroll-measure` prints frame times for a long note. Run it after changing how rows are drawn.
+  - `just bench VAULT [OTHER_PROGRAM]` times every operation and shows the memory after each, next to an older build if one is
+    given. Run it after changing something that is used often. The other program needs `../assets` beside its folder: without
+    fonts it looks faster and smaller than it is. A single run varies much; compare in turns.
   - `just try-loop` runs the real window loop off screen on a copy of the sample vault. Run it after changing
     `app/main.blood`, watching or saving.
   - `just shot out.png "Garden plan.md" --edit --at "Beans" --show names` also draws the cursor and the boxes
@@ -48,6 +51,9 @@
 - **The look:** `lib/theme/settings.blood` names every setting that may change and refuses what could not be read or used; add new
   colours and sizes there as well. `app/look.blood` wears, undoes and lists changes; `lib/state/look_file.blood` alone writes
   `~/.config/bloodsidian/look.json`. Runs without a window touch it only when `XDG_CONFIG_HOME` is set. `--show look` draws the list.
+- **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
+  after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
+  a note once, in small letters; `Doc.text()` puts the large ones back.
 - **Keys in panels:** a panel that covers the window holds back all other keys, so call `draw_keys` inside each panel.
 - **Test notes:** `testdata/vault/`, described in `testdata/README.md`. Never copy text from a real vault.
 - **Blood is pinned to 0.0.22** and changes quickly. Use `blood guide`, `blood guide ui` and `blood map --sig`

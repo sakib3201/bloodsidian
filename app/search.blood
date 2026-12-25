@@ -20,6 +20,8 @@ pub struct Find {
     /// Notes may have come, gone or changed since the last look.
     check: bool = true
     unread: Vec<str> = []
+    /// When the text of the notes was last needed.
+    used: u64 = 0
 }
 
 /// How much is read from disk between two frames, in bytes.
@@ -82,7 +84,7 @@ fn State.read_books(mut s: State) -> bool needs { vault.Files } {
         // A note that cannot be read can still be found by its name.
         let text = match vault.read_note(s.lib.root, path) { .Ok(t) => t, .Err(_) => "" }
         size += text.len() + 1000
-        s.books.put(path, text, note.tags_of(text, note.front_end(text)))
+        s.books.add(path, text, note.tags_of(text, note.front_end(text)))
         s.find.stale = true
     }
     !s.find.unread.is_empty()
@@ -148,7 +150,7 @@ fn State.pick_found(mut s: State, row: u64) {
 /// The text of a note as it is shown.
 priv fn State.source_of(s: State, path: str) -> Option<str> {
     if s.may_edit && s.draft_at(path) is .Some(i) { return .Some(s.drafts[i].doc.to_str()) }
-    for d in s.books.docs { if d.path == path { return .Some(d.text.clone()) } }
+    for d in s.books.docs { if d.path == path { return .Some(d.text()) } }
     .None
 }
 

@@ -40,7 +40,7 @@ pub fn watch_vault(root: str, out: std.sync.Channel<str>) -> bool needs { std.sy
     let events: Vec<watch.Event> = []
     let lost: Vec<watch.Overflow> = []
     while !out.is_closed() {
-        let _ = try { w.next_batch(mut events, 100)? } catch { std.sys.IoError { .. } => return false }
+        let _ = try { w.next_batch(mut events, 200)? } catch { std.sys.IoError { .. } => return false }
         for e in events { if e.path.len() > start { let _ = out.send(e.path[start..e.path.len()].clone()) } }
         events.clear()
         if w.take_overflow(mut lost) > 0 {

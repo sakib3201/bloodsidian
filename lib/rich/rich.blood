@@ -45,7 +45,15 @@ pub fn Advances.fixed(per_point: f32) -> Advances { Advances.new() { _, _ => per
 priv fn Advances.width(a: Advances, text: view str, face: u64) -> f32 {
     let sum: f32 = 0.0
     let at: u64 = 0
-    while at < text.len() {
+    let bytes: [u8] = text
+    let table: [f32] = a.tables[face]
+    while at < bytes.len() {
+        // Nearly every letter is a single byte.
+        if bytes[at] < 128 {
+            sum += table[bytes[at].to_u64()]
+            at += 1
+            continue
+        }
         let d = std.text.decode_char(text, at)
         if d.len == 0 { break }
         let c = d.c.to_u64()
