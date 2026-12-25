@@ -3,7 +3,7 @@
 /// the search in all notes, with `--find TEXT`, two sides or the properties, with `--show split|props`,
 /// a picture as large as the window, with `--show large`, what the pointer is told about one, with `--show told`,
 /// or with `--edit` the cursor in front of some words, with `--at TEXT`,
-/// and one of the boxes with `--show new|rename|delete|names|conflict|selection|property|agent`.
+/// and one of the boxes with `--show new|newprop|rename|delete|names|here|conflict|selection|property|agent`.
 namespace bloodsidian
 
 /// `note` is relative to `root`. With `shot`, a picture is written there and no window opens.

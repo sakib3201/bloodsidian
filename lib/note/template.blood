@@ -1,0 +1,141 @@
+/// Dates in names, and the places in a template that are filled in.
+namespace note
+
+/// Days since 1970 as year, month and day.
+priv fn date_of(days: i64) -> (i64, i64, i64) {
+    // Counting years from March puts the leap day last.
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z % 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + if month <= 2 { 1 } else { 0 }, month, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// The days since 1970 of the first of January.
+priv fn new_year(year: i64) -> i64 {
+    let y = year - 1
+    y * 365 + y / 4 - y / 100 + y / 400 - 719162
+}
+
+/// 0 is Sunday.
+priv fn weekday(days: i64) -> i64 { (days + 4) % 7 }
+
+/// The week's year and number. With `iso`, weeks start on Monday and the first one has a Thursday in it; without, they start
+/// on Sunday and the first one has the first of January in it, as Obsidian counts in English.
+priv fn week_of(days: i64, iso: bool) -> (i64, i64) {
+    let back = if iso { (weekday(days) + 6) % 7 } else { weekday(days) }
+    // The day that decides which year the week belongs to.
+    let key = days - back + if iso { 3 } else { 6 }
+    let year = date_of(key).0
+    (year, (key - new_year(year)) / 7 + 1)
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The signs that stand for a part of a date, longer ones first.
+const SIGNS: [str; 25] = ["YYYY", "gggg", "GGGG", "MMMM", "dddd", "MMM", "ddd", "YY", "MM", "DD", "HH", "hh", "mm", "ss", "ww", "WW", "M", "D", "H", "h", "m", "s", "w", "W", "A"]
+
+priv fn part_of_date(sign: str, seconds: i64) -> str {
+    let days = seconds / 86400
+    let rest = seconds % 86400
+    let (year, month, day) = date_of(days)
+    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60)
+    let short = (hour + 11) % 12 + 1
+    match sign {
+        "YYYY" => "$year"
+        "YY" => two(year % 100)
+        "MMMM" => MONTHS[(month - 1).to_u64()].clone()
+        "MMM" => MONTHS[(month - 1).to_u64()][0..3].clone()
+        "MM" => two(month)
+        "M" => "$month"
+        "DD" => two(day)
+        "D" => "$day"
+        "dddd" => DAYS[weekday(days).to_u64()].clone()
+        "ddd" => DAYS[weekday(days).to_u64()][0..3].clone()
+        "HH" => two(hour)
+        "H" => "$hour"
+        "hh" => two(short)
+        "h" => "$short"
+        "mm" => two(minute)
+        "m" => "$minute"
+        "ss" => two(second)
+        "s" => "$second"
+        "A" => if hour < 12 { "AM" } else { "PM" }
+        "gggg" => "${week_of(days, false).0}"
+        "ww" => two(week_of(days, false).1)
+        "w" => "${week_of(days, false).1}"
+        "GGGG" => "${week_of(days, true).0}"
+        "WW" => two(week_of(days, true).1)
+        _ => "${week_of(days, true).1}"
+    }
+}
+
+/// A time as `format` wants it, with the signs that Obsidian uses. `seconds` counts from 1970 in local time, and must not lie
+/// before it. Text in `[ ]` stays as it is.
+pub fn date_text(seconds: i64, format: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < format.len() {
+        if format.byte(i) == '[' && format.find_byte_from(i, |c: u8| c == ']') is .Some(end) {
+            out.push(format[i + 1..end].clone())
+            i = end + 1
+            continue
+        }
+        let found = ""
+        for s in SIGNS { if format[i..].starts_with(s) { found = s.clone(); break } }
+        if found.is_empty() {
+            let next = i + 1
+            while next < format.len() && !format.is_char_boundary(next) { next += 1 }
+            out.push(format[i..next].clone())
+            i = next
+        } else {
+            out.push(part_of_date(found, seconds))
+            i += found.len()
+        }
+    }
+    out
+}
+
+/// What goes into the places of a template.
+@derive(Eq, Show)
+pub struct Filling { title: str, seconds: i64, date: str = "YYYY-MM-DD", time: str = "HH:mm" }
+
+/// Fills in `{{title}}`, `{{date}}` and `{{time}}`, the last two also with a format of their own, such as `{{date:YYYY}}`.
+/// Everything else stays as it is written.
+pub fn fill_template(src: str, f: Filling) -> str {
+    let out = ""
+    let at: u64 = 0
+    while src[at..].contains("{{") {
+        let from = try { src.find_from("{{", at)? } catch { std.NotFound { .. } => break }
+        let end = try { src.find_from("}}", from)? } catch { std.NotFound { .. } => break }
+        let inner = src[from + 2..end].trim()
+        let cut = inner.find(":") ?? inner.len()
+        let name = std.text.lower(inner[0..cut].trim())
+        let own = if cut < inner.len() { inner[cut + 1..].trim() } else { "" }
+        let put: Option<str> = match name {
+            "title" => .Some(f.title.clone())
+            "date" => .Some(date_text(f.seconds, if own.is_empty() { f.date } else { own }))
+            "time" => .Some(date_text(f.seconds, if own.is_empty() { f.time } else { own }))
+            _ => .None
+        }
+        out.push(src[at..from].clone())
+        match put {
+            .Some(text) => {
+                out.push(text)
+                at = end + 2
+            }
+            .None => {
+                out.push("{{")
+                at = from + 2
+            }
+        }
+    }
+    out.push(src[at..].clone())
+    out
+}

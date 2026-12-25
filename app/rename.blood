@@ -1,0 +1,140 @@
+/// Renaming a note together with all links that would break, and taking that back.
+namespace bloodsidian
+
+/// The last renaming, until something else is changed.
+pub struct Renamed { from: str, to: str, notes: Vec<Followed> }
+
+/// A note whose links were changed: its path before, what it says since, and the changes that bring its old text back.
+@derive(Eq, Show)
+pub struct Followed { path: str, after: str, back: Vec<index.Edit> }
+
+/// How often a note that keeps changing on disk is read again.
+const TRIES: u64 = 3
+
+/// Puts what was typed and is not saved yet in the books, and takes out what was undone.
+fn State.sync_books(mut s: State) {
+    for d in s.drafts {
+        let text = d.doc.to_str()
+        if s.books.has(d.path, text) is .Some(same) && !same { s.books.put(d.path, text, note.tags_of(text, d.note.front)) }
+    }
+}
+
+/// Counts the links that a new name would change, while it is typed. True when another frame is needed.
+pub fn State.run_ask(mut s: State) -> bool needs { vault.Files } {
+    let .Some(.Rename { path }) = s.ask.on.clone() else { return false }
+    s.find.used = s.now
+    if s.read_books() { return true }
+    let to = match path_from(s.ask.text) { .Ok(t) => t, .Err(_) => path.clone() }
+    if s.ask.counted == to { return false }
+    s.ask.counted = to.clone()
+    s.sync_books()
+    let m = index.Move.new(s.lib.index.paths, path, to)
+    let (links, notes) = (0u64, 0u64)
+    for d in s.books.docs {
+        let n = m.count(d.links, d.path)
+        links += n
+        if n > 0 { notes += 1 }
+    }
+    s.ask.links = .Some((links, notes))
+    true
+}
+
+fn count_of(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// What the box says about the links.
+fn State.rename_hint(s: State) -> str {
+    let .Some((links, notes)) = s.ask.links else { return "Looking for links to this note…" }
+    if links == 0 { "No link has to change. A folder in front moves the note there." } else { "Changes ${count_of(links, "link")} in ${count_of(notes, "note")}. A folder in front moves the note there." }
+}
+
+/// Renames a note and changes the links. With `undo`, the notes in it get their old text back if they were not changed since.
+/// True when files changed.
+fn State.rename_note(mut s: State, from: str, to: str, undo: Vec<Followed>) -> bool needs { save.Notes, vault.Files } {
+    if s.waits_for(from) {
+        s.jobs.push(.Rename { from: from.clone(), to: to.clone(), undo: undo.clone() })
+        return false
+    }
+    if !s.is_settled(from) {
+        s.notice = "This note has changes that are not saved yet, so it keeps its name."
+        return false
+    }
+    s.find.used = s.now
+    while s.read_books() {}
+    s.sync_books()
+    let m = index.Move.new(s.lib.index.paths, from, to)
+    let who = [d.path.clone() for d in s.books.docs if m.count(d.links, d.path) > 0]
+    for u in undo { if !who.contains(u.path) { who.push(u.path.clone()) } }
+    let outcome = save.Notes.rename(from, to)
+    if !(outcome is .Done) {
+        s.say_failed("Cannot rename this note", outcome)
+        return false
+    }
+    s.moved(from, to)
+    let touched: Vec<str> = [from.clone(), to.clone()]
+    let done: Vec<Followed> = []
+    let missed: Vec<str> = []
+    let links: u64 = 0
+    for old in who {
+        let path = m.place_of(old)
+        touched.push(path.clone())
+        match s.follow_move(m, old, path, undo) {
+            .Ok(f) => {
+                links += f.back.len()
+                // The next renaming would find this one under its new name.
+                if !f.back.is_empty() { done.push(Followed { path, after: f.after.clone(), back: f.back.clone() }) }
+            }
+            .Err(_) => missed.push(file_title(path))
+        }
+    }
+    s.heard(touched)
+    s.refresh(vault.list_all(s.lib.root))
+    let told = if undo.is_empty() {
+        if links == 0 { "Renamed to ${file_title(to)}. Ctrl+Z takes it back." } else { "Renamed to ${file_title(to)}, and changed ${count_of(links, "link")} in ${count_of(done.len(), "note")}. Ctrl+Z takes it back." }
+    } else { "The note is called ${file_title(to)} again, and its links are back." }
+    s.notice = if missed.is_empty() { told } else { "$told These notes could not be changed: ${std.text.join(missed, ", ")}." }
+    s.renamed = if undo.is_empty() { .Some(Renamed { from: from.clone(), to: to.clone(), notes: move done }) } else { .None }
+    true
+}
+
+/// The changes for a note that says `text`.
+priv fn edits_for(m: index.Move, old: str, path: str, text: str, undo: Vec<Followed>) -> Vec<index.Edit> {
+    for u in undo { if (u.path == old || u.path == path) && u.after == text { return u.back.clone() } }
+    m.edits(old, text)
+}
+
+/// Changes the links in one note: in its draft, if it has one, or in the file.
+priv fn State.follow_move(mut s: State, m: index.Move, old: str, path: str, undo: Vec<Followed>) -> Result<Followed, str> needs { save.Notes, vault.Files } {
+    if s.draft_at(path) is .Some(i) {
+        if s.drafts[i].needs_care() { return .Err("it has a conflict") }
+        let text = s.drafts[i].doc.to_str()
+        let edits = edits_for(m, old, path, text, undo)
+        if edits.is_empty() { return .Ok(Followed { path: path.clone(), after: "", back: [] }) }
+        s.drafts[i].change(edits)
+        s.drafts[i].touch(s.now)
+        s.drafts[i].due_ns = 1
+        s.touched = true
+        return .Ok(Followed { path: path.clone(), after: s.drafts[i].doc.to_str(), back: index.back(text, edits) })
+    }
+    for _ in 0..TRIES {
+        let text = match vault.read_note(s.lib.root, path) { .Ok(t) => t, .Err(_) => return .Err("it cannot be read") }
+        let edits = edits_for(m, old, path, text, undo)
+        if edits.is_empty() { return .Ok(Followed { path: path.clone(), after: "", back: [] }) }
+        let after = index.apply(text, edits)
+        match save.Notes.write(path, text, after, true) {
+            .Done => return .Ok(Followed { path: path.clone(), after, back: index.back(text, edits) })
+            // Another program was faster: its version is read and changed instead.
+            .Changed { .. } => ()
+            .Failed { why } => return .Err(why)
+        }
+    }
+    .Err("it changes all the time")
+}
+
+/// Takes the last renaming back, with its links. False when there is none.
+fn State.undo_rename(mut s: State) -> bool {
+    let taken: Option<Renamed> = .None
+    std.mem.swap(mut taken, mut s.renamed)
+    let .Some(r) = move taken else { return false }
+    s.jobs.push(.Rename { from: r.to.clone(), to: r.from.clone(), undo: if r.notes.is_empty() { [Followed { path: r.to.clone(), after: "", back: [] }] } else { r.notes.clone() } })
+    true
+}

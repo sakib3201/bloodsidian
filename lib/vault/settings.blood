@@ -1,0 +1,78 @@
+/// What Obsidian's own settings say about folders and templates. They are read and never written.
+namespace vault
+
+/// Folders are relative to the vault, and empty for the vault itself.
+@derive(Eq, Show)
+pub struct Settings {
+    /// Where pasted pictures go. With `beside`, the folder starts at the note's own.
+    pictures: str = ""
+    beside: bool = false
+    /// The folder with the templates. Empty when there is none.
+    templates: str = ""
+    date: str = "YYYY-MM-DD"
+    time: str = "HH:mm"
+    day: Diary = Diary { format: "YYYY-MM-DD" }
+    week: Diary = Diary { format: "gggg-[W]ww" }
+}
+
+/// Notes that belong to a day or a week. `template` is a path, with or without `.md`.
+@derive(Eq, Show)
+pub struct Diary { folder: str = "", format: str, template: str = "" }
+
+/// A folder inside the vault, or nothing when it would lead out of it or into a hidden one.
+priv fn inside(folder: str) -> Option<str> {
+    let out: Vec<str> = []
+    for p in folder.trim().split("/") {
+        if p.is_empty() { continue }
+        if p.starts_with(".") || p.contains("\\") { return .None }
+        out.push(p.clone())
+    }
+    .Some(std.text.join(out, "/"))
+}
+
+/// No settings file may be larger than this.
+const SETTINGS_BYTES: u64 = 1024 * 1024
+
+/// The words in a settings file at `keys`, which may lie in the object `under`. A missing or damaged file has none.
+priv fn words(root: str, file: str, under: str, keys: Vec<str>) -> Vec<str> needs { Files } {
+    let none: Vec<str> = ["" for _ in keys]
+    try {
+        let bytes = Files.read_small("$root/.obsidian/$file", SETTINGS_BYTES)?
+        let c = std.json.Cursor.new(bytes.view_of())
+        if !under.is_empty() { c = c.opt_field(under)? ?? return none }
+        let out: Vec<str> = []
+        for k in keys { out.push(c.opt_str(k)? ?? "") }
+        out
+    } catch { std.sys.IoError { .. } | std.json.Bad { .. } => none }
+}
+
+priv fn or(text: str, fallback: str) -> str { if text.trim_view().is_empty() { fallback.clone() } else { text.trim() } }
+
+/// `w` has the folder, the format and the template.
+priv fn diary(w: Vec<str>, usual: str) -> Diary {
+    Diary { folder: inside(w[0]) ?? "", format: or(w[1], usual), template: inside(w[2]) ?? "" }
+}
+
+pub fn read_settings(root: str) -> Settings needs { Files } {
+    let s = Settings {}
+    let place = words(root, "app.json", "", ["attachmentFolderPath"])[0].clone()
+    // `./` and what follows it start at the note's folder.
+    s.beside = place == "." || place.starts_with("./")
+    s.pictures = inside(if s.beside { place[1..].clone() } else { place }) ?? ""
+    let t = words(root, "templates.json", "", ["folder", "dateFormat", "timeFormat"])
+    s.templates = inside(t[0]) ?? ""
+    s.date = or(t[1], s.date)
+    s.time = or(t[2], s.time)
+    let d = words(root, "daily-notes.json", "", ["folder", "format", "template"])
+    s.day = diary(d, s.day.format)
+    let w = words(root, "periodic-notes.json", "weekly", ["folder", "format", "template"])
+    s.week = diary(w, s.week.format)
+    s
+}
+
+/// The folder for pictures pasted into the note at `path`.
+pub fn Settings.picture_folder(s: Settings, path: str) -> str {
+    if !s.beside { return s.pictures.clone() }
+    let home = std.path.parent(path) ?? ""
+    if s.pictures.is_empty() { home } else { join(home, s.pictures) }
+}

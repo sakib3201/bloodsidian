@@ -368,6 +368,7 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
 /// Chosen text has a ground of its own, under the letters. The cursor is painted here too: Blood does not show what is
 /// painted after a node was put in the same place, such as a link.
 priv fn draw_glow(r: Reader, row: u64, look: theme.Theme, mut v: ui.View<Msg>) {
+    for m in r.near { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: ui.Color.from_rgb(look.color.selection, 0.5) }) } }
     for m in r.glow { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.selection) }) } }
     if r.caret is .Some(m) && m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
 }

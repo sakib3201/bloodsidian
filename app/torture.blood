@@ -3,7 +3,7 @@
 namespace bloodsidian
 
 @derive(Copy)
-pub struct Typist { seed: u64 = 20261225, typed: u64 = 0, next: u64 = 0, burst: u64 = 0, settled: u64 = 0 }
+pub struct Typist { seed: u64 = 20261225, typed: u64 = 0, renamed: u64 = 0, pasted: u64 = 0, next: u64 = 0, burst: u64 = 0, settled: u64 = 0 }
 
 priv fn Typist.roll(mut t: Typist, sides: u64) -> u64 {
     t.seed = t.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
@@ -27,8 +27,32 @@ pub fn Typist.act(mut t: Typist, mut s: State, now: u64) {
     }
     if s.path().is_empty() || t.roll(25) == 0 {
         // Not the notes that conflicts add: they would become more and more.
-        let play = [p.clone() for p in s.notes() if p.starts_with("Play") && !p.contains("(")]
+        let play = [p.clone() for p in s.notes() if (p.starts_with("Play") && !p.contains("(")) || p == "Links.md"]
         if !play.is_empty() { s.open(play[t.roll(play.len())], "", false) }
+        return
+    }
+    if t.roll(30) == 0 {
+        // A note that others link to gets another name, or its last one back. The links in "Links" must follow.
+        t.renamed += 1
+        if s.renamed is .Some(_) && t.roll(3) == 0 {
+            let _ = update(mut s, .Unrename, ui.Cmds.new<Msg>())
+            return
+        }
+        let names: Vec<str> = ["Target one", "Goal two", "Projects/Target three"]
+        for n in names {
+            if s.tree.find("$n.md") is .None { continue }
+            let to = names[t.roll(3)].clone()
+            let _ = update(mut s, .Ask { question: .Rename { path: "$n.md" } }, ui.Cmds.new<Msg>())
+            let _ = update(mut s, .AskType { text: to }, ui.Cmds.new<Msg>())
+            let _ = update(mut s, .AskEnter, ui.Cmds.new<Msg>())
+            s.ask.on = .None
+            return
+        }
+        return
+    }
+    if s.pane.editing && t.roll(60) == 0 {
+        t.pasted += 1
+        do_op(mut s, .Paste)
         return
     }
     if t.roll(40) == 0 {

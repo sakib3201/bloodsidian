@@ -2,7 +2,7 @@
 # Fails if our code changes files or starts programs anywhere but in the places made for it. Tests may write, to memory.
 # lib/save/save.blood changes notes, lib/state/saved.blood writes the app's own state, outside the vault, lib/state/look_file.blood
 # writes the one file with the look, and
-# app/browser.blood starts the web browser, and lib/bridge/bridge.blood makes and takes away its own socket. lib/repo starts
+# app/browser.blood starts the web browser and wl-paste, and lib/bridge/bridge.blood makes and takes away its own socket. lib/repo starts
 # git, and lib/runner the code blocks that the user clicked.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

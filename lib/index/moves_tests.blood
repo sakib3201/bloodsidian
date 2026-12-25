@@ -1,0 +1,55 @@
+namespace index
+
+priv fn after(paths: Vec<str>, from: str, to: str, home: str, text: str) -> str {
+    let m = Move.new(paths, from, to)
+    let e = m.edits(home, text)
+    assert m.count(links_in(text), home) == e.len()
+    let now = apply(text, e)
+    assert apply(now, back(text, e)) == text
+    now
+}
+
+const ALL: [str; 6] = ["Home.md", "a/Plan.md", "a/Side.md", "b/Notes.md", "a/Notes.md", "pics/map.png"]
+
+priv fn all() -> Vec<str> { [p.clone() for p in ALL] }
+
+test "a new name is written into every kind of link, and the rest of it stays" {
+    let src = "[[Plan]] ![[plan#Part|the plan]] [[a/Plan]] | [[Plan\\|p]] | `[[Plan]]`\n[x](a/Plan.md#top) [y](<a/Plan.md> \"T\") [z](a/Plan)\n```\n[[Plan]]\n```\n[[Other]] [[Side]]"
+    assert after(all(), "a/Plan.md", "a/New (big) plan.md", "Home.md", src) == "[[New (big) plan]] ![[New (big) plan#Part|the plan]] [[New (big) plan]] | [[New (big) plan\\|p]] | `[[Plan]]`\n[x](a/New%20%28big%29%20plan.md#top) [y](<a/New (big) plan.md> \"T\") [z](a/New%20%28big%29%20plan)\n```\n[[Plan]]\n```\n[[Other]] [[Side]]"
+}
+
+test "links in properties change too" {
+    let src = "---\nup: \"[[Plan]]\"\nof: '[[Plan]]'\n---\n'[[Plan]]'"
+    assert after(all(), "a/Plan.md", "a/Bob's.md", "Home.md", src) == "---\nup: \"[[Bob's]]\"\nof: '[[Bob''s]]'\n---\n'[[Bob's]]'"
+}
+
+test "a move changes only links that would break" {
+    assert after(all(), "a/Plan.md", "b/Plan.md", "Home.md", "[[Plan]] [[a/Plan]]") == "[[Plan]] [[Plan]]"
+    // The moved note's own links: the short name would now mean its new neighbour.
+    assert after(all(), "a/Plan.md", "b/Plan.md", "a/Plan.md", "[[Notes]] [n](Notes.md) [[Side]] ![m](../pics/map.png)") == "[[a/Notes]] [n](../a/Notes.md) [[Side]] ![m](../pics/map.png)"
+}
+
+test "a name that is taken twice gets its folder" {
+    assert after(all(), "a/Plan.md", "Side.md", "Home.md", "[[Plan]] [[Side]]") == "[[Side]] [[a/Side]]"
+    assert after(all(), "a/Plan.md", "a/plan.md", "Home.md", "[[Plan]]") == "[[Plan]]"
+}
+
+test "whatever moves, every link leads to the same file as before" {
+    let paths: Vec<str> = ["x.md", "n.md", "a/x.md", "a/n.md", "a/b/x.md", "a/b/n.md", "c/x.md", "c/q.md"]
+    let text = "[[x]] [[a/x]] [[b/x]] [[n]] [[q]] [[c/q]] [1](x.md) [2](a/x.md) [3](b/n.md) [4](../x.md) [5](./n.md) [6](../../n.md)"
+    let targets: Vec<str> = ["x2.md", "a/x2.md", "q2.md", "a/b/q.md", "z.md", "c/n.md", "q.md", "c/z.md"]
+    for from in paths {
+        for to in targets {
+            if paths.contains(to) { continue }
+            let m = Move.new(paths, from, to)
+            for home in paths {
+                let now = apply(text, m.edits(home, text))
+                let (was, is) = (links_in(text), links_in(now))
+                assert was.len() == is.len()
+                for i in 0..was.len() {
+                    if m.old.find(was[i], home) is .Some(w) { assert m.new.find(is[i], m.place_of(home)) == .Some(w) } else { assert was[i] == is[i] }
+                }
+            }
+        }
+    }
+}

@@ -59,3 +59,29 @@ test "tags are found in the properties and in the text" {
     assert tags_of(FRONT, read(FRONT).front) == ["a", "b c", "real"]
     assert tags_of("#1 #a/b x#no\n```\n#code\n```\n(#also)", 0) == ["a/b"]
 }
+
+priv fn patched(src: str, p: Patch) -> str { "${src[0..p.from]}${p.text}${src[p.to..src.len()]}" }
+
+priv fn added(src: str, name: str, text: str) -> str { match add_prop(src, front_end(src), name, text) { .Ok(p) => patched(src, p), .Err(why) => why } }
+
+test "a property is added as the last line, and nothing else changes" {
+    assert added("---\na: 1 # one\n\n---\n# T", "status", "seed") == "---\na: 1 # one\n\nstatus: seed\n---\n# T"
+    assert added("# T\n", "tags", "x, y z") == "---\ntags: [x, y z]\n---\n# T\n"
+    assert added("", "done", "true") == "---\ndone: true\n---\n"
+    assert added("a\r\nb", "say", "yes: no") == "---\r\nsay: \"yes: no\"\r\n---\r\na\r\nb"
+    assert added("\u{feff}x", "d", "2026-12-25") == "\u{feff}---\nd: 2026-12-25\n---\nx"
+    assert added("---\n---\nx", "e", "") == "---\ne:\n---\nx"
+    assert added("---\nA: 1\n---\n", "a", "2").contains("already") && added("x", "a:b", "2").contains("only letters") && added("x", "", "").contains("only letters")
+}
+
+priv fn gone(src: str, i: u64) -> str { match drop_prop(src, front_end(src), i) { .Some(p) => patched(src, p), .None => "" } }
+
+test "a property goes with all its lines" {
+    let src = "---\n# note\na: 1 # one\nlist:\n  - x\n  - y\nodd:\n  k: v\nlast: z\n---\nText"
+    assert gone(src, 0) == "---\n# note\nlist:\n  - x\n  - y\nodd:\n  k: v\nlast: z\n---\nText"
+    assert gone(src, 1) == "---\n# note\na: 1 # one\nodd:\n  k: v\nlast: z\n---\nText"
+    assert gone(src, 2) == "---\n# note\na: 1 # one\nlist:\n  - x\n  - y\nlast: z\n---\nText"
+    assert gone(src, 3) == "---\n# note\na: 1 # one\nlist:\n  - x\n  - y\nodd:\n  k: v\n---\nText"
+    assert gone(src, 4) == ""
+    assert drop_prop("---\na: 1\n---\nText", 13, 0) == .Some(Patch { from: 0, to: 13, text: "" })
+}

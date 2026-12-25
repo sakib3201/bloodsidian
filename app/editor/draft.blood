@@ -37,8 +37,6 @@ pub struct Draft {
     trouble: str = ""
     /// What agents wrote, while nobody changed it since.
     marked: Vec<(u64, u64)> = []
-    /// The undo steps that are an agent's.
-    priv agents: Vec<u64> = []
     priv defined: bool
     priv trail: Vec<Trail> = []
     priv undone: Vec<Trail> = []
@@ -443,15 +441,34 @@ pub fn Draft.swap(mut d: Draft, from: u64, to: u64, text: str) {
     d.doing = .Nothing
 }
 
-/// The same for an agent. What it wrote is marked.
-pub fn Draft.agent_swap(mut d: Draft, from: u64, to: u64, text: str) {
-    d.swap(from, to, text)
-    d.agents.push(d.group)
-    d.marked.push((from, from + text.len()))
+/// Does several changes, which must be in order, as one step for undo. The cursor stays at its words.
+pub fn Draft.change(mut d: Draft, edits: Vec<index.Edit>) {
+    if edits.is_empty() { return }
+    let src = d.doc.to_str()
+    let (from, to) = (edits[0].from, edits[edits.len() - 1].to)
+    if to > src.len() { return }
+    let was = d.sel
+    d.begin(.Nothing)
+    d.put(from, to, index.apply(src[0..to].clone(), edits)[from..].clone())
+    if d.trail.is_empty() { return }
+    let (a, b) = (was.anchor, was.caret)
+    for i in 0..edits.len() {
+        let e = edits[edits.len() - 1 - i]
+        a = place_after(a, e.from, e.to, e.text.len())
+        b = place_after(b, e.from, e.to, e.text.len())
+    }
+    d.sel = ui.doc.Selection { anchor: a, caret: b }
+    d.trail[d.trail.len() - 1].after = d.sel
+    d.doing = .Nothing
 }
 
-/// Whether the last change was an agent's, so that undo takes back only that.
-pub fn Draft.agent_was_last(d: Draft) -> bool { !d.trail.is_empty() && d.agents.contains(d.trail[d.trail.len() - 1].group) }
+pub fn Draft.may_undo(d: Draft) -> bool { !d.trail.is_empty() }
+
+/// Replaces a part as `swap` does, for an agent. What it wrote is marked.
+pub fn Draft.agent_swap(mut d: Draft, from: u64, to: u64, text: str) {
+    d.swap(from, to, text)
+    d.marked.push((from, from + text.len()))
+}
 
 /// The part of the text that is shown as it is written while the cursor is at `d.sel`: the cursor's piece, or its
 /// empty line. A line begun under a piece belongs to it.

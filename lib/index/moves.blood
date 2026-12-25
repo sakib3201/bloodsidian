@@ -1,0 +1,113 @@
+/// Which links must change when a note gets another name or folder, so that each still leads where it led.
+namespace index
+
+/// `text` takes the place of `from..to`.
+@derive(Eq, Show)
+pub struct Edit { from: u64, to: u64, text: str }
+
+/// A note that moves. `old` knows the files as they were, and `new` as they will be; a file has the same place in both.
+pub struct Move { old: Index, new: Index, from: str, to: str }
+
+pub fn Move.new(paths: Vec<str>, from: str, to: str) -> Move {
+    Move { old: Index.new(paths), new: Index.new([if p == from { to.clone() } else { p.clone() } for p in paths]), from: from.clone(), to: to.clone() }
+}
+
+/// Where the file at `path` is after the move.
+pub fn Move.place_of(m: Move, path: str) -> str { if path == m.from { m.to.clone() } else { path.clone() } }
+
+/// The file that must be named anew in the link `name`, written in the note that was at `home`. Nothing when the link still
+/// leads to the same file, or led nowhere.
+priv fn Move.lost(m: Move, name: str, home: str) -> Option<u64> {
+    let was = m.old.find(name, home) ?? return .None
+    if m.new.find(name, m.place_of(home)) is .Some(now) && now == was { .None } else { .Some(was) }
+}
+
+/// How many of these links, written in the note that was at `home`, must change.
+pub fn Move.count(m: Move, names: Vec<str>, home: str) -> u64 {
+    let n: u64 = 0
+    for name in names { if m.lost(name, home) is .Some(_) { n += 1 } }
+    n
+}
+
+priv fn without_md(path: str) -> str { if std.text.lower(path).ends_with(".md") { path[0..path.len() - 3].clone() } else { path.clone() } }
+
+/// The way from the folder of `home` to `path`.
+priv fn way_to(path: str, home: str) -> str {
+    let a = path.split("/")
+    let b = home.split("/")
+    let same: u64 = 0
+    while same + 1 < a.len() && same + 1 < b.len() && a[same] == b[same] { same += 1 }
+    let out: Vec<str> = []
+    for _ in same + 1..b.len() { out.push("..") }
+    for i in same..a.len() { out.push(a[i].clone()) }
+    std.text.join(out, "/")
+}
+
+/// An address with `%20` for a space, and so on.
+priv fn encode(path: str) -> str {
+    let out = path.replace("%", "%25")
+    for (sign, code) in [(" ", "%20"), ("(", "%28"), (")", "%29"), ("<", "%3C"), (">", "%3E")] { out = out.replace(sign, code) }
+    out
+}
+
+/// The shortest name that leads from the note `home` to file `want`.
+priv fn Move.name_for(m: Move, want: u64, home: str, l: LinkAt) -> str {
+    let path = m.new.paths[want].clone()
+    let bare = !(l.how is .Wiki) && !std.text.lower(l.name).ends_with(".md")
+    let names: Vec<str> = if l.how is .Wiki { [without_md(last_part(path)), without_md(path)] } else { [way_to(path, home), path.clone()] }
+    for n in names {
+        let name = if bare { without_md(n) } else { n.clone() }
+        if m.new.find(name, home) is .Some(i) && i == want { return name }
+    }
+    path
+}
+
+/// The changes for the note that was at `home` and says `text`, in order.
+pub fn Move.edits(m: Move, home: str, text: str) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    let here = m.place_of(home)
+    for l in links_at(text) {
+        let want = m.lost(l.name, home) ?? continue
+        let name = m.name_for(want, here, l)
+        if l.how is .Address { name = encode(name) }
+        if in_single_quotes(text, l.from) { name = name.replace("'", "''") }
+        out.push(Edit { from: l.from, to: l.to, text: name })
+    }
+    out
+}
+
+/// Whether byte `at` is in a property that is written in `'…'`, where the sign itself is written twice.
+priv fn in_single_quotes(text: str, at: u64) -> bool {
+    let front: u64 = text.find("\n---") ?? 0
+    if !text.starts_with("---") || at >= front { return false }
+    let from = at
+    while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+    let line = text[from..at]
+    line.contains("'") && !line.contains("\"")
+}
+
+/// Does the changes, which must be in order.
+pub fn apply(text: str, edits: Vec<Edit>) -> str {
+    let out = ""
+    let at: u64 = 0
+    for e in edits {
+        out.push(text[at..e.from])
+        out.push(e.text)
+        at = e.to
+    }
+    out.push(text[at..].clone())
+    out
+}
+
+/// The changes that take `edits` back in the text they made of `text`.
+pub fn back(text: str, edits: Vec<Edit>) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    let (more, less) = (0u64, 0u64)
+    for e in edits {
+        let from = e.from + more - less
+        out.push(Edit { from, to: from + e.text.len(), text: text[e.from..e.to].clone() })
+        more += e.text.len()
+        less += e.to - e.from
+    }
+    out
+}

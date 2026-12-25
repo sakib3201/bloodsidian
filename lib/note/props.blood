@@ -231,6 +231,46 @@ pub fn Prop.write(p: Prop, src: str, text: str) -> Result<str, str> {
     }
 }
 
+/// A change of the file: `from..to` becomes `text`.
+@derive(Eq, Show)
+pub struct Patch { from: u64, to: u64, text: str }
+
+/// Names whose value is always a list, as Obsidian wants it.
+priv fn is_list_name(name: str) -> bool { name == "tags" || name == "aliases" || name == "cssclasses" }
+
+/// Adds the property `name` as the last one, or says why it cannot be added. A note without properties gets a block for them.
+pub fn add_prop(src: str, front: u64, name: str, text: str) -> Result<Patch, str> {
+    let key = name.trim()
+    let clean = text.trim()
+    if !is_name(key) { return .Err("A name has only letters, digits, spaces, - and _.") }
+    for i in 0..clean.len() { if clean.byte(i) < 32 { return .Err("A property has one line.") } }
+    for p in read_props(src, front) { if std.text.lower(p.name) == std.text.lower(key) { return .Err("There is already a property with this name.") } }
+    let value = if is_list_name(key) {
+        let items = [t.trim() for t in clean.split(",") if !t.trim_view().is_empty()]
+        "[${std.text.join([written(t, "", true) for t in items], ", ")}]"
+    } else if clean == "true" || clean == "false" { clean } else { written(clean, "", false) }
+    let end: str = if src.contains("\r\n") { "\r\n" } else { "\n" }
+    let line = if value.is_empty() { "$key:$end" } else { "$key: $value$end" }
+    if front == 0 {
+        let start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+        return .Ok(Patch { from: start, to: start, text: "---$end$line---$end" })
+    }
+    let at = line_around(src, front - 1).0
+    .Ok(Patch { from: at, to: at, text: line })
+}
+
+/// Takes property `at` away with its whole lines. With the last one, an otherwise empty block goes too.
+pub fn drop_prop(src: str, front: u64, at: u64) -> Option<Patch> {
+    let props = read_props(src, front)
+    let p = props.get_view(at) ?? return .None
+    let from = line_around(src, p.start).0
+    let to = std.num.min(next_line(src, p.end), line_around(src, front - 1).0)
+    let start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+    let first = next_line(src, start)
+    if src[first..from].trim_view().is_empty() && src[to..line_around(src, front - 1).0].trim_view().is_empty() { return .Some(Patch { from: start, to: front, text: "" }) }
+    .Some(Patch { from, to, text: "" })
+}
+
 /// A value as it is shown in a row or a field.
 pub fn Value.shown(v: Value) -> str {
     match v {

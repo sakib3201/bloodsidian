@@ -146,3 +146,17 @@ test "whichever step fails, the note is the old or the new version" {
     }
     assert failed > 3
 }
+
+test "a picture is made once, in a folder of the vault" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
+        put("/v/n.md", "x")?
+        assert Notes.picture("pics/new/p.png", std.bytes.of_str("one").view_of()) is .Failed { .. }
+        assert Notes.folder("pics/new") is .Done && Notes.folder("pics/new") is .Done && Notes.folder("") is .Done
+        assert Notes.picture("pics/new/p.png", std.bytes.of_str("one").view_of()) is .Done
+        assert Notes.picture("pics/new/p.png", std.bytes.of_str("two").view_of()) is .Failed { why } && why.contains("exists")
+        assert read("/v/pics/new/p.png") == "one" && names("/v/pics/new")? == ["p.png"]
+        for bad in ["../p.png", ".git/p.png", "n.md", "p.sh"] { assert Notes.picture(bad, std.bytes.of_str("x").view_of()) is .Failed { .. } }
+        for bad in ["..", "a/../../b", ".git"] { assert Notes.folder(bad) is .Failed { .. } }
+        assert read("/v/n.md") == "x"
+    }
+}

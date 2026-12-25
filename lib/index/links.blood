@@ -15,9 +15,28 @@ priv fn run_of(text: str, at: u64, what: u8) -> u64 {
     n
 }
 
-/// The names of all notes and files that a note links to or shows, in order, as they are written. Code is left out.
-pub fn links_in(text: str) -> Vec<str> {
-    let out: Vec<str> = []
+/// A link in a note. `name` is what it says, and `from..to` are the bytes that say it, without `#part` and the shown text.
+@derive(Eq, Show)
+pub struct LinkAt { name: str, from: u64, to: u64, how: LinkKind }
+
+/// `Pointed` is `[text](<name>)`, where spaces need no `%20`.
+@derive(Copy, Eq, Show)
+pub enum LinkKind { Wiki, Address, Pointed }
+
+/// The names of all notes and files that a note links to or shows, in order. Code is left out.
+pub fn links_in(text: str) -> Vec<str> { [l.name.clone() for l in links_at(text)] }
+
+/// Where `from..to` starts and ends without spaces around it.
+priv fn trimmed(text: str, from: u64, to: u64) -> (u64, u64) {
+    let (a, b) = (from, to)
+    while a < b && text.byte(a) <= 32 { a += 1 }
+    while b > a && text.byte(b - 1) <= 32 { b -= 1 }
+    (a, b)
+}
+
+/// All links of a note, with their places.
+pub fn links_at(text: str) -> Vec<LinkAt> {
+    let out: Vec<LinkAt> = []
     let i: u64 = 0
     let fresh = true
     while i < text.len() {
@@ -71,20 +90,45 @@ pub fn links_in(text: str) -> Vec<str> {
             let j = i + 2
             while j < text.len() && text.byte(j) != ']' && text.byte(j) != '\n' { j += 1 }
             if j + 1 < text.len() && text.byte(j) == ']' && text.byte(j + 1) == ']' {
-                let inner = text[i + 2..j].clone()
-                let cut = (inner.find("|") ?? inner.len())
-                if cut > 0 && inner.byte(cut - 1) == '\\' { cut -= 1 }
-                let name = split_target(inner[0..cut].clone()).name
-                if !name.is_empty() { out.push(name) }
+                let end = i + 2
+                while end < j && text.byte(end) != '|' && text.byte(end) != '#' { end += 1 }
+                if end < j && text.byte(end) == '|' && text.byte(end - 1) == '\\' { end -= 1 }
+                let (from, to) = trimmed(text, i + 2, end)
+                if from < to { out.push(LinkAt { name: text[from..to].clone(), from, to, how: .Wiki }) }
                 i = j + 2
                 continue
             }
         }
         if c == ']' && i + 1 < text.len() && text.byte(i + 1) == '(' {
             let j = i + 2
-            while j < text.len() && text.byte(j) != ')' && text.byte(j) != '\n' { j += 1 }
-            if aim_of(text[i + 2..j].trim()) is .File { target } && !target.name.is_empty() {
-                out.push(target.name)
+            let deep: u64 = 1
+            while j < text.len() && text.byte(j) != '\n' {
+                if text.byte(j) == '(' { deep += 1 }
+                if text.byte(j) == ')' { deep -= 1 }
+                if deep == 0 { break }
+                j += 1
+            }
+            let (from, to) = trimmed(text, i + 2, j)
+            let how: LinkKind = .Address
+            if from < to && text.byte(from) == '<' && text[from..to].contains(">") {
+                how = .Pointed
+                from += 1
+                let end = from
+                while text.byte(end) != '>' { end += 1 }
+                to = end
+            } else {
+                // A title may stand behind the address.
+                for at in from..to {
+                    if (text.byte(at) == '"' || text.byte(at) == '\'') && at > from && text.byte(at - 1) == ' ' {
+                        to = trimmed(text, from, at).1
+                        break
+                    }
+                }
+            }
+            if aim_of(text[from..to].clone()) is .File { target } && !target.name.is_empty() {
+                let end = from
+                while end < to && text.byte(end) != '#' { end += 1 }
+                out.push(LinkAt { name: target.name, from, to: trimmed(text, from, end).1, how })
             }
             i = j
             continue

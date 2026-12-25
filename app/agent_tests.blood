@@ -41,9 +41,11 @@ test "an agent adds a block, and one undo takes back only that" {
         let again = ask_agent(mut s, "insert_block", "{\"text\":\"Twice.\",\"version\":\"$v\"}")
         assert again.starts_with("refused -32001") && again.contains("A new line.")
         assert text_of(s, "plan.md") == now
-        assert s.drafts[0].agent_was_last()
         ask_for(mut s, .Edit { op: .Undo })
-        assert text_of(s, "plan.md") == was && s.drafts[0].marked.is_empty() && !s.drafts[0].agent_was_last()
+        assert text_of(s, "plan.md") == was && s.drafts[0].marked.is_empty() && was.contains("Mine. ")
+        // The user's own words are the step before, and only another undo takes them.
+        ask_for(mut s, .Edit { op: .Undo })
+        assert !text_of(s, "plan.md").contains("Mine. ") && !s.drafts[0].may_undo()
     }
 }
 

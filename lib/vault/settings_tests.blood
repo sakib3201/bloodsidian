@@ -1,0 +1,35 @@
+namespace vault
+
+priv fn set(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/v/.obsidian")?
+    std.sys.Fs.write("/v/.obsidian/$name", std.bytes.of_str(text))?
+}
+
+test "without settings, or with damaged ones, there are safe defaults" {
+    provide { std.sys.MemFs, Files.Disk } {
+        assert read_settings("/v") == Settings {}
+        set("app.json", "{\"attachmentFolderPath\": \"../../etc\"}")?
+        set("daily-notes.json", "{\"folder\": 3")?
+        set("templates.json", "[]")?
+        set("periodic-notes.json", "{\"weekly\": {\"folder\": \".hidden\"}}")?
+        assert read_settings("/v") == Settings {}
+    }
+}
+
+test "the folders and formats of Obsidian are taken over" {
+    provide { std.sys.MemFs, Files.Disk } {
+        set("app.json", "{\"alwaysUpdateLinks\": true, \"attachmentFolderPath\": \"files/pictures\", \"x\": {\"y\": [1]}}")?
+        set("daily-notes.json", "{\"folder\": \"diary\", \"format\": \"DD.MM.YYYY\", \"template\": \"forms/Day\"}")?
+        set("templates.json", "{\"folder\": \"/forms/\", \"dateFormat\": \"\"}")?
+        set("periodic-notes.json", "{\"weekly\": {\"enabled\": true, \"folder\": \"diary/weeks\", \"format\": \"gggg-ww\"}}")?
+        let s = read_settings("/v")
+        assert s.pictures == "files/pictures" && s.picture_folder("a/b.md") == "files/pictures"
+        assert s.day == Diary { folder: "diary", format: "DD.MM.YYYY", template: "forms/Day" }
+        assert s.week == Diary { folder: "diary/weeks", format: "gggg-ww" }
+        assert s.templates == "forms" && s.date == "YYYY-MM-DD"
+        set("app.json", "{\"attachmentFolderPath\": \"./img\"}")?
+        assert read_settings("/v").picture_folder("a/b.md") == "a/img" && read_settings("/v").picture_folder("b.md") == "img"
+        set("app.json", "{\"attachmentFolderPath\": \"./\"}")?
+        assert read_settings("/v").picture_folder("a/b.md") == "a"
+    }
+}
