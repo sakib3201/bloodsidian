@@ -319,11 +319,20 @@ pub fn Theme.trouble(t: Theme) -> Option<str> {
     .None
 }
 
-/// The look with these changes, or what is wrong with them.
-pub fn with_changes(changes: Vec<Change>) -> Result<Theme, str> {
+/// The name in `look.json` that says which theme lies under the changes.
+pub const THEME: str = "theme"
+
+/// A size brings its line height along, so line heights come after sizes.
+priv fn Theme.put_all(mut t: Theme, all: Vec<Change>) -> Option<str> {
+    for sizes in [true, false] { for c in all { if c.name != THEME && c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Some(why) } } }
+    .None
+}
+
+/// The look with these changes on top of a theme, or what is wrong with them.
+pub fn with_changes(changes: Vec<Change>, base: Vec<Change> = []) -> Result<Theme, str> {
     let t = Theme.dark()
-    // A size brings its line height along, so line heights come after sizes.
-    for sizes in [true, false] { for c in changes { if c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Err(why) } } }
+    if t.put_all(base) is .Some(why) { return .Err(why) }
+    if t.put_all(changes) is .Some(why) { return .Err(why) }
     if t.trouble() is .Some(why) { .Err(why) } else { .Ok(t) }
 }
 
@@ -350,6 +359,14 @@ pub fn read_changes(text: str) -> Result<Vec<Change>, str> {
         if !end.ends_with("}") { return .Err("The look has something after its last }.") }
         .Ok(out)
     } catch { std.json.Bad { at, .. } => .Err("The look is not valid JSON; line ${1 + text[0..std.num.min(at, text.len())].count("\n")} cannot be read.") }
+}
+
+/// Reads the file of a theme. It holds colours, sizes, space and movement. The layout belongs to the person, not to a theme.
+pub fn read_theme(text: str) -> Result<Vec<Change>, str> {
+    let all = match read_changes(text) { .Ok(l) => l, .Err(why) => return .Err(why) }
+    for c in all { if c.name == THEME || c.name.starts_with("layout.") { return .Err("A theme cannot set ${c.name}.") } }
+    let out = [c.clone() for c in all if !c.value.is_empty()]
+    match with_changes(out) { .Ok(_) => .Ok(out), .Err(why) => .Err(why) }
 }
 
 /// Puts new values into a list of changes. An empty value takes the setting out.

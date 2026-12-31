@@ -196,6 +196,9 @@ text("In", years, "years")
 
 - Colours, sizes and layout live in `~/.config/bloodsidian/look.json` as named settings, and apply as soon as the file
   is saved. `lib/theme/settings.blood` lists every setting.
+- **Themes:** `Ctrl+P`, then "Choose a theme". Each one is shown while you go through the list; `Enter` keeps it and `Escape`
+  puts the old look back. A theme is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, sizes and space, and changes
+  apply as soon as it is saved. Your own sizes and layout stay on top of any theme; colours you changed go, and `Ctrl+Alt+Z` brings them back.
 - Unreadable looks and damaged files are refused; the last good look stays. `--plain-look` starts without the file.
 - `Ctrl+Shift+L` lists look changes, `Ctrl+Alt+Z` undoes the last one and `Ctrl+Alt+0` restores the default look.
 - Motion is short, interruptible and can be turned off completely with `Ctrl+Shift+M` or `--no-motion`.

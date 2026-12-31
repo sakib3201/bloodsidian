@@ -668,11 +668,13 @@ fn State.search(mut s: State, text: str) {
         .Spelling => .Some(s.better_words())
         .OwnWords => .Some([(w.clone(), "") for w in s.spelling.own])
         .Loose => .Some(s.loose_ends())
+        .Themes => .Some(s.theme_rows())
         .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
         _ => .None
     }
     if listed is .Some(all) {
         s.quick.pick_from(typed, all)
+        if what is .Themes && typed.trim_view().is_empty() { s.quick.chosen = s.theme_row() }
         return
     }
     if what is .Merge {
@@ -743,6 +745,11 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
             if s.pane.editing { cmds.focus(s.note_field()) }
             cmds
         }
+        .Themes => {
+            s.choose_theme(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
         .OwnWords => {
             s.quick.on = false
             s.drop_word(name)
@@ -780,6 +787,7 @@ fn State.close_panels(mut s: State) {
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let had = s.has_panel()
     let out = take(mut s, move msg, move cmds)
+    s.try_theme()
     if s.has_panel() && !had {
         s.rose = s.now
         s.drawer = false
