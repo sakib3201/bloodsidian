@@ -122,7 +122,7 @@ test "a slash at the start of a line offers what can be inserted" {
 test "every piece the slash offers is read as what its name says" {
     provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
         provide { save.Notes.Disk("/f", "/b") } {
-            for hit in 0..13 {
+            for hit in 0..14 {
                 let s = note_with("Words\n/")
                 step(mut s, .Top)
                 step(mut s, .Edit { op: .Select { from: 7, to: 7 } })
@@ -136,6 +136,7 @@ test "every piece the slash offers is read as what its name says" {
                     "| |" => b.kind is .Table { cols: 2 }
                     "> [!note]" => b.kind is .Title
                     ">" => b.quote > 0
+                    "```graph" => b.kind is .Code && draw.read_graph(b.text.plain) is .Ok(_)
                     "```" | "```mermaid" | "$$$$" => b.kind is .Code
                     "---" => b.kind is .Rule
                     // Under a line of words a list needs no empty line, only the number 1 does the same.

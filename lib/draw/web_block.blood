@@ -1,0 +1,229 @@
+/// A `graph` block: names, and lines between them, that a person or an agent wrote. It looks like the graph of all notes.
+namespace draw
+
+/// One name. `group` counts from 1, and 0 is none.
+@derive(Eq, Show)
+pub struct GraphDot { name: str, group: u64 = 0 }
+
+@derive(Eq, Show)
+pub struct GraphLine { a: u64, b: u64, arrow: bool = false, words: str = "" }
+
+@derive(Eq, Show)
+pub struct GraphText { title: str = "", groups: Vec<str> = [], dots: Vec<GraphDot> = [], lines: Vec<GraphLine> = [] }
+
+/// More than this nobody can read inside a note.
+const MOST_DOTS: u64 = 300
+const MOST_LINES: u64 = 1000
+
+/// `[[Folder/Note|Name]]` is shown as `Name`, and `[[Folder/Note]]` as `Note`.
+priv fn dot_name(text: str) -> str {
+    let t = text.trim()
+    if !t.starts_with("[[") || !t.ends_with("]]") || t.len() < 5 { return t }
+    let inside = t[2..t.len() - 2].clone()
+    let parts = inside.split("|")
+    if parts.len() > 1 { return parts[parts.len() - 1].trim() }
+    let last = inside.split("/")
+    last[last.len() - 1].trim()
+}
+
+priv fn place_in(text: str, sign: str) -> Option<u64> { try { .Some(text.find(sign)?) } catch { std.NotFound { .. } => .None } }
+
+/// The place of a name in the graph. A new name goes to the group it is first written in.
+priv fn GraphText.find_dot(mut g: GraphText, name: str, group: u64, mut seen: std.Map<str, u64>) -> u64 {
+    if seen.get_cloned(name) is .Some(i) { return i }
+    let i = g.dots.len()
+    seen.insert(name.clone(), i)
+    g.dots.push(GraphDot { name: name.clone(), group })
+    i
+}
+
+/// Reads the block. Each line is a name, or names with `--` or `->` between them; `: words` at the end say what the line means.
+/// `[Name]` alone on a line starts a group, and `title: …` names the graph.
+pub fn read_graph(src: str) -> Result<GraphText, Trouble> {
+    let g = GraphText {}
+    let seen: std.Map<str, u64> = std.Map.new()
+    let group: u64 = 0
+    for l in lines_of(src) {
+        let text = l.text.clone()
+        if text.starts_with("title:") {
+            g.title = text[6..].trim()
+            continue
+        }
+        if text.starts_with("[") && text.ends_with("]") && !text.starts_with("[[") {
+            let name = text[1..text.len() - 1].trim()
+            if name.is_empty() { group = 0; continue }
+            group = match g.groups.find_index({ n => n == name }) {
+                .Some(i) => i + 1
+                .None => {
+                    g.groups.push(name.clone())
+                    g.groups.len()
+                }
+            }
+            if g.groups.len() > MOST_SERIES { return .Err(Trouble { line: l.at, why: "A graph has at most $MOST_SERIES groups, because more colours cannot be told apart." }) }
+            continue
+        }
+        // Spaces around the signs, so that names may have a hyphen.
+        let left = " $text "
+        let names: Vec<str> = []
+        let arrows: Vec<bool> = []
+        loop {
+            let line = place_in(left, " -- ")
+            let arrow = place_in(left, " -> ")
+            let (at, is_arrow) = match (line, arrow) {
+                (.Some(a), .Some(b)) => (std.num.min(a, b), b < a)
+                (.Some(a), .None) => (a, false)
+                (.None, .Some(b)) => (b, true)
+                (.None, .None) => break
+            }
+            names.push(left[0..at].clone())
+            arrows.push(is_arrow)
+            // The space after the sign may be the one before the next.
+            left = left[at + 3..].clone()
+        }
+        let words: str = ""
+        if !names.is_empty() && place_in(left, ": ") is .Some(at) {
+            words = left[at + 2..].trim()
+            left = left[0..at].clone()
+        }
+        names.push(left)
+        let was: Option<u64> = .None
+        for i in 0..names.len() {
+            let name = dot_name(names[i])
+            if name.is_empty() { return .Err(Trouble { line: l.at, why: "A name is missing beside a line." }) }
+            let dot = g.find_dot(name, group, mut seen)
+            // Alone on its line, a name says where it belongs.
+            if names.len() == 1 { g.dots[dot].group = group }
+            if was is .Some(a) {
+                if a == dot { return .Err(Trouble { line: l.at, why: "“$name” cannot be tied to itself." }) }
+                g.lines.push(GraphLine { a, b: dot, arrow: arrows[i - 1], words: words.clone() })
+            }
+            was = .Some(dot)
+        }
+        if g.dots.len() > MOST_DOTS { return .Err(Trouble { line: l.at, why: "A graph in a note has at most $MOST_DOTS names." }) }
+        if g.lines.len() > MOST_LINES { return .Err(Trouble { line: l.at, why: "A graph in a note has at most $MOST_LINES lines." }) }
+    }
+    if g.dots.is_empty() { return .Err(Trouble { why: "This graph is empty. Write one name on each line, or “A -- B”." }) }
+    .Ok(g)
+}
+
+/// Draws the block at most `room` wide.
+pub fn graph_picture(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    let g = match read_graph(src) { .Ok(g) => g, .Err(t) => return .Err(t) }
+    let c = k.look.color
+    let t = k.look.text.chart
+    let d = Drawing { w: std.num.min(std.num.max(room, 120.0), k.look.space.chart) }
+    // One group needs its name as well, so the key is there for each.
+    let top = d.head(g.title, if g.groups.len() == 1 { [] } else { g.groups }, k) + t.line
+    let ties: Vec<u64> = [0 for _ in g.dots]
+    for l in g.lines {
+        ties[l.a] += 1
+        ties[l.b] += 1
+    }
+    let at = place_graph(g.dots.len(), [(l.a, l.b) for l in g.lines])
+    let (low, high) = (at[0], at[0])
+    for p in at {
+        low = Pt { x: std.num.min(low.x, p.x), y: std.num.min(low.y, p.y) }
+        high = Pt { x: std.num.max(high.x, p.x), y: std.num.max(high.y, p.y) }
+    }
+    let side = std.num.min(70.0, d.w / 6.0)
+    // A note is wider than high, so the picture is pulled in its width.
+    let across = std.num.min((d.w - 2.0 * side) / std.num.max(high.x - low.x, 1.0), 3.4)
+    let down = std.num.min(std.num.min(across, 2.2), 440.0 / std.num.max(high.y - low.y, 1.0))
+    let shift = (d.w - (high.x - low.x) * across) / 2.0
+    let spots = [Pt { x: shift + (p.x - low.x) * across, y: top + 12.0 + (p.y - low.y) * down } for p in at]
+    d.h = top + 12.0 + (high.y - low.y) * down + t.line * 1.6
+    let sizes = [std.num.min(4.5 + 1.4 * std.f32.sqrt(n.to_f32()), 11.0) for n in ties]
+    for l in g.lines {
+        let (a, b) = (spots[l.a], spots[l.b])
+        let (dx, dy) = (b.x - a.x, b.y - a.y)
+        let long = std.num.max(std.f32.sqrt(dx * dx + dy * dy), 1.0)
+        let name = "tie ${g.dots[l.a].name} ${g.dots[l.b].name}"
+        let cut = if l.arrow { sizes[l.b] + 3.0 } else { 0.0 }
+        let end = Pt { x: b.x - dx / long * cut, y: b.y - dy / long * cut }
+        d.line(name, a, end, Pen { ink: ink(c.strong_rule), width: 1.2 })
+        if l.arrow && long > cut + 8.0 { d.tip("$name tip", a, end, 8.0, ink(c.muted)) }
+    }
+    let taken: Vec<Area> = []
+    for i in 0..spots.len() {
+        let (p, r) = (spots[i], sizes[i])
+        let group = g.dots[i].group
+        d.fill_box("dot ${g.dots[i].name}", Area { x: p.x - r, y: p.y - r, w: 2.0 * r, h: 2.0 * r }, if group == 0 { ink(c.blue) } else { k.series_ink(group - 1) }, r)
+        taken.push(Area { x: p.x - r, y: p.y - r, w: 2.0 * r, h: 2.0 * r })
+        d.spots.push(Spot { at: Area { x: p.x - r - 4.0, y: p.y - r - 4.0, w: 2.0 * r + 8.0, h: 2.0 * r + 8.0 }, lines: g.tell(i) })
+    }
+    // The names with the most lines come first. One that finds no room is told when the pointer is over its dot.
+    let order = [(MOST_LINES * 2 - ties[i], i) for i in 0..spots.len()]
+    order.sort()
+    for (_, i) in order {
+        let (p, r) = (spots[i], sizes[i])
+        let shown = k.cut(g.dots[i].name, t.size, .Body, 150.0)
+        let w = k.width(shown, t.size, .Body) + 2.0
+        let places = [
+            Area { x: p.x - w / 2.0, y: p.y + r + 1.0, w, h: t.line }
+            Area { x: p.x - w / 2.0, y: p.y - r - t.line - 1.0, w, h: t.line }
+            Area { x: p.x + r + 4.0, y: p.y - t.line / 2.0, w, h: t.line }
+            Area { x: p.x - r - 4.0 - w, y: p.y - t.line / 2.0, w, h: t.line }
+        ]
+        // A side without a line is best. Without one, a name may stand on a line, but never on another name.
+        let best: Option<Area> = .None
+        for q in places {
+            let one = Area { x: std.num.clamp(q.x, 0.0, std.num.max(d.w - w, 0.0)), ..q }
+            if one.y < top - t.line || one.bottom() > d.h || taken.any({ o => o.meets(one) }) { continue }
+            let crossed = g.lines.len() <= 200 && g.lines.any({ l => runs_through(spots[l.a], spots[l.b], one) })
+            if !crossed { best = .Some(one); break }
+            if best is .None { best = .Some(one) }
+        }
+        if best is .Some(one) {
+            d.label("name ${g.dots[i].name}", one, shown, t.size, .Center, ink(c.text))
+            taken.push(one)
+        }
+    }
+    for l in g.lines {
+        if l.words.is_empty() { continue }
+        let shown = k.cut(l.words, t.size, .Body, 130.0)
+        let w = k.width(shown, t.size, .Body) + 8.0
+        let (a, b) = (spots[l.a], spots[l.b])
+        // A short line would vanish behind its words. The pointer tells them.
+        if std.f32.abs(b.x - a.x) + std.f32.abs(b.y - a.y) < w + 45.0 { continue }
+        let one = Area { x: std.num.clamp((a.x + b.x - w) / 2.0, 0.0, std.num.max(d.w - w, 0.0)), y: (a.y + b.y - t.line) / 2.0, w, h: t.line }
+        if taken.any({ o => o.meets(one) }) { continue }
+        let name = "words ${g.dots[l.a].name} ${g.dots[l.b].name}"
+        d.fill_box("$name ground", one, ink(c.ground), 3.0)
+        d.label(name, one, shown, t.size, .Center, ink(c.muted))
+        taken.push(one)
+    }
+    .Ok(d)
+}
+
+/// Whether the line from `a` to `b` comes through an area. Steps of a few points are fine enough for a line of text.
+priv fn runs_through(a: Pt, b: Pt, at: Area) -> bool {
+    if std.num.max(a.x, b.x) < at.x || std.num.min(a.x, b.x) > at.right() || std.num.max(a.y, b.y) < at.y || std.num.min(a.y, b.y) > at.bottom() { return false }
+    for n in 0..=40 {
+        let f = n.to_f32() / 40.0
+        if at.holds(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f) { return true }
+    }
+    false
+}
+
+/// What the pointer is told about a dot: its name, its group and its lines.
+priv fn GraphText.tell(g: GraphText, i: u64) -> Vec<str> {
+    let out: Vec<str> = [g.dots[i].name.clone()]
+    if g.dots[i].group > 0 { out.push(g.groups[g.dots[i].group - 1].clone()) }
+    for l in g.lines {
+        if l.a != i && l.b != i { continue }
+        if out.len() > 8 { out.push("…"); break }
+        let sign = if !l.arrow { "–" } else if l.a == i { "→" } else { "←" }
+        let end = if l.words.is_empty() { "" } else { ": ${l.words}" }
+        out.push("$sign ${g.dots[if l.a == i { l.b } else { l.a }].name}$end")
+    }
+    out
+}
+
+/// What a graph holds, in words for an agent.
+pub fn tell_graph(g: GraphText) -> str {
+    let alone = 0u64
+    for i in 0..g.dots.len() { if !g.lines.any({ l => l.a == i || l.b == i }) { alone += 1 } }
+    let groups = if g.groups.is_empty() { "no groups" } else { "the groups ${std.text.join(g.groups, ", ")}" }
+    let title = if g.title.is_empty() { "without a title" } else { "called \"${g.title}\"" }
+    "The graph can be drawn: $title, ${g.dots.len()} names, ${g.lines.len()} lines, $groups, $alone names without a line."
+}

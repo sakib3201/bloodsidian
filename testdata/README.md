@@ -19,7 +19,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Embeds itself.md` | must stop at one level |
 | `Embed loop A.md` | two notes that embed each other, with B |
 | `Code.md` | Go, PHP, Blood, unknown language, diff, nested and unclosed fences |
-| `Diagrams.md` | flowcharts, pie, bars and lines, a quadrant chart, a sequence, states, a plan, and two diagrams that cannot be drawn |
+| `Diagrams.md` | flowcharts, pie, bars and lines, a quadrant chart, a sequence, states, a plan, a graph, and two diagrams that cannot be drawn |
 | `Charts.md` | charts from the table above them, a missing value, a column that does not exist |
 | `Math.md` | formulas in text, in a table and on their own, next to prices; two that are not finished |
 | `Frontmatter only.md` | no body |

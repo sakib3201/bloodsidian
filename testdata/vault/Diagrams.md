@@ -144,3 +144,25 @@ flowchart TD
 ![[Garden map.canvas]]
 
 And a link to the [[Garden map.canvas|map of the garden]].
+
+## A graph
+
+```graph
+title: What feeds what
+[Soil]
+Compost -> Raised beds: feeds
+Worms -> Compost
+Leaves -> Compost
+Rain -> Pond
+[Plants]
+Raised beds -> Beans
+Raised beds -> Tomatoes
+Beans -- Sweet peas
+Tomatoes -- বেগুন
+[Animals]
+Bees -> Beans: visit
+Bees -> Tomatoes
+Frogs -> Slugs: eat
+Pond -> Frogs
+Slugs -> Tomatoes: spoil
+```

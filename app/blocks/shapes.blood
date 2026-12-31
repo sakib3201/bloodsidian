@@ -2,7 +2,7 @@
 namespace bloodsidian
 
 /// Whether this block is shown as a picture, if it can be drawn.
-fn draws_picture(b: note.Block) -> bool { b.kind is .Code && (b.info == "mermaid" || b.info == "chart" || b.info == "math" || b.info == SHEET) }
+fn draws_picture(b: note.Block) -> bool { b.kind is .Code && (b.info == "mermaid" || b.info == "chart" || b.info == "graph" || b.info == "math" || b.info == SHEET) }
 
 fn is_chart(b: note.Block) -> bool { b.kind is .Code && b.info == "chart" }
 
@@ -15,6 +15,7 @@ fn picture_of(n: note.Note, at: u64, room: f32, kit: draw.Kit) -> Result<draw.Dr
     let b = n.blocks[at].clone()
     match b.info {
         "mermaid" => draw.mermaid_picture(b.text.plain, room, kit)
+        "graph" => draw.graph_picture(b.text.plain, room, kit)
         "math" => draw.math_picture(b.text.plain, room, kit)
         "sheet:" => {
             if b.cells.is_empty() { return .Err(draw.Trouble { why: "There is nothing here." }) }

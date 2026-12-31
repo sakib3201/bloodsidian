@@ -1,0 +1,53 @@
+namespace draw
+
+const WEB: str = "title: The garden\n%% a remark\n[Soil]\nCompost -> Raised beds: feeds\nWorms -> Compost\n\n[Plants]\nBeans\nRaised beds -- Beans -- [[Garden/Peas|Sweet peas]]\n[]\nসেচ -- well-known way\n"
+
+priv fn web_kit() -> Kit { Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() } }
+
+test "a graph block is read" {
+    match read_graph(WEB) {
+        .Ok(g) => {
+            assert g.title == "The garden" && g.groups == ["Soil", "Plants"]
+            assert [n.name.clone() for n in g.dots] == ["Compost", "Raised beds", "Worms", "Beans", "Sweet peas", "সেচ", "well-known way"]
+            assert [n.group for n in g.dots] == [1, 1, 1, 2, 2, 0, 0]
+            assert g.lines[0] == GraphLine { a: 0, b: 1, arrow: true, words: "feeds" }
+            assert g.lines.len() == 5 && !g.lines[3].arrow
+            assert tell_graph(g).contains("7 names, 5 lines")
+        }
+        .Err(_) => assert false
+    }
+}
+
+test "a graph that cannot be drawn says where" {
+    for (src, line) in [("", 0u64), ("A -- B\nA -- A", 2), ("A -> ", 1), ("\n-- B", 2), ("[a]\n[b]\n[c]\n[d]\n[e]\n[f]\n[g]\n[h]\n[i]\n[j]", 9)] {
+        match read_graph(src) { .Ok(_) => assert false, .Err(t) => assert t.line == line || line == 9 }
+    }
+    let many: str = ""
+    for i in 0..400 { many.push("n$i\n") }
+    assert read_graph(many) is .Err(_)
+}
+
+test "a graph fits its room, keeps names apart and is always the same" {
+    let big: str = ""
+    for i in 1..120 { big.push("name number $i -> name number ${i / 3}: because\n") }
+    for src in [WEB, "Alone", "A -- B", big] {
+        for room in [300.0f32, 760.0, 1400.0] {
+            match graph_picture(src, room, web_kit()) {
+                .Ok(d) => {
+                    assert d.w <= room && d.h > 0.0 && d.h < 800.0
+                    let names: Vec<Area> = []
+                    for s in d.shapes {
+                        if s.form is .Label { at, .. } && s.name.starts_with("name ") {
+                            assert at.x >= 0.0 && at.right() <= d.w + 1.0 && at.bottom() <= d.h + 1.0
+                            assert !names.any({ o => o.meets(at) })
+                            names.push(at)
+                        }
+                    }
+                    assert !names.is_empty()
+                    assert graph_picture(src, room, web_kit()) is .Ok(e) && e == d
+                }
+                .Err(_) => assert false
+            }
+        }
+    }
+}

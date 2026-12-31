@@ -21,6 +21,7 @@ priv fn State.pieces(s: State) -> Vec<Piece> {
         Piece { name: tr(look, "Quote"), sign: ">", text: "> ¦" }
         Piece { name: tr(look, "Code"), sign: "```", text: "```¦\n\n```" }
         Piece { name: tr(look, "Diagram"), sign: "```mermaid", text: "```mermaid\nflowchart TD\n    A[Start¦] --> B[End]\n```" }
+        Piece { name: tr(look, "Graph"), sign: "```graph", text: "```graph\nFirst¦ -- Second\nSecond -> Third: why\n```" }
         Piece { name: tr(look, "Formula"), sign: "$$$$", text: "$$$$\n¦\n$$$$" }
         Piece { name: tr(look, "Line"), sign: "---", text: "---\n\n¦" }
         Piece { name: tr(look, "Link to a note"), sign: "[[ ]]", text: "[[¦" }

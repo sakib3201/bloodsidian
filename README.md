@@ -57,6 +57,18 @@ and keeping code in notes alive.
 
 - Mermaid `flowchart`, `graph`, `sequenceDiagram`, `stateDiagram`, `gantt`, `xychart-beta`, `pie` and `quadrantChart` blocks are drawn natively. A node like
   `A[Text]:::key` becomes solid blue. Kinds that cannot be drawn stay as code with one clear line explaining why.
+- A `graph` block draws names as dots with lines between them, in up to 8 coloured groups. Agents can make one too, and test it with `check_graph`:
+
+  ````markdown
+  ```graph
+  title: What feeds what
+  [Soil]
+  Compost -> Raised beds: feeds
+  [Plants]
+  Raised beds -> Beans -- Sweet peas
+  ```
+  ````
+
 - A `chart` block draws the table just above it as a `bar`, `line`, `area`, `points` or `pie` chart. Change a cell and
   the chart follows.
 - `$a^2$` in text and `$$ ... $$` display formulas are typeset in TeX. Prices such as `$5` stay text.
