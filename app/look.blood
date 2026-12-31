@@ -23,10 +23,15 @@ pub struct Looks {
     themes: Vec<Themed> = []
     want_themes: bool = true
     trying: Option<str> = .None
+    /// Whether the desktop is light, as far as it said.
+    light: bool = false
+    /// A theme to write, with its name and text, and whether to show the folder of themes.
+    save: Option<(str, str)> = .None
+    show_folder: bool = false
 }
 
 @derive(Copy, Eq)
-pub enum LookAct { Open, Close, Step { down: bool }, Pick { row: u64 }, Enter, Undo, Plain }
+pub enum LookAct { Open, Close, Step { down: bool }, Pick { row: u64 }, Enter, Undo, Plain, Folder, Follow }
 
 /// How often the file is looked at.
 const LOOK_EVERY_NS: u64 = 500_000_000
@@ -36,7 +41,7 @@ const LOOK_LARGEST: u64 = 65536
 
 /// Puts on the look with these changes. Everything on screen is laid out again, and what was read stays at its place.
 fn State.wear(mut s: State, changes: Vec<theme.Change>, text: str) -> Result<(), str> {
-    let new = match s.looks.dressed(changes) { .Ok(t) => t, .Err(why) => return .Err(why) }
+    let new = match s.looks.fitted(changes) { .Ok(t) => t, .Err(why) => return .Err(why) }
     s.looks.changes = changes.clone()
     s.looks.text = text.clone()
     s.looks.trouble = ""
@@ -75,6 +80,8 @@ fn State.change_look(mut s: State, who: str, changes: Vec<theme.Change>) -> Resu
     let before = s.looks.text.clone()
     let (old, had) = (s.worn(), s.looks.changes.clone())
     let after = theme.write_changes(changes)
+    // New colours must fit. Those from before may wait until the desktop changes again.
+    if own_colors(changes) != own_colors(had) && s.looks.dressed(changes) is .Err(why) { return .Err(why) }
     match s.wear(changes, after) { .Ok(_) => (), .Err(why) => return .Err(why) }
     let what = told_change(old, had, s.look, changes)
     if what.is_empty() { return .Ok("") }
@@ -166,6 +173,11 @@ fn State.act_on_look(mut s: State, act: LookAct) {
             s.looks.chosen = 0
             s.notice = tr(s.look, "This is the default look. Ctrl+Alt+Z brings back the one before.")
         }
+        .Folder => {
+            s.looks.show_folder = true
+            s.looks.want_themes = true
+        }
+        .Follow => s.turn_following()
         .Step { down } => {
             s.looks.chosen = if down { std.num.min(s.looks.chosen + 1, n) } else { s.looks.chosen - std.num.min(s.looks.chosen, 1) }
             if s.looks.chosen < s.looks.first { s.looks.first = s.looks.chosen }
@@ -195,7 +207,9 @@ pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, s
     let had = (s.look.clone(), s.notice.clone())
     let listed = s.looks.want_themes
     if listed {
+        s.write_theme()
         s.read_themes()
+        s.wear_saved()
         // The theme that the file names may be there now.
         if !s.looks.trouble.is_empty() { s.looks.disk = "" }
     }

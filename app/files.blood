@@ -32,6 +32,8 @@ pub enum Question {
     WebPage { path: str }
     RenameTag { name: str }
     RenameProp { name: str }
+    /// A name for the look as it is now.
+    SaveTheme
 }
 
 /// How many notes the folder has, with those in the folders below it.
@@ -114,7 +116,7 @@ fn State.ask(mut s: State, q: Question) {
         text: match q {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => path[0..path.len() - 3].clone()
-            .Delete { .. } | .NewProperty | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } => ""
+            .Delete { .. } | .NewProperty | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
             .RenameFolder { path } => path.clone()
             .WebPage { path } => "~/Downloads/${file_title(path)}.html"
@@ -204,6 +206,7 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
                 ""
             }
         }
+        .SaveTheme => s.name_theme(s.ask.text.trim())
         .FindAll => {
             if s.ask.text.trim_view().is_empty() { "Type the words to look for." } else {
                 let find = s.ask.text.clone()
@@ -716,6 +719,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .Merge { from, into } => (tr(look, "Put {} at the end of {}?", [file_title(from), file_title(into)]), match s.ask.links { .Some((links, _)) => tr(look, "Enter does it. {} will lead there, and the old note goes to the trash.", [count_of(look, links, "link")]), .None => tr(look, "Looking for links to this note…") })
         .TakeOut { .. } => (tr(look, "Move the chosen text to a new note"), tr(look, "Enter makes the note and leaves a link to it here."))
         .WebPage { .. } => (tr(look, "Save this note as a web page"), tr(look, "Enter saves it. No file is replaced."))
+        .SaveTheme => (tr(look, "Save this look as a theme"), tr(look, "Enter saves its colours, sizes and space under this name."))
         .FindAll => (tr(look, "Which words should change in all notes?"), tr(look, "Enter goes on. Nothing changes yet."))
         .ReplaceAll { find } => (tr(look, "What should “{}” become?", [find.clone()]), s.bulk_hint())
         .RenameTag { name } => (tr(look, "Another name for #{}", [name.clone()]), s.bulk_hint())

@@ -150,7 +150,7 @@ pub enum Msg {
 pub struct Goal { path: str, part: str = "", spot: Option<state.Spot> = .None, found: Option<(u64, u64)> = .None }
 
 /// Things that only the window loop can do.
-pub struct Errands { url: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None }
+pub struct Errands { url: str = "", folder: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None }
 
 pub struct State {
     lib: Library
@@ -1095,7 +1095,8 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .Tick { start } => s.add_op(.Tick { start })
         .Ask { question } => {
-            if s.may_edit {
+            // A theme is no note, so it may also be saved when the app only reads.
+            if s.may_edit || question is .SaveTheme {
                 s.quick.on = false
                 s.find.on = false
                 let typed = question.is_typed()

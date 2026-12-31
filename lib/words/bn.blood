@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 419] = [
+const BN: [(str, str); 433] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -46,6 +46,20 @@ const BN: [(str, str); 419] = [
     ("Two notes side by side, or one", "পাশাপাশি দুটি নোট, বা একটি"),
     ("Change the look", "চেহারা বদলান"),
     ("Choose a theme", "একটি থিম বেছে নিন"),
+    ("Save this look as a theme", "এই চেহারা থিম হিসেবে রাখুন"),
+    ("Enter saves its colours, sizes and space under this name.", "Enter চাপলে এর রং, মাপ আর ফাঁক এই নামে থাকবে।"),
+    ("Open the folder of themes", "থিমের ফোল্ডার খুলুন"),
+    ("Follow the desktop's light and dark", "ডেস্কটপের আলো-আঁধার মেনে চলুক"),
+    ("Stop following the desktop's light and dark", "ডেস্কটপের আলো-আঁধার আর মানবে না"),
+    ("{} with a light desktop, {} with a dark one. Choose a theme to change the one you see.", "ডেস্কটপ হালকা হলে {}, গাঢ় হলে {}। যেটি দেখছেন তা বদলাতে একটি থিম বেছে নিন।"),
+    ("The app does not follow the desktop any more.", "অ্যাপটি আর ডেস্কটপ মেনে চলে না।"),
+    ("The desktop does not say whether it is light or dark.", "ডেস্কটপ হালকা না গাঢ়, তা সে জানায় না।"),
+    ("This is the theme for a light desktop now: {}", "হালকা ডেস্কটপের থিম এখন {}"),
+    ("This is the theme for a dark desktop now: {}", "গাঢ় ডেস্কটপের থিম এখন {}"),
+    ("There is already a theme with this name.", "এই নামে একটি থিম আগে থেকেই আছে।"),
+    ("The theme cannot be saved.", "থিমটি রাখা যায়নি।"),
+    ("The folder of themes cannot be made.", "থিমের ফোল্ডার তৈরি করা যায়নি।"),
+    ("Saved as the theme {}. Its file is in the folder of themes.", "{} নামে থিমটি রাখা হয়েছে। ফাইলটি থিমের ফোল্ডারে আছে।"),
     ("Which theme?", "কোন থিম?"),
     ("in use", "এখন চলছে"),
     ("cannot be used", "ব্যবহার করা যাবে না"),

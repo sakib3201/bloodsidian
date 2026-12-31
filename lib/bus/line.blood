@@ -42,25 +42,34 @@ priv fn heard(fd: std.os.Fd) -> str needs { std.os.Libc } {
     std.text.from_utf8_lossy(out.view_of()).trim()
 }
 
-/// Connects, and takes `name`. Nothing when there is no bus, or another program has the name.
-pub fn join(place: str, name: str) -> Option<Line> needs { std.os.Libc, std.sys.Unix } {
+/// Connects without a name of one's own.
+fn connect(place: str) -> Option<Line> needs { std.os.Libc, std.sys.Unix } {
     let fd = try { std.sys.Unix.connect(place)? } catch { std.sys.IoError { .. } => return .None }
     // The bus sees who the user is from the connection itself.
     let ok = put(fd, std.bytes.of_str("\0AUTH EXTERNAL\r\n")) && heard(fd).starts_with("DATA") && put(fd, std.bytes.of_str("DATA\r\n")) && heard(fd).starts_with("OK") && put(fd, std.bytes.of_str("BEGIN\r\n"))
     let line = Line { fd: move fd }
-    if ok && line.ask_bus("Hello", "", []) is .Some(_) {
-        let p = Packer {}
-        p.text(name)
-        // Do not wait in line for the name.
-        p.number(4)
-        if line.ask_bus("RequestName", "su", move p.out) is .Some(m) {
-            let r = Reader { bytes: m.body.clone() }
-            if r.number() == .Some(1) { return .Some(move line) }
-        }
+    if ok && line.ask_bus("Hello", "", []) is .Some(_) { return .Some(move line) }
+    line.leave()
+    .None
+}
+
+/// Connects, and takes `name`. Nothing when there is no bus, or another program has the name.
+pub fn join(place: str, name: str) -> Option<Line> needs { std.os.Libc, std.sys.Unix } {
+    let line = connect(place)?
+    let p = Packer {}
+    p.text(name)
+    // Do not wait in line for the name.
+    p.number(4)
+    if line.ask_bus("RequestName", "su", move p.out) is .Some(m) {
+        let r = Reader { bytes: m.body.clone() }
+        if r.number() == .Some(1) { return .Some(move line) }
     }
     line.leave()
     .None
 }
+
+/// The number of the last message that was sent.
+pub fn Line.asked(l: Line) -> u32 { l.serial }
 
 pub fn Line.leave(move l: Line) needs { std.os.Libc } {
     let Line { fd, .. } = move l
@@ -74,7 +83,7 @@ pub fn Line.send(mut l: Line, move m: Message) -> bool needs { std.os.Libc } {
     put(l.fd, m.pack())
 }
 
-priv fn Line.ask_bus(mut l: Line, member: str, signature: str, move body: Vec<u8>) -> Option<Message> needs { std.os.Libc } {
+fn Line.ask_bus(mut l: Line, member: str, signature: str, move body: Vec<u8>) -> Option<Message> needs { std.os.Libc } {
     if !l.send(Message { path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus", member: member.clone(), to: "org.freedesktop.DBus", signature: signature.clone(), body: move body }) { return .None }
     let mine = l.serial
     for _ in 0..20 {

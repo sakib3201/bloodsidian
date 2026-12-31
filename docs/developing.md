@@ -103,7 +103,7 @@ bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench]
 
 `--show` is mainly for pictures and debugging: `split`, `props`, `graph`, `near`, `look`, `git`, `commits`,
 `run`, `output`, `playing`, `played`, `steps`, `large`, `told`, `here`, `new`, `newprop`, `rename`,
-`tasks`, `calendar`, `board`, `folded`, `focus`, `count`, `slash`, `webpage`, `replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `themes`, `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
+`tasks`, `calendar`, `board`, `folded`, `focus`, `count`, `slash`, `webpage`, `replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `themes`, `savetheme`, `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
 opens a match.
 
 ## Branches
@@ -138,6 +138,7 @@ Other tools that run without a window:
 | `just try-loop` | Runs the window loop off screen while files change; checks saving and reopening. |
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
 | `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
+| `just try-desktop` | Lets a pretended desktop turn light and dark on a D-Bus of its own, and sees whether the look follows. Opens no window. |
 | `just try-search` | Asks `bloodsidian --answer-search` what KDE's search would ask, on a D-Bus of its own. Opens no window. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
 
