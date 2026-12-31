@@ -45,6 +45,10 @@ pub enum FileJob {
     Take { path: str, beside: bool }
     /// Brings back a note that another program deleted.
     Restore { path: str }
+    /// Reads what the panel with the versions needs.
+    Versions
+    /// Puts an older version in place of what the note says, which is kept first.
+    Return { path: str, text: str, label: str }
 }
 
 /// Where the keyboard goes when the box appears.
@@ -258,6 +262,14 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     s.forget(path)
                     s.refresh(vault.list_all(s.lib.root))
                 } else { s.say_failed("Cannot delete this note", outcome) }
+            }
+            .Versions => {
+                s.read_versions()
+                changed = true
+            }
+            .Return { path, text, label } => {
+                s.return_to(path, text, label)
+                changed = true
             }
             .Take { path, beside } => { if s.take_theirs(path, beside) { changed = true } }
             .Restore { path } => {

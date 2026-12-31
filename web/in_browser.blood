@@ -150,6 +150,8 @@ layer HeldSaves(store: u64): save.Notes {
         st.changed = true
         .Done
     }
+    fn versions(_path: str) -> Result<Vec<save.Version>, str> { .Err("the page keeps no versions") }
+    fn version(_path: str, _name: str) -> Result<str, str> { .Err("the page keeps no versions") }
 }
 
 /// Widths come from the same tables as the line breaks: the browser fills them in before the app opens.

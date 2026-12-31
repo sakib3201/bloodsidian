@@ -18,6 +18,8 @@ paths:
   version it has not seen. `lib/state/saved.blood` writes only the app's state in `~/.local/state/bloodsidian/`, and
   `app/browser.blood` alone may start a program. The app reads the vault only through `vault.Files`. `just check` fails
   on anything else. Run `just torture` after changing drafts, saving or watching.
+- **Versions:** `lib/save/versions.blood` lists a note's versions in the backup folder and says which may go; it changes nothing.
+  `app/versions.blood` is the panel (`Ctrl+Shift+Y`, `--show versions`). Going back keeps the present text first, then changes the draft.
 - **Names and links:** `lib/index/moves.blood` decides which links must change after a move, `app/rename.blood` changes them, through
   the draft of a note that is open or through `lib/save`, and takes them back. `just torture` renames as well.
 - **Comparing text:** `lib/index/letters.blood` says which letters are the same. `fold(text, .Accents)` is for the search, `.Case` for whatever

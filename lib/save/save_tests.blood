@@ -96,7 +96,10 @@ test "old versions are let go, the newest stay" {
     provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
         for i in 0..VERSIONS + 5 { put("/b/n.md/20200101-0000${two(i.to_i64())}-0.md", "$i")? }
         assert Notes.keep("n.md", "now") is .Done
-        assert names("/b/n.md")?.len() == VERSIONS
+        // The clock stands in 1970, so this version is the only one of its hour. Of the others the newest stay.
+        let left: Vec<str> = ["19700101-000000-0.md"]
+        for i in 5..VERSIONS + 5 { left.push("20200101-0000${two(i.to_i64())}-0.md") }
+        assert names("/b/n.md")? == left
     }
 }
 
