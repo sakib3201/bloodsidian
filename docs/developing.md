@@ -144,7 +144,7 @@ Other tools that run without a window:
 
 `tools/package.sh` builds for every x86-64 computer (`BLOOD_CPU=generic`) and sends nothing anywhere. The version is in `app/package.blood` and
 `app/args.blood`. The app lies in `lib/bloodsidian/` with its graphics library and fonts, and `bin/` holds links to it. The Flatpak needs only
-`flatpak` and `org.freedesktop.Platform` 26.08; the RPM needs `rpmbuild`. `SIGN_KEY=KEY tools/package.sh` signs `SHA256SUMS` and puts the
+`flatpak` and `org.freedesktop.Platform` 26.08; the RPM needs `rpmbuild`. `SIGN_KEY=KEY tools/package.sh` signs the RPM (needs `rpm-sign`) and `SHA256SUMS` and puts the
 public key into the program, whose `bloodsidian-update` then refuses every release that this key did not sign.
 `packaging/` holds the menu entry, the store page, the icon, the RPM recipe and the scripts for installing and updating.
 

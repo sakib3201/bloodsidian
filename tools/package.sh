@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Builds what people install, into dist/: an archive, a Flatpak, an RPM if rpmbuild is there, and SHA256SUMS over all of them.
-#   tools/package.sh             SIGN_KEY=<gpg key> also signs the sums, and puts the public key into the program
+#   tools/package.sh             SIGN_KEY=<gpg key> also signs the RPM and the sums, and puts the public key into the program and into dist/
 # Nothing is sent anywhere.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$root"
 export BLOOD_CC="$root/.toolchain/bin/clang"
 # For every x86-64 computer, not only for one like this.
 export BLOOD_CPU=generic
+if [ -n "${SIGN_KEY:-}" ]; then
+    gpg --list-secret-keys "$SIGN_KEY" >/dev/null 2>&1 || { echo "package: there is no secret key $SIGN_KEY" >&2; exit 1; }
+    ! command -v rpmbuild >/dev/null || command -v rpmsign >/dev/null || { echo "package: signing the RPM needs rpmsign, from the package rpm-sign" >&2; exit 1; }
+fi
 id=io.github.sakib3201.Bloodsidian
 version=$(sed -n 's/.*version: "\([0-9.]*\)".*/\1/p' app/package.blood | head -n 1)
 grep -q "VERSION: str = \"$version\"" app/args.blood || { echo "package: app/args.blood and app/package.blood name different versions" >&2; exit 1; }
@@ -78,8 +82,13 @@ else echo "package: no Flatpak, because $runtime $branch is not installed" >&2; 
 echo "==> RPM"
 if command -v rpmbuild >/dev/null; then
     SOURCE_DATE_EPOCH=$stamp rpmbuild -bb --quiet --define "version_ $version" --define "tree_ $tree" --define "_topdir $work/rpm" --define "_rpmdir $work/rpms" packaging/bloodsidian.spec
-    for f in "$work"/rpms/x86_64/*.rpm; do cp "$f" dist/; made+=("$(basename "$f")"); done
+    for f in "$work"/rpms/x86_64/*.rpm; do
+        [ -z "${SIGN_KEY:-}" ] || rpmsign --define "_openpgp_sign gpg" --define "_openpgp_sign_id $SIGN_KEY" --addsign "$f" >/dev/null
+        cp "$f" dist/; made+=("$(basename "$f")")
+    done
 else echo "package: no RPM, because rpmbuild is not installed" >&2; fi
 
+rm -f dist/bloodsidian-release-key.asc
+if [ -n "${SIGN_KEY:-}" ]; then cp "$app/release-key.asc" dist/bloodsidian-release-key.asc; made+=(bloodsidian-release-key.asc); fi
 (cd dist && sha256sum "${made[@]}" > SHA256SUMS && rm -f SHA256SUMS.asc && { [ -z "${SIGN_KEY:-}" ] || gpg --local-user "$SIGN_KEY" --armor --detach-sign SHA256SUMS; })
 echo "==> done"; ls -l dist

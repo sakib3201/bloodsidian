@@ -68,5 +68,10 @@ if [ -n "$rpm" ]; then
     # What it needs must be something this system can give.
     while read -r need; do rpm -q --whatprovides "$need" >/dev/null 2>&1 || bad "the RPM needs $need, which nothing here provides"; done \
         < <(rpm -qp --requires "$rpm" | grep -v '^rpmlib(')
-    echo "ok: RPM"
+    if [ -f "$root/dist/bloodsidian-release-key.asc" ]; then
+        # A list of keys of its own, so that this computer's is not touched.
+        mkdir "$tmp/rpmdb"; rpmkeys --dbpath "$tmp/rpmdb" --import "$root/dist/bloodsidian-release-key.asc"
+        rpmkeys --dbpath "$tmp/rpmdb" --define '_pkgverify_level all' --checksig "$rpm" >/dev/null || bad "the RPM is not signed by the release key"
+        echo "ok: RPM, signed"
+    else echo "ok: RPM, not signed"; fi
 fi
