@@ -3,6 +3,7 @@ Workspace {
     members: [
         "app",
         "lib/bridge",
+        "lib/bus",
         "lib/coderef",
         "lib/diff_note",
         "lib/draw",

@@ -1,0 +1,61 @@
+/// Sequence and state diagrams. Blood's `mermaid` package reads and places them; this gives them the app's look.
+namespace draw
+
+/// How many times a shape of this name was there before, for a name that is not taken yet.
+priv fn numbered(mut count: std.Map<str, u64>, name: str) -> str {
+    let n = count.get_cloned(name) ?? 0
+    count.insert(name.clone(), n + 1)
+    "$name $n"
+}
+
+/// The words nearest to a point name what is there, so that shapes keep their names when a line is added elsewhere.
+priv fn nearest_words(scene: mermaid.Scene, x: f32, y: f32) -> str {
+    let (best, near) = ("", 1.0e12f32)
+    for l in scene.labels {
+        let (dx, dy) = (l.x + l.w / 2.0 - x, l.y + l.h / 2.0 - y)
+        // Things on one line belong together more than things in one column.
+        let far = dx * dx * 0.2 + dy * dy
+        if far < near {
+            near = far
+            best = l.text.clone()
+        }
+    }
+    best
+}
+
+/// Draws a sequence or state diagram, at most `room` wide.
+pub fn scene_picture(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> {
+    let scene = try {
+        let style = mermaid.Style { rank_spacing: 46.0, node_fill: rgba(k.look.color.panel, 255), ..flow_style(k, room) }
+        mermaid.layout_with(mermaid.parse(src)?, style, k)?
+    } catch { e => return .Err(flow_trouble(e)) }
+    let d = Drawing { w: scene.width, h: scene.height }
+    let count: std.Map<str, u64> = std.Map.new()
+    for layer in 0u8..4 {
+        // Tips of arrows last, or the bar of the one they reach would hide them.
+        let order = [f for f in scene.fills if fill_layer(f) == layer && f is .Rect { .. }]
+        for f in scene.fills { if fill_layer(f) == layer && !(f is .Rect { .. }) { order.push(f) } }
+        for f in order {
+            let (x, y) = match f {
+                .Rect { x, y, w, h, .. } => (x + w / 2.0, y + h / 2.0)
+                .Tris { from, .. } => (scene.tris[from.to_u64()].a.x, scene.tris[from.to_u64()].a.y)
+            }
+            let name = numbered(mut count, "ground ${nearest_words(scene, x, y)}")
+            add_fill(mut d, name, f, scene)
+        }
+        for s in scene.strokes {
+            if s.layer != layer { continue }
+            let mid = if s.kind is .Arc { s.p0 } else { mermaid.Pt { x: (s.p0.x + s.p1.x) / 2.0, y: (s.p0.y + s.p1.y) / 2.0 } }
+            let name = numbered(mut count, "line ${nearest_words(scene, mid.x, mid.y)}")
+            add_stroke(mut d, name, s)
+        }
+    }
+    for l in scene.labels {
+        d.add(numbered(mut count, "text ${l.text}"), .Label {
+                at: Area { x: l.x, y: l.y, w: l.w, h: l.h }, text: l.text.clone(), size: l.font.size_pt
+                face: if l.font.weight >= 600 { .Bold } else { .Body }
+                side: match l.align { .Left => .Left, .Center => .Center, .Right => .Right }, ink: ink_of(l.color)
+        })
+    }
+    .Ok(if d.w > room { d.scaled(room / d.w) } else { d })
+}

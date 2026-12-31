@@ -246,10 +246,12 @@ fn State.loose_ends(s: State) -> Vec<(str, str)> {
     for d in s.books.docs {
         for l in d.links { if s.lib.index.find(l, d.path) is .Some(i) && s.lib.index.paths[i] != d.path { used.insert(i, true) } }
     }
+    for f in s.on_canvas { if s.lib.index.find(f, "") is .Some(i) { used.insert(i, true) } }
     let out: Vec<(str, str)> = []
     for i in 0..s.lib.index.paths.len() {
         if used.contains(i) { continue }
         let path = s.lib.index.paths[i].clone()
+        if i >= s.lib.notes && !vault.is_picture(path) { continue }
         if i < s.lib.notes {
             out.push((path, tr(s.look, "no note links here")))
             continue

@@ -84,7 +84,7 @@ fn State.row_commands(s: State, path: str) -> Vec<Command> {
         return out
     }
     out.push(Command { name: tr(s.look, "Open in a new tab"), keys: "", msg: .OpenPath { path: path.clone(), tab: true } })
-    if s.may_edit {
+    if s.may_edit && !(e.kind is .Sheet) {
         out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "", msg: .Ask { question: .Rename { path: path.clone() } } })
         out.push(Command { name: tr(s.look, "Delete this note"), keys: "", msg: .Ask { question: .Delete { path: path.clone() } } })
     }

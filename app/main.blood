@@ -74,6 +74,7 @@ priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vaul
         if s.run_graph() { loaded = true }
         if s.lay_past() { loaded = true }
         if s.run_kanban() { loaded = true }
+        if s.run_sheet() { loaded = true }
         loaded
     }
 }
@@ -668,7 +669,7 @@ priv fn look_folder(args: Args) -> Option<str> needs { std.sys.Env } {
 }
 
 /// The folder that was open last and is still there, or nothing.
-priv fn last_folder() -> str needs { std.sys.Env, std.sys.Fs, vault.Files } {
+fn last_folder() -> str needs { std.sys.Env, std.sys.Fs, vault.Files } {
     let folder = state_folder("") ?? return ""
     for p in provide { state.Shelf.Disk(folder) } { state.load_vaults() } {
         if is_folder(p) { return p.clone() }
@@ -717,6 +718,7 @@ pub fn main() -> u8 {
             try { std.sys.Stdio.write_out(std.bytes.of_str("Bloodsidian $VERSION\n"))? } catch { std.sys.IoError { .. } => return 1 }
             return 0
         }
+        if args.search { return if provide { vault.Files.Disk } { serve_search() } { 0 } else { 1 } }
         let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
             if !args.last { args.root = vault.real_path(args.root) }
             if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() { save_web_page(args) } else if !args.shot.is_empty() { take_shot(args) } else {

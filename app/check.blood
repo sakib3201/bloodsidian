@@ -231,6 +231,17 @@ pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
     let most: u64 = 0
     for i in 0..s.tree.entries.len() {
         if s.tree.entries[i].kind is .Folder { continue }
+        if draw.is_sheet(s.tree.entries[i].path) {
+            let path = s.tree.entries[i].path.clone()
+            s.open(path, "", false)
+            while ready(mut s, mut sh) {}
+            load_pictures_now(mut s, mut sh)
+            w.invalidate()
+            let _ = w.step_host_with(s, mut sh, draw)
+            say("  $path: ${if s.sheet.trouble.is_empty() { "${s.sheet.sheet.drawing.shapes.len()} shapes" } else { s.sheet.trouble.clone() }}")
+            s.act_on_sheet(.Close)
+            if s.tree.entries[i].kind is .Sheet { continue }
+        }
         s.pane.wanted = .Some(Goal { path: s.tree.entries[i].path.clone() })
         // From the click until the frame is ready for the graphics card.
         let click = std.perf.now_ns()

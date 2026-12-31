@@ -1,0 +1,247 @@
+/// Mermaid's `gantt`: tasks as bars on a line of days.
+namespace draw
+
+/// Times are in minutes since 1970.
+priv struct Bar { name: str, id: str = "", section: u64, from: i64, to: i64, done: bool = false, active: bool = false, crit: bool = false, milestone: bool = false }
+
+priv struct Plan { title: str = "", sections: Vec<str> = [], bars: Vec<Bar> = [], format: str = "YYYY-MM-DD", weekends: bool = false, days: Vec<i64> = [] }
+
+const DAY: i64 = 1440
+
+/// The days since 1970 of a date.
+priv fn day_of(year: i64, month: i64, day: i64) -> i64 {
+    // Counting years from March puts the leap day last.
+    let y = if month <= 2 { year - 1 } else { year }
+    let m = if month > 2 { month - 3 } else { month + 9 }
+    y * 365 + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 719469
+}
+
+/// Reads a date as `format` says. Only numbers can be read.
+priv fn time_in(text: str, format: str) -> Option<i64> {
+    let (year, month, day, hour, minute) = (1970i64, 1i64, 1i64, 0i64, 0i64)
+    let (i, k) = (0u64, 0u64)
+    while k < format.len() {
+        let (sign, most): (str, u64) = if format[k..].starts_with("YYYY") { ("YYYY", 4) } else if format[k..].starts_with("MM") { ("MM", 2) } else if format[k..].starts_with("DD") { ("DD", 2) } else if format[k..].starts_with("HH") { ("HH", 2) } else if format[k..].starts_with("mm") { ("mm", 2) } else if format[k..].starts_with("ss") { ("ss", 2) } else { ("", 0) }
+        if most == 0 {
+            if i >= text.len() || text.byte(i) != format.byte(k) { return .None }
+            i += 1
+            k += 1
+            continue
+        }
+        let end = i
+        while end < text.len() && end - i < most && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+        if end == i { return .None }
+        let n: i64 = 0
+        for at in i..end { n = n * 10 + (text.byte(at) - '0').to_i64() }
+        match sign { "YYYY" => year = n, "MM" => month = n, "DD" => day = n, "HH" => hour = n, "mm" => minute = n, _ => () }
+        i = end
+        k += sign.len()
+    }
+    if i != text.len() || month < 1 || month > 12 || day < 1 || day > 31 || hour > 24 || minute > 59 || year < 1 { return .None }
+    .Some(day_of(year, month, day) * DAY + hour * 60 + minute)
+}
+
+/// `3d`, `2w`, `1.5h` in minutes.
+priv fn length_in(text: str) -> Option<i64> {
+    let i: u64 = 0
+    while i < text.len() && (std.text.is_ascii_digit(text.byte(i)) || text.byte(i) == '.') { i += 1 }
+    let n = number(text[0..i].clone()) ?? return .None
+    let unit: f64 = match text[i..].clone() { "m" => 1.0, "h" => 60.0, "d" => 1440.0, "w" => 10080.0, "M" => 43200.0, "y" => 525600.0, _ => return .None }
+    if n * unit > 1.0e9 { return .None }
+    .Some(std.f64.round(n * unit).to_i64())
+}
+
+/// Whether nobody works on this day. 1970 began on a Thursday.
+priv fn Plan.is_free(p: Plan, day: i64) -> bool { (p.weekends && ((day + 4) % 7 == 0 || (day + 4) % 7 == 6)) || p.days.contains(day) }
+
+/// Free days in a task make it longer.
+priv fn Plan.stretch(p: Plan, from: i64, to: i64) -> i64 {
+    if !p.weekends && p.days.is_empty() { return to }
+    let (end, day) = (to, from / DAY)
+    // A plan with nothing but free days ends here.
+    let left: u64 = 4000
+    while day * DAY < end && left > 0 {
+        if p.is_free(day) { end += DAY }
+        day += 1
+        left -= 1
+    }
+    end
+}
+
+priv fn Plan.end_of(p: Plan, ids: str, first: bool) -> Option<i64> {
+    let out: Option<i64> = .None
+    for id in ids.split(" ") {
+        if id.is_empty() { continue }
+        let b = p.bars.find() { b => b.id == id } ?? return .None
+        let at = if first { b.from } else { b.to }
+        out = .Some(match out { .Some(o) => if first { std.num.min(o, at) } else { std.num.max(o, at) }, .None => at })
+    }
+    out
+}
+
+priv fn read_plan(lines: Vec<Line>) -> Result<Plan, Trouble> {
+    let p = Plan {}
+    let hidden = false
+    for n in 1..lines.len() {
+        let (at, text) = (lines[n].at, lines[n].text.clone())
+        if hidden {
+            if text.contains("}") { hidden = false }
+            continue
+        }
+        let (head, rest) = head_of(text)
+        match head {
+            "title" => { p.title = rest; continue }
+            "dateFormat" => { p.format = rest; continue }
+            "excludes" => {
+                for day in rest.replace(",", " ").split(" ") { if day == "weekends" { p.weekends = true } else if time_in(day, p.format) is .Some(t) { p.days.push(t / DAY) } }
+                continue
+            }
+            "section" => { p.sections.push(rest); continue }
+            "axisFormat" | "tickInterval" | "todayMarker" | "includes" | "inclusiveEndDates" | "topAxis" | "weekday" | "weekend" | "click" | "displayMode" | "accTitle:" => continue
+            "accDescr" => { hidden = text.contains("{") && !text.contains("}"); continue }
+            "accDescr:" => continue
+            _ => ()
+        }
+        let cut = find(text, ":", 0) ?? return .Err(wrong(at, "a task is written `name : start, length`"))
+        if p.sections.is_empty() { p.sections.push("") }
+        let bar = Bar { name: text[0..cut].trim(), section: p.sections.len() - 1, from: 0, to: 0 }
+        let parts = [t.trim() for t in text[cut + 1..].clone().split(",") if !t.trim().is_empty()]
+        let i: u64 = 0
+        while i < parts.len() {
+            match parts[i] { "done" => bar.done = true, "active" => bar.active = true, "crit" => bar.crit = true, "milestone" => bar.milestone = true, "vert" => (), _ => break }
+            i += 1
+        }
+        let left = [t.clone() for t in parts.slice(i, parts.len())]
+        if left.len() > 3 { return .Err(wrong(at, "this task says too much: an id, a start and an end are enough")) }
+        if left.len() == 3 { bar.id = left[0].clone() }
+        let start: Option<str> = if left.len() >= 2 { .Some(left[left.len() - 2].clone()) } else { .None }
+        let end = left.get_cloned(left.len() - std.num.min(left.len(), 1)) ?? return .Err(wrong(at, "this task has no length"))
+        bar.from = match start {
+            .Some(s) => {
+                let when = if s.starts_with("after ") { p.end_of(s[6..].clone(), false) } else { time_in(s, p.format) }
+                when ?? return .Err(wrong(at, "“$s” is no date like ${p.format}, and no task before this one"))
+            }
+            .None => if p.bars.is_empty() { return .Err(wrong(at, "the first task needs a start")) } else { p.bars[p.bars.len() - 1].to }
+        }
+        bar.to = match length_in(end) {
+            .Some(long) => p.stretch(bar.from, bar.from + long)
+            .None => {
+                let when = if end.starts_with("until ") { p.end_of(end[6..].clone(), true) } else { time_in(end, p.format) }
+                when ?? return .Err(wrong(at, "“$end” is neither a length like 3d nor a date like ${p.format}"))
+            }
+        }
+        if bar.to < bar.from { return .Err(wrong(at, "this task ends before it begins")) }
+        p.bars.push(move bar)
+        if p.bars.len() > 400 { return .Err(wrong(at, "this plan is too large to draw")) }
+    }
+    if p.bars.is_empty() { return .Err(Trouble { why: "This plan has no tasks." }) }
+    .Ok(move p)
+}
+
+/// One line of words in the middle of a row. A place with room for two lines would show them at its top.
+priv fn line_in(x: f32, y: f32, w: f32, row: f32, size: f32) -> Area { Area { x, y: y + (row - size * 1.4) / 2.0, w, h: size * 1.4 } }
+
+/// A day or hour as the axis shows it.
+priv fn tick_text(at: i64, step: i64) -> str {
+    if step >= 28 * DAY { return note.date_text(at * 60, if step >= 360 * DAY { "YYYY" } else { "MMM YYYY" }) }
+    note.date_text(at * 60, if step >= DAY { "D MMM" } else { "HH:mm" })
+}
+
+/// The steps that the line of days may have, in minutes.
+const STEPS: [i64; 14] = [15, 60, 180, 360, 720, 1440, 2880, 10080, 20160, 43200, 86400, 129600, 259200, 525600]
+
+priv fn gantt(p: Plan, room: f32, k: Kit) -> Drawing {
+    let c = k.look.color
+    let size = k.look.text.small.size + 1.0
+    let (row, pad, bar_high): (f32, f32, f32) = (30.0, 8.0, 20.0)
+    let named = p.sections.any({ s => !s.is_empty() })
+    let side: f32 = 0.0
+    if named { for s in p.sections { side = std.num.max(side, k.width(s, size, .Bold) + 20.0) } }
+    side = std.num.min(side, room * 0.28)
+    let (from, to) = (p.bars[0].from, p.bars[0].to)
+    for b in p.bars {
+        from = std.num.min(from, b.from)
+        to = std.num.max(to, b.to)
+    }
+    if to <= from { to = from + DAY }
+    let wide = room - side - pad
+    let x_of = DayLine { from, long: (to - from).to_f32(), left: side, wide }
+    let d = Drawing { w: room }
+    let y: f32 = 0.0
+    if !p.title.is_empty() {
+        let head = k.look.text.table.size
+        d.add("title", .Label { at: Area { x: 0.0, y, w: room, h: 32.0 }, text: k.cut(p.title, head, .Bold, room), size: head, face: .Bold, side: .Left, ink: ink(c.text) })
+        y += 38.0
+    }
+    // The line of days stands above, where a long plan is read from.
+    let step = STEPS[STEPS.len() - 1]
+    for t in STEPS { if (to - from).to_f32() / t.to_f32() * 74.0 <= wide { step = t; break } }
+    let axis = y
+    y += 26.0
+    let rows = y
+    // Ticks fall on whole steps, and weeks on Mondays.
+    let shift: i64 = if step == 10080 || step == 20160 { 4 * DAY } else { 0 }
+    let first = (from - shift + step - 1) / step * step + shift
+    let bottom = rows + p.bars.len().to_f32() * row
+    for n in 0u64..400 {
+        let at = first + n.to_i64() * step
+        if at > to { break }
+        let x = x_of.at(at)
+        d.line("grid $at", Pt { x, y: rows - 4.0 }, Pt { x, y: bottom }, Pen { ink: ink(c.rule) })
+        let text = tick_text(at, step)
+        let w = k.width(text, size, .Body) + 4.0
+        let left = std.num.clamp(x - w / 2.0, side, std.num.max(room - w, side))
+        d.add("tick $at", .Label { at: line_in(left, axis, w, 22.0, size), text, size, face: .Body, side: .Center, ink: ink(c.muted) })
+    }
+    let last: Option<u64> = .None
+    let seen: std.Map<str, u64> = std.Map.new()
+    for b in p.bars {
+        if last != .Some(b.section) {
+            if last is .Some(_) { d.line("section line ${b.section}", Pt { x: 0.0, y }, Pt { x: room, y }, Pen { ink: ink(c.rule) }) }
+            let name = p.sections[b.section].clone()
+            if !name.is_empty() { d.add("section $name", .Label { at: line_in(0.0, y, side - 10.0, row, size), text: k.cut(name, size, .Bold, side - 10.0), size, face: .Bold, side: .Left, ink: ink(c.text) }) }
+            last = .Some(b.section)
+        }
+        let key = numbered(mut seen, "task ${b.name}")
+        let (x0, x1) = (x_of.at(b.from), x_of.at(b.to))
+        let mid = y + row / 2.0
+        let border = if b.crit { ink(c.removed) } else if b.done { ink(c.strong_rule) } else { ink(c.blue) }
+        let solid = b.active || (!b.done && !b.crit)
+        let end = x1
+        if b.milestone {
+            let x = (x0 + x1) / 2.0
+            let r: f32 = 8.0
+            let (up, down) = (Pt { x, y: mid - r }, Pt { x, y: mid + r })
+            d.fill("$key mark", [Tri { a: up, b: Pt { x: x + r, y: mid }, c: down, inner: 4 }, Tri { a: up, b: Pt { x: x - r, y: mid }, c: down, inner: 4 }], border)
+            x0 = x - r
+            end = x + r
+        } else {
+            let fill = if solid { ink(c.blue) } else { ink(c.panel) }
+            d.add("$key bar", .Box { at: Area { x: x0, y: mid - bar_high / 2.0, w: std.num.max(x1 - x0, 3.0), h: bar_high }, fill, border: Pen { ink: border, width: 1.25 }, corner: k.look.space.corner })
+            end = std.num.max(x1, x0 + 3.0)
+        }
+        // The name stands in the bar if it fits, or else where there is more room beside it.
+        let w = k.width(b.name, size, .Body) + 2.0
+        if !b.milestone && w + 12.0 <= end - x0 {
+            d.add("$key name", .Label { at: line_in(x0 + 6.0, y, end - x0 - 12.0, row, size), text: b.name.clone(), size, face: .Body, side: .Left, ink: ink(if solid { c.on_blue } else if b.done { c.muted } else { c.text }) })
+        } else {
+            let (right, left) = (room - end - 6.0, x0 - side - 6.0)
+            let after = right >= w || right >= left
+            let space = std.num.max(if after { right } else { left }, 0.0)
+            let text = k.cut(b.name, size, .Body, space)
+            let own = std.num.min(w, space)
+            d.add("$key name", .Label { at: line_in(if after { end + 6.0 } else { x0 - 6.0 - own }, y, own, row, size), text, size, face: .Body, side: if after { .Left } else { .Right }, ink: ink(if b.done { c.muted } else { c.text }) })
+        }
+        let long = std.num.max(b.to - b.from, 0)
+        let days = if long % DAY == 0 { "${long / DAY} d" } else { "${long / 60} h ${long % 60} min" }
+        d.spots.push(Spot { at: Area { x: x0, y, w: std.num.max(end - x0, 6.0), h: row }, lines: [b.name.clone(), if b.milestone { note.date_text(b.from * 60, "D MMM YYYY") } else { "${note.date_text(b.from * 60, "D MMM YYYY")} – ${note.date_text(b.to * 60, "D MMM YYYY")}, $days" }] })
+        y += row
+    }
+    d.h = y + 4.0
+    d
+}
+
+@derive(Copy)
+priv struct DayLine { from: i64, long: f32, left: f32, wide: f32 }
+
+priv fn DayLine.at(s: DayLine, t: i64) -> f32 { s.left + (t - s.from).to_f32() / s.long * s.wide }

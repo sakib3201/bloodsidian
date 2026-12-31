@@ -124,25 +124,81 @@ pub fn Drawing.fill(mut d: Drawing, name: str, tris: Vec<Tri>, ink: Ink) {
     }
 }
 
-priv fn Pt.by(p: Pt, f: f32) -> Pt { Pt { x: p.x * f, y: p.y * f } }
-priv fn Area.by(a: Area, f: f32) -> Area { Area { x: a.x * f, y: a.y * f, w: a.w * f, h: a.h * f } }
-priv fn Pen.by(p: Pen, f: f32) -> Pen { Pen { width: p.width * f, dash: p.dash * f, ..p } }
+/// Where a picture is put: `f` times as large, and moved.
+@derive(Copy)
+struct Put { f: f32, x: f32 = 0.0, y: f32 = 0.0 }
+
+fn Pt.by(p: Pt, t: Put) -> Pt { Pt { x: p.x * t.f + t.x, y: p.y * t.f + t.y } }
+fn Area.by(a: Area, t: Put) -> Area { Area { x: a.x * t.f + t.x, y: a.y * t.f + t.y, w: a.w * t.f, h: a.h * t.f } }
+fn Pen.by(p: Pen, t: Put) -> Pen { Pen { width: p.width * t.f, dash: p.dash * t.f, ..p } }
 
 /// The same picture `f` times as large.
 pub fn Drawing.scaled(d: Drawing, f: f32) -> Drawing {
-    let out = Drawing { w: d.w * f, h: d.h * f, spots: [Spot { at: s.at.by(f), lines: s.lines.clone() } for s in d.spots] }
+    let out = Drawing { w: d.w * f, h: d.h * f, spots: [Spot { at: s.at.by(Put { f }), lines: s.lines.clone() } for s in d.spots] }
+    for s in d.shapes { out.shapes.push(s.put(Put { f })) }
+    out
+}
+
+/// The part of a picture that a window of `w` by `h` shows when the picture's corner is at `x`, `y` and it is `f` times as large.
+pub fn Drawing.through(d: Drawing, f: f32, x: f32, y: f32, w: f32, h: f32) -> Drawing {
+    let out = Drawing { w, h }
     for s in d.shapes {
-        out.add(s.name, match s.form {
-            .Box { at, fill, border, corner } => .Box { at: at.by(f), fill, border: border.by(f), corner: corner * f }
-            .Line { a, b, pen } => .Line { a: a.by(f), b: b.by(f), pen: pen.by(f) }
-            .Curve { a, by, b, pen } => .Curve { a: a.by(f), by: by.by(f), b: b.by(f), pen: pen.by(f) }
-            .Arc { center, radius, from, to, pen } => .Arc { center: center.by(f), radius: radius * f, from, to, pen: pen.by(f) }
-            .Fill { tris, ink: color } => .Fill { tris: [Tri { a: t.a.by(f), b: t.b.by(f), c: t.c.by(f), inner: t.inner } for t in tris], ink: color }
-            .Label { at, text, size, face, side, ink: color } => .Label { at: at.by(f), text: text.clone(), size: size * f, face, side, ink: color }
-            .Glyph { x, y, text, size, face, ink: color } => .Glyph { x: x * f, y: y * f, text: text.clone(), size: size * f, face, ink: color }
-        })
+        let at = s.form.reach().by(Put { f, x, y })
+        if at.x > w || at.y > h || at.right() < 0.0 || at.bottom() < 0.0 { continue }
+        // Letters this small are only grey, and cost as much as large ones.
+        if s.form is .Label { size, .. } && size * f < 2.5 { continue }
+        let shown = s.put(Put { f, x, y })
+        // Small letters are wider for their size, and would be cut at the end.
+        if shown.form is .Label { at, text, size, face, side, ink: color } {
+            let more = at.w * 0.12 + 4.0
+            let left = match side { .Left => 0.0, .Center => more / 2.0, .Right => more }
+            shown = Shape { name: shown.name.clone(), form: .Label { at: Area { x: at.x - left, w: at.w + more, ..at }, text: text.clone(), size, face, side, ink: color } }
+        }
+        out.shapes.push(shown)
     }
     out
+}
+
+fn around(points: Vec<Pt>, more: f32) -> Area {
+    if points.is_empty() { return Area {} }
+    let (a, b) = (points[0], points[0])
+    for p in points {
+        a = Pt { x: std.num.min(a.x, p.x), y: std.num.min(a.y, p.y) }
+        b = Pt { x: std.num.max(b.x, p.x), y: std.num.max(b.y, p.y) }
+    }
+    Area { x: a.x - more, y: a.y - more, w: b.x - a.x + 2.0 * more, h: b.y - a.y + 2.0 * more }
+}
+
+/// The area that a shape lies in.
+fn Form.reach(form: Form) -> Area {
+    match form {
+        .Box { at, .. } | .Label { at, .. } => at
+        .Line { a, b, pen } => around([a, b], pen.width)
+        .Curve { a, by, b, pen } => around([a, by, b], pen.width)
+        .Arc { center, radius, pen, .. } => around([center], radius + pen.width)
+        .Fill { tris, .. } => {
+            let all: Vec<Pt> = []
+            for t in tris {
+                all.push(t.a)
+                all.push(t.b)
+                all.push(t.c)
+            }
+            around(all, 0.0)
+        }
+        .Glyph { x, y, size, text, .. } => Area { x, y: y - size, w: size * text.len().to_f32(), h: size * 2.0 }
+    }
+}
+
+fn Shape.put(s: Shape, t: Put) -> Shape {
+    Shape { name: s.name.clone(), form: match s.form {
+        .Box { at, fill, border, corner } => .Box { at: at.by(t), fill, border: border.by(t), corner: corner * t.f }
+        .Line { a, b, pen } => .Line { a: a.by(t), b: b.by(t), pen: pen.by(t) }
+        .Curve { a, by, b, pen } => .Curve { a: a.by(t), by: by.by(t), b: b.by(t), pen: pen.by(t) }
+        .Arc { center, radius, from, to, pen } => .Arc { center: center.by(t), radius: radius * t.f, from, to, pen: pen.by(t) }
+        .Fill { tris, ink: color } => .Fill { tris: [Tri { a: p.a.by(t), b: p.b.by(t), c: p.c.by(t), inner: p.inner } for p in tris], ink: color }
+        .Label { at, text, size, face, side, ink: color } => .Label { at: at.by(t), text: text.clone(), size: size * t.f, face, side, ink: color }
+        .Glyph { x, y, text, size, face, ink: color } => .Glyph { x: x * t.f + t.x, y: y * t.f + t.y, text: text.clone(), size: size * t.f, face, ink: color }
+    } }
 }
 
 /// The spot under a point, if there is one.

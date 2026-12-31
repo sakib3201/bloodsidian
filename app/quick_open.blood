@@ -186,6 +186,8 @@ pub fn State.run_quick(mut s: State) -> bool needs { vault.Files } {
     if s.named == .Some(s.books.rev) { return false }
     s.sync_books()
     s.named = .Some(s.books.rev)
+    s.on_canvas = []
+    for p in s.sheets() { if vault.read_note(s.lib.root, p) is .Ok(t) { for f in draw.files_on(p, t) { s.on_canvas.push(f.clone()) } } }
     s.aliases = []
     for d in s.books.docs { for a in d.aliases { s.aliases.push(Alias { name: a.clone(), path: d.path.clone() }) } }
     if s.quick.on {

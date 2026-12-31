@@ -85,6 +85,8 @@ fn State.pull(mut s: State, y: f32) {
     let line = s.tree_row()
     if !s.may_edit || row >= s.tree.rows.len() || (!s.tree.pulled && y > -0.4 * line && y < 1.4 * line) { return }
     s.tree.pulled = true
+    // Moving a canvas is left to the program that made it.
+    if s.tree.entries[s.tree.rows[row]].kind is .Sheet { return }
     let from = s.tree.entries[s.tree.rows[row]].path.clone()
     let to = row.to_f32() + (y / line).floor()
     let onto = if to < 0.0 || to.to_u64() >= s.tree.rows.len() { "" } else {

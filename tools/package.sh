@@ -42,6 +42,8 @@ for path in sys.argv[1:-1]:
         sys.exit(f"package: {path} still names a folder of this computer")
 PY
 install -Dm644 packaging/$id.desktop "$tree/share/applications/$id.desktop"
+install -Dm644 packaging/$id.krunner.desktop "$tree/share/krunner/dbusplugins/$id.desktop"
+install -Dm644 packaging/$id.Search.service "$tree/share/dbus-1/services/$id.Search.service"
 install -Dm644 packaging/$id.svg "$tree/share/icons/hicolor/scalable/apps/$id.svg"
 mkdir -p "$tree/share/metainfo"
 sed "s/@VERSION@/$version/; s/@DATE@/$(date -u -d "@$stamp" +%F)/" packaging/$id.metainfo.xml > "$tree/share/metainfo/$id.metainfo.xml"
@@ -62,6 +64,8 @@ if command -v flatpak >/dev/null && flatpak info "$runtime//$branch" >/dev/null 
     cp -r "$tree/lib" "$box/files/lib"
     rm "$box/files/lib/bloodsidian/bin/bloodsidian-update"
     cp -r "$tree/share" "$box/files/share"
+    # The search of the desktop cannot reach into a Flatpak.
+    rm -r "$box/files/share/krunner" "$box/files/share/dbus-1"
     mkdir -p "$box/files/bin"
     for n in bloodsidian bloodsidian-mcp; do ln -s ../lib/bloodsidian/bin/$n "$box/files/bin/$n"; done
     # The notes may be in any folder of the user's own. There is no way to the internet.

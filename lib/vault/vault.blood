@@ -1,7 +1,11 @@
 namespace vault
 
 @derive(Copy, Eq, Show)
-pub enum EntryKind { Folder, Note }
+pub enum EntryKind {
+    Folder, Note
+    /// A canvas or drawing, which is only looked at.
+    Sheet
+}
 
 /// One row of the tree. `path` is relative to the vault. `error` says why a folder could not be listed.
 @derive(Eq, Show)
@@ -25,6 +29,12 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 
 priv fn join(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
 
+/// Canvases and drawings. The drawings that are notes as well end in `.md`.
+priv fn is_sheet(name: str) -> bool {
+    let low = std.text.lower(name)
+    low.ends_with(".canvas") || low.ends_with(".excalidraw")
+}
+
 priv fn is_note(name: str) -> bool { std.text.lower(name).ends_with(".md") }
 
 const PICTURES: [str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
@@ -45,7 +55,7 @@ priv fn stays_inside(root: str, path: str) -> bool needs { Files } {
 priv struct Found { key: str, entry: Entry }
 
 priv fn before(a: Found, b: Found) -> std.Ordering {
-    if a.entry.kind != b.entry.kind {
+    if (a.entry.kind is .Folder) != (b.entry.kind is .Folder) {
         return if a.entry.kind is .Folder { std.Ordering.Less } else { std.Ordering.Greater }
     }
     let by_key = std.Ord.cmp(a.key, b.key)
@@ -76,9 +86,9 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Fi
         }
         let kind = match e.kind {
             .Dir => EntryKind.Folder
-            .File => if is_note(e.name) { EntryKind.Note } else { continue }
+            .File => if is_note(e.name) { EntryKind.Note } else if is_sheet(e.name) { EntryKind.Sheet } else { continue }
             // Linked folders are left out: they could lead round in a circle.
-            .Symlink => if is_note(e.name) && stays_inside(root, path) { EntryKind.Note } else { continue }
+            .Symlink => if !stays_inside(root, path) { continue } else if is_note(e.name) { EntryKind.Note } else if is_sheet(e.name) { EntryKind.Sheet } else { continue }
             .Other => continue
         }
         let name = if kind is .Note { e.name[0..e.name.len() - 3].clone() } else { e.name.clone() }

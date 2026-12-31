@@ -1,7 +1,7 @@
 /// Diagrams, charts and formulas in an open note.
 namespace bloodsidian
 
-priv const DRAWN: str = "# N\n\n```mermaid\nflowchart LR\n A[One] --> B[Two]\n```\n\n| M | V |\n|---|--:|\n| a | 1 |\n| b | 2 |\n\n```chart\ntype: bar\n```\n\nSo $$x^2$$ is.\n\n```mermaid\ngantt\n title x\n```\n"
+priv const DRAWN: str = "# N\n\n```mermaid\nflowchart LR\n A[One] --> B[Two]\n```\n\n| M | V |\n|---|--:|\n| a | 1 |\n| b | 2 |\n\n```chart\ntype: bar\n```\n\nSo $$x^2$$ is.\n\n```mermaid\nerDiagram\n A\n```\n"
 
 priv fn open_drawn(edit: bool) -> State needs { std.sys.Fs, vault.Files, Ruler } {
     put("/p/n.md", DRAWN)
@@ -24,7 +24,7 @@ test "a note shows its pictures, and the code of what cannot be drawn" {
         let last = r.rows.len() - 1
         assert r.rows[last].extra.picture is .None && r.rows[last].placed.len() == 1
         let .Some((text, _)) = r.rows[last].extra.why else { assert false; return }
-        assert text.plain == "Line 1: Diagrams of the type “gantt” cannot be drawn yet."
+        assert text.plain == "Line 1: Diagrams of the type “erDiagram” cannot be drawn yet."
         assert r.rows[last - 1].extra.formulas[0].any() { f => f is .Some(_) }
         // Every shape is painted: the layers hold them all.
         let w = ui.Scene.new<Msg>(1200.0, 1600.0)

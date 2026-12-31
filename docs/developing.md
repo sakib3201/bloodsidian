@@ -135,6 +135,7 @@ Other tools that run without a window:
 | `just try-loop` | Runs the window loop off screen while files change; checks saving and reopening. |
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
 | `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
+| `just try-search` | Asks `bloodsidian --answer-search` what KDE's search would ask, on a D-Bus of its own. Opens no window. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
 
 ## Packages

@@ -2,7 +2,7 @@
 namespace bloodsidian
 
 /// Whether this block is shown as a picture, if it can be drawn.
-fn draws_picture(b: note.Block) -> bool { b.kind is .Code && (b.info == "mermaid" || b.info == "chart" || b.info == "math") }
+fn draws_picture(b: note.Block) -> bool { b.kind is .Code && (b.info == "mermaid" || b.info == "chart" || b.info == "math" || b.info == SHEET) }
 
 fn is_chart(b: note.Block) -> bool { b.kind is .Code && b.info == "chart" }
 
@@ -16,6 +16,13 @@ fn picture_of(n: note.Note, at: u64, room: f32, kit: draw.Kit) -> Result<draw.Dr
     match b.info {
         "mermaid" => draw.mermaid_picture(b.text.plain, room, kit)
         "math" => draw.math_picture(b.text.plain, room, kit)
+        "sheet:" => {
+            if b.cells.is_empty() { return .Err(draw.Trouble { why: "There is nothing here." }) }
+            match draw.read_sheet(b.text.plain, b.cells[0].plain, std.Map.new(), kit) {
+                .Ok(s) => .Ok(s.drawing.scaled(std.num.min(room / std.num.max(s.drawing.w, 1.0), 1.0)))
+                .Err(t) => .Err(t)
+            }
+        }
         _ => match n.read_chart(at) {
             .Ok(c) => draw.chart(c, room, kit)
             .Err(p) => .Err(draw.Trouble { line: p.line, why: p.why })

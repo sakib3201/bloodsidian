@@ -34,4 +34,6 @@ for n in bloodsidian bloodsidian-mcp; do ln -s ../lib/bloodsidian/bin/$n %{build
 %{_bindir}/bloodsidian-mcp
 %{_datadir}/applications/%{id}.desktop
 %{_datadir}/metainfo/%{id}.metainfo.xml
+%{_datadir}/krunner/dbusplugins/%{id}.desktop
+%{_datadir}/dbus-1/services/%{id}.Search.service
 %{_datadir}/icons/hicolor/scalable/apps/%{id}.svg

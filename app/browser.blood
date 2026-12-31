@@ -20,6 +20,15 @@ pub layer Browser.Desktop: Browser needs { std.sys.Process } {
     }
 }
 
+/// Opens this same program on a note of the folder `root`, for the search of the desktop.
+fn open_window(root: str, path: str) needs { std.sys.Process, vault.Files } {
+    let c = std.sys.command("setsid")
+    for a in ["-f", vault.real_path("/proc/self/exe"), root.clone(), "--note", path.clone()] { std.sys.arg(mut c, a) }
+    c.stdout = .Null
+    c.stderr = .Null
+    let _ = try { std.sys.Process.run_status(c)? } catch { std.sys.IoError { .. } => return }
+}
+
 /// The picture on the clipboard. Blood reads only text from it on Linux.
 pub service Clip {
     /// A PNG file, or nothing when no picture was copied.

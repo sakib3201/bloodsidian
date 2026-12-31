@@ -1,0 +1,23 @@
+/// The search of the desktop.
+namespace bloodsidian
+
+priv fn asked(member: str, texts: Vec<str>, all: Vec<str>) -> (bus.Message, Errand) {
+    let p = bus.Packer {}
+    for t in texts { p.text(t) }
+    answer_search(bus.Message { member: member.clone(), signature: if texts.len() == 1 { "s" } else { "ss" }, body: move p.out }, all, "garden")
+}
+
+test "the desktop is offered notes by name, and opens only those" {
+    let all: Vec<str> = ["Beds/South bed.md", "North.md", "বীজ.md", "Map.canvas"]
+    assert names_for("south", all) == ["Beds/South bed.md"] && names_for("বীজ", all) == ["বীজ.md"] && names_for("s", all).is_empty() && names_for(" ", all).is_empty()
+    let (m, w) = asked("Match", ["south"], all)
+    assert w is .Nothing && m.signature == "a(sssida{sv})"
+    let r = bus.Reader { bytes: m.body.clone() }
+    let long = r.number()
+    r.align(8)
+    assert long == .Some((m.body.len() - 8).to_u32()) && r.text() == .Some("Beds/South bed.md") && r.text() == .Some("South bed") && r.text() == .Some(APP_ICON) && r.number() == .Some(30)
+    let (_, run) = asked("Run", ["North.md", ""], all)
+    let (_, bad) = asked("Run", ["../secret.md", ""], all)
+    let (no, _) = asked("Wrong", ["x"], all)
+    assert run == .Open { path: "North.md" } && bad is .Nothing && no.kind == bus.FAILED
+}

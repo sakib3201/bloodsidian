@@ -67,11 +67,68 @@ quadrantChart
     Sort the seeds: [0.2, 0.3]
 ```
 
-## Not drawn yet
+## Sequence
 
 ```mermaid
 sequenceDiagram
-    Gardener->>Bed: water
+    autonumber
+    participant G as Gardener
+    actor N as Neighbour
+    participant B as Bed
+    G->>+B: water
+    B-->>-G: grows
+    Note over G,N: They share one hose
+    loop every evening
+        G->>N: may I have the hose?
+        alt it is free
+            N-->>G: here you are
+        else it is in use
+            N--xG: later
+        end
+    end
+    G->>G: rests
+```
+
+## States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Seed
+    Seed --> Seedling : warm soil
+    Seedling --> Plant
+    state Plant {
+        Leaves --> Flower
+        Flower --> Fruit : bees
+    }
+    state enough <<choice>>
+    Plant --> enough
+    enough --> Compost : frost
+    enough --> Seed : saved
+    Compost --> [*]
+```
+
+## A plan
+
+```mermaid
+gantt
+    title Spring in the garden
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    section Beds
+    Dig the south bed   :done, dig, 2026-03-02, 5d
+    Spread the compost  :active, spread, after dig, 4d
+    Mend the fence      :crit, 2026-03-10, 8d
+    section Plants
+    Sow beans           :sow, after spread, 3d
+    Beans are up        :milestone, after sow, 0d
+    Water every evening :after sow, 2w
+```
+
+## Not drawn yet
+
+```mermaid
+erDiagram
+    GARDENER ||--o{ BED : waters
 ```
 
 ```mermaid
@@ -79,3 +136,11 @@ flowchart TD
     A --> B
     B --> [
 ```
+
+## Drawings and canvases
+
+![[Pond.excalidraw]]
+
+![[Garden map.canvas]]
+
+And a link to the [[Garden map.canvas|map of the garden]].

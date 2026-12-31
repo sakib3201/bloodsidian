@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 371] = [
+const BN: [(str, str); 373] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -137,6 +137,8 @@ const BN: [(str, str); 371] = [
     ("Around this note", "এই নোটের আশেপাশে"),
     ("Show all", "সব দেখান"),
     ("Close", "বন্ধ করুন"),
+    ("Text", "লেখা"),
+    ("There is no file called {} in this vault.", "এই ভল্টে {} নামে কোনো ফাইল নেই।"),
     ("look.json: {} The look stays as it was.", "look.json: {} চেহারা আগের মতোই আছে।"),
     ("This look cannot be used any more. {}", "এই চেহারা আর ব্যবহার করা যাবে না। {}"),
     ("The last good look is in the file again.", "শেষ ঠিকঠাক চেহারাটি আবার ফাইলে রাখা হয়েছে।"),

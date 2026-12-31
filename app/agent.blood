@@ -58,6 +58,13 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
             s.open(path, arg(params, "heading") ?? "", false)
             .Ok("{\"opened\":${std.json.encode(path)}}")
         }
+        // For the search of the desktop, which knows the folder and not which window is open. Agents are not told of it.
+        "show" => {
+            let path = arg(params, "path") ?? return refused("show needs a path.")
+            if (arg(params, "root") ?? "") != s.lib.root || s.tree.find(path) is .None { return refused("This window has another folder.") }
+            s.open(path, "", false)
+            .Ok("{}")
+        }
         "get_backlinks" => {
             let path = arg(params, "path") ?? s.path()
             if path.is_empty() { return refused("No note is open.") }

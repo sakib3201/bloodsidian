@@ -1,0 +1,134 @@
+/// LZ-String text in base64, as the plugin writes it. Written from the description of the format: a list of pieces that grows on both
+/// sides in the same way, and numbers that get one bit longer whenever the list has doubled. From Bloodstone by TPAteeq (MIT).
+namespace draw
+
+/// A drawing that unpacks to more than this is damaged, or made to harm. Counted in halves of a letter, as JavaScript does.
+const MOST_UNPACKED: u64 = 24 * 1024 * 1024
+
+const SIGNS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+priv struct Bits { data: Vec<u8>, at: u64 = 0, left: u32 = 0 }
+
+/// The next `n` bits. The first one is the lowest. Nothing when the text ends too early.
+priv fn Bits.take(mut b: Bits, n: u32) -> Option<u32> {
+    let out: u32 = 0
+    for i in 0u32..n {
+        if b.left == 0 {
+            b.at += 1
+            b.left = 6
+        }
+        if b.at > b.data.len() { return .None }
+        b.left -= 1
+        out = out | (((b.data[b.at - 1].to_u32() >> b.left) & 1) << i)
+    }
+    .Some(out)
+}
+
+/// The six bits that each sign stands for. Blanks do not count. Nothing for text that is not base64.
+priv fn sixes(text: str) -> Option<Vec<u8>> {
+    let worth: Vec<u8> = Vec.filled<u8>(256, 255u8)
+    for i in 0..64 { worth[SIGNS.byte(i).to_u64()] = i.to_u8() }
+    let out: Vec<u8> = Vec.with_capacity<u8>(text.len())
+    let ended = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == ' ' || c == '\n' || c == '\r' || c == '\t' { continue }
+        if c == '=' {
+            ended = true
+            continue
+        }
+        let w = worth[c.to_u64()]
+        if ended || w == 255 { return .None }
+        out.push(w)
+    }
+    .Some(move out)
+}
+
+/// Unpacks a text, or nothing when it is damaged or too large.
+fn unpack(text: str, most: u64 = MOST_UNPACKED) -> Option<str> {
+    let bits = Bits { data: sixes(text)? }
+    let out: Vec<u16> = []
+    // Every known piece is a part of what was unpacked before.
+    let from: Vec<u32> = [0, 0, 0]
+    let long: Vec<u32> = [0, 0, 0]
+    let (size, room): (u32, u32) = (2, 1)
+    let last: Option<(u32, u32)> = .None
+    loop {
+        let code = bits.take(size)?
+        if code == 2 { break }
+        let here = out.len().to_u32()
+        if code < 2 {
+            // A letter that was not there before.
+            out.push(bits.take(if code == 0 { 8 } else { 16 })?.to_u16())
+            from.push(here)
+            long.push(1)
+            room -= 1
+            if room == 0 {
+                room = 1u32 << size
+                size += 1
+            }
+        } else if code.to_u64() < from.len() {
+            let (a, n) = (from[code.to_u64()].to_u64(), long[code.to_u64()].to_u64())
+            if out.len() + n > most { return .None }
+            for i in a..a + n { out.push(out[i]) }
+        } else {
+            // The piece that is just being made: the last one and its own first letter.
+            let (a, n) = last?
+            if code.to_u64() != from.len() || out.len() + n.to_u64() + 1 > most { return .None }
+            for i in a.to_u64()..a.to_u64() + n.to_u64() { out.push(out[i]) }
+            out.push(out[a.to_u64()])
+        }
+        if out.len() > most || size > 30 { return .None }
+        if last is .Some((a, n)) {
+            from.push(a)
+            long.push(n + 1)
+            room -= 1
+            if room == 0 {
+                room = 1u32 << size
+                size += 1
+            }
+        }
+        last = .Some((here, out.len().to_u32() - here))
+        if size == 2 {
+            // Reading starts with two bits and goes on with three.
+            size = 3
+            room = 4
+        }
+    }
+    text_of(out)
+}
+
+/// Letters as JavaScript keeps them, as UTF-8. Nothing when half a letter stands alone, because it could not be written back.
+priv fn text_of(units: Vec<u16>) -> Option<str> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(units.len() + units.len() / 8)
+    let i: u64 = 0
+    while i < units.len() {
+        let c = units[i].to_u32()
+        i += 1
+        if c < 0x80 {
+            out.push(c.to_u8())
+            continue
+        }
+        if c >= 0xd800 && c < 0xe000 {
+            if c >= 0xdc00 || i >= units.len() { return .None }
+            let low = units[i].to_u32()
+            if low < 0xdc00 || low > 0xdfff { return .None }
+            i += 1
+            c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00)
+        }
+        put_letter(mut out, c)
+    }
+    try { .Some(std.text.from_utf8(out)?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn put_letter(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 { out.push(c.to_u8()) } else if c < 0x800 { out.push((0xc0 | (c >> 6)).to_u8()) } else if c < 0x10000 {
+        out.push((0xe0 | (c >> 12)).to_u8())
+        out.push((0x80 | ((c >> 6) & 63)).to_u8())
+    } else {
+        out.push((0xf0 | (c >> 18)).to_u8())
+        out.push((0x80 | ((c >> 12) & 63)).to_u8())
+        out.push((0x80 | ((c >> 6) & 63)).to_u8())
+    }
+    if c >= 0x80 { out.push((0x80 | (c & 63)).to_u8()) }
+}

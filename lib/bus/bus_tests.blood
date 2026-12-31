@@ -1,0 +1,39 @@
+namespace bus
+
+test "a message comes back as it was sent, in every language" {
+    let p = Packer {}
+    p.text("বাগান")
+    p.text("")
+    let m = Message { kind: CALL, serial: 7, path: "/find", interface: "org.kde.krunner1", member: "Match", to: "a.b", from: ":1.5", signature: "ss", body: move p.out }
+    let bytes = m.pack()
+    assert length_of(bytes) == .Some(bytes.len()) && unpack(bytes) == .Some(m.clone()) && m.texts() == ["বাগান", ""]
+    let a = Message { kind: ANSWER, serial: 8, answers: 7, to: ":1.5" }
+    assert unpack(a.pack()) == .Some(a)
+}
+
+test "a list knows its length" {
+    let p = Packer {}
+    let list = p.open(8)
+    p.align(8)
+    p.text("ab")
+    p.close(list)
+    // The space before the first item does not count.
+    assert p.out == [7, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 'a', 'b', 0]
+}
+
+test "damaged messages are refused, and never stop the program" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let good = Message { path: "/a", member: "Match", signature: "s", body: [3, 0, 0, 0, 'a', 'b', 'c', 0] }.pack()
+    for _ in 0..300 {
+        let bad = good.clone()
+        for _ in 0..3 { bad[r.below(bad.len())] = r.below(256).to_u8() }
+        if unpack(bad) is .Some(m) { let _ = m.texts() }
+        bad.truncate(r.below(bad.len()))
+        assert unpack(bad) is .None
+    }
+}
+
+test "the place of the bus" {
+    assert place_in("unix:path=/run/user/1000/bus,guid=ab") == .Some("/run/user/1000/bus")
+    assert place_in("unix:abstract=/tmp/x;unix:guid=1,path=/y") == .Some("/y") && place_in("tcp:host=x") is .None
+}

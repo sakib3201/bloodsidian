@@ -6,7 +6,7 @@ set -euo pipefail
 prefix=${PREFIX:-$HOME/.local}
 home="$prefix/lib/bloodsidian"
 id=io.github.sakib3201.Bloodsidian
-extras=("share/applications/$id.desktop" "share/icons/hicolor/scalable/apps/$id.svg" "share/metainfo/$id.metainfo.xml")
+extras=("share/applications/$id.desktop" "share/icons/hicolor/scalable/apps/$id.svg" "share/metainfo/$id.metainfo.xml" "share/krunner/dbusplugins/$id.desktop" "share/dbus-1/services/$id.Search.service")
 names=(bloodsidian bloodsidian-mcp bloodsidian-update)
 if [ "${1:-}" = --remove ]; then
     [ ! -x "$home/bin/bloodsidian-update" ] || "$home/bin/bloodsidian-update" --never >/dev/null 2>&1 || true
@@ -29,5 +29,6 @@ for n in "${names[@]}"; do ln -sfn "../lib/bloodsidian/bin/$n" "$prefix/bin/$n";
 for f in "${extras[@]}"; do install -Dm644 "$here/$f" "$prefix/$f"; done
 # A menu does not always look in ~/.local/bin.
 sed -i "s|^Exec=bloodsidian|Exec=\"$prefix/bin/bloodsidian\"|" "$prefix/${extras[0]}"
+sed -i "s|^Exec=/usr/bin/bloodsidian|Exec=\"$prefix/bin/bloodsidian\"|" "$prefix/share/dbus-1/services/$id.Search.service"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$prefix/share/applications" || true
 echo "$("$home/bin/bloodsidian" --version) is installed. Start it from the menu, or with: $prefix/bin/bloodsidian FOLDER"

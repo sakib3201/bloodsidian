@@ -55,7 +55,7 @@ and keeping code in notes alive.
 
 ### Diagrams, charts and math
 
-- Mermaid `flowchart`, `graph`, `xychart-beta`, `pie` and `quadrantChart` blocks are drawn natively. A node like
+- Mermaid `flowchart`, `graph`, `sequenceDiagram`, `stateDiagram`, `gantt`, `xychart-beta`, `pie` and `quadrantChart` blocks are drawn natively. A node like
   `A[Text]:::key` becomes solid blue. Kinds that cannot be drawn stay as code with one clear line explaining why.
 - A `chart` block draws the table just above it as a `bar`, `line`, `area`, `points` or `pie` chart. Change a cell and
   the chart follows.
@@ -127,6 +127,13 @@ text("In", years, "years")
 - Writing is opt-in with `--edit`; without it the app cannot change a note. Writing is new, so try it on a copy with
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
+
+### Canvases and drawings
+
+- Obsidian's canvases (`.canvas`) and Excalidraw drawings (`.excalidraw` and `.excalidraw.md`) open from the file list, quick open and links.
+  Drag to move, zoom with the wheel or `+` and `-`, press `0` to see all of it, and click a card to go to its note.
+- `![[Map.canvas]]` shows one inside a note.
+- They can be looked at, not changed. When you rename a note in Bloodsidian, a canvas that shows it keeps the old name.
 
 ### Tasks, days and boards
 
@@ -210,6 +217,7 @@ There is no release yet; `just package` makes these files in `dist/` from the so
 
 - **Archive:** unpack it and run `./install.sh`. It installs for you alone, without `sudo`, and adds the app to the menu.
   `./install.sh --remove` takes it away again and leaves your notes alone.
+- **KDE search:** after installing the archive or the RPM, `Alt+Space` and the start menu also find notes by name, in the folder that was open last.
 - **Flatpak:** `flatpak install --user bloodsidian-VERSION.flatpak`. It runs in a sandbox that sees your home folder and has no internet.
 - **RPM** for Fedora: `sudo dnf install ./bloodsidian-VERSION-1.fc45.x86_64.rpm`.
 
@@ -236,5 +244,5 @@ More docs:
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The way footnotes are read comes from
+MIT — see [LICENSE](LICENSE). The way footnotes and packed drawings are read comes from
 [Bloodstone](https://github.com/TPAteeq/bloodstone) by TPAteeq, also MIT.

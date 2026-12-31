@@ -13,6 +13,10 @@ paths:
   named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
   drawn returns a `Trouble` with a line number, never a half picture. `--show large|told` draws an enlarged picture or a
   chart's numbers; `just open-all` counts what is drawn per kind.
+- **Mermaid:** `scenes.blood` gives sequence and state diagrams of Blood's package our look; `gantt.blood` reads and draws plans by itself.
+- **Canvases and drawings:** `lib/draw/sheet.blood` reads `.canvas` (`canvas_file.blood`) and Excalidraw (`excalidraw.blood`, unpacked by `packed.blood`) into a
+  `Sheet`: a `Drawing`, pictures and links. `app/sheet.blood` shows it over the window (`run_sheet` is in both window loops); in a note it is a block of the kind `SHEET`.
+  They are only read. `Drawing.through` leaves out what the window does not show. `vault.EntryKind.Sheet` is not for `.excalidraw.md`, which is a note.
 - **Scripts and directions:** `lib/rich/scripts.blood` says which script a letter belongs to and where a line may break; `rich.blood` cuts a line into
   runs by script and direction. A `Run`'s bytes are in reading order and its place on the line is not, so ask `spans`, `point_of` and
   `byte_near` instead of counting along. Look at `Many languages.md` after changes there.

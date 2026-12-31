@@ -1,0 +1,221 @@
+/// Drawings made with Excalidraw, and with its plugin for Obsidian, which keeps them in a note.
+namespace draw
+
+/// The drawing's own text in a note of the plugin, unpacked.
+fn drawing_in(src: str) -> Option<str> {
+    for (fence, packed) in [("```compressed-json\n", true), ("```json\n", false)] {
+        let clean = src.replace("\r\n", "\n")
+        let from = find(clean, fence, 0) ?? continue
+        let start = from + fence.len()
+        let end = find(clean, "\n```", start) ?? continue
+        let body = clean[start..end].clone()
+        return if packed { unpack(body) } else { .Some(body) }
+    }
+    .None
+}
+
+/// Which file each picture of the drawing is: `id: [[file]]` in the note.
+fn files_named(src: str) -> std.Map<str, str> {
+    let out: std.Map<str, str> = std.Map.new()
+    for line in src.split("\n") {
+        let cut = find(line, ": [[", 0) ?? continue
+        let end = find(line, "]]", cut) ?? continue
+        let name = line[cut + 4..end].clone()
+        let bar = find(name, "|", 0) ?? name.len()
+        out.insert(line[0..cut].trim(), name[0..bar].clone())
+    }
+    out
+}
+
+/// On a dark ground Excalidraw turns light into dark and keeps the hue. The numbers are those of its filter.
+priv fn on_dark(rgb: u32) -> u32 {
+    let (r, g, b) = (turned_part(rgb, 16), turned_part(rgb, 8), turned_part(rgb, 0))
+    whole(-0.574 * r + 1.430 * g + 0.144 * b) << 16 | whole(0.426 * r + 0.430 * g + 0.144 * b) << 8 | whole(0.426 * r + 1.430 * g - 0.856 * b)
+}
+priv fn turned_part(rgb: u32, shift: u32) -> f32 { 0.93 - 0.86 * ((rgb >> shift) & 255).to_f32() / 255.0 }
+priv fn whole(x: f32) -> u32 { (std.num.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
+priv fn num(c: std.json.Cursor, name: str, or: f64) -> f32 fails { std.json.Bad } { c.f64_or(name, or)?.to_f32() }
+priv fn word(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } { c.opt_str(name)? ?? "" }
+priv fn paint(c: std.json.Cursor, name: str, see: f32, dark: bool) -> Ink fails { std.json.Bad } {
+    match hex_color(word(c, name)?) { .Some(rgb) => Ink { rgb: if dark { on_dark(rgb) } else { rgb }, alpha: see }, .None => Ink {} }
+}
+
+/// Above 0 when the way from `a` over `b` to `c` turns right.
+priv fn bent(a: Pt, b: Pt, c: Pt) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+
+priv struct Element {
+    id: str, kind: str, at: Area, angle: f32, stroke: Ink, fill: Ink, width: f32, dash: f32, round: bool, points: Vec<Pt>
+    text: str, size: f32, code: bool, side: Side, tip_from: bool, tip_to: bool, file: str, link: str
+}
+
+/// How many things a drawing may have, and points a line.
+const ELEMENTS_MOST: u64 = 20000
+const POINTS_MOST: u64 = 5000
+
+priv fn elements_of(src: str, dark: bool) -> Vec<Element> fails { std.json.Bad } {
+    let out: Vec<Element> = []
+    let own = std.bytes.of_str(src)
+    let list = std.json.Cursor.new(own.view_of()).get_field("elements")? ?? return out
+    while list.next_elem()? is .Some(c) {
+        if out.len() >= ELEMENTS_MOST { break }
+        if c.bool_or("isDeleted", false)? { continue }
+        let see = std.num.clamp(num(c, "opacity", 100.0)? / 100.0, 0.0, 1.0)
+        let points: Vec<Pt> = []
+        if c.opt_field("points")? is .Some(all) {
+            let all = all
+            while all.next_elem()? is .Some(p) { if points.len() < POINTS_MOST { points.push(Pt { x: p.index(0)?.as_f64()?.to_f32(), y: p.index(1)?.as_f64()?.to_f32() }) } }
+        }
+        let width = num(c, "strokeWidth", 1.0)?
+        let font = c.f64_or("fontFamily", 1.0)?
+        out.push(Element {
+            id: word(c, "id")?, kind: word(c, "type")?, at: Area { x: num(c, "x", 0.0)?, y: num(c, "y", 0.0)?, w: num(c, "width", 0.0)?, h: num(c, "height", 0.0)? }, angle: num(c, "angle", 0.0)?
+            // Hatched areas are painted thinner instead.
+            stroke: paint(c, "strokeColor", see, dark)?, fill: paint(c, "backgroundColor", see * if word(c, "fillStyle")? == "solid" { 1.0 } else { 0.45 }, dark)?
+            width, dash: match word(c, "strokeStyle")? { "dashed" => 8.0 + width, "dotted" => 2.0 + width, _ => 0.0 }, round: c.opt_field("roundness")? is .Some(_), points
+            text: word(c, "text")?, size: num(c, "fontSize", 20.0)?, code: font == 3.0 || font == 8.0
+            side: match word(c, "textAlign")? { "center" => .Center, "right" => .Right, _ => .Left }
+            tip_from: word(c, "startArrowhead")? != "", tip_to: word(c, "endArrowhead")? != "", file: word(c, "fileId")?, link: word(c, "link")?
+        })
+        if out[out.len() - 1].kind == "frame" { let n = out.len() - 1; out[n].text = word(c, "name")? }
+    }
+    out
+}
+
+/// A point of the element, turned as the element is.
+priv fn Element.turned(e: Element, p: Pt, mid: Pt) -> Pt {
+    if e.angle == 0.0 { return p }
+    let (s, c) = (std.f32.sin(e.angle), std.f32.cos(e.angle))
+    let (x, y) = (p.x - mid.x, p.y - mid.y)
+    Pt { x: mid.x + x * c - y * s, y: mid.y + x * s + y * c }
+}
+
+/// Cuts an area with any number of corners into triangles.
+priv fn triangles(points: Vec<Pt>) -> Vec<Tri> {
+    let out: Vec<Tri> = []
+    if points.len() < 3 || points.len() > 400 { return out }
+    let area: f32 = 0.0
+    for i in 0..points.len() {
+        let (a, b) = (points[i], points[(i + 1) % points.len()])
+        area += a.x * b.y - b.x * a.y
+    }
+    let left = if area >= 0.0 { [i for i in 0..points.len()] } else { [points.len() - 1 - i for i in 0..points.len()] }
+    while left.len() >= 3 {
+        let n = left.len()
+        let ear: Option<u64> = .None
+        for i in 0..n {
+            let (a, b, c) = (points[left[(i + n - 1) % n]], points[left[i]], points[left[(i + 1) % n]])
+            if bent(a, b, c) <= 0.0 { continue }
+            let free = left.all({ j => let p = points[j]; p == a || p == b || p == c || bent(a, b, p) < 0.0 || bent(b, c, p) < 0.0 || bent(c, a, p) < 0.0 })
+            if free { ear = .Some(i); break }
+        }
+        // A line that crosses itself has no ear at some point. What is left is flat or drawn as it is.
+        let i = ear ?? 0
+        out.push(Tri { a: points[left[(i + n - 1) % n]], b: points[left[i]], c: points[left[(i + 1) % n]], inner: 7 })
+        left = [left[j] for j in 0..n if j != i]
+    }
+    out
+}
+
+fn read_excalidraw(src: str, files: std.Map<str, str>, k: Kit) -> Result<Sheet, Trouble> {
+    let c = k.look.color
+    let dark = !is_light(ink(c.ground))
+    let all = try { elements_of(src, dark)? } catch { _ => return .Err(Trouble { why: "This drawing cannot be read." }) }
+    if all.is_empty() { return .Err(Trouble { why: "This drawing is empty." }) }
+    let s = Sheet {}
+    for i in 0..all.len() {
+        let e = all.get_view(i) ?? break
+        let key = "${e.kind} ${e.id}"
+        let a = e.at
+        let mid = Pt { x: a.x + a.w / 2.0, y: a.y + a.h / 2.0 }
+        let pen = Pen { ink: e.stroke, width: e.width, dash: e.dash }
+        if !e.link.is_empty() && a.w > 0.0 { s.links.push(Held { at: a, to: e.link.replace("[[", "").replace("]]", "") }) }
+        match e.kind {
+            "rectangle" | "embeddable" | "iframe" => {
+                if e.angle == 0.0 && e.dash == 0.0 {
+                    s.drawing.add(key, .Box { at: a, fill: e.fill, border: pen, corner: if e.round { std.num.min(std.num.min(a.w, a.h) * 0.25, 32.0) } else { 0.0 } })
+                } else { s.drawing.outline(key, [e.turned(p, mid) for p in [Pt { x: a.x, y: a.y }, Pt { x: a.right(), y: a.y }, Pt { x: a.right(), y: a.bottom() }, Pt { x: a.x, y: a.bottom() }]], e.fill, pen) }
+            }
+            "diamond" => s.drawing.outline(key, [e.turned(p, mid) for p in [Pt { x: mid.x, y: a.y }, Pt { x: a.right(), y: mid.y }, Pt { x: mid.x, y: a.bottom() }, Pt { x: a.x, y: mid.y }]], e.fill, pen)
+            "ellipse" => {
+                let ring: Vec<Pt> = []
+                for n in 0..48 {
+                    let t = n.to_f32() / 48.0 * 6.2831853
+                    ring.push(e.turned(Pt { x: mid.x + std.f32.cos(t) * a.w / 2.0, y: mid.y + std.f32.sin(t) * a.h / 2.0 }, mid))
+                }
+                s.drawing.outline(key, ring, e.fill, pen)
+            }
+            "line" | "arrow" | "freedraw" => s.drawing.path(key, e, pen)
+            "text" => {
+                let lines = e.text.split("\n")
+                let line = e.size * 1.25
+                let face: rich.Face = if e.code { .Code } else { .Body }
+                let wide: f32 = 1.0
+                for t in lines { wide = std.num.max(wide, k.width(t, e.size, face)) }
+                // The app's letters may be wider than those of the drawing.
+                let size = e.size * std.num.min(std.num.max(a.w, 1.0) / wide, 1.0)
+                for n in 0..lines.len() {
+                    if lines[n].is_empty() { continue }
+                    s.drawing.add("$key $n", .Label { at: Area { x: a.x, y: a.y + line * n.to_f32(), w: a.w, h: line }, text: lines[n].clone(), size, face, side: e.side, ink: e.stroke })
+                }
+            }
+            "image" => {
+                let name = files.get_cloned(e.file) ?? ""
+                s.drawing.add(key, .Box { at: a, fill: Ink {}, border: Pen { ink: ink(c.rule) }, corner: 0.0 })
+                s.drawing.add("$key name", .Label { at: a.middle(15.0), text: k.cut(std.path.file_name(name) ?? name, 15.0, .Body, a.w), size: 15.0, face: .Body, side: .Center, ink: ink(c.muted) })
+                if vault_picture(name) { s.pictures.push(Held { at: a, to: name }) }
+            }
+            "frame" | "magicframe" => {
+                s.drawing.add(key, .Box { at: a, fill: Ink {}, border: Pen { ink: ink(c.strong_rule), width: 1.5 }, corner: 8.0 })
+                s.drawing.add("$key name", .Label { at: Area { x: a.x, y: a.y - 22.0, w: a.w, h: 20.0 }, text: k.cut(e.text, 14.0, .Body, a.w), size: 14.0, face: .Body, side: .Left, ink: ink(c.muted) })
+            }
+            _ => ()
+        }
+    }
+    if s.drawing.shapes.is_empty() { return .Err(Trouble { why: "This drawing is empty." }) }
+    .Ok(move s)
+}
+
+priv fn Drawing.outline(mut d: Drawing, key: str, points: Vec<Pt>, fill: Ink, pen: Pen) {
+    if fill.alpha > 0.0 { d.fill("$key fill", triangles(points), fill) }
+    if pen.ink.alpha <= 0.0 { return }
+    for i in 0..points.len() { d.line("$key side $i", points[i], points[(i + 1) % points.len()], pen) }
+}
+
+priv fn Drawing.path(mut d: Drawing, key: str, e: Element, pen: Pen) {
+    let origin = Pt { x: e.at.x, y: e.at.y }
+    // The middle of what is drawn, because lines may go to the left of where they began.
+    let reach = around(e.points, 0.0)
+    let mid = Pt { x: origin.x + reach.x + reach.w / 2.0, y: origin.y + reach.y + reach.h / 2.0 }
+    let free = e.kind == "freedraw"
+    let p: Vec<Pt> = []
+    for q in e.points {
+        let at = e.turned(Pt { x: origin.x + q.x, y: origin.y + q.y }, mid)
+        // A hand gives more points than can be seen.
+        if free && !p.is_empty() {
+            let l = p[p.len() - 1]
+            if std.f32.abs(l.x - at.x) + std.f32.abs(l.y - at.y) < 1.5 { continue }
+        }
+        p.push(at)
+    }
+    if p.is_empty() { return }
+    let ink_pen = if free { Pen { width: pen.width * 2.2, ..pen } } else { pen }
+    if p.len() == 1 {
+        d.fill_box("$key dot", Area { x: p[0].x - ink_pen.width, y: p[0].y - ink_pen.width, w: 2.0 * ink_pen.width, h: 2.0 * ink_pen.width }, pen.ink, ink_pen.width)
+        return
+    }
+    let n = p.len()
+    let gap = std.f32.abs(p[0].x - p[n - 1].x) + std.f32.abs(p[0].y - p[n - 1].y)
+    if e.fill.alpha > 0.0 && n > 3 && gap < 8.0 { d.fill("$key fill", triangles([p[i] for i in 0..n - 1]), e.fill) }
+    for i in 0..n - 1 {
+        if e.round && !free && n > 2 {
+            // Through every point, in the direction from the one before to the one after.
+            let (a, b) = (p[if i == 0 { 0 } else { i - 1 }], p[std.num.min(i + 2, n - 1)])
+            let (c1, c2) = (Pt { x: p[i].x + (p[i + 1].x - a.x) / 6.0, y: p[i].y + (p[i + 1].y - a.y) / 6.0 }, Pt { x: p[i + 1].x - (b.x - p[i].x) / 6.0, y: p[i + 1].y - (b.y - p[i].y) / 6.0 })
+            d.bend("$key $i", p[i], c1, c2, p[i + 1], ink_pen)
+        } else { d.line("$key $i", p[i], p[i + 1], ink_pen) }
+    }
+    let size = 9.0 + 3.0 * pen.width
+    if e.tip_to { d.tip("$key tip", p[n - 2], p[n - 1], size, pen.ink) }
+    if e.tip_from { d.tip("$key tip back", p[1], p[0], size, pen.ink) }
+}

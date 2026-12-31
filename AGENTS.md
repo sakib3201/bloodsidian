@@ -28,7 +28,7 @@ justfile sets. Which check belongs to which change: skill `verify` (`.claude/ski
 ## Layout
 
 `lib/` holds small packages without a window (`theme`, `note`, `vault`, `rich`, `draw`, `index`,
-`state`, `save`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`,
+`state`, `save`, `script`, `bridge`, `bus`, `diff_note`, `coderef`, `repo`, `runner`,
 `motion_steps`, `words`, `web_page`); `app/` holds the window; `mcp/` is the program agents start.
 Colours and sizes come from `lib/theme` only.
 

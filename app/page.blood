@@ -1,7 +1,7 @@
 /// A note ready to be shown: its links are checked, and other notes and pictures are put in their places.
 namespace bloodsidian
 
-/// The vault as links see it. Notes come first in `index`, then pictures.
+/// The vault as links see it. Notes come first in `index`, then pictures, canvases and drawings.
 /// `scripts` has one bit for each writing system in the names.
 pub struct Library { root: str = "", index: index.Index = index.Index {}, notes: u64 = 0, scripts: u64 = 0 }
 
@@ -12,6 +12,7 @@ pub fn Library.new(root: str, all: vault.Listing) -> Library {
     let scripts: u64 = 0
     for e in all.entries { scripts |= rich.scripts_in(e.path) }
     for p in all.pictures { paths.push(p.clone()) }
+    for e in all.entries { if e.kind is .Sheet { paths.push(e.path.clone()) } }
     Library { root: root.clone(), index: index.Index.new(paths), notes, scripts }
 }
 
@@ -74,6 +75,9 @@ priv fn find_embed(target: str, from: str, lib: Library) -> Found {
         }
     }
 }
+
+/// The kind of code block that a canvas or drawing becomes when a note shows it: its text is the path, and its only cell the file.
+const SHEET: str = "sheet:"
 
 /// Replaces an embed by a line that says why it cannot be shown. An embed without a target is only its text.
 priv fn say_instead(mut b: note.Block, why: str) {
@@ -232,6 +236,13 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
         match find_embed(b.target, path, lib) {
             .Picture { path: p } => {
                 b.target = p
+                page.note.blocks.push(move b)
+            }
+            .Note { path: p, part } if draw.is_sheet(p) && part.is_empty() => {
+                b.kind = .Code
+                b.info = SHEET
+                b.text = note.Text { plain: p.clone() }
+                b.cells = [note.Text { plain: match vault.read_note(lib.root, p) { .Ok(t) => t, .Err(_) => "" } }]
                 page.note.blocks.push(move b)
             }
             .Note { path: p, part } => put_note(mut page, b, p, part, lib, mut inside)

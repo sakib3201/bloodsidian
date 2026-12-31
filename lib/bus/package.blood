@@ -1,0 +1,8 @@
+/// The part of D-Bus that Bloodsidian needs to answer the search of the desktop: one connection, and calls that are answered in turn.
+Package {
+    name: "bus"
+    version: "0.1.0"
+    deps: []
+    caps: [.Clock, .Net]
+    ffi: .Some { value: Ffi { symbols: [] } }
+}

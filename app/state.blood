@@ -109,6 +109,7 @@ pub enum Msg {
     TickFound { row: u64 }
     Calendar { act: CalAct }
     Kanban { act: KanbanAct }
+    Sheet { act: SheetAct }
     /// Shows or hides the properties of notes.
     Props
     /// Something done to the text. It waits until the next frame, because it may need to know where letters are.
@@ -217,6 +218,9 @@ pub struct State {
     past: Past = Past {}
     calendar: Calendar = Calendar {}
     kanban: Kanban = Kanban {}
+    sheet: SheetView = SheetView {}
+    /// The files that lie on canvases, so that they do not count as unused.
+    on_canvas: Vec<str> = []
     looks: Looks = Looks {}
     graph: Graph = Graph {}
     /// The folders whose code notes may show.
@@ -275,6 +279,7 @@ fn State.scripts_on_show(s: State) -> u64 {
     let seen = s.lib.scripts | (if s.look.layout.language == "bengali" { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
     if s.other is .Some(p) { seen |= p.reader.scripts }
     if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
+    seen |= s.sheet.scripts
     if s.quick.on && s.quick.what is .Folders { seen |= rich.scripts_in(s.places.home) }
     if s.quick.on { for t in s.quick.sides { seen |= rich.scripts_in(t) } }
     if s.quick.on { for t in s.quick.hits { seen |= rich.scripts_in(t) } }
@@ -361,6 +366,11 @@ fn State.keep_reading(mut s: State) -> Place {
 
 /// Opens a note, in a new tab if `tab`. `part` is a heading or `^name`; without one, reading goes on where it stopped.
 pub fn State.open(mut s: State, path: str, part: str, tab: bool) {
+    if draw.is_sheet(path) && part.is_empty() { s.open_sheet(path) } else { s.open_note(path, part, tab) }
+}
+
+/// Opens a note in a tab, also one that is a drawing.
+fn State.open_note(mut s: State, path: str, part: str, tab: bool) {
     let here = s.keep_reading()
     s.stop_writing()
     s.touched = true
@@ -510,6 +520,8 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     s.inside = std.Map.new()
     s.find.check = true
     s.here.stale = true
+    s.sheet.stale = true
+    s.named = .None
     s.vault = vault.read_settings(s.lib.root)
     s.tree = Tree.new(move all.entries)
     s.tree.set_open(folders)
@@ -662,6 +674,7 @@ fn State.search(mut s: State, text: str) {
         return
     }
     let notes = s.notes()
+    for p in s.sheets() { notes.push(p.clone()) }
     // The open note is no use as the first suggestion.
     let here = s.path()
     let recent = [p.clone() for p in s.recent if p != here]
@@ -735,6 +748,7 @@ fn State.close_panels(mut s: State) {
     s.past.on = false
     s.calendar.on = false
     s.kanban.on = false
+    s.sheet = SheetView {}
     s.peek = Peek {}
 }
 
@@ -895,6 +909,11 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.act_on_graph(act)
             if s.graph.on && !was { cmds.focus(ui.Id.none()) }
             if was && !s.graph.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
+        .Sheet { act } => {
+            let was = s.sheet.on
+            s.act_on_sheet(act)
+            if was && !s.sheet.on && s.pane.editing { cmds.focus(s.note_field()) }
         }
         .AskNumber { row, item } => { if s.ask_number(row, item) { cmds.focus(ask_field()) } }
         .KeepValues { row } => s.keep_values(row)
@@ -1172,6 +1191,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Down, plain, .Graph { act: .Pan { x: 0.0, y: 80.0 } })
         return
     }
+    if s.sheet.on {
+        draw_sheet_keys(mut v)
+        return
+    }
     if s.quick.on {
         v.key(.Escape, plain, .QuickClose)
         v.key(.Up, plain, .QuickStep { down: false })
@@ -1343,6 +1366,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.kanban.on { draw_kanban(s, s.kanban, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
+        if s.sheet.on { draw_sheet(s, s.sheet, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }
         if s.drawer { draw_drawer(s, mut v) }
         let said = s.message()

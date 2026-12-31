@@ -92,7 +92,7 @@ test "Mermaid's charts are read with their titles, ranges and missing parts" {
 }
 
 test "what cannot be drawn says why, with the line" {
-    assert trouble(mermaid_picture("sequenceDiagram\n A->>B: hi", 900.0, kit())) == "Line 1: Diagrams of the type “sequenceDiagram” cannot be drawn yet."
+    assert trouble(mermaid_picture("erDiagram\n A ||--o{ B : has", 900.0, kit())) == "Line 1: Diagrams of the type “erDiagram” cannot be drawn yet."
     assert trouble(mermaid_picture("xychart-beta\n bar [1, two]", 900.0, kit())) == "Line 2: “two” is not a number."
     assert trouble(mermaid_picture("pie\n beans 3", 900.0, kit())).starts_with("Line 2: ")
     assert trouble(mermaid_picture("flowchart TD\n A --> B\n A -->", 900.0, kit())).starts_with("Line 3: ")
@@ -178,4 +178,38 @@ test "a flowchart never gets wider than the note" {
     let size: f32 = 0.0
     for s in good(mermaid_picture(src, 900.0, kit())).shapes { if s.form is .Label { size: tall, .. } { size = std.f32.max(size, tall) } }
     assert size > 14.0
+}
+
+test "sequence and state diagrams are drawn whole" {
+    let a = good(mermaid_picture("sequenceDiagram\n participant G as Gardener\n G->>+Bed: water\n Note over G,Bed: early\n loop each day\n Bed-->>-G: grows\n end\n G->>G: rests", 900.0, kit()))
+    for w in ["Gardener", "water", "early", "grows", "rests"] { if !words(a).contains(w) { assert w == "missing" } }
+    let b = good(mermaid_picture("stateDiagram-v2\n [*] --> Seed\n Seed --> Plant : rain\n state Plant {\n Leaf --> Flower\n }\n Plant --> [*]", 900.0, kit()))
+    for w in ["Seed", "rain", "Leaf", "Flower"] { if !words(b).contains(w) { assert w == "missing" } }
+    let small = good(mermaid_picture("sequenceDiagram\n A->>B: one\n B->>C: two\n C->>D: three", 200.0, kit()))
+    assert fits(a) && fits(b) && fits(small) && small.w <= 200.1
+    // Every shape has a name of its own, so that pictures can move.
+    for d in [a, b] {
+        let all = names(d)
+        let n = all.len()
+        all.sort()
+        all.dedup()
+        assert all.len() == n
+    }
+    assert trouble(mermaid_picture("sequenceDiagram\n A->>B: hi\n loop x", 900.0, kit())) != ""
+}
+
+test "a plan has a bar for each task" {
+    let src = "gantt\n title Beds\n dateFormat YYYY-MM-DD\n excludes weekends\n section Dig\n South bed :done, a, 2026-01-05, 3d\n North bed :active, b, after a, 3d\n section Sow\n Beans :crit, 2026-01-12, 2026-01-20\n Ready :milestone, after b, 0d\n Rest : 1w"
+    let p = match read_plan(lines_of(src)) { .Ok(p) => p, .Err(t) => { assert t.text() == ""; return } }
+    // Monday to Thursday; Thursday, Friday and Monday; and the week after goes on over two weekends.
+    let day = day_of(2026, 1, 5)
+    assert [(b.from / DAY - day, b.to / DAY - day) for b in p.bars] == [(0, 3), (3, 8), (7, 15), (8, 8), (8, 17)]
+    let d = good(mermaid_picture(src, 800.0, kit()))
+    assert fits(d) && d.spots.len() == 5 && words(d).contains("Beds") && words(d).contains("Sow") && words(d).contains("Ready")
+    assert fits(good(mermaid_picture(src, 240.0, kit())))
+    assert day_of(1970, 1, 1) == 0 && day_of(2000, 3, 1) == 11017 && time_in("24/2/2024 07:30", "DD/MM/YYYY HH:mm") == .Some(19777 * DAY + 450)
+    assert trouble(mermaid_picture("gantt\n A : 3d", 800.0, kit())) == "Line 2: The first task needs a start."
+    assert trouble(mermaid_picture("gantt\n A : 2026-01-05, 3x", 800.0, kit())).starts_with("Line 2: ")
+    assert trouble(mermaid_picture("gantt\n A : after z, 3d", 800.0, kit())).starts_with("Line 2: ")
+    assert trouble(mermaid_picture("gantt\n title x", 800.0, kit())) == "This plan has no tasks."
 }
