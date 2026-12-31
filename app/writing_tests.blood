@@ -276,3 +276,47 @@ test "properties are added and taken away, and undo works without the cursor" {
         }
     }
 }
+
+test "a canvas keeps showing a note that gets another name, and undo brings it back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let board = "{\"nodes\":[{\"id\":\"1\",\"type\":\"file\",\"file\":\"n.md\",\"x\":0,\"y\":0,\"width\":90,\"height\":90}],\"edges\":[]}"
+            let s = linked_desk()
+            put("/e/sub/Board.canvas", board)
+            s.refresh(vault.list_all("/e"))
+            round(mut s, .Ask { question: .Rename { path: "n.md" } })
+            round(mut s, .AskType { text: "sub/New" })
+            assert s.rename_hint().contains("6 links in 4 notes")
+            round(mut s, .AskEnter)
+            assert said("/e/sub/Board.canvas") == board.replace("n.md", "sub/New.md")
+            assert said("/b/sub/Board.canvas/newest.md") == board
+            round(mut s, .Unrename)
+            assert said("/e/sub/Board.canvas") == board && said("/e/n.md") != "(gone)"
+        }
+    }
+}
+
+test "the cursor stands in the right line of a long list, also at its ends" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let src = "- one\r\n- \ttwo\n- কথা"
+            for i in 0u64..300 { src.push("\n- item $i") }
+            put("/e/long.md", src)
+            let s = linked_desk()
+            s.refresh(vault.list_all("/e"))
+            s.open("long.md", "", false)
+            round(mut s, .Begin)
+            let i = s.open_draft() ?? return
+            let text = s.drafts[i].text().to_owned()
+            s.drafts[i].sel = ui.doc.Selection { anchor: 0, caret: 0 }
+            round(mut s, .Noted)
+            for at in [0u64, 5, 7, 9, 13, 16, 25, text.len() / 2, text.len() - 1, text.len()] {
+                if !text.is_char_boundary(at) { continue }
+                let p = s.pane.reader.point_of(at, text, s.pics, s.kind, s.look) ?? return
+                let shown = s.pane.reader.fields(p.row, s.look)
+                assert shown.len() > 0
+                assert s.pane.reader.rows[p.row].placed.len() < 2 || p.field == text[0..at].count("\n")
+            }
+        }
+    }
+}

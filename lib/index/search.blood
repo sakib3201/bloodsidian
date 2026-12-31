@@ -14,13 +14,14 @@ pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
 pub struct Query { words: Vec<str> = [], paths: Vec<str> = [], tags: Vec<str> = [] }
 
 /// A line with a match. `at` is where the first match starts in the file; `marks` are places in `text`. Of a task, `at` is the place of its
-/// sign, and `sign` says what stands there.
+/// sign, and `sign` says what stands there; `day` is when it is due.
 @derive(Eq, Show)
-pub struct HitLine { at: u64, line: u64, text: str, marks: Vec<(u64, u64)>, sign: u8 = 0 }
+pub struct HitLine { at: u64, line: u64, text: str, marks: Vec<(u64, u64)>, sign: u8 = 0, day: Option<i64> = .None }
 
-/// A note that matches. `total` counts its matches, up to `COUNT_MAX`.
+/// A note that matches. `total` counts its matches, up to `COUNT_MAX`. `span` is the time its tasks are due in: 0 is over, 1 today, 2 the next
+/// seven days, 3 later, and 4 has no day.
 @derive(Eq, Show)
-pub struct Hit { path: str, lines: Vec<HitLine>, total: u64, named: bool }
+pub struct Hit { path: str, lines: Vec<HitLine>, total: u64, named: bool, span: u64 = 4 }
 
 pub const COUNT_MAX: u64 = 100
 /// How many lines of one note are shown, and how many notes.

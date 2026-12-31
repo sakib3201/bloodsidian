@@ -42,6 +42,9 @@ paths:
   letters. The user's own words are in the app's state. `--show spelling|spell`.
 - **Find in the note:** `app/find_here.blood`. `--show here|newprop` draws the bar and the box for a new property.
 - Run `just torture` after changing drafts, saving, renaming or watching.
+- **Canvases after a rename:** `lib/index/canvas_moves.blood` changes only names and links inside the JSON text; `State.read_canvases` finds them, and `lib/save` writes them.
+- **Dates of tasks:** `lib/note/plan.blood` reads and moves them the way the Tasks plugin does (`tick_patches`), `day_words.blood` knows days as words. `State.today`
+  is set by the window loop. A task is never deleted, also not with `🏁 delete`.
 - **What is not shown:** `lib/note/remarks.blood` swaps the bytes of remarks for one stand-in byte, and `footnote.blood` the colon of a
   definition, before Markdown is read, so every place in the file stays right. A note with either is read whole after each key
   (`note.reaches_far`). A new kind of hidden sign also needs a case in `trace_text` in `edit.blood`, or clicks land beside the word.

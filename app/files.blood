@@ -55,6 +55,8 @@ pub struct Ask {
     /// How many links a new name changes, in how many notes, and the name this was counted for.
     links: Option<(u64, u64)> = .None
     counted: str = ""
+    /// The canvases with their text, read once for counting.
+    sheets: Option<Vec<(str, str)>> = .None
     /// Some lines that will change.
     lines: Vec<str> = []
 }
@@ -375,6 +377,7 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
 
 /// Does what waits to be done on disk. True when the vault's files changed.
 pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+    s.today = local_seconds() / 86400
     if s.jobs.is_empty() { return false }
     let jobs: Vec<FileJob> = []
     std.mem.swap(mut jobs, mut s.jobs)

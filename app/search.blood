@@ -55,6 +55,9 @@ fn Find.show_tasks(mut f: Find) {
     f.tasks.done = false
 }
 
+/// The room for a day at the end of a row, in a box this wide.
+priv fn day_room(wide: f32) -> f32 { if wide < 500.0 { 100.0 } else { 190.0 } }
+
 /// How much is read from disk between two frames, in bytes.
 const READ_AT_ONCE: u64 = 1024 * 1024
 
@@ -155,7 +158,7 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
         let row = s.find.rows[i]
         if s.find.placed[i] is .Some(_) { continue }
         let .Some(l) = row.line else { continue }
-        s.find.placed[i] = .Some(place(found_text(s.find.hits[row.hit].lines[l]), found_setting(s.look), room - 90.0, s.kind))
+        s.find.placed[i] = .Some(place(found_text(s.find.hits[row.hit].lines[l]), found_setting(s.look), room - if s.find.hits[row.hit].lines[l].day is .Some(_) { 90.0 + day_room(room) } else { 90.0 }, s.kind))
     }
     more
 }
@@ -335,6 +338,11 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
         if row.line is .Some(l) {
             let line = hit.lines[l].clone()
             if f.tasks.on { draw_task_box(line.sign, 34.0, size.line, look, mut v) } else { write_line(mut v, "${line.line}", mark_to(0.0, 52.0, small, rgb(c.muted), .Body, .Right)) }
+            if f.tasks.on && line.day is .Some(d) {
+                let ink = if !f.tasks.done && d < s.today { c.removed } else { c.muted }
+                let room = day_room(s.find_width())
+                write_line(mut v, if room < 150.0 { note.day_text(d) } else { day_label(look, d) }, mark_to(w - room, room - 12.0, small, rgb(ink), .Body, .Right))
+            }
             if f.placed[i] is .Some(p) {
                 let x: f32 = 66.0
                 let (_, end) = p.runs_between(0, 1)
@@ -348,6 +356,8 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
         } else {
             let folder = std.path.parent(hit.path) ?? ""
             write_line(mut v, file_title(hit.path), mark_at(12.0, w * 0.6, size, rgb(c.link), .Bold))
+            let when = span_name(look, hit.span)
+            if !when.is_empty() { folder = if folder.is_empty() { when } else { "$when · $folder" } }
             write_line(mut v, folder, mark_to(w * 0.62, w * 0.38 - 12.0, small, rgb(c.muted), .Body, .Right))
         }
         v.on_click(.FindPick { row: i })

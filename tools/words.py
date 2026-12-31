@@ -20,6 +20,7 @@ for path in sorted(glob.glob("app/**/*.blood", recursive=True)):
 for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} matches", "{} place", "{} places", "There is already a folder with this name.",
              "A folder cannot go into itself.",
              "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+             "Due today", "Due tomorrow", "Due in a week", "Due in a month", "Repeat every day", "Repeat every week", "Repeat every month", "Repeat every year",
              "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file", "Type a name.", "This name cannot be used."]:
     used.setdefault(text, "by value")
 if "--list" in sys.argv:

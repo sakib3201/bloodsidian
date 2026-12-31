@@ -77,3 +77,24 @@ test "text that goes to a new note keeps its links" {
     let text = "![m](../pics/map.png) [[Notes]]"
     assert apply(text, Move.carry(all(), "a/Plan.md", "b/New.md").edits("a/Plan.md", text)) == "![m](../pics/map.png) [[a/Notes]]"
 }
+
+test "a canvas follows a note to its new name, and nothing else in it changes" {
+    let m = Move.new(all(), "a/Plan.md", "a/New \"big\" কথা.md")
+    let src = "{\n\t\"nodes\":[\n\t\t{\"id\":\"1\",\"type\":\"file\",\"file\":\"a/Plan.md\",\"subpath\":\"#Top\"},\n\t\t{\"id\" : \"2\", \"text\" : \"file: a\\/Plan.md\\n\\u00fc \\ud83d\\ude00 [[Plan|\\\"x\\\"]] [[Side]]\"},\n\t\t{\"file\":\"a\\/Plan.md\",\"label\":\"a/Plan.md\"}, {\"file\":\"b/Plan.md\"}\n\t],\"edges\":[]}"
+    let e = m.canvas_edits("Board.canvas", src)
+    let now = apply(src, e)
+    let name = "a/New \\\"big\\\" কথা.md"
+    assert e.len() == 3
+    assert now == "{\n\t\"nodes\":[\n\t\t{\"id\":\"1\",\"type\":\"file\",\"file\":\"$name\",\"subpath\":\"#Top\"},\n\t\t{\"id\" : \"2\", \"text\" : \"file: a\\/Plan.md\\n\\u00fc \\ud83d\\ude00 [[New \\\"big\\\" কথা|\\\"x\\\"]] [[Side]]\"},\n\t\t{\"file\":\"$name\",\"label\":\"a/Plan.md\"}, {\"file\":\"b/Plan.md\"}\n\t],\"edges\":[]}"
+    assert apply(now, back(src, e)) == src
+}
+
+priv fn moved_canvas(m: Move, src: str) -> str { apply(src, m.canvas_edits("a/B.canvas", src)) }
+
+test "a canvas follows a folder and a merged note, and one that is broken is left alone" {
+    let src = "{\"nodes\":[{\"file\":\"a/Plan.md\"},{\"background\":\"pics/map.png\"}]}"
+    assert moved_canvas(Move.folder(all(), "pics", "img"), src) == "{\"nodes\":[{\"file\":\"a/Plan.md\"},{\"background\":\"img/map.png\"}]}"
+    assert moved_canvas(Move.merge(all(), "a/Plan.md", "Home.md") ?? Move.new(all(), "x", "y"), src) == "{\"nodes\":[{\"file\":\"Home.md\"},{\"background\":\"pics/map.png\"}]}"
+    let m = Move.new(all(), "a/Plan.md", "b.md")
+    for bad in ["{\"file\":\"a/Plan.md\", \"x", "{\"file\":\"a/Plan.md\", \"x\\q\"}", "\"\\ud83d\""] { assert m.canvas_edits("B.canvas", bad).is_empty() }
+}

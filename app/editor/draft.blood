@@ -412,8 +412,24 @@ pub fn Draft.slash_start(d: Draft) -> Option<u64> {
     let (from, _) = note.line_around(d.text(), at)
     let line = d.text()[from..at]
     let sign = sign_of(line).end
-    if at - from <= sign || at - from - sign > 30 || line.byte(sign) != '/' { return .None }
+    if at - from <= sign || at - from - sign > 90 || line.byte(sign) != '/' { return .None }
     .Some(from + sign)
+}
+
+/// The `/` in the words of a task, where dates are offered. It stands behind a space.
+pub fn Draft.plan_start(d: Draft) -> Option<u64> {
+    if d.has_selection() || d.in_code() { return .None }
+    let at = d.sel.caret
+    let (from, _) = note.line_around(d.text(), at)
+    let line = d.text()[from..at]
+    let sign = sign_of(line).end
+    if sign < 4 || line.byte(sign - 1) != ' ' || line.byte(sign - 2) != ']' { return .None }
+    let i = line.len()
+    while i > sign + 1 && line.len() - i < 90 {
+        i -= 1
+        if line.byte(i) == '/' { return if line.byte(i - 1) == ' ' { .Some(from + i) } else { .None } }
+    }
+    .None
 }
 
 /// Tab and Shift+Tab: moves the chosen list items in or out. Elsewhere Tab is spaces.
@@ -496,15 +512,15 @@ priv fn ends_in(src: view str, at: u64, sign: str) -> bool {
 
 priv fn surrounded(src: view str, at: u64, sign: str) -> bool { ends_in(src, at, sign) && src[at..].starts_with(sign) }
 
-/// Ticks a task or takes the tick away. Exactly one letter changes, and the cursor stays.
-pub fn Draft.tick(mut d: Draft, block: u64) {
-    let b = d.note.blocks.get_view(block) ?? return
-    let at = b.task_mark(d.doc.text()) ?? return
-    let was = d.sel
-    let on = d.doc.text().byte(at) != ' '
-    d.begin(.Nothing)
-    d.put(at, at + 1, if on { " " } else { "x" })
-    d.sel = was
+/// Ticks a task or takes the tick away, and the cursor stays. Without dates in the task exactly one letter changes. True when its rule for
+/// repeating was not understood.
+pub fn Draft.tick(mut d: Draft, block: u64, today: i64 = 0) -> bool {
+    let b = d.note.blocks.get_view(block) ?? return false
+    let src = d.doc.to_str()
+    let at = b.task_mark(src) ?? return false
+    let (all, odd) = note.tick_patches(src, at, if src.byte(at) != ' ' { ' ' } else { 'x' }, today)
+    d.change([index.Edit { from: p.from, to: p.to, text: p.text.clone() } for p in all])
+    odd
 }
 
 /// Gives property `at`, which must be called `name`, a new value. Only the bytes of the value change, and the cursor

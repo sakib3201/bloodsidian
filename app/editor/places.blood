@@ -2,8 +2,9 @@
 namespace bloodsidian
 
 /// A stretch of text in a row: a table cell, a line of raw text, or all of it. `x` and `y` start at the row's corner.
+/// `from` is where a line of raw text starts in its block.
 @derive(Copy)
-pub struct Field { placed: u64, x: f32, y: f32, cell: u64 }
+pub struct Field { placed: u64, x: f32, y: f32, cell: u64, from: u64 = 0 }
 
 /// Where the cursor stands: a row, one of its fields, a line in it, and the place in the row.
 @derive(Copy)
@@ -20,9 +21,11 @@ fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
         .Raw { code, .. } => {
             let pad = if code { look.space.code_pad } else { 0.0 }
             let y = top + pad
+            let from: u64 = 0
             for i in 0..row.placed.len() {
-                out.push(Field { placed: i, x: left + pad, y, cell: 0 })
+                out.push(Field { placed: i, x: left + pad, y, cell: 0, from })
                 y += row.placed[i].height()
+                from = note.next_line(b.text.plain, from)
             }
         }
         .Table { cols } => {
@@ -40,10 +43,8 @@ fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
 priv fn Reader.words(r: Reader, at: u64, f: Field, src: view str) -> (str, Vec<u64>) {
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return ("", [0])
     if b.kind is .Raw { .. } {
-        let from: u64 = 0
-        for _ in 0..f.placed { from = note.next_line(b.text.plain, from) }
-        let (_, to) = note.line_around(b.text.plain, from)
-        return note.raw_line(b.text.plain[from..to], b.start + from)
+        let (_, to) = note.line_around(b.text.plain, f.from)
+        return note.raw_line(b.text.plain[f.from..to], b.start + f.from)
     }
     (if b.cells.is_empty() { b.text.plain.clone() } else { b.cells[f.cell].plain.clone() }, b.trace(src, f.cell))
 }
@@ -130,8 +131,15 @@ fn Reader.point_of(mut r: Reader, at: u64, src: view str, pics: Pictures, kind: 
     for i in row..=last {
         r.need_row(i, pics, kind, look)
         let fields = r.fields(i, look)
-        for n in 0..fields.len() {
+        let first: u64 = 0
+        if r.page.note.blocks[block].kind is .Raw { .. } {
+            // Only the line that holds the byte is read: a list or a piece of code may have thousands.
+            let start = r.page.note.blocks[block].start
+            for n in 0..fields.len() { if start + fields[n].from <= at { first = n } else { break } }
+        }
+        for n in first..fields.len() {
             let f = fields[n]
+            if best is .Some(_) && r.page.note.blocks[block].kind is .Raw { .. } { break }
             let (text, places) = r.words(i, f, src)
             if best is .Some(_) && places[0] > at { continue }
             let p = r.rows[i].placed.get_view(f.placed) ?? continue
@@ -231,6 +239,7 @@ fn Reader.mark_range(mut r: Reader, src: view str, low: u64, high: u64, pics: Pi
             continue
         }
         for f in fields {
+            if b.kind is .Raw { .. } && b.start + f.from >= high { break }
             let (text, places) = r.words(i, f, src)
             if places[0] >= high || places[places.len() - 1] < low { continue }
             let (a, z) = (note.find_in_text(places, low), note.find_in_text(places, high))

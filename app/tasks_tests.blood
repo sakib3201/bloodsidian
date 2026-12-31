@@ -107,3 +107,47 @@ test "cards of a board are moved, ticked and added, and all of it can be undone"
         }
     }
 }
+
+test "the most urgent tasks stand first, and one that repeats leaves the next" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            put("/f/a.md", "- [ ] none\n- [ ] later 📅 2027-03-01\n- [ ] over 📅 2026-12-30\n")
+            put("/f/b.md", "- [ ] now 🔁 every week 📅 2026-12-31 ^x\n- [ ] older [due:: 2026-12-01]\n- [x] done 📅 2026-01-01 ✅ 2026-01-02\n")
+            let s = note_with("- [ ] open 📅 2027-01-02\n")
+            press(mut s, .Tasks)
+            s.today = note.day_of("2026-12-31") ?? 0
+            s.find.stale = true
+            while s.run_find() {}
+            assert listed(s) == "older|over|now|open|later|none"
+            assert [h.span for h in s.find.hits] == [0u64, 0, 1, 2, 3, 4]
+            // Row 5 is the task of today, below the names of three notes.
+            s.tick_found(5)
+            let _ = s.run_jobs()
+            assert std.sys.Fs.read_text("/f/b.md")?.starts_with("- [ ] now 🔁 every week 📅 2027-01-07\n- [x] now 🔁 every week 📅 2026-12-31 ✅ 2026-12-31 ^x\n")
+            press(mut s, .FindClose)
+            press(mut s, .Unrename)
+            assert std.sys.Fs.read_text("/f/b.md")?.starts_with("- [ ] now 🔁 every week 📅 2026-12-31 ^x\n- [ ] older")
+        }
+    }
+}
+
+test "a slash in a task offers dates, also in words of another language" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = note_with("- [ ] Milk ")
+            step(mut s, .Begin)
+            step(mut s, .Edit { op: .Select { from: 11, to: 11 } })
+            s.today = note.day_of("2026-12-31") ?? 0
+            step(mut s, .Edit { op: .Type { text: "/" } })
+            s.today = note.day_of("2026-12-31") ?? 0
+            assert s.names.on && s.names.slash
+            step(mut s, .Edit { op: .Type { text: "শুক্রবার" } })
+            assert s.names.on && s.names.list.hits[0].contains("Fri, 1 January 2027")
+            step(mut s, .Edit { op: .PutName { hit: 0 } })
+            assert s.drafts[0].text() == "- [ ] Milk 📅 2027-01-01" && !s.names.on
+            // A way or an address in a task is none.
+            step(mut s, .Edit { op: .Type { text: " a/today" } })
+            assert !s.names.on
+        }
+    }
+}

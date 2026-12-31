@@ -449,7 +449,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         .Redo => s.drafts[i].redo()
         .Tick { start } => {
             let found = s.drafts[i].note.blocks.find_index() { b => b.start == start && b.marker is .Task { .. } }
-            if found is .Some(b) { s.drafts[i].tick(b) }
+            if found is .Some(b) && s.drafts[i].tick(b, s.today) { s.say_odd_rule() }
         }
         .SetProp { at, name, text } => { if !s.drafts[i].set_prop(at, name, text) { s.notice = tr(s.look, "The property {} changed in the meantime, so it was left alone.", ["${name}"]) } }
         .KeepValues { start, values } => { if !s.drafts[i].keep_values(start, values) { s.notice = tr(s.look, "The values cannot be saved here. A script block in a list or a quote keeps its text as it is.") } }

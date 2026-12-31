@@ -4,6 +4,10 @@ namespace bloodsidian
 /// `from` is the byte after `[[`. With `slash`, things to insert are offered instead, and `from` is the byte of the `/`.
 pub struct Names { on: bool = false, from: u64 = 0, list: Quick = Quick {}, slash: bool = false }
 
+/// The dates that are offered in a task, and how far off they are.
+const PLAN_DAYS: [(str, i64); 4] = [("Due today", 0), ("Due tomorrow", 1), ("Due in a week", 7), ("Due in a month", 30)]
+const PLAN_RULES: [(str, str); 4] = [("Repeat every day", "every day"), ("Repeat every week", "every week"), ("Repeat every month", "every month"), ("Repeat every year", "every year")]
+
 /// Something the `/` offers: its name, the sign it is written with, and the text. `¦` is where the cursor goes.
 priv struct Piece { name: str, sign: str, text: str }
 
@@ -28,6 +32,32 @@ priv fn State.pieces(s: State) -> Vec<Piece> {
     ]
 }
 
+/// What `typed` behind a `/` can become. In the words of a task these are only dates and rules for repeating.
+priv fn State.offers(s: State, typed: str, in_task: bool) -> Vec<Piece> {
+    let look = s.look
+    let out: Vec<Piece> = []
+    if s.today > 0 && !typed.is_empty() && note.day_named(typed, s.today) is .Some(day) {
+        let date = note.day_text(day)
+        let due = Piece { name: tr(look, "Due {}", [day_label(look, day)]), sign: date.clone(), text: "📅 $date¦" }
+        let plain = Piece { name: day_label(look, day), sign: date.clone(), text: "$date¦" }
+        if in_task { out = [move due, move plain] } else { out = [move plain, move due] }
+    }
+    if !in_task {
+        for p in s.pieces() { out.push(p.clone()) }
+        return out
+    }
+    if s.today > 0 { for (name, by) in PLAN_DAYS { let day = if by == 30 { note.months_later(s.today, 1) } else { s.today + by }; out.push(Piece { name: tr(look, name), sign: note.day_text(day), text: "📅 ${note.day_text(day)}¦" }) } }
+    for (name, rule) in PLAN_RULES { out.push(Piece { name: tr(look, name), sign: rule.clone(), text: "🔁 $rule ¦" }) }
+    out
+}
+
+/// The `/` before the cursor that opens the list, and whether it stands in the words of a task.
+priv fn slash_of(d: Draft) -> Option<(u64, bool)> {
+    if d.slash_start() is .Some(at) { return .Some((at, false)) }
+    if d.plan_start() is .Some(at) { return .Some((at, true)) }
+    .None
+}
+
 /// How many bytes a name being typed may have.
 const NAME_MAX: u64 = 100
 
@@ -50,14 +80,18 @@ pub fn Draft.link_start(d: Draft) -> Option<u64> {
 /// Offers names after something was typed.
 fn State.offer_names(mut s: State, i: u64) {
     let .Some(from) = s.drafts[i].link_start() else {
-        let .Some(slash) = s.drafts[i].slash_start() else {
+        let .Some((slash, in_task)) = slash_of(s.drafts[i]) else {
             s.names.on = false
             return
         }
         let typed = s.drafts[i].text()[slash + 1..s.drafts[i].sel.caret].clone()
         s.names.from = slash
         s.names.slash = true
-        s.names.list.pick_from(typed, [(p.name.clone(), p.sign.clone()) for p in s.pieces()])
+        let all = s.offers(typed, in_task)
+        s.names.list.pick_from(typed, [(p.name.clone(), p.sign.clone()) for p in all])
+        // A day found in words comes first, whatever its name looks like.
+        let found: u64 = if s.today > 0 && note.day_named(typed, s.today) is .Some(_) { 2 } else { 0 }
+        if found > 0 { s.names.list.put_first([(p.name.clone(), p.sign.clone()) for p in all.slice(0, found)]) }
         s.names.on = !s.names.list.hits.is_empty()
         return
     }
@@ -99,8 +133,9 @@ fn State.put_name(mut s: State, i: u64, hit: u64) {
 priv fn State.put_piece(mut s: State, i: u64, from: u64, hit: u64) {
     let name = s.names.list.hits.get_cloned(hit) ?? return
     // The offer was made for what stood here then.
-    if s.drafts[i].slash_start() != .Some(from) || s.drafts[i].text()[from + 1..s.drafts[i].sel.caret] != s.names.list.text { return }
-    let all = s.pieces()
+    let .Some((slash, in_task)) = slash_of(s.drafts[i]) else { return }
+    if slash != from || s.drafts[i].text()[from + 1..s.drafts[i].sel.caret] != s.names.list.text { return }
+    let all = s.offers(s.names.list.text, in_task)
     let p = all[all.find_index() { p => p.name == name } ?? return].clone()
     let text = p.text.clone()
     // A line of `-` right under words would make them a heading, and a formula there would be a part of them.

@@ -1,0 +1,101 @@
+/// Which places of an Obsidian canvas must change when a note gets another name. A canvas is JSON; only the bytes of a name are replaced,
+/// so everything else in the file stays as it was written.
+namespace index
+
+/// A text in the file. `places` tells where each byte of `text` was, and at the end where its closing sign is.
+priv struct Quoted { text: str, places: Vec<u64>, end: u64 }
+
+/// The number in `\uXXXX`, whose `u` is at `at`.
+priv fn code_at(src: str, at: u64) -> Option<u32> {
+    if at + 4 >= src.len() { return .None }
+    let n: u32 = 0
+    for k in 1u64..5 { n = n * 16 + hex(src.byte(at + k))?.to_u32() }
+    .Some(n)
+}
+
+/// Reads the text whose opening `"` is at `from`. Nothing when it is not written as JSON wants.
+priv fn quoted(src: str, from: u64) -> Option<Quoted> {
+    let q = Quoted { text: "", places: [], end: 0 }
+    let i = from + 1
+    let plain = i
+    while i < src.len() {
+        let b = src.byte(i)
+        if b != '"' && b != '\\' {
+            q.places.push(i)
+            i += 1
+            continue
+        }
+        q.text.push(src[plain..i])
+        if b == '"' {
+            q.places.push(i)
+            q.end = i
+            return .Some(q)
+        }
+        if i + 1 >= src.len() { return .None }
+        let start = i
+        let c = src.byte(i + 1)
+        i += 2
+        let sign: str = match c {
+            '"' => "\"", '\\' => "\\", '/' => "/", 'n' => "\n", 't' => "\t", 'r' => "\r", 'b' => "\u{8}", 'f' => "\u{c}"
+            'u' => {
+                let n = code_at(src, start + 1)?
+                i += 4
+                if n >= 0xD800 && n < 0xDC00 {
+                    // Two halves make one letter.
+                    if i + 1 >= src.len() || src.byte(i) != '\\' || src.byte(i + 1) != 'u' { return .None }
+                    let low = code_at(src, i + 1)?
+                    if low < 0xDC00 || low > 0xDFFF { return .None }
+                    n = 0x10000 + (n - 0xD800) * 1024 + (low - 0xDC00)
+                    i += 6
+                } else if n >= 0xDC00 && n < 0xE000 { return .None }
+                std.text.from_scalar(n)
+            }
+            _ => return .None
+        }
+        for _ in 0..sign.len() { q.places.push(start) }
+        q.text.push(sign)
+        plain = i
+    }
+    .None
+}
+
+/// A text as it stands between the signs `"` in JSON.
+priv fn escaped(text: str) -> str {
+    let out = text.replace("\\", "\\\\").replace("\"", "\\\"")
+    out.replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+}
+
+/// The changes for the canvas that was at `home` and says `src`: its cards that show a file, pictures behind groups, and links in cards with text.
+pub fn Move.canvas_edits(m: Move, home: str, src: str) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    let key = ""
+    let i: u64 = 0
+    while i < src.len() {
+        let b = src.byte(i)
+        if b != '"' {
+            // The name before a `:` belongs to the value right after it.
+            if b == ',' || b == '{' || b == '[' || b == '}' || b == ']' { key = "" }
+            i += 1
+            continue
+        }
+        // A file that is not proper JSON is left alone.
+        let q = quoted(src, i) ?? return []
+        let first = i + 1
+        i = q.end + 1
+        let next = i
+        while next < src.len() && (src.byte(next) == ' ' || src.byte(next) == '\n' || src.byte(next) == '\r' || src.byte(next) == '\t') { next += 1 }
+        if next < src.len() && src.byte(next) == ':' {
+            key = q.text.clone()
+            i = next + 1
+            continue
+        }
+        if key == "file" || key == "background" {
+            let to = m.place_of(q.text)
+            if to != q.text { out.push(Edit { from: first, to: q.end, text: escaped(to) }) }
+        } else if key == "text" {
+            for e in m.edits(home, q.text) { out.push(Edit { from: q.places[e.from], to: q.places[e.to], text: escaped(e.text) }) }
+        }
+        key = ""
+    }
+    out
+}

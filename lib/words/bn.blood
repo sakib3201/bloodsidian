@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 389] = [
+const BN: [(str, str); 402] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -391,4 +391,17 @@ const BN: [(str, str); 389] = [
     ("No wrong word is in view.", "কোনো ভুল শব্দ দেখা যাচ্ছে না।"),
     ("“{}” is a word of mine", "“{}” আমার নিজের শব্দ"),
     ("Graph", "গ্রাফ"),
+    ("Overdue", "সময় পার"),
+    ("The next 7 days", "আগামী ৭ দিন"),
+    ("Later", "পরে"),
+    ("Due {}", "শেষ দিন {}"),
+    ("Due today", "শেষ দিন আজ"),
+    ("Due tomorrow", "শেষ দিন আগামীকাল"),
+    ("Due in a week", "শেষ দিন এক সপ্তাহ পরে"),
+    ("Due in a month", "শেষ দিন এক মাস পরে"),
+    ("Repeat every day", "প্রতিদিন আবার"),
+    ("Repeat every week", "প্রতি সপ্তাহে আবার"),
+    ("Repeat every month", "প্রতি মাসে আবার"),
+    ("Repeat every year", "প্রতি বছর আবার"),
+    ("The rule for repeating was not understood, so there is no next task. Write it as in: every 2 weeks on Friday.", "আবার করার নিয়মটি বোঝা যায়নি, তাই পরের কাজ তৈরি হয়নি। এভাবে লিখুন: every 2 weeks on Friday।"),
 ]

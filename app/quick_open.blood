@@ -57,6 +57,18 @@ pub fn Quick.pick_from(mut q: Quick, text: str, all: Vec<(str, str)>) {
     for hit in m.rank_lines(text, names, names.len(), .Fuzzy) { q.take(all[hit.index].0, all[hit.index].1) }
 }
 
+/// Puts these on top.
+fn Quick.put_first(mut q: Quick, first: Vec<(str, str)>) {
+    let (hits, sides) = ([f.0.clone() for f in first], [f.1.clone() for f in first])
+    for i in 0..q.hits.len() {
+        if hits.contains(q.hits[i]) { continue }
+        hits.push(q.hits[i].clone())
+        sides.push(q.sides[i].clone())
+    }
+    q.hits = move hits
+    q.sides = move sides
+}
+
 priv fn Quick.take(mut q: Quick, hit: str, side: str) {
     q.hits.push(hit.clone())
     q.sides.push(side.clone())

@@ -11,6 +11,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Properties.md` | text, a date, yes and no, lists and a nested property with a comment |
 | `Every block.md` | every standard Markdown block |
 | `Small things.md` | footnotes, private remarks, simple HTML and the signs of tasks |
+| `Tasks with dates.md` | tasks with due, planned and start dates, rules for repeating, and fields in brackets |
 | `Garden map.canvas` | a canvas: a group, text with tasks and Bengali, a note, a picture, an address, arrows with words |
 | `Pond.excalidraw`, `Watering.excalidraw.md` | drawings with every kind of shape; the second is packed in a note and has a picture |
 | `Garden board.md` | a board as the Kanban plugin writes it: cards below cards, a column that ticks, an archive |

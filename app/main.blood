@@ -173,7 +173,8 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "tasks" | "calendar" => {
             let _ = update(mut s, if name == "tasks" { .Tasks } else { .Calendar { act: .Open } }, ui.Cmds.new<Msg>())
             s.jobs = []
-            s.calendar.today = local_seconds() / 86400
+            s.today = local_seconds() / 86400
+            s.calendar.today = s.today
             s.calendar.day = s.calendar.today
             s.now += 2_000_000_000
             return

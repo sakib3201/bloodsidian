@@ -23,6 +23,13 @@ fn State.sync_books(mut s: State) {
     }
 }
 
+/// The canvases of the vault with what they say. One that cannot be read has nothing to change.
+fn State.read_canvases(s: State) -> Vec<(str, str)> needs { vault.Files } {
+    let out: Vec<(str, str)> = []
+    for p in s.sheets() { if save.is_plain_canvas(p) && vault.read_note(s.lib.root, p) is .Ok(t) { out.push((p.clone(), t)) } }
+    out
+}
+
 /// Counts what an answer would change, while it is typed. True when another frame is needed.
 pub fn State.run_ask(mut s: State) -> bool needs { vault.Files } {
     let q = s.ask.on.clone() ?? return false
@@ -49,6 +56,12 @@ pub fn State.run_ask(mut s: State) -> bool needs { vault.Files } {
     let (links, notes) = (0u64, 0u64)
     for d in s.books.docs {
         let n = m.count(d.links, d.path)
+        links += n
+        if n > 0 { notes += 1 }
+    }
+    if s.ask.sheets is .None { s.ask.sheets = .Some(s.read_canvases()) }
+    for (path, text) in s.ask.sheets.clone() ?? [] {
+        let n = m.canvas_edits(path, text).len()
         links += n
         if n > 0 { notes += 1 }
     }
@@ -115,6 +128,7 @@ fn State.rename_path(mut s: State, from: str, to: str, undo: Vec<Followed>, kind
     s.sync_books()
     let m = if kind is .Folder { index.Move.folder(s.lib.index.paths, from, to) } else { index.Move.new(s.lib.index.paths, from, to) }
     let who = [d.path.clone() for d in s.books.docs if m.count(d.links, d.path) > 0]
+    for (path, text) in s.read_canvases() { if !m.canvas_edits(path, text).is_empty() { who.push(path.clone()) } }
     for u in undo { if !who.contains(u.path) && !u.path.is_empty() { who.push(u.path.clone()) } }
     let outcome = if kind is .Folder { save.Notes.rename_folder(from, to) } else { save.Notes.rename(from, to) }
     if !(outcome is .Done) {
@@ -180,6 +194,7 @@ fn State.follow_all(mut s: State, c: Cause, who: Vec<str>, undo: Vec<Followed>, 
 priv fn edits_for(c: Cause, old: str, path: str, text: str, undo: Vec<Followed>) -> Vec<index.Edit> {
     for u in undo { if (u.path == old || u.path == path) && u.after == text { return u.back.clone() } }
     match c {
+        .Moved { m } | .Merged { m, .. } if save.is_plain_canvas(path) => m.canvas_edits(old, text)
         .Moved { m } => m.edits(old, text)
         .Merged { m, path: into, text: add, title } => {
             if path != into { return m.edits(old, text) }

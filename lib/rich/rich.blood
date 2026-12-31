@@ -94,10 +94,29 @@ pub fn stretch_of(text: str, size: f32, face: Face, a: Advances, width: |str, f3
 @derive(Copy, Eq, Show)
 pub struct Run { x: f32, w: f32, line: u32, start: u32, end: u32, size: f32, face: Face, mark: Option<u32> = .None, script: u8 = 0, rtl: bool = false, order: u32 = 0 }
 
+/// Signs of tasks that no font of the app has, and what is drawn in their place. The text itself keeps them.
+const TASK_SIGNS: [(str, str); 7] = [("✅", "✓"), ("❌", "✗"), ("⏫", "↑"), ("⏬", "↓"), ("⏳", "→"), ("⌛", "→"), ("➕", "+")]
+
+/// Whether `text` has a sign that is drawn as another one.
+pub fn has_task_sign(text: view str) -> bool {
+    for i in 0..text.len() {
+        // All of them start with the byte 0xE2.
+        if text.byte(i) == 0xE2 { for (sign, _) in TASK_SIGNS { if text[i..].starts_with(sign) { return true } } }
+    }
+    false
+}
+
+pub fn drawn_signs(text: str) -> str {
+    let out = text.clone()
+    for (sign, drawn) in TASK_SIGNS { if out.contains(sign) { out = out.replace(sign, drawn) } }
+    out
+}
+
 /// The letters of a run as they are drawn.
 pub fn Run.shown(r: Run, plain: view str) -> str {
     let text = plain[r.start.to_u64()..r.end.to_u64()].clone()
     // A font turns its own system around by itself.
+    if has_task_sign(text) { text = drawn_signs(text) }
     if r.rtl && r.script == 0 { backwards(text) } else { text }
 }
 

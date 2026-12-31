@@ -1,0 +1,376 @@
+/// The dates of a task, written as the Tasks plugin of Obsidian writes them: with signs such as 📅, or as `[due:: 2027-01-31]`.
+/// Ticking one that repeats leaves a new task above it. The rules for repeating are those of the plugin.
+namespace note
+
+@derive(Copy, Eq, Show)
+pub enum PlanKind { Due, Scheduled, Start, Done, Created, Cancelled, Repeat, Priority { level: i64 }, Other }
+
+/// A sign with its value. `from..to` is all of it in the line, and `at..end` the value.
+@derive(Eq, Show)
+pub struct PlanPart { kind: PlanKind, from: u64, to: u64, at: u64, end: u64, bracket: bool = false }
+
+/// What a line says about a task. Days count from 1970. `text` is the line without the signs, and a higher `priority` is more urgent.
+@derive(Eq, Show)
+pub struct Plan { due: Option<i64> = .None, scheduled: Option<i64> = .None, start: Option<i64> = .None, done: Option<i64> = .None, repeat: str = "", priority: i64 = 0, text: str = "" }
+
+const PLAN_SIGNS: [(str, PlanKind); 20] = [
+    ("📅", .Due), ("📆", .Due), ("🗓", .Due), ("⏳", .Scheduled), ("⌛", .Scheduled), ("🛫", .Start), ("✅", .Done), ("➕", .Created), ("❌", .Cancelled), ("🔁", .Repeat)
+    ("🔺", .Priority { level: 3 }), ("⏫", .Priority { level: 2 }), ("🔼", .Priority { level: 1 }), ("🔽", .Priority { level: -1 }), ("⏬", .Priority { level: -2 })
+    ("🆔", .Other), ("⛔", .Other), ("🏁", .Other), ("\u{fe0f}", .Other), ("\u{200b}", .Other),
+]
+
+/// The day in `2027-01-31`, or nothing when there is no such day.
+pub fn day_of(text: str) -> Option<i64> {
+    if text.len() != 10 || !is_date(text) { return .None }
+    let digits = [(text.byte(i) - '0').to_i64() for i in 0..10 if i != 4 && i != 7]
+    let y = digits[0] * 1000 + digits[1] * 100 + digits[2] * 10 + digits[3]
+    day_from(y, digits[4] * 10 + digits[5], digits[6] * 10 + digits[7])
+}
+
+fn day_from(y: i64, m: i64, d: i64) -> Option<i64> {
+    if y < 1970 || y > 9999 || m < 1 || m > 12 || d < 1 || d > month_days(y, m) { return .None }
+    let day = new_year(y) + d - 1
+    for k in 1..m { day += month_days(y, k) }
+    .Some(day)
+}
+
+fn month_days(y: i64, m: i64) -> i64 {
+    if m == 2 { return if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 } }
+    if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+
+pub fn day_text(day: i64) -> str { date_text(std.num.max(day, 0) * 86400, "YYYY-MM-DD") }
+
+priv fn field_kind(name: str) -> Option<PlanKind> {
+    match std.text.lower(name) {
+        "due" => .Some(.Due)
+        "scheduled" => .Some(.Scheduled)
+        "start" => .Some(.Start)
+        "completion" => .Some(.Done)
+        "created" => .Some(.Created)
+        "cancelled" => .Some(.Cancelled)
+        "repeat" => .Some(.Repeat)
+        "priority" => .Some(.Priority { level: 0 })
+        "id" | "dependson" | "oncompletion" => .Some(.Other)
+        _ => .None
+    }
+}
+
+/// Where the `::` stands in `due:: 2027-01-31`, and what the name before it means.
+priv fn field_name(inside: str) -> Option<(u64, PlanKind)> {
+    let cut = inside.find("::") ?? return .None
+    .Some((cut, field_kind(inside[0..cut].trim())?))
+}
+
+/// How far the value of a sign goes: a date, a rule, or a word.
+priv fn plan_value_end(line: str, from: u64, kind: PlanKind) -> u64 {
+    match kind {
+        .Due | .Scheduled | .Start | .Done | .Created | .Cancelled => {
+            if from + 10 <= line.len() && line.is_char_boundary(from + 10) && day_of(line[from..from + 10].clone()) is .Some(_) { from + 10 } else { from }
+        }
+        .Priority { .. } => from
+        _ => {
+            let i = from
+            while i < line.len() {
+                let c = line.byte(i)
+                let word = std.text.is_ascii_digit(c) || (c | 32 >= 'a' && c | 32 <= 'z') || c == ',' || ((c == '-' || c == '_') && kind is .Other)
+                if !word && !(c == ' ' && kind is .Repeat) { break }
+                i += 1
+            }
+            while i > from && line.byte(i - 1) == ' ' { i -= 1 }
+            i
+        }
+    }
+}
+
+/// The signs in `line` from byte `first` on, in order. A date sign without a real date is only a letter.
+pub fn plan_parts(line: str, first: u64) -> Vec<PlanPart> {
+    let out: Vec<PlanPart> = []
+    let i = first
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '[' || c == '(' {
+            let close: u8 = if c == '[' { ']' } else { ')' }
+            if line.find_byte_from(i, |b: u8| b == close) is .Some(end) && field_name(line[i + 1..end].clone()) is .Some((cut, named)) {
+                let kind = named
+                let (a, z) = (i + cut + 3, end)
+                while a < z && line.byte(a) == ' ' { a += 1 }
+                while z > a && line.byte(z - 1) == ' ' { z -= 1 }
+                if kind is .Priority { .. } {
+                    kind = .Priority { level: match std.text.lower(line[a..z].clone()) { "highest" => 3, "high" => 2, "medium" => 1, "low" => -1, "lowest" => -2, _ => 0 } }
+                }
+                out.push(PlanPart { kind, from: i, to: end + 1, at: a, end: z, bracket: true })
+                i = end + 1
+                continue
+            }
+        }
+        if c >= 128 {
+            let found: Option<(u64, PlanKind)> = .None
+            for (sign, kind) in PLAN_SIGNS { if found is .None && line[i..].starts_with(sign) { found = .Some((sign.len(), kind)) } }
+            if found is .Some((n, kind)) {
+                let a = i + n
+                if line[a..].starts_with("\u{fe0f}") { a += 3 }
+                let bare = a
+                while a < line.len() && line.byte(a) == ' ' { a += 1 }
+                let z = plan_value_end(line, a, kind)
+                let known = z > a || kind is .Priority { .. }
+                if known { out.push(PlanPart { kind, from: i, to: if z > a { z } else { bare }, at: a, end: z }) }
+                i = if known { std.num.max(z, bare) } else { bare }
+                continue
+            }
+        }
+        i += 1
+        while i < line.len() && !line.is_char_boundary(i) { i += 1 }
+    }
+    out
+}
+
+/// `line` without some of its parts, and without the spaces before them.
+priv fn without_parts(line: str, parts: Vec<PlanPart>) -> str {
+    let out = ""
+    let at: u64 = 0
+    for p in parts {
+        let from = p.from
+        while from > at && line.byte(from - 1) == ' ' { from -= 1 }
+        out.push(line[at..from])
+        at = p.to
+    }
+    out.push(line[at..])
+    out
+}
+
+pub fn read_plan(line: str) -> Plan {
+    let parts = plan_parts(line, 0)
+    let out = Plan { text: without_parts(line, parts).trim() }
+    for p in parts {
+        let value = line[p.at..p.end].clone()
+        match p.kind {
+            .Due => { out.due = day_of(value) }
+            .Scheduled => { out.scheduled = day_of(value) }
+            .Start => { out.start = day_of(value) }
+            .Done => { out.done = day_of(value) }
+            .Repeat => { out.repeat = value }
+            .Priority { level } => { out.priority = level }
+            .Created | .Cancelled | .Other => ()
+        }
+    }
+    out
+}
+
+/// A place in a month, such as the 15th, or the last Friday. `day` is a day of the week, counted from Sunday.
+@derive(Copy)
+struct Nth { n: i64, last: bool = false, day: Option<i64> = .None }
+
+/// How a task repeats. `days` and `months` are empty when the rule does not name any.
+struct Rule { unit: str, every: i64 = 1, days: Vec<i64> = [], months: Vec<i64> = [], nth: Vec<Nth> = [], when_done: bool = false }
+
+fn day_word(w: str) -> Option<i64> {
+    for i in 0u64..7 { if w == std.text.lower(DAYS[i]) || (w.len() >= 3 && w.len() < 5 && std.text.lower(DAYS[i]).starts_with(w)) { return .Some(i.to_i64()) } }
+    .None
+}
+
+fn month_word(w: str) -> Option<i64> {
+    for i in 0u64..12 { if w == std.text.lower(MONTHS[i]) || (w.len() >= 3 && w.len() < 5 && std.text.lower(MONTHS[i]).starts_with(w)) { return .Some(i.to_i64() + 1) } }
+    .None
+}
+
+fn small_number(w: str) -> Option<i64> {
+    if w.is_empty() || w.len() > 3 { return .None }
+    let n: i64 = 0
+    for i in 0..w.len() {
+        if !std.text.is_ascii_digit(w.byte(i)) { return .None }
+        n = n * 10 + (w.byte(i) - '0').to_i64()
+    }
+    .Some(n)
+}
+
+/// Reads `every 2 weeks on Friday when done`. Nothing for a rule that is written in another way.
+fn read_rule(text: str) -> Option<Rule> {
+    let low = std.text.lower(text).trim()
+    let when_done = low.ends_with(" when done")
+    if when_done { low = low[0..low.len() - 10].trim() }
+    let words = [w.clone() for w in low.replace(",", " and ").split(" ") if !w.is_empty()]
+    if words.len() < 2 || words[0] != "every" { return .None }
+    let r = Rule { unit: "", when_done }
+    let i: u64 = 1
+    if small_number(words[1]) is .Some(n) {
+        if n == 0 || words.len() < 3 { return .None }
+        r.every = n
+        i = 2
+    } else if words[1] == "other" && words.len() > 2 {
+        r.every = 2
+        i = 2
+    }
+    match words[i] {
+        "day" | "days" => { r.unit = "day" }
+        "weekday" | "weekdays" => {
+            r.unit = "week"
+            r.days = [1, 2, 3, 4, 5]
+        }
+        "week" | "weeks" => { r.unit = "week" }
+        "month" | "months" => { r.unit = "month" }
+        "year" | "years" => { r.unit = "year" }
+        w => {
+            let k = i
+            while k < words.len() && words[k] != "on" {
+                if words[k] != "and" {
+                    if day_word(words[k]) is .Some(d) { r.days.push(d) } else if month_word(words[k]) is .Some(m) { r.months.push(m) } else { return .None }
+                }
+                k += 1
+            }
+            if r.days.is_empty() == r.months.is_empty() { return .None }
+            r.unit = if r.months.is_empty() { "week" } else { "month" }
+            let _ = w
+            i = k - 1
+        }
+    }
+    i += 1
+    if i == words.len() { return .Some(r) }
+    if words[i] != "on" || i + 1 == words.len() || r.unit == "day" { return .None }
+    i += 1
+    let open: Option<Nth> = .None
+    while i < words.len() {
+        let w = words[i].clone()
+        i += 1
+        if w == "the" { continue }
+        if w == "and" {
+            if open is .Some(n) { r.nth.push(n) }
+            open = .None
+            continue
+        }
+        if day_word(w) is .Some(d) {
+            if r.unit == "week" { r.days.push(d) } else { r.nth.push(Nth { day: .Some(d), ..open ?? return .None }) }
+            open = .None
+            continue
+        }
+        if r.unit != "month" { return .None }
+        if w == "last" {
+            open = .Some(Nth { n: match open { .Some(n) => n.n, .None => 1 }, last: true })
+            continue
+        }
+        if open is .Some(_) || w.len() < 3 { return .None }
+        let n = small_number(w[0..w.len() - 2].clone()) ?? return .None
+        if n < 1 || n > 31 { return .None }
+        open = .Some(Nth { n })
+    }
+    if open is .Some(n) { r.nth.push(n) }
+    if if r.unit == "month" { r.nth.is_empty() } else { r.days.is_empty() } { return .None }
+    .Some(r)
+}
+
+fn Nth.fits(n: Nth, day: i64) -> bool {
+    let (y, m, d) = date_of(day)
+    let left = month_days(y, m) - d
+    match n.day {
+        .Some(w) => weekday(day) == w && (if n.last { left / 7 + 1 == n.n } else { (d - 1) / 7 + 1 == n.n })
+        .None => if n.last { left + 1 == n.n } else { d == n.n }
+    }
+}
+
+/// The same day some months later, or the last one of that month if it is shorter.
+fn months_later(day: i64, by: i64) -> i64 {
+    let (y, m, d) = date_of(day)
+    let k = y * 12 + m - 1 + by
+    day_from(k / 12, k % 12 + 1, std.num.min(d, month_days(k / 12, k % 12 + 1))) ?? day
+}
+
+/// The first day after `from` that the rule names. Nothing when it names none.
+priv fn Rule.after(r: Rule, from: i64) -> Option<i64> {
+    if r.unit == "day" { return .Some(from + r.every) }
+    if r.unit == "week" && r.days.is_empty() { return .Some(from + 7 * r.every) }
+    if r.unit == "year" { return .Some(months_later(from, 12 * r.every)) }
+    if r.unit == "month" && r.nth.is_empty() && r.months.is_empty() { return .Some(months_later(from, r.every)) }
+    let (y, m, d) = date_of(from)
+    let monday = from - (weekday(from) + 6) % 7
+    // Twelve years are enough for a 29th of February that skips a century.
+    for day in from + 1..from + 366 * std.num.max(12, r.every) {
+        if r.unit == "week" {
+            if (day - monday) / 7 % r.every == 0 && r.days.contains(weekday(day)) { return .Some(day) }
+            continue
+        }
+        let (ny, nm, nd) = date_of(day)
+        if !r.months.is_empty() { if !r.months.contains(nm) { continue } } else if (ny * 12 + nm - y * 12 - m) % r.every != 0 { continue }
+        if if r.nth.is_empty() { nd == d } else { r.nth.any({ n => n.fits(day) }) } { return .Some(day) }
+    }
+    .None
+}
+
+/// The next day of a task that repeats. `from` is its day, and `today` the one on which it was done.
+pub fn next_day(rule: str, from: i64, today: i64) -> Option<i64> {
+    let r = read_rule(rule) ?? return .None
+    r.after(if r.when_done { today } else { from })
+}
+
+/// Where a name such as `^task1` starts at the end of a line, with the spaces before it, or the end of the line's words.
+priv fn words_end(line: str) -> u64 {
+    let words = line.trim_end_view().to_owned()
+    let end = words.len()
+    let last = words.split(" ").len()
+    if last > 1 {
+        let name = end - words.split(" ")[last - 1].len()
+        if name + 1 < end && line.byte(name) == '^' { end = name }
+    }
+    while end > 0 && line.byte(end - 1) == ' ' { end -= 1 }
+    end
+}
+
+/// The changes that put `sign` into the box whose mark is at byte `at`. A task with dates gets the day it was done, and one that repeats
+/// leaves the next one above it. The second value is true when the rule for repeating was not understood. Without a `today` only the sign changes.
+pub fn tick_patches(src: str, at: u64, sign: u8, today: i64) -> (Vec<Patch>, bool) {
+    let mark = Patch { from: at, to: at + 1, text: std.text.from_scalar(sign.to_u32()) }
+    let (from, to) = line_around(src, at)
+    let line = src[from..to].clone()
+    let parts = plan_parts(line, at - from)
+    if parts.is_empty() || today <= 0 { return ([mark], false) }
+    if sign != 'x' {
+        let out: Vec<Patch> = [mark]
+        for p in parts {
+            if !(p.kind is .Done | .Cancelled) { continue }
+            let a = p.from
+            while line.byte(a - 1) == ' ' && line.byte(a - 2) != ']' { a -= 1 }
+            out.push(Patch { from: from + a, to: from + p.to, text: "" })
+        }
+        return (out, false)
+    }
+    let out: Vec<Patch> = []
+    let missed = false
+    let plan = read_plan(line[at - from..].clone())
+    if !plan.repeat.is_empty() {
+        let day: Option<i64> = if plan.due is .Some(d) { .Some(d) } else if plan.scheduled is .Some(d) { .Some(d) } else { plan.start }
+        match next_day(plan.repeat, day ?? today, today) {
+            .Some(next) => out.push(Patch { from, to: from, text: "${next_line_for(line, at - from, parts, next - (day ?? today), today)}${if src.contains("\r\n") { "\r\n" } else { "\n" }}" })
+            .None => { missed = true }
+        }
+    }
+    out.push(mark)
+    if !parts.any({ p => p.kind is .Done }) && parts.any({ p => p.kind is .Due | .Scheduled | .Start | .Created | .Repeat }) {
+        let end = from + words_end(line)
+        let bracket = parts.any({ p => p.bracket })
+        out.push(Patch { from: end, to: end, text: if bracket { "  [completion:: ${day_text(today)}]" } else { " ✅ ${day_text(today)}" } })
+    }
+    (out, missed)
+}
+
+/// The task that comes after the one in `line`: its dates lie `shift` days later, and its box is empty.
+priv fn next_line_for(line: str, box: u64, parts: Vec<PlanPart>, shift: i64, today: i64) -> str {
+    let out = line[0..box].clone()
+    out.push(" ")
+    let at = box + 1
+    let end = std.num.max(words_end(line), at)
+    for p in parts {
+        if p.kind is .Repeat | .Priority { .. } || p.from < at { continue }
+        if p.kind is .Done | .Cancelled || (p.kind is .Other && !line[p.from..].starts_with("🏁") && !std.text.lower(line[p.from..p.to].clone()).starts_with("[oncompletion")) {
+            let from = p.from
+            while from > at && line.byte(from - 1) == ' ' { from -= 1 }
+            out.push(line[at..from])
+            at = p.to
+            continue
+        }
+        let day = day_of(line[p.at..p.end].clone()) ?? continue
+        out.push(line[at..p.at])
+        out.push(day_text(if p.kind is .Created { today } else { day + shift }))
+        at = p.end
+    }
+    if end > at { out.push(line[at..end]) }
+    out
+}

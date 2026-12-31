@@ -105,3 +105,7 @@ test "random mixed text loses no letter" (seed: u64) {
     }
     assert t.plain[at..].trim_view().is_empty()
 }
+
+test "signs of tasks without a letter in the fonts are drawn as others" {
+    assert has_task_sign("a ✅ 2027") && drawn_signs("ü ✅⏫ 📅") == "ü ✓↑ 📅" && !has_task_sign("ü → 📅")
+}

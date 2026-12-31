@@ -9,7 +9,7 @@ pub enum Bulk {
     Tag { from: str, to: str }
     Prop { from: str, to: str }
     /// Puts `sign` at `at` in the task that says `line`.
-    Tick { at: u64, line: str, sign: u8 }
+    Tick { at: u64, line: str, sign: u8, today: i64 }
     /// Nothing but what is taken back.
     Back
 }
@@ -83,7 +83,7 @@ fn Bulk.edits(b: Bulk, src: str) -> Vec<index.Edit> {
         .Words { find, with } => [index.Edit { from: p.0, to: p.1, text: with.clone() } for p in word_places(src, find)]
         .Tag { from, to } => tag_edits(src, from, to)
         .Prop { from, to } => prop_edits(src, from, to)
-        .Tick { at, line, sign } => tick_edits(src, at, line, sign)
+        .Tick { at, line, sign, today } => tick_edits(src, at, line, sign, today)
         .Back => []
     }
 }
@@ -185,6 +185,7 @@ fn State.merge_notes(mut s: State, from: str, into: str) -> bool needs { save.No
     s.sync_books()
     let m = index.Move.merge(s.lib.index.paths, from, into) ?? return false
     let who = [d.path.clone() for d in s.books.docs if d.path != from && d.path != into && m.count(d.links, d.path) > 0]
+    for (path, text) in s.read_canvases() { if !m.canvas_edits(path, text).is_empty() { who.push(path.clone()) } }
     let missed: Vec<str> = []
     let cause: Cause = .Merged { m, path: into.clone(), text: index.apply(src, m.edits(from, src)), title: file_title(from) }
     // The text comes first. Until it is safe nothing else changes.

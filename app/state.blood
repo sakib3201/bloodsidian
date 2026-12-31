@@ -218,6 +218,8 @@ pub struct State {
     git: Git = Git {}
     past: Past = Past {}
     calendar: Calendar = Calendar {}
+    /// Counted from 1970, on the clock in the room. 0 until it is known.
+    today: i64 = 0
     kanban: Kanban = Kanban {}
     sheet: SheetView = SheetView {}
     spelling: Spelling = Spelling {}

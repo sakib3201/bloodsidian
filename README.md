@@ -145,11 +145,14 @@ text("In", years, "years")
 - Obsidian's canvases (`.canvas`) and Excalidraw drawings (`.excalidraw` and `.excalidraw.md`) open from the file list, quick open and links.
   Drag to move, zoom with the wheel or `+` and `-`, press `0` to see all of it, and click a card to go to its note.
 - `![[Map.canvas]]` shows one inside a note.
-- They can be looked at, not changed. When you rename a note in Bloodsidian, a canvas that shows it keeps the old name.
+- They can be looked at, not changed by hand. When you rename a note or folder in Bloodsidian, the canvases that show it get the new name.
 
 ### Tasks, days and boards
 
 - `Ctrl+J` lists the open tasks of all notes. Type to narrow them down, click a box or press `Ctrl+Enter` to tick one, and `Tab` shows those that are done.
+- Tasks can have dates in the way of Obsidian's Tasks plugin: `📅` due, `⏳` planned, `🛫` start, or `[due:: 2027-01-31]`. The list sorts them into overdue, today, the next 7 days and later.
+- Type `/` behind a space in a task to add a date or a rule. Days can be words such as `tomorrow`, `friday` or `in 3 days`, in English, Bengali, German, Spanish and French.
+- A task with `🔁 every week` leaves the next one above it when you tick it. Bloodsidian writes the day it was done as `✅ 2027-01-31`.
 - `Ctrl+Shift+J` shows a month. Days with a note have a dot; a click opens the note of a day or a week, and `Enter` makes one.
 - `Ctrl+Shift+E` shows a note as a board: headings with `##` are columns, and the list items under them are cards. Pull a card with the mouse or move it
   with `Ctrl` and the arrows, tick it with `Space`, add one with `Ctrl+N`. The file stays plain Markdown and works with the Kanban plugin of Obsidian.

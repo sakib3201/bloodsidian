@@ -132,7 +132,9 @@ priv fn State.tick_card(mut s: State, a: CardSpot) {
     if !s.kanban.has(a) { return }
     let c = s.kanban.cols[a.col].cards[a.card].clone()
     let at = c.mark ?? return
-    let _ = s.change_board([note.Patch { from: at, to: at + 1, text: if is_closed(c.sign) { " " } else { "x" } }])
+    let (all, odd) = note.tick_patches(s.kanban.src, at, if is_closed(c.sign) { ' ' } else { 'x' }, s.today)
+    if odd { s.say_odd_rule() }
+    let _ = s.change_board(all)
 }
 
 /// Closes the board and shows the card in the text.

@@ -10,13 +10,15 @@ pub service Ruler {
 }
 
 pub layer Ruler.Window(host: u64): Ruler needs { ui.WindowHost } {
-    fn width(text: str, size: f32, face: rich.Face) -> f32 {
-        let none: [u8] = text[0..0]
-        if rich.scripts_in(text) == 0 { return ui.WindowHost.measure_text(host, text, size, slot(face).to_u64(), none) }
-        let sum: f32 = 0.0
-        for (from, to, script) in rich.parts_of(text) { sum += ui.WindowHost.measure_text(host, text[from..to], size, slot_for(face, script).to_u64(), none) }
-        sum
-    }
+    fn width(text: str, size: f32, face: rich.Face) -> f32 { if rich.has_task_sign(text) { wide_in(host, rich.drawn_signs(text), size, face) } else { wide_in(host, text, size, face) } }
+}
+
+priv fn wide_in(host: u64, text: str, size: f32, face: rich.Face) -> f32 needs { ui.WindowHost } {
+    let none: [u8] = text[0..0]
+    if rich.scripts_in(text) == 0 { return ui.WindowHost.measure_text(host, text, size, slot(face).to_u64(), none) }
+    let sum: f32 = 0.0
+    for (from, to, script) in rich.parts_of(text) { sum += ui.WindowHost.measure_text(host, text[from..to], size, slot_for(face, script).to_u64(), none) }
+    sum
 }
 
 /// What the app knows about its fonts. `rise` moves a run so that all fonts on a line share a baseline.
