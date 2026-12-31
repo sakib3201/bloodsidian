@@ -19,7 +19,7 @@ pub fn front_end(src: str) -> u64 {
     0
 }
 
-priv struct Reader {
+struct Reader {
     blocks: Vec<Block> = []
     groups: Vec<Group> = []
     /// The quotes and callouts that are open, outermost first.
@@ -43,7 +43,7 @@ priv fn Reader.innermost(r: Reader) -> Option<u64> {
     if r.within.is_empty() { .None } else { .Some(r.within[r.within.len() - 1]) }
 }
 
-priv fn Reader.put(mut r: Reader, move b: Block, src: md.Span) {
+fn Reader.put(mut r: Reader, move b: Block, src: md.Span) {
     b.start = src.start + r.front
     b.end = src.end + r.front
     b.depth = r.depth
@@ -186,7 +186,7 @@ priv fn title_of(style: str) -> str {
 }
 
 /// The source range of a paragraph's text from `from` to `to`. Its first and last piece reach to the paragraph's own ends.
-priv fn piece(b: md.Batch, span: md.Span, src: md.Span, from: u64, to: u64, last: u64) -> md.Span {
+fn piece(b: md.Batch, span: md.Span, src: md.Span, from: u64, to: u64, last: u64) -> md.Span {
     let s = b.source_span(md.Span { start: span.start + from, end: span.start + to })
     let start = if from == 0 { src.start } else { std.num.max(s.start, src.start) }
     md.Span { start, end: if to >= last { src.end } else { std.num.min(s.end, src.end) } }
@@ -199,6 +199,11 @@ priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlin
     if whole.len() != span.end - span.start {
         let t = read_inline(mut inl, span.slice(b.text), false)
         r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight }, src)
+        return
+    }
+    if is_veiled(whole) { return }
+    if whole.contains("\u{1}") {
+        r.put_feet(b, span, mut inl, whole, src)
         return
     }
     let at: u64 = 0
@@ -216,7 +221,7 @@ priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlin
     }
     // Boxes that Blood's Markdown does not know. Any sign but a space counts as done, as in Obsidian.
     if r.item is .Some(_) && r.marker is .Bullet | .Number { .. } && box_at(whole, 0) is .Some(sign) {
-        r.marker = .Task { done: sign != ' ' }
+        r.marker = .Task { done: sign != ' ', sign }
         at = std.num.min(4, whole.len())
     }
     let boxed = at
@@ -236,7 +241,7 @@ priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlin
         let stop = match shown { .Some(s) => s.start, .None => end }
         if !whole[at..stop].trim_view().is_empty() || (shown is .None && r.blocks.len() == first) {
             let t = read_inline(mut inl, whole[at..stop].trim_view(), false)
-            r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight }, piece(b, span, src, if at == boxed && r.blocks.len() == first { began } else { at }, stop, end))
+            if !t.plain.is_empty() || r.blocks.len() == first { r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight }, piece(b, span, src, if at == boxed && r.blocks.len() == first { began } else { at }, stop, end)) }
         }
         let .Some(s) = shown else { break }
         at = s.end
@@ -245,7 +250,7 @@ priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlin
             if whole[at..end].trim_view().is_empty() { break }
             continue
         }
-        let label = if s.label.is_empty() || s.label == s.info { s.target.clone() } else { s.label.clone() }
+        let label = unveil(if s.label.is_empty() || s.label == s.info { s.target } else { s.label })
         let link = Inline { start: 0, end: label.len(), link: .Note { target: s.target.clone() } }
         r.put(Block { kind: .Embed, start: 0, end: 0, text: Text { plain: label, marks: [link] }, target: s.target, info: s.info, tight }, piece(b, span, src, s.start, s.end, end))
         if whole[at..end].trim_view().is_empty() { break }
@@ -254,7 +259,7 @@ priv fn Reader.para(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlin
 }
 
 priv fn code_text(bytes: [u8]) -> Text {
-    let s = std.text.from_utf8_lossy(bytes)
+    let s = unveil(std.text.from_utf8_lossy(bytes))
     if s.ends_with("\n") { s = s[0..s.len() - 1].clone() }
     Text { plain: s.replace("\t", "    ") }
 }
@@ -301,8 +306,8 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
                 r.depth += 1
                 r.item = .Some(src)
                 r.marker = match task {
-                    .Unchecked => .Task { done: false }
-                    .Checked => .Task { done: true }
+                    .Unchecked => .Task { done: false, sign: ' ' }
+                    .Checked => .Task { done: true, sign: 'x' }
                     .None => match kind { .Bullet => .Bullet, .Ordered { start } => .Number { n: start } }
                 }
             }
@@ -316,6 +321,11 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
                 r.close_piece()
             }
             .Heading { level, text } => {
+                // A line under a remark makes no heading of it.
+                if is_veiled(std.text.from_utf8_lossy(text.slice(b.text))) {
+                    if level == 2 && std.text.from_utf8_lossy(text.slice(b.text)).len() + 1 < src.end - src.start { r.put(Block { kind: .Rule, start: 0, end: 0 }, src) }
+                    continue
+                }
                 let t = read_inline(mut inl, text.slice(b.text), false)
                 r.put(Block { kind: .Heading { level }, start: 0, end: 0, text: move t }, src)
             }
@@ -342,9 +352,22 @@ priv fn Reader.take(mut r: Reader, b: md.Batch, mut inl: md.Inlines) {
 /// Reads a note. Anything that is not Markdown comes out as plain text; nothing makes this fail.
 pub fn read(src: str) -> Note {
     let front = front_end(src)
-    let n = read_body(src[front..src.len()], front)
+    let n = read_whole(src[front..src.len()], front)
     n.front = front
     n.take_all_lines(src)
+    n
+}
+
+/// Reads all of a note but its properties, with what may reach from one end to the other.
+priv fn read_whole(body: view str, front: u64) -> Note {
+    if !reaches_far(body) || body.contains("\u{1}") || body.contains("\u{2}") { return read_body(body, front) }
+    let remarks = remarks_in(body)
+    let shown = if remarks.is_empty() { body.to_owned() } else { veil(body, remarks) }
+    let feet = shown.contains("[^") && shown.contains("]:")
+    let n = read_body(if feet { hold_definitions(shown) } else { shown }, front)
+    // A note with nothing but remarks shows them, or it would look empty.
+    if n.blocks.is_empty() && !remarks.is_empty() { return read_body(body, front) }
+    if feet || shown.contains("^[") { n.number_feet() }
     n
 }
 

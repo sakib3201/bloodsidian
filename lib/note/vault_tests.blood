@@ -24,6 +24,19 @@ priv fn comes_from(text: str, source: str) -> bool {
     true
 }
 
+/// The letters of `t` without the numbers of footnotes: those are counted, and stand nowhere in the source.
+priv fn own_words(t: Text) -> str {
+    let out = ""
+    let at: u64 = 0
+    for m in t.marks {
+        if !m.is_call() { continue }
+        out.push(t.plain[at..m.start])
+        at = m.end
+    }
+    out.push(t.plain[at..t.plain.len()])
+    out
+}
+
 test "every block's byte range gives back its own source" {
     provide { std.sys.Host } {
         let paths: Vec<str> = []
@@ -38,8 +51,8 @@ test "every block's byte range gives back its own source" {
                 assert src.is_char_boundary(b.start) && src.is_char_boundary(b.end)
                 let source = src[b.start..b.end].clone()
                 // A callout without a title shows its type, with a capital letter.
-                assert comes_from(b.text.plain, source) || b.kind is .Title
-                for c in b.cells { assert comes_from(c.plain, source) }
+                assert comes_from(own_words(b.text), source) || b.kind is .Title
+                for c in b.cells { assert comes_from(own_words(c), source) }
                 let end: u64 = 0
                 for m in b.text.marks {
                     assert m.start >= end && m.end > m.start && m.end <= b.text.plain.len()

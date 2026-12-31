@@ -1,0 +1,144 @@
+/// Private remarks, `%% like this %%` and `<!-- like this -->`: they stay in the file and are not shown. They are found before
+/// Markdown is read, because they may hold Markdown of their own.
+namespace note
+
+/// Stands for each byte of a remark while Markdown is read, so that all other bytes keep their places.
+const VEIL: u8 = 2
+
+/// Whether a change may reach further than the pieces beside it: remarks, footnotes and definitions of links do.
+pub fn reaches_far(src: view str) -> bool { src.contains("]:") || src.contains("^[") || may_hold_remarks(src) }
+
+priv fn may_hold_remarks(src: view str) -> bool { src.contains("%%") || src.contains("<!--") }
+
+priv fn line_end(src: view str, at: u64) -> u64 { src.find_byte_from(at, |c: u8| c == '\n') ?? src.len() }
+
+/// Where the paragraph around `at` ends: at the next empty line.
+priv fn para_end(src: view str, at: u64) -> u64 {
+    let end = line_end(src, at)
+    while end < src.len() {
+        let next = line_end(src, end + 1)
+        if src[end + 1..next].trim_view().is_empty() { return end }
+        end = next
+    }
+    end
+}
+
+/// Skips what stands in front of a line's words: blanks, quote signs and list signs. True when it has a list sign.
+priv fn line_words(src: view str, from: u64, end: u64) -> (u64, bool) {
+    let (i, list) = (from, false)
+    loop {
+        while i < end && (is_blank(src.byte(i)) || src.byte(i) == '>') { i += 1 }
+        let j = i
+        while j < end && std.text.is_ascii_digit(src.byte(j)) { j += 1 }
+        let sign: u8 = if j < end { src.byte(j) } else { ' ' }
+        let is_sign = if j > i { sign == '.' || sign == ')' } else { sign == '-' || sign == '*' || sign == '+' }
+        if !is_sign || j + 1 >= end || !is_blank(src.byte(j + 1)) { return (i, list) }
+        i = j + 2
+        list = true
+    }
+}
+
+/// The remarks of a text, in order. A remark without an end is text. `%% step %%` on a line of its own is not one: it begins the
+/// next step of a note.
+fn remarks_in(src: view str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if !may_hold_remarks(src) { return out }
+    let (at, fence, gap, code, list) = (0u64, 0u64, true, false, false)
+    let mark: u8 = 0
+    while at < src.len() {
+        let end = line_end(src, at)
+        if src[at..end].trim_view().is_empty() {
+            gap = true
+            at = end + 1
+            continue
+        }
+        let (i, has_sign) = line_words(src, at, end)
+        let n: u64 = 0
+        while i + n < end && (src.byte(i) == '`' || src.byte(i) == '~') && src.byte(i + n) == src.byte(i) { n += 1 }
+        if fence > 0 {
+            if n >= fence && src.byte(i) == mark && src[i + n..end].trim_view().is_empty() { fence = 0 }
+            at = end + 1
+            continue
+        }
+        if n >= 3 && !(src.byte(i) == '`' && src[i + n..end].contains("`")) {
+            fence = n
+            mark = src.byte(i)
+            at = end + 1
+            continue
+        }
+        // Lines that are moved in are code, unless they belong to a list or go on with a paragraph.
+        let deep = src.byte(at) == '\t' || has(src, at, "    ")
+        if deep && !list && (gap || code) {
+            code = true
+            at = end + 1
+            continue
+        }
+        code = false
+        gap = false
+        if has_sign { list = true } else if !is_blank(src.byte(at)) { list = false }
+        let j = i
+        while j < end {
+            let c = src.byte(j)
+            if c == '\\' { j += 2; continue }
+            if c == '`' {
+                let ticks = run_at(src, j)
+                j = match next_of(src[0..para_end(src, j)], src[j..j + ticks].clone(), j + ticks) { .Some(e) => e + ticks, .None => j + ticks }
+                if j > end { end = line_end(src, j) }
+                continue
+            }
+            if c == '$' && formula_at(src, j) is .Some((_, _, stop)) {
+                j = stop
+                if j > end { end = line_end(src, j) }
+                continue
+            }
+            let lines = has(src, j, "<!--")
+            if !lines && !has(src, j, "%%") { j += 1; continue }
+            let (open, close) = if lines { (4u64, "-->") } else { (2u64, "%%") }
+            // One that begins a line may hold empty lines too.
+            let last = if j == i { src.len() } else { para_end(src, j) }
+            let .Some(e) = next_of(src[0..last], close, j + open) else { j += open; continue }
+            let to = e + close.len()
+            let alone = j == i && src[to..line_end(src, to)].trim_view().is_empty()
+            let is_step = !lines && alone && std.text.lower(src[j + 2..e].trim()) == "step"
+            if !is_step { out.push((j, to)) }
+            j = to
+            if j > end { end = line_end(src, j) }
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// The same text with other bytes in place of its remarks. Line breaks stay.
+fn veil(src: view str, all: Vec<(u64, u64)>) -> str {
+    let bytes: Vec<u8> = Vec.with_capacity<u8>(src.len())
+    bytes.push_str_range(src, 0, src.len())
+    for (from, to) in all { for i in from..to { if bytes[i] != '\n' && bytes[i] != '\r' { bytes[i] = VEIL } } }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// Takes out what stands for remarks. Of the blanks on both sides of one, those before it stay.
+fn unveil(src: str) -> str {
+    if src.find_byte_from(0, |c: u8| c == VEIL) is .None { return src.clone() }
+    let out: Vec<u8> = Vec.with_capacity<u8>(src.len())
+    let i: u64 = 0
+    while i < src.len() {
+        if src.byte(i) != VEIL {
+            out.push(src.byte(i))
+            i += 1
+            continue
+        }
+        while i < src.len() && src.byte(i) == VEIL { i += 1 }
+        if out.is_empty() || is_space(out[out.len() - 1]) { while i < src.len() && is_space(src.byte(i)) { i += 1 } }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Whether nothing would be left of a text without its remarks.
+fn is_veiled(src: view str) -> bool {
+    let seen = false
+    for i in 0..src.len() {
+        if src.byte(i) == VEIL { seen = true } else if !is_space(src.byte(i)) { return false }
+    }
+    seen
+}

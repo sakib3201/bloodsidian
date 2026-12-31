@@ -10,6 +10,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Quote of the week.md` | nested quote |
 | `Properties.md` | text, a date, yes and no, lists and a nested property with a comment |
 | `Every block.md` | every standard Markdown block |
+| `Small things.md` | footnotes, private remarks, simple HTML and the signs of tasks |
 | `Callouts.md` | callout types, folding, nesting |
 | `Embeds.md` | embedded notes, sections, images, sizes |
 | `Embeds itself.md` | must stop at one level |

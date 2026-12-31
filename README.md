@@ -31,6 +31,10 @@ and keeping code in notes alive.
 
 - Wikilinks with aliases, heading targets and embeds; standard Markdown links; images; callouts; checkboxes; tables;
   block quotes; code blocks with syntax highlighting.
+- Footnotes, `[^name]` and `^[written in place]`: a small number leads to the text at the end, and `↩` leads back.
+- Private remarks, `%% like this %%` and `<!-- like this -->`, stay in the file and are shown only while you edit there.
+- Tasks can be begun `[/]`, dropped `[-]`, or carry `[>]`, `[!]`, `[?]` and `[*]`. Simple HTML such as `<kbd>`, `<sub>`,
+  `<sup>`, `<u>` and `<mark>` looks as it should.
 - Frontmatter properties at the top of notes. Click a property to edit it — only its value changes, so comments, order
   and quoting stay. "Add a property" adds a row.
 - Daily and weekly notes (`Ctrl+D`, `Ctrl+Shift+D`), templates, and the vault's `.obsidian` settings for folders and
@@ -174,4 +178,5 @@ More docs:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The way footnotes are read comes from
+[Bloodstone](https://github.com/TPAteeq/bloodstone) by TPAteeq, also MIT.

@@ -41,6 +41,9 @@ fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind:
         } else if mark.style.code && !set.code {
             let box = ui.Rect { x: at.x + r.x - s.tight / 2.0, y: line_y + s.tight, w: r.w + s.tight, h: p.line - 2.0 * s.tight }
             let _ = v.paint_rect(ui.PaintRect { at: box, fill: rgb(look.color.panel), radius: s.row_corner })
+        } else if mark.style.key {
+            let box = ui.Rect { x: at.x + r.x - s.tight / 2.0, y: line_y + s.tight, w: r.w + s.tight, h: p.line - 2.0 * s.tight }
+            let _ = v.paint_rect(ui.PaintRect { at: box, fill: rgb(look.color.panel), radius: s.row_corner, border_w: s.rule, border_color: rgb(look.color.strong_rule) })
         }
     }
     for i in from..to {
@@ -49,6 +52,8 @@ fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind:
         let color = at.ink
         let strike = false
         let under = false
+        // How far raised and lowered letters stand from the line, and whether they are small.
+        let (small, shift): (bool, f32) = (false, 0.0)
         if r.mark is .Some(m) && text.marks.get_view(m.to_u64()) is .Some(mark) {
             color = tone_ink(mark.tone, at.ink, look)
             match mark.link {
@@ -56,9 +61,12 @@ fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind:
                 .Missing => { color = look.color.muted }
                 _ => {
                     color = look.color.link
-                    under = true
+                    under = !mark.style.sup && !mark.style.quiet
                 }
             }
+            if mark.style.under { under = true }
+            if mark.style.sup || mark.style.sub { small = true }
+            if mark.style.sup { shift = -0.28 * set.size.size } else if mark.style.sub { shift = 0.16 * set.size.size }
             if mark.style.mark { color = look.color.on_blue }
             strike = mark.style.strike
         }
@@ -67,9 +75,11 @@ fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind:
             if one is .Some(f) { paint_formula(f, at.x + r.x + 1.0, line_y + p.line / 2.0 + kind.rise[base.index()] * set.size.size, color, kind, mut v) }
             continue
         }
-        let drop = kind.drop(base, set.size.size, r.face, r.size)
+        let drop = kind.drop(base, set.size.size, r.face, r.size) + shift
+        // A box with room for two lines draws from its top, so small letters get a lower one around the same middle.
+        let tall = if small { std.num.min(p.line, r.size * 1.5) } else { p.line }
         // Two more points than measured, so that rounding never cuts the last letter.
-        let box = ui.Rect { x: at.x + r.x, y: line_y + drop, w: r.w + 2.0, h: p.line }
+        let box = ui.Rect { x: at.x + r.x, y: line_y + drop + (p.line - tall) / 2.0, w: r.w + 2.0, h: tall }
         let _ = v.paint_text(text.plain[r.start.to_u64()..r.end.to_u64()].clone(), ui.PaintText { at: box, color: rgb(color), font: font(r.face, r.size) })
         if strike { rule(at.x + r.x, line_y + p.line * 0.55, r.w, color, look, mut v) }
         if under { faint_rule(at.x + r.x, line_y + p.line * 0.5 + r.size * 0.52, r.w, color, look, mut v) }
@@ -98,20 +108,35 @@ priv fn draw_marker(b: note.Block, right: f32, y: f32, look: theme.Theme, mut v:
             let wide = ui.Rect { x: right - 3.0 * w, w: 3.0 * w - look.space.tight * 2.0, ..at }
             let _ = v.paint_text("$n.", ui.PaintText { at: wide, font: ui.Font.aligned(size.size, slot(.Body), .Right), ..mark })
         }
-        .Task { done } => {
+        .Task { sign, .. } => {
             let side = size.size * 0.8
-            let box = ui.Rect { x: right - w, y: y + (size.line - side) / 2.0, w: side, h: side }
-            let _ = v.paint_rect(ui.PaintRect {
-                    at: box, radius: look.space.row_corner, border_w: 1.5
-                    fill: if done { rgb(look.color.blue) } else { ui.Color.clear() }
-                    border_color: rgb(if done { look.color.blue } else { look.color.strong_rule })
-            })
-            if done {
-                let _ = v.paint_text("✓", ui.PaintText { at: box, color: rgb(look.color.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) })
-            }
+            draw_box(sign, ui.Rect { x: right - w, y: y + (size.line - side) / 2.0, w: side, h: side }, look, mut v)
         }
     }
 }
+
+/// A task's box with what its sign says: open, done, begun, dropped, or the sign itself.
+priv fn draw_box(sign: u8, box: ui.Rect, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let done = sign == 'x' || sign == 'X'
+    let edge = if done || sign == '/' { c.blue } else if sign == ' ' { c.strong_rule } else { c.muted }
+    let _ = v.paint_rect(ui.PaintRect { at: box, radius: look.space.row_corner, border_w: 1.5, fill: if done { rgb(c.blue) } else { ui.Color.clear() }, border_color: rgb(edge) })
+    if sign == ' ' { return }
+    if sign == '/' {
+        // Half of the box is full.
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: box.x + 3.0, y: box.y + 3.0, w: box.w / 2.0 - 3.0, h: box.h - 6.0 }, fill: rgb(c.blue), radius: 1.0 })
+        return
+    }
+    if sign == '-' {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: box.x + 3.5, y: box.y + box.h / 2.0 - 0.75, w: box.w - 7.0, h: 1.5 }, fill: rgb(c.muted) })
+        return
+    }
+    let shown = if done { "✓" } else { std.text.from_scalar(sign.to_u32()) }
+    let _ = v.paint_text(shown, ui.PaintText { at: box, color: rgb(if done { c.on_blue } else { c.text }), font: ui.Font.aligned(box.w * 0.85, slot(.Bold), .Center) })
+}
+
+/// Whether a block is a task that was dropped. Its words are quieter.
+priv fn is_dropped(b: note.Block) -> bool { b.marker is .Task { sign, .. } && sign == '-' }
 
 /// Draws the part of a quote, callout or embedded note that lies behind row `at`.
 priv fn draw_group(r: Reader, g: u64, at: u64, row: Row, height: f32, look: theme.Theme, mut v: ui.View<Msg>) {
@@ -143,6 +168,7 @@ priv fn draw_group(r: Reader, g: u64, at: u64, row: Row, height: f32, look: them
             if span.first != at { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y: 0.0, w, h: s.corner }, fill }) }
             if span.last != at { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y: height - s.corner, w, h: s.corner }, fill }) }
         }
+        .Feet => ()
         .Embed => {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left, y, w: s.rule, h: bottom - y }, fill: rgb(c.strong_rule) })
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: span.left + w - s.rule, y, w: s.rule, h: bottom - y }, fill: rgb(c.strong_rule) })
@@ -232,7 +258,9 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         // The marker of a list item stands outside the box.
         draw_marker(b, r.spans[own].left, y, look, mut v)
     } else { draw_marker(b, x, y, look, mut v) }
-    let here = Pen { x, y, top, bottom, ink: if quoted || is_step_mark(b) || b.kind is .Html { c.muted } else if b.kind is .Heading { .. } || (b.kind is .Raw { level, .. } && level > 0) { c.heading } else { c.text } }
+    // A short line above the footnotes.
+    if b.is_foot() && row.line == 0 && at > 0 && !r.page.note.blocks[r.rows[at - 1].block].is_foot() { rule(x - sp.list_indent, row.above - sp.block, sp.list_indent * 5.0, c.rule, look, mut v) }
+    let here = Pen { x, y, top, bottom, ink: if quoted || is_dropped(b) || is_step_mark(b) || b.kind is .Html { c.muted } else if b.kind is .Heading { .. } || (b.kind is .Raw { level, .. } && level > 0) { c.heading } else { c.text } }
     if !(b.kind is .Code || b.kind is .Raw { .. } || row.extra.picture is .Some(_)) { draw_glow(r, at, look, mut v) }
     if b.kind is .Rule {
         rule(x, y, w, c.rule, look, mut v)

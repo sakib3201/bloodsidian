@@ -89,7 +89,7 @@ pub fn Reader.say(message: str) -> Reader { Reader { list: empty_list(), message
 /// How many points beyond the visible part are kept ready.
 const AHEAD: f32 = 300.0
 
-fn is_box(k: note.GroupKind) -> bool { !(k is .Quote) }
+fn is_box(k: note.GroupKind) -> bool { !(k is .Quote | .Feet) }
 
 /// How far a group moves its blocks in, from the left and from the right.
 priv fn insets(k: note.GroupKind, look: theme.Theme) -> (f32, f32) {
@@ -98,6 +98,7 @@ priv fn insets(k: note.GroupKind, look: theme.Theme) -> (f32, f32) {
         .Quote => (s.quote_indent, 0.0)
         .Callout { .. } => (s.box_x + s.icon + s.icon_gap, s.box_x)
         .Embed => (s.box_x, s.box_x)
+        .Feet => (0.0, 0.0)
     }
 }
 
@@ -109,7 +110,7 @@ priv fn space_above(b: note.Block, before: Option<note.Block>, look: theme.Theme
         .Raw { level, .. } => if level == 0 { s.block } else if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
         // A title belongs to what follows it, unless its callout is folded.
         .Title => if b.group == p.group || b.quote > p.quote { s.tight } else { s.block }
-        _ => if (p.tight || b.tight) && b.depth > 0 { s.tight } else { s.block }
+        _ => if b.is_foot() && !p.is_foot() { 2.0 * s.block } else if (p.tight || b.tight) && b.depth > 0 { s.tight } else { s.block }
     }
     let above = match b.kind {
         .Heading { level } => if p.kind is .Title { 0.0 } else if level <= 2 { s.heading2_above } else { s.heading3_above }

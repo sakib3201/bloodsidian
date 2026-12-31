@@ -32,3 +32,6 @@ paths:
 - **Copied pictures:** `Clip` in `app/browser.blood` starts `wl-paste` on a thread of its own, until Blood can do it (its issue 171).
 - **Find in the note:** `app/find_here.blood`. `--show here|newprop` draws the bar and the box for a new property.
 - Run `just torture` after changing drafts, saving, renaming or watching.
+- **What is not shown:** `lib/note/remarks.blood` swaps the bytes of remarks for one stand-in byte, and `footnote.blood` the colon of a
+  definition, before Markdown is read, so every place in the file stays right. A note with either is read whole after each key
+  (`note.reaches_far`). A new kind of hidden sign also needs a case in `trace_text` in `edit.blood`, or clicks land beside the word.

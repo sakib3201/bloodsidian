@@ -89,6 +89,9 @@ pub fn Placed.height(p: Placed) -> f32 { p.lines.to_f32() * p.line }
 @derive(Copy, Eq, Show)
 pub struct Setting { size: theme.TextSize, bold: bool = false, code: bool = false, inline_code: f32 = 0.86 }
 
+/// How large raised, lowered and key letters are, as a part of the text around them.
+const SMALL: f32 = 0.7
+
 priv fn face_of(set: Setting, s: note.Style, tone: note.Tone) -> Face {
     if set.code || s.code { return if tone is .Comment { .CodeItalic } else { .Code } }
     let bold = set.bold || s.bold || s.mark
@@ -117,7 +120,7 @@ priv fn Doc.add_formula(mut d: Doc, size: f32, w: f32, mark: u32) {
 priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, tone: note.Tone, mark: Option<u32>) {
     if text.is_empty() { return }
     let face = face_of(set, style, tone)
-    let size = if style.code && !set.code { set.size.size * set.inline_code } else { set.size.size }
+    let size = if style.sup || style.sub { set.size.size * SMALL } else if (style.code || style.key) && !set.code { set.size.size * set.inline_code } else { set.size.size }
     let look = ui.tokens.TextStyle {
         size: ui.tokens.Pt64.from_f32(size), font: .App(face.index().to_u8()), wrap: .Words
     }

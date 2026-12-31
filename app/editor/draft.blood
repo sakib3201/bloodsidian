@@ -58,7 +58,7 @@ const KEEP_NS: u64 = 300_000_000_000
 
 pub fn Draft.new(path: str, src: str) -> Draft {
     let n = note.read(src)
-    Draft { path: path.clone(), sel: ui.doc.Selection { anchor: n.front, caret: n.front }, note: move n, defined: src.contains("]:"), disk: src.clone(), doc: ui.doc.Document.new(src.clone(), UNDO) }
+    Draft { path: path.clone(), sel: ui.doc.Selection { anchor: n.front, caret: n.front }, note: move n, defined: note.reaches_far(src), disk: src.clone(), doc: ui.doc.Document.new(src.clone(), UNDO) }
 }
 
 pub fn Draft.text(d: Draft) -> view str from { d } { d.doc.text() }
@@ -87,7 +87,7 @@ priv fn Draft.follow(mut d: Draft, delta: ui.doc.EditDelta) {
     let c = note.Change { at: delta.at, deleted: delta.deleted_len, inserted: delta.inserted_len }
     let src = d.doc.to_str()
     d.note.reread(src, c, d.defined)
-    d.defined = src.contains("]:")
+    d.defined = note.reaches_far(src)
     d.wish_x = .None
     let kept: Vec<(u64, u64)> = []
     for (from, to) in d.marked {

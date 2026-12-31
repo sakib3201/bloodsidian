@@ -73,6 +73,11 @@ pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
         if c == '\\' { i += 2; continue }
         // Signs that close something before them.
         if looks[i].tone is .Comment { i += 1; continue }
+        if has(line, i, "%%") && next_of(line, "%%", i + 2) is .Some(e) {
+            dress(mut looks, i, e + 2, Look { tone: .Comment })
+            i = e + 2
+            continue
+        }
         if c == '`' {
             let n: u64 = 1
             while i + n < line.len() && line.byte(i + n) == '`' { n += 1 }

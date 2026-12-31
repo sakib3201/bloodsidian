@@ -1,0 +1,213 @@
+/// Footnotes: `[^name]` with `[^name]: text` somewhere below, and `^[text]` written in place.
+/// After the reader in Bloodstone by TPAteeq (MIT).
+namespace note
+
+/// Stands in for the colon after a definition's name, and for the indent of its later paragraphs, while Markdown is read. Without it
+/// `[^1]: word` would be the address of a link. It is as long as what it replaces, so all places stay right.
+const HELD: u8 = 1
+
+/// What the block with a footnote's text is called, and the place that calls it, so that links find them.
+const FOOT: str = "fn:"
+const CALL: str = "ref:"
+
+/// The text of a footnote written in place. `at` is where the block with it starts.
+@derive(Eq, Show)
+pub struct Foot { label: str, number: u64, text: Text, at: u64 }
+
+/// Whether this is the number that calls a footnote.
+fn Inline.is_call(m: Inline) -> bool { m.style.sup && m.link is .Note { target } && target.contains("#^$FOOT") }
+
+/// Whether a block is a footnote's own text, and not a place that calls it.
+pub fn Block.is_foot(b: Block) -> bool { b.id.starts_with(FOOT) }
+
+/// Where the `]` behind a footnote's name stands. A name has no blanks and brackets.
+priv fn name_end(s: view str, from: u64) -> Option<u64> {
+    let i = from
+    while i < s.len() && s.byte(i) > 32 && s.byte(i) != ']' && s.byte(i) != '[' { i += 1 }
+    if i > from && i < s.len() && s.byte(i) == ']' { .Some(i) } else { .None }
+}
+
+/// Where the name of the definition that starts at `at` ends: the place of its colon.
+fn colon_of(s: view str, at: u64) -> Option<u64> {
+    if !has(s, at, "[^") { return .None }
+    let i = name_end(s, at + 2)? + 1
+    if i < s.len() && (s.byte(i) == ':' || s.byte(i) == HELD) { .Some(i) } else { .None }
+}
+
+/// The same text with definitions made into plain paragraphs. Code keeps what it says.
+fn hold_definitions(src: view str) -> str {
+    let bytes: Vec<u8> = Vec.with_capacity<u8>(src.len())
+    bytes.push_str_range(src, 0, src.len())
+    let (at, fence, inside, gap) = (0u64, 0u64, false, false)
+    let mark: u8 = 0
+    while at < src.len() {
+        let next = line_end(src, at)
+        let i = at
+        while i < next && (src.byte(i) == ' ' || src.byte(i) == '>') { i += 1 }
+        let n: u64 = 0
+        while i + n < next && (src.byte(i) == '`' || src.byte(i) == '~') && src.byte(i + n) == src.byte(i) { n += 1 }
+        let empty = src[at..next].trim_view().is_empty()
+        if fence > 0 {
+            if n >= fence && src.byte(i) == mark && src[i + n..next].trim_view().is_empty() { fence = 0 }
+        } else if n >= 3 && !(src.byte(i) == '`' && src[i + n..next].contains("`")) {
+            fence = n
+            mark = src.byte(i)
+            inside = false
+        } else if colon_of(src, i) is .Some(c) && i < at + if src.byte(at) == '>' { 8 } else { 4 } {
+            bytes[c] = HELD
+            inside = true
+        } else if inside && !empty && src.byte(at) == '\t' { bytes[at] = HELD }
+        else if inside && !empty && has(src, at, "    ") { bytes[at + 3] = HELD }
+        else if !empty { inside = inside && !gap }
+        gap = empty
+        at = next + 1
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// The definitions in a paragraph's source, as `(name, from, to)`. The part in front of the first one has no name.
+priv fn definitions_in(whole: view str) -> Vec<(str, u64, u64)> {
+    let out: Vec<(str, u64, u64)> = []
+    let at: u64 = 0
+    let (name, from) = ("", 0u64)
+    while at < whole.len() {
+        if colon_of(whole, at) is .Some(c) && whole.byte(c) == HELD {
+            if at > from { out.push((name, from, at - 1)) }
+            name = whole[at + 2..c - 1].clone()
+            from = c + 1
+        }
+        at = line_end(whole, at) + 1
+    }
+    out.push((name, from, whole.len()))
+    out
+}
+
+/// A footnote's text without the signs that stand for the indent of its later lines, and without the rest of that indent.
+priv fn lines_in(text: str) -> str {
+    if !text.contains("\u{1}") { return text.clone() }
+    std.text.join([l.replace("\u{1}", "").trim() for l in text.split("\n")], "\n")
+}
+
+/// Reads a paragraph with definitions of footnotes. Each becomes a block of its own.
+fn Reader.put_feet(mut r: Reader, b: md.Batch, span: md.Span, mut inl: md.Inlines, whole: str, src: md.Span) {
+    for (name, from, to) in definitions_in(whole) {
+        // A later paragraph of a footnote starts with the sign alone.
+        let more = name.is_empty() && from < whole.len() && whole.byte(from) == HELD
+        let t = read_inline(mut inl, lines_in(whole[from..to].clone()).trim(), false)
+        if t.plain.is_empty() && name.is_empty() { continue }
+        r.put(Block { kind: .Para, start: 0, end: 0, text: move t, tight: true }, piece(b, span, src, if name.is_empty() { from } else { from - name.len() - 4 }, to, whole.len()))
+        let at = r.blocks.len() - 1
+        if name.is_empty() && !more { continue }
+        r.blocks[at].depth += 1
+        r.blocks[at].id = "$FOOT$name"
+        if !more { r.blocks[at].marker = .Number { n: 0 } }
+    }
+}
+
+/// Where the bracket that opens just before `from` closes.
+fn closing(s: view str, from: u64) -> Option<u64> {
+    let deep: u64 = 1
+    for i in from..s.len() {
+        if s.byte(i) == '[' { deep += 1 }
+        if s.byte(i) == ']' {
+            deep -= 1
+            if deep == 0 { return .Some(i) }
+        }
+    }
+    .None
+}
+
+priv struct Numbers { known: std.Map<str, bool> = std.Map.new(), of: std.Map<str, u64> = std.Map.new(), last: u64 = 0, feet: Vec<Foot> = [] }
+
+priv fn Numbers.of_label(mut all: Numbers, label: str) -> u64 {
+    if all.of.get_cloned(label) is .Some(n) { return n }
+    all.last += 1
+    all.of.insert(label.clone(), all.last)
+    all.last
+}
+
+/// Puts small numbers where footnotes are called.
+priv fn Numbers.put_in(mut all: Numbers, mut t: Text, at_block: u64) {
+    if !t.plain.contains("[^") && !t.plain.contains("^[") { return }
+    let b = Builder {}
+    let (at, i, touching) = (0u64, 0u64, false)
+    while i + 2 < t.plain.len() {
+        let inline = has(t.plain, i, "^[")
+        if !(inline || has(t.plain, i, "[^")) || is_special(t, i) { i += 1; continue }
+        let .Some(end) = (if inline { closing(t.plain, i + 2) } else { name_end(t.plain, i + 2) }) else { i += 1; continue }
+        let label = t.plain[i + 2..end].clone()
+        if label.trim_view().is_empty() || (!inline && !all.known.contains(label)) { i += 1; continue }
+        // No name can hold a bracket, so this one is free.
+        if inline { label = "[${all.feet.len() + 1}" }
+        let n = all.of_label(label)
+        if inline {
+            let own = Builder {}
+            copy_part(mut own, t, i + 2, end)
+            all.feet.push(Foot { label: label.clone(), number: n, text: Text { plain: std.text.from_utf8_lossy(own.out.view_of()), marks: move own.marks }, at: at_block })
+        }
+        copy_part(mut b, t, at, i)
+        // Two numbers side by side would read as one.
+        let gap = if touching && at == i { "\u{2009}" } else { "" }
+        b.add_as("$gap$n", Style { sup: true }, .Note { target: "#^$FOOT$label" })
+        i = end + 1
+        at = i
+        touching = true
+    }
+    if at == 0 { return }
+    copy_part(mut b, t, at, t.plain.len())
+    t = Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
+}
+
+/// Code, formulas and links keep their own meaning.
+priv fn is_special(t: Text, at: u64) -> bool {
+    let s = style_at(t, at)
+    s.code || s.math || !(link_at(t, at) is .None)
+}
+
+/// The way back from a footnote to where it was called.
+priv fn way_back(mut t: Text, label: str) {
+    let from = t.plain.len() + 1
+    t.plain.push(" ↩")
+    t.marks.push(Inline { start: from, end: t.plain.len(), style: Style { quiet: true }, link: .Note { target: "#^$CALL$label" } })
+}
+
+/// Numbers all footnotes in the order they are called. Those that nothing calls come last.
+fn Note.number_feet(mut n: Note) {
+    let all = Numbers {}
+    for b in n.blocks { if b.is_foot() { all.known.insert(b.id[FOOT.len()..].clone(), true) } }
+    for b in mut n.blocks {
+        if b.kind is .Code | .Html { continue }
+        let at = b.start
+        all.put_in(mut b.text, at)
+        for c in mut b.cells { all.put_in(mut c, at) }
+    }
+    for b in mut n.blocks {
+        if !b.is_foot() || b.marker is .None { continue }
+        let label = b.id[FOOT.len()..].clone()
+        let called = all.of.contains(label)
+        b.marker = .Number { n: all.of_label(label) }
+        if called { way_back(mut b.text, label) }
+    }
+    n.feet = move all.feet
+}
+
+/// A footnote that was written in place as a block, for the end of the page.
+pub fn Foot.block(f: Foot, group: u64) -> Block {
+    let t = f.text.clone()
+    way_back(mut t, f.label)
+    Block { kind: .Para, start: f.at, end: f.at, text: move t, marker: .Number { n: f.number }, depth: 1, tight: true, id: "$FOOT${f.label}", group: .Some(group) }
+}
+
+/// The block that `part`, such as `^fn:1` or `^ref:1`, leads to. Blocks of other notes are not looked at.
+fn Note.find_foot(n: Note, part: str) -> Option<u64> {
+    if part.starts_with("^$FOOT") {
+        let id = part[1..].clone()
+        return n.blocks.find_index() { b => b.id == id && !n.is_from_another(b) }
+    }
+    if !part.starts_with("^$CALL") { return .None }
+    let to = "#^$FOOT${part[1 + CALL.len()..]}"
+    n.blocks.find_index() { b => !n.is_from_another(b) && (b.text.calls(to) || b.cells.any({ c => c.calls(to) })) }
+}
+
+/// Whether the footnote at `to` is called in this text.
+priv fn Text.calls(t: Text, to: str) -> bool { t.marks.any({ m => m.is_call() && m.link is .Note { target } && target.ends_with(to) }) }

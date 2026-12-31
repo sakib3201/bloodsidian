@@ -33,7 +33,7 @@ test "lists carry a marker, a depth and tasks" {
     assert b[0].marker == .Bullet && b[0].depth == 1
     assert b[1].marker == .Bullet && b[1].depth == 2
     assert b[2].marker == .Number { n: 3 } && b[2].depth == 1
-    assert b[3].marker == .Task { done: true }
+    assert b[3].marker == .Task { done: true, sign: 'x' }
     assert b[4].marker == .None && b[4].depth == 0
 }
 
@@ -175,7 +175,7 @@ test "one ~ crosses nothing out, two do" {
 test "a box with another sign is a task as well, and so is an empty one" {
     for (src, done, words) in [("- [/] half", true, "half"), ("- [-] dropped", true, "dropped"), ("1. [ ]", false, ""), ("- [ ]", false, ""), ("- [x]", true, "")] {
         let b = one(src)
-        assert b.marker == .Task { done } && b.text.plain == words && b.start == one(src.replace("[/] ", "").replace("[-] ", "")).start
+        assert b.marker == .Task { done, sign: src.byte((src.find("[") ?? 0) + 1) } && b.text.plain == words && b.start == one(src.replace("[/] ", "").replace("[-] ", "")).start
         assert b.task_mark(src) == .Some((src.find("[") ?? 0) + 1)
     }
     assert one("- [y] no").marker == .Bullet && one("- [-](a.md)").marker == .Bullet && one("[/] text").marker == .None

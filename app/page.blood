@@ -178,6 +178,17 @@ priv fn raw_block(n: note.Note, raw: RawPart, first: Option<u64>, count: u64) ->
     note.Block { kind, start: raw.from, end: raw.to, text: note.Text { plain: raw.text.clone() } }
 }
 
+/// Puts a footnote that was written in place among those that end the page, by its number.
+priv fn Page.put_foot(mut p: Page, move b: note.Block, number: u64) {
+    let at = p.note.blocks.len()
+    for i in 0..p.note.blocks.len() {
+        let k = p.note.blocks.len() - 1 - i
+        if !p.note.blocks[k].is_foot() { break }
+        if p.note.blocks[k].marker is .Number { n } && n > number { at = k }
+    }
+    try { p.note.blocks.insert(at, move b)? } catch { std.NotFound { .. } => return }
+}
+
 /// Makes the page for a note that was read before.
 pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mut inside: std.Map<str, note.Note>) -> Page needs { vault.Files } {
     let page = Page { path: path.clone(), note: note.Note { groups: n.groups.clone(), front: n.front } }
@@ -226,6 +237,12 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
                 page.note.blocks.push(move b)
             }
         }
+    }
+    for f in n.feet {
+        let b = f.block(page.note.groups.len())
+        page.note.groups.push(note.Group { kind: .Feet })
+        check_links(mut b.text, path, lib)
+        page.put_foot(move b, f.number)
     }
     page
 }

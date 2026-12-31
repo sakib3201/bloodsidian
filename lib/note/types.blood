@@ -1,9 +1,13 @@
 /// What a note is made of once it has been read.
 namespace note
 
-/// How a stretch of text looks. `math` is a formula: the text is its TeX source.
+/// How a stretch of text looks. `math` is a formula: the text is its TeX source. `sup` and `sub` are small letters above and below
+/// the line, `key` a key of the keyboard, and a `quiet` link has no line under it.
 @derive(Copy, Eq, Show)
-pub struct Style { bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false, mark: bool = false, math: bool = false }
+pub struct Style {
+    bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false, mark: bool = false, math: bool = false
+    sup: bool = false, sub: bool = false, under: bool = false, key: bool = false, quiet: bool = false
+}
 
 /// What a stretch of code is, for its colour.
 @derive(Copy, Eq, Show)
@@ -38,9 +42,9 @@ pub enum Kind {
 @derive(Copy, Eq, Show)
 pub enum Align { Left, Center, Right }
 
-/// What stands in front of a list item's first block.
+/// What stands in front of a list item's first block. `sign` is what a task has in its box, such as `/` for one that was begun.
 @derive(Copy, Eq, Show)
-pub enum Marker { None, Bullet, Number { n: u64 }, Task { done: bool } }
+pub enum Marker { None, Bullet, Number { n: u64 }, Task { done: bool, sign: u8 } }
 
 /// One block. `start` and `end` are its byte range in the file: later slices change a note only through it.
 @derive(Eq, Show)
@@ -79,6 +83,8 @@ pub enum GroupKind {
     Callout { style: str, folds: bool, open: bool }
     /// Blocks that come from another note. Their byte ranges belong to that note.
     Embed
+    /// The footnotes that were written in place, at the end of the page. They have no place of their own.
+    Feet
 }
 
 /// Something that holds blocks. `depth` counts the lists around it.
@@ -91,6 +97,6 @@ pub struct Group { kind: GroupKind, parent: Option<u64> = .None, depth: u64 = 0 
 @derive(Copy, Eq, Show)
 pub struct Piece { start: u64, end: u64, block: u64, group: u64 }
 
-/// `front` is the end of the frontmatter in bytes, or 0 without one.
+/// `front` is the end of the frontmatter in bytes, or 0 without one. `feet` are the footnotes that are written in place.
 @derive(Eq, Show)
-pub struct Note { blocks: Vec<Block> = [], groups: Vec<Group> = [], pieces: Vec<Piece> = [], front: u64 = 0 }
+pub struct Note { blocks: Vec<Block> = [], groups: Vec<Group> = [], pieces: Vec<Piece> = [], front: u64 = 0, feet: Vec<Foot> = [] }

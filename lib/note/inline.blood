@@ -2,7 +2,7 @@
 namespace note
 
 /// Collects text piece by piece, with the styles that are open at the moment.
-priv struct Builder {
+struct Builder {
     out: std.bytes.Bytes = std.bytes.Bytes.new()
     marks: Vec<Inline> = []
     bold: u64 = 0
@@ -10,15 +10,20 @@ priv struct Builder {
     strike: u64 = 0
     link: Link = .None
     mark: bool = false
+    /// The HTML tags that are open, with their names.
+    tags: Vec<(str, Tag)> = []
 }
 
 priv fn Builder.add(mut b: Builder, text: [u8], code: bool) {
     if text.len == 0 { return }
     let style = Style { bold: b.bold > 0, italic: b.italic > 0, strike: b.strike > 0, code }
-    b.add_as(text, style, b.link.clone())
+    if b.tags.is_empty() { b.add_as(text, style, b.link.clone()) } else {
+        let (dressed, link) = b.in_tags(style, b.link)
+        b.add_as(text, dressed, move link)
+    }
 }
 
-priv fn Builder.add_as(mut b: Builder, text: [u8], given: Style, move link: Link) {
+fn Builder.add_as(mut b: Builder, text: [u8], given: Style, move link: Link) {
     if text.len == 0 { return }
     let style = given
     if b.mark { style.mark = true }
@@ -43,7 +48,7 @@ priv fn Builder.take(mut b: Builder, x: md.Inline) {
         .Code { text } => b.add(text, true)
         .Html { text } => {
             let tag = std.text.from_utf8_lossy(text)
-            if std.text.lower(tag).starts_with("<br") { b.out.push_byte('\n') } else { b.add(text, false) }
+            if std.text.lower(tag).starts_with("<br") { b.out.push_byte('\n') } else if !b.take_tag(tag) { b.add(text, false) }
         }
         .Autolink { text, kind, .. } => {
             let shown = std.text.from_utf8_lossy(text)
@@ -215,11 +220,15 @@ priv fn unhide(move t: Text, found: Vec<Hidden>, mut inl: md.Inlines, cell: bool
 }
 
 priv fn both(a: Style, b: Style) -> Style {
-    Style { bold: a.bold || b.bold, italic: a.italic || b.italic, strike: a.strike || b.strike, code: a.code || b.code, mark: a.mark || b.mark, math: a.math || b.math }
+    Style {
+        bold: a.bold || b.bold, italic: a.italic || b.italic, strike: a.strike || b.strike, code: a.code || b.code, mark: a.mark || b.mark, math: a.math || b.math
+        sup: a.sup || b.sup, sub: a.sub || b.sub, under: a.under || b.under, key: a.key || b.key, quiet: a.quiet || b.quiet
+    }
 }
 
 /// Reads one paragraph, heading or table cell.
 fn read_inline(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
+    for i in 0..src.len { if src[i] == VEIL { return read_inline(mut inl, unveil(std.text.from_utf8_lossy(src)).trim(), cell) } }
     let needs = false
     for i in 0..src.len {
         let c = src[i]
