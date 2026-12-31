@@ -337,12 +337,20 @@ pub fn Theme.trouble(t: Theme) -> Option<str> {
     .None
 }
 
-/// The name in `look.json` that says which theme lies under the changes.
+/// The name in `look.json` that says which theme lies under the changes, and the two that take its place while the app follows
+/// the light and dark of the desktop.
 pub const THEME: str = "theme"
+pub const LIGHT_THEME: str = "theme.light"
+pub const DARK_THEME: str = "theme.dark"
+
+pub fn Change.names_theme(c: Change) -> bool { c.name == THEME || c.name == LIGHT_THEME || c.name == DARK_THEME }
+
+/// Whether letters are dark on this look.
+pub fn Theme.is_light(t: Theme) -> bool { contrast(t.color.ground, 0x000000) > contrast(t.color.ground, 0xffffff) }
 
 /// A size brings its line height along, so line heights come after sizes.
 priv fn Theme.put_all(mut t: Theme, all: Vec<Change>) -> Option<str> {
-    for sizes in [true, false] { for c in all { if c.name != THEME && c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Some(why) } } }
+    for sizes in [true, false] { for c in all { if !c.names_theme() && c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Some(why) } } }
     .None
 }
 
@@ -382,7 +390,7 @@ pub fn read_changes(text: str) -> Result<Vec<Change>, str> {
 /// Reads the file of a theme. It holds colours, sizes, space and movement. The layout belongs to the person, not to a theme.
 pub fn read_theme(text: str) -> Result<Vec<Change>, str> {
     let all = match read_changes(text) { .Ok(l) => l, .Err(why) => return .Err(why) }
-    for c in all { if c.name == THEME || c.name.starts_with("layout.") { return .Err("A theme cannot set ${c.name}.") } }
+    for c in all { if c.names_theme() || c.name.starts_with("layout.") { return .Err("A theme cannot set ${c.name}.") } }
     let out = [c.clone() for c in all if !c.value.is_empty()]
     match with_changes(out) { .Ok(_) => .Ok(out), .Err(why) => .Err(why) }
 }

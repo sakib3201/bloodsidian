@@ -3,6 +3,8 @@ namespace bloodsidian
 
 pub service Browser {
     fn open(url: str)
+    /// Shows a folder of the app itself in the program for files.
+    fn folder(path: str)
 }
 
 pub layer Browser.Desktop: Browser needs { std.sys.Process } {
@@ -10,14 +12,17 @@ pub layer Browser.Desktop: Browser needs { std.sys.Process } {
     fn open(url: str) {
         // Checked here as well, so that no other kind of address can ever leave the app.
         let .Web { url: safe } = index.aim_of(url) else { return }
-        let c = std.sys.command("setsid")
-        std.sys.arg(mut c, "-f")
-        std.sys.arg(mut c, "xdg-open")
-        std.sys.arg(mut c, safe)
-        c.stdout = .Null
-        c.stderr = .Null
-        let _ = try { std.sys.Process.run_status(c)? } catch { std.sys.IoError { .. } => return }
+        xdg_open(safe)
     }
+    fn folder(path: str) { if path.starts_with("/") { xdg_open(path) } }
+}
+
+priv fn xdg_open(what: str) needs { std.sys.Process } {
+    let c = std.sys.command("setsid")
+    for a in ["-f", "xdg-open", what.clone()] { std.sys.arg(mut c, a) }
+    c.stdout = .Null
+    c.stderr = .Null
+    let _ = try { std.sys.Process.run_status(c)? } catch { std.sys.IoError { .. } => return }
 }
 
 /// Opens this same program on a note of the folder `root`, for the search of the desktop.

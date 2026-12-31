@@ -279,6 +279,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         }
         "replaceall" => s.ask(.ReplaceAll { find: "the" })
         "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
+        "savetheme" => s.ask(.SaveTheme)
         "webpage" => s.ask(.WebPage { path: s.path() })
         "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
         "delete" => s.ask(.Delete { path: s.path() })
@@ -398,6 +399,9 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
     }
 }
 
+/// How long the first picture may wait for the desktop to say whether it is light.
+const FIRST_SHADE_MS: u64 = 250
+
 /// Runs the app until it is closed, or until another folder was chosen, which it returns.
 priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     let name = state.name_for(args.root)
@@ -504,8 +508,11 @@ priv struct Workers {
     spelt: std.sync.Channel<SpellSaid>
 }
 
-priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap, std.os.Libc, std.sys.Unix, std.sys.Env } {
     let _ = s.tend_look(std.sys.Clock.now())
+    // The right one of two themes should be there from the first picture on.
+    let desk = Desktop { place: bus.place_in(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "") ?? "" }
+    let _ = desk.tend(mut s, std.sys.Clock.now(), FIRST_SHADE_MS)
     s.spelling.own = state.load_words()
     s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
@@ -581,6 +588,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         if s.run_jobs() { w.invalidate() }
         if s.tend_look(now) { w.invalidate() }
+        if desk.tend(mut s, now) { w.invalidate() }
         if ready(mut s, mut sh) {
             w.invalidate()
             let keep = s.pictures()
@@ -658,6 +666,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         // The user went to another window: save at once.
         for i in 0..into.len() { if into[i].kind == ui.engine.EV_BLUR { s.save_soon() } }
     }
+    desk.close()
     // Keys that came together with the wish to close.
     let _ = ready(mut s, mut sh)
     if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts, renamed ${typist.renamed} times, pasted ${typist.pasted} pictures") }
@@ -682,6 +691,10 @@ priv fn run_errands(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Brow
     if !s.errands.url.is_empty() {
         Browser.open(s.errands.url)
         s.errands.url = ""
+    }
+    if !s.errands.folder.is_empty() {
+        Browser.folder(s.errands.folder)
+        s.errands.folder = ""
     }
     if s.errands.clip is .Some(text) {
         let _ = sh.clipboard_write(text)

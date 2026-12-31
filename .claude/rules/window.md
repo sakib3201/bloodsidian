@@ -20,6 +20,9 @@ paths:
   (`try_theme` after each message). A theme may not set `layout.*`.
   The app's own are in `lib/theme/built_in.blood`: a new colour setting needs a value for each there, and a picture of charts, diagrams and code changes
   in each. `just shot out.png --theme NAME_OR_FILE` draws one, `--show themes` the box.
+- **Light and dark:** `theme.light` and `theme.dark` in `look.json` take the place of `theme` while the app follows the desktop. `lib/bus/desktop.blood` asks the
+  portal, `app/desktop.blood` listens in the window loop and only while the look follows, and `Looks.fitted` leaves out own colours that fit only the other theme.
+  Run `just try-desktop` after changing any of these. `LookFile.save_theme` never replaces a file.
 - **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
   after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
   a note once, in small letters; `Doc.text()` puts the large ones back.

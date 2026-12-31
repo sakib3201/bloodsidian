@@ -1,7 +1,7 @@
 /// The file with the changed look, in `~/.config/bloodsidian/`, and the list of all changes, which the shelf keeps.
 namespace state
 
-/// The app writes one file here, and only to change the look.
+/// The app writes one file here to change the look, and a new one for each theme that the user saves.
 pub service LookFile {
     /// The file's text. Empty when there is no file.
     fn read() -> str fails { std.sys.IoError, std.Malformed }
@@ -9,13 +9,17 @@ pub service LookFile {
     /// The names of the themes in the folder `themes` beside it, and the text of one. Empty when it is not there.
     fn themes() -> Vec<str> fails { std.sys.IoError }
     fn theme(name: str) -> str fails { std.sys.IoError, std.Malformed }
+    /// Writes a new theme. False when there is one with this name: a file is never replaced.
+    fn save_theme(name: str, text: str) -> bool fails { std.sys.IoError }
+    /// The folder of themes on disk, which is made if need be. Empty when there is none.
+    fn themes_folder() -> str fails { std.sys.IoError }
 }
 
 /// More themes than anybody looks through.
 const THEMES_MOST: u64 = 200
 
 /// Whether a theme can have this name. It becomes a part of a path.
-priv fn is_theme_name(name: str) -> bool { !name.is_empty() && !name.starts_with(".") && !name.contains("/") && !name.contains("\0") }
+pub fn is_theme_name(name: str) -> bool { name.len() <= 200 && !name.is_empty() && !name.starts_with(".") && !name.contains("/") && !name.contains("\0") }
 
 pub layer LookFile.Disk(folder: str): LookFile needs { std.sys.Fs } {
     fn read() -> str fails { std.sys.IoError, std.Malformed } {
@@ -40,6 +44,17 @@ pub layer LookFile.Disk(folder: str): LookFile needs { std.sys.Fs } {
         if !is_theme_name(name) || !std.sys.Fs.exists("$folder/themes/$name.json")? { return "" }
         std.sys.Fs.read_text("$folder/themes/$name.json")?
     }
+    fn save_theme(name: str, text: str) -> bool fails { std.sys.IoError } {
+        if !is_theme_name(name) { fail std.sys.io(.Invalid, name) }
+        std.sys.Fs.make_dir_all("$folder/themes")?
+        if std.sys.Fs.exists("$folder/themes/$name.json")? { return false }
+        std.sys.Fs.write_atomic("$folder/themes/$name.json", text)?
+        true
+    }
+    fn themes_folder() -> str fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all("$folder/themes")?
+        "$folder/themes"
+    }
 }
 
 /// The default look, which nothing changes on disk. For pictures, checks and `--plain-look`.
@@ -48,6 +63,8 @@ pub layer LookFile.None: LookFile {
     fn write(_text: str) fails { std.sys.IoError } {}
     fn themes() -> Vec<str> fails { std.sys.IoError } { [] }
     fn theme(_name: str) -> str fails { std.sys.IoError, std.Malformed } { "" }
+    fn save_theme(name: str, _text: str) -> bool fails { std.sys.IoError } { fail std.sys.io(.NotFound, name) }
+    fn themes_folder() -> str fails { std.sys.IoError } { "" }
 }
 
 /// One change of the look: who made it, when, in seconds since 1970, and the file's text before and after it.

@@ -37,3 +37,33 @@ test "the place of the bus" {
     assert place_in("unix:path=/run/user/1000/bus,guid=ab") == .Some("/run/user/1000/bus")
     assert place_in("unix:abstract=/tmp/x;unix:guid=1,path=/y") == .Some("/y") && place_in("tcp:host=x") is .None
 }
+
+/// A value in `wraps` wrappings, as the portal sends it.
+priv fn wrapped(mut p: Packer, value: u32, wraps: u64) {
+    for _ in 1..wraps { p.kinds("v") }
+    p.kinds("u")
+    p.number(value)
+}
+
+test "the desktop says whether it is light, when asked and by itself" {
+    for (value, want) in [(0u32, Shade.Dark), (1u32, Shade.Dark), (2u32, Shade.Light)] {
+        for wraps in 1u64..4 {
+            let p = Packer {}
+            wrapped(mut p, value, wraps)
+            let m = Message { kind: ANSWER, serial: 9, answers: 3, signature: "v", body: move p.out }
+            assert unpack(m.pack()) is .Some(got) && got.shade(3) == .Some(want) && got.shade(4) is .None
+        }
+        let q = Packer {}
+        q.text(GROUP)
+        q.text(KEY)
+        wrapped(mut q, value, 1)
+        let told = Message { kind: SIGNAL, serial: 9, path: PORTAL_PATH, interface: SETTINGS, member: "SettingChanged", signature: "ssv", body: move q.out }
+        assert unpack(told.pack()) is .Some(got) && got.shade(3) == .Some(want)
+    }
+    let other = Packer {}
+    other.text(GROUP)
+    other.text("accent-color")
+    wrapped(mut other, 2, 1)
+    assert Message { kind: SIGNAL, member: "SettingChanged", signature: "ssv", body: move other.out }.shade(3) is .None
+    assert Message { kind: FAILED, answers: 3 }.shade(3) == .Some(.Unknown) && Message { kind: ANSWER, answers: 3, signature: "v" }.shade(3) is .None
+}

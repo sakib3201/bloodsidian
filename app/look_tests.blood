@@ -216,3 +216,87 @@ test "a theme of the app needs no file, and a file with its name replaces it" {
         assert later.quick.hits.filter({ h => h == "Daylight" }).len() == 1
     }
 }
+
+priv fn dress_up(mut s: State, move msg: Msg) needs { state.LookFile, state.Shelf, std.sys.Clock } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    tend(mut s)
+}
+
+test "the look is saved as a theme, and no theme is ever replaced" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        put("$LOOKS/look.json", "{\"theme\": \"Warm paper\", \"color.heading\": \"#5a1010\", \"size.title\": 40, \"layout.sidebar_side\": \"right\"}")
+        let s = moving_desk()
+        tend(mut s)
+        let mine = s.look.clone()
+        dress_up(mut s, .Ask { question: .SaveTheme })
+        for bad in ["", "  ", "../Up", ".hidden", "Daylight", "Bloodsidian"] {
+            dress_up(mut s, .AskType { text: bad.clone() })
+            dress_up(mut s, .AskEnter)
+            assert s.ask.on is .Some(_) && !s.ask.trouble.is_empty() && !std.sys.Fs.exists("$LOOKS/themes")?
+        }
+        dress_up(mut s, .AskType { text: "মাটি" })
+        dress_up(mut s, .AskEnter)
+        tend(mut s)
+        assert s.ask.on is .None && s.look == mine && s.notice.contains("মাটি")
+        let text = std.sys.Fs.read_text("$LOOKS/themes/মাটি.json")?
+        assert theme.read_theme(text) is .Ok(l) && l.any({ c => c.name == "color.heading" && c.value == "#5a1010" }) && l.any({ c => c.name == "size.title" })
+        assert std.sys.Fs.read_text("$LOOKS/look.json")? == "{\n  \"theme\": \"মাটি\",\n  \"layout.sidebar_side\": \"right\"\n}\n"
+        // It looks the same after a new start, and its name is taken now.
+        let later = moving_desk()
+        tend(mut later)
+        assert later.look == mine
+        later.may_edit = false
+        dress_up(mut later, .Ask { question: .SaveTheme })
+        assert later.ask.on is .Some(.SaveTheme)
+        dress_up(mut later, .AskType { text: "মাটি" })
+        dress_up(mut later, .AskEnter)
+        assert !later.ask.trouble.is_empty()
+        // Another window made this file a moment ago.
+        put("$LOOKS/themes/New.json", PAPER)
+        dress_up(mut later, .AskType { text: "New" })
+        dress_up(mut later, .AskEnter)
+        assert std.sys.Fs.read_text("$LOOKS/themes/New.json")? == PAPER && later.look == mine && later.notice.contains("already")
+        dress_up(mut later, .Look { act: .Folder })
+        assert later.errands.folder == "$LOOKS/themes"
+    }
+}
+
+test "the look follows the desktop's light and dark, each with its own theme" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        put("$LOOKS/look.json", "{\"size.title\": 40}")
+        let s = moving_desk()
+        tend(mut s)
+        // Nothing follows until the user asks for it.
+        assert !s.hear_shade(true) && !s.looks.follows() && s.hear_shade(false) == false
+        dress_up(mut s, .Look { act: .Follow })
+        assert s.looks.follows() && !s.look.is_light()
+        assert s.hear_shade(true) && s.look.color.ground == 0xffffff && s.look.text.title.size == 40.0 && !s.hear_shade(true)
+        // A theme that is chosen counts for the half that is seen.
+        dress_up(mut s, .Offer { what: .Themes })
+        dress_up(mut s, .QuickType { text: "Warm" })
+        dress_up(mut s, .QuickEnter)
+        let paper = s.look.clone()
+        assert paper.color.ground == 0xf7f1e3 && s.hear_shade(false) && s.look.color.ground == theme.Theme.dark().color.ground
+        // The desktop changes while a theme is tried on, and closing the box brings the right one.
+        dress_up(mut s, .Offer { what: .Themes })
+        dress_up(mut s, .QuickStep { down: true })
+        assert s.hear_shade(true) && s.look == paper
+        dress_up(mut s, .QuickClose)
+        assert s.look == paper
+        // A colour that fits only the light one is refused when it would not be readable now, and left out when the desktop turns dark.
+        assert s.answer_agent("change_look", "{\"changes\":{\"color.text\":\"#ffffff\"}}") is .Err(_)
+        assert s.answer_agent("change_look", "{\"changes\":{\"color.text\":\"#101010\"}}") is .Ok(_)
+        assert s.hear_shade(false) && s.look.color.text == theme.Theme.dark().color.text
+        assert s.answer_agent("change_look", "{\"changes\":{\"size.title\":44}}") is .Ok(_)
+        assert s.hear_shade(true) && s.look.color.text == 0x101010 && s.look.text.title.size == 44.0
+        tend(mut s)
+        // After a new start it still follows.
+        let later = moving_desk()
+        tend(mut later)
+        assert later.looks.follows() && !later.look.is_light() && later.looks.trouble.is_empty() && later.hear_shade(true) && later.look == s.look
+        dress_up(mut later, .Look { act: .Follow })
+        assert !later.looks.follows() && later.look.color.ground == 0xf7f1e3 && !later.hear_shade(false) && later.look.color.ground == 0xf7f1e3
+        dress_up(mut later, .Look { act: .Undo })
+        assert later.looks.follows()
+    }
+}

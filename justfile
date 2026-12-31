@@ -75,6 +75,10 @@ try-agent: build
 try-search: build
     tools/try-search.sh
 
+# Let a pretended desktop turn light and dark, on a bus of its own, and see whether the look follows
+try-desktop: build
+    python3 tools/try-desktop.py
+
 # Build a graphics library that reserves less memory (needs Rust, takes minutes)
 light-graphics:
     tools/light-wgpu.sh

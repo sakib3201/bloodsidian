@@ -199,6 +199,9 @@ text("In", years, "years")
 - **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
   puts the old look back. A theme of your own is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, charts, sizes and space, and changes
   apply as soon as it is saved. Your own sizes and layout stay on top of any theme; colours you changed go, and `Ctrl+Alt+Z` brings them back.
+  "Save this look as a theme" makes such a file from what you see, and "Open the folder of themes" is where you copy one to a friend or put theirs.
+- **Light and dark:** with "Follow the desktop's light and dark" the app has one theme for each and changes with the desktop. Choosing a theme then
+  changes the one you see. This needs a desktop with the usual portal, such as KDE Plasma or GNOME.
 - Unreadable looks and damaged files are refused; the last good look stays. `--plain-look` starts without the file.
 - `Ctrl+Shift+L` lists look changes, `Ctrl+Alt+Z` undoes the last one and `Ctrl+Alt+0` restores the default look.
 - Motion is short, interruptible and can be turned off completely with `Ctrl+Shift+M` or `--no-motion`.
