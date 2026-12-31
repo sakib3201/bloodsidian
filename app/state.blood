@@ -46,6 +46,8 @@ pub enum Msg {
     Run { block: u64 }
     StopRun
     Git { act: GitAct }
+    /// The versions of the open note.
+    Past { act: PastAct }
     /// Changes of the look.
     Look { act: LookAct }
     Graph { act: GraphAct }
@@ -164,6 +166,7 @@ pub struct State {
     /// The names on offer while a link is typed.
     names: Names = Names {}
     git: Git = Git {}
+    past: Past = Past {}
     looks: Looks = Looks {}
     graph: Graph = Graph {}
     /// The folders whose code notes may show.
@@ -670,6 +673,12 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.git.on && to && !(s.git.part is .Changes) { cmds.focus(ui.Id.none()) }
             if was && !s.git.on && s.pane.editing { cmds.focus(s.note_field()) }
         }
+        .Past { act } => {
+            let was = s.past.on
+            s.act_on_past(act)
+            if s.past.on && !was { cmds.focus(ui.Id.none()) }
+            if was && !s.past.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
         .Look { act } => {
             let was = s.looks.on
             s.act_on_look(act)
@@ -720,6 +729,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.find.on = false
             s.graph.on = false
             s.looks.on = false
+            s.past.on = false
             s.search("")
             cmds.focus(quick_field())
         }
@@ -738,6 +748,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.quick.on = false
             s.graph.on = false
             s.looks.on = false
+            s.past.on = false
             s.find.on = true
             s.find.check = true
             cmds.focus(find_field())
@@ -856,6 +867,8 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
     v.key(.Char { ch: 'f' }, ctrl_shift, .FindOpen)
     v.key(.Char { ch: 'F' }, ctrl_shift, .FindOpen)
+    v.key(.Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
+    v.key(.Char { ch: 'Y' }, ctrl_shift, .Past { act: .Open })
     if s.large is .Some(_) {
         v.key(.Escape, plain, .Shrink)
         return
@@ -872,6 +885,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .Git { act: .Step { down: false } })
         v.key(.Down, plain, .Git { act: .Step { down: true } })
         v.key(.Enter, plain, .Git { act: .Enter })
+        return
+    }
+    if s.past.on {
+        draw_past_keys(mut v)
         return
     }
     if s.looks.on {
@@ -1047,6 +1064,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.quick.on { draw_quick(s, s.quick, mut v) }
         if s.find.on { draw_find(s, s.find, mut v) }
         if s.git.on { draw_git(s, s.git, mut v) }
+        if s.past.on { draw_past(s, s.past, mut v) }
         if s.ask.on is .Some(q) { draw_ask(s, q, mut v) }
         if s.large is .Some(d) { draw_large(s, d, mut v) }
     }

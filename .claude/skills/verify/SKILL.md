@@ -23,7 +23,7 @@ description: Check a change to Bloodsidian before calling it done. Says which ch
 - `just try-loop` runs the real window loop off screen on a copy of the sample vault. Run it after changing
   `app/main.blood`, watching or saving.
 - `just shot out.png "Garden plan.md" --edit --at "Beans" --show names` also draws the cursor and the boxes
-  (`new`, `rename`, `delete`, `names`, `conflict`, `selection`). `--check --edit` times typing and saves nothing.
+  (`new`, `rename`, `delete`, `names`, `conflict`, `selection`, `versions`). `--check --edit` times typing and saves nothing.
 - `just shot out.png "Home.md" --find beans` draws the search; `--show split|props|property|found` the rest of slice 4;
   `--show git|commits|run|output` the git panel and running code (nothing really runs).
 - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.

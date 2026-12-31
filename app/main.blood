@@ -45,6 +45,7 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
         }
         if s.run_find() { loaded = true }
         if s.run_graph() { loaded = true }
+        if s.lay_past() { loaded = true }
         loaded
     }
 }
@@ -81,7 +82,7 @@ fn sized(args: Args, saved: state.Saved) -> state.Saved {
 }
 
 /// Brings up a box for a picture.
-priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files } {
+priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock, vault.Files } {
     match name {
         "props" => {
             let _ = update(mut s, .Props, ui.Cmds.new<Msg>())
@@ -128,6 +129,20 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
                 s.git.message = "Plan the summer beds"
                 if !s.git.items.is_empty() { s.act_on_git(.Tick { path: s.git.items[0].path.clone() }) }
             }
+            return
+        }
+        "versions" => {
+            // Nothing is read for a picture: the versions are made up from the note.
+            let i = s.open_draft() ?? return
+            let was = s.drafts[i].doc.to_str().replace("the ", "a ").replace("on ", "near ")
+            s.act_on_past(.Open)
+            s.jobs = []
+            let day = local_seconds() / 86400
+            s.past.today = day
+            s.past.listing = false
+            s.past.rows = [save.Version { name: "$n", seconds: (day - n * n) * 86400 + 52000 - n * 4321, bytes: 1 } for n in 0i64..6]
+            s.past.text = .Some(was)
+            s.now += 1_000_000_000
             return
         }
         "run" | "output" => {

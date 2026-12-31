@@ -1,0 +1,95 @@
+/// The versions of a note: listing, comparing and going back, with the real way of saving on a vault in memory.
+namespace bloodsidian
+
+priv fn with_past(now: str) -> State needs { std.sys.Fs, vault.Files, Ruler, Board } {
+    put("/b/n.md/20200101-100000-0.md", "One two three\n")
+    put("/b/n.md/20200102-100000-0.md", "One ক two\n\nMore\n")
+    let s = desk(now)
+    turn(mut s)
+    s
+}
+
+/// A step of the panel, with the frame after it.
+priv fn past(mut s: State, move act: PastAct) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    tell(mut s, .Past { act: move act })
+    let _ = s.lay_past()
+}
+
+test "versions are listed and compared, and going back is one step for undo" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = with_past("One two\n\nMore\n")
+            tell(mut s, .Begin)
+            type_in(mut s, "Unsaved ")
+            past(mut s, .Open)
+            assert s.past.on && s.past.rows.len() >= 2 && s.has_panel()
+            let last = s.past.rows.len() - 1
+            for _ in 0..9 { past(mut s, .Step { down: true }) }
+            assert s.past.chosen == last && s.past.text == .Some("One two three\n")
+            assert s.past.panel is .Some(d) && d.pages[0].count.contains("−1")
+            past(mut s, .Step { down: false })
+            assert s.past.text == .Some("One ক two\n\nMore\n")
+            past(mut s, .Enter)
+            turn(mut s)
+            let i = s.open_draft() ?? 9
+            assert !s.past.on && s.drafts[i].text() == "One ক two\n\nMore\n" && s.notice.contains("2 Jan 2020")
+            // What was typed and never saved is a version now.
+            let kept = match save.Notes.versions("n.md") { .Ok(all) => all, .Err(_) => [] }
+            assert kept.any({ v => save.Notes.version("n.md", v.name) is .Ok(t) && t.contains("Unsaved") })
+            tell(mut s, .Edit { op: .Undo })
+            assert s.drafts[i].text().contains("Unsaved")
+        }
+    }
+}
+
+test "the comparison follows a note that changes behind the panel" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = with_past("One two\n")
+            past(mut s, .Open)
+            assert !s.lay_past()
+            let i = s.open_draft() ?? 9
+            s.drafts[i].return_to("One ক two\n\nMore\n")
+            assert s.lay_past() && s.past.same && !s.lay_past()
+            past(mut s, .Enter)
+            assert s.notice.contains("already")
+        }
+    }
+}
+
+test "without versions, without a note and without writing the panel says so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("One")
+            turn(mut s)
+            past(mut s, .Open)
+            assert s.past.on && s.past.rows.is_empty() && past_empty(s.past).contains("no versions")
+            past(mut s, .Enter)
+            past(mut s, .Step { down: true })
+            // Another panel takes its place.
+            tell(mut s, .QuickOpen)
+            assert !s.past.on
+            s.may_edit = false
+            past(mut s, .Open)
+            assert !s.past.on && s.notice.contains("reading only")
+        }
+    }
+}
+
+test "a whole text is put back, whatever lies between" {
+    for (a, b) in [("", "x"), ("x", ""), ("äöü", "äßü"), ("🌱a", "🌲a"), ("aaaa", "aa"), ("---\na: 1\n---\nx", "x"), ("x", "---\na: 1\n---\nx"), ("same", "same"), ("ক", "খ")] {
+        let d = Draft.new("n.md", a)
+        d.go(a.len(), false)
+        d.return_to(b)
+        assert d.text() == b && d.note == note.read(b) && d.sel.caret >= d.note.front && b.is_char_boundary(d.sel.caret)
+        d.undo()
+        assert d.text() == a
+    }
+}
+
+test "Windows line endings stay, and times are said in words" {
+    assert as_in("a\r\nb", "c\nd") == "c\r\nd" && as_in("a\nb", "c\nd") == "c\nd"
+    let day: i64 = 20000
+    assert past_time(day * 86400 + 3660, day) == "today, 01:01" && past_time(day * 86400 - 60, day) == "yesterday, 23:59"
+    assert past_time(0, day) == "1 Jan 1970, 00:00"
+}

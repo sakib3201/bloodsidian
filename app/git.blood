@@ -90,6 +90,7 @@ fn State.act_on_git(mut s: State, act: GitAct) {
             s.find.on = false
             s.graph.on = false
             s.looks.on = false
+            s.past.on = false
             s.git.on = true
             s.git.part = .Changes
             s.git.ticked = []

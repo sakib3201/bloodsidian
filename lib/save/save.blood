@@ -28,6 +28,10 @@ pub shareable service Notes {
     fn trash(path: str) -> Outcome
     /// Puts text that is about to be thrown away in the backup folder.
     fn keep(path: str, text: str) -> Outcome
+    /// The versions of a note in the backup folder, the newest first.
+    fn versions(path: str) -> Result<Vec<Version>, str>
+    /// What the version called `name` says.
+    fn version(path: str, name: str) -> Result<str, str>
 }
 
 /// `root` must be the vault's real path, and `backup` a folder outside it.
@@ -48,7 +52,12 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
         try { make_folder(root, path)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn rename(from: str, to: str) -> Outcome {
-        try { move_note(root, from, to)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+        try {
+            let done = move_note(root, from, to)?
+            // The note has its new name already, so versions that cannot follow are no reason to say that it failed.
+            let _ = versions_follow(backup, from, to)
+            done
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn trash(path: str) -> Outcome {
         try { trash_note(root, path)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
@@ -60,6 +69,11 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
             .Done
         } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
+    fn versions(path: str) -> Result<Vec<Version>, str> {
+        if !is_plain(path) { return .Err("this is not a note") }
+        try { .Ok(versions_in("$backup/$path")?) } catch { std.sys.IoError { kind, .. } => .Err(say_why(kind)) }
+    }
+    fn version(path: str, name: str) -> Result<str, str> { if is_plain(path) { version_in("$backup/$path", name) } else { .Err("this is not a note") } }
 }
 
 /// Changes nothing.
@@ -71,6 +85,8 @@ pub layer Notes.ReadOnly: Notes {
     fn rename(_from: str, _to: str) -> Outcome { read_only() }
     fn trash(_path: str) -> Outcome { read_only() }
     fn keep(_path: str, _text: str) -> Outcome { read_only() }
+    fn versions(_path: str) -> Result<Vec<Version>, str> { .Err("this vault is open for reading only") }
+    fn version(_path: str, _name: str) -> Result<str, str> { .Err("this vault is open for reading only") }
 }
 
 priv fn read_only() -> Outcome { .Failed { why: "this vault is open for reading only" } }
@@ -210,22 +226,42 @@ priv fn put_away(from: str, folder: str) needs { std.sys.Fs } fails { std.sys.Io
     }
 }
 
-/// How many dated versions of a note are kept.
-const VERSIONS: u64 = 40
-
-/// Keeps `text` under the present time, and lets go of the oldest versions.
+/// Keeps `text` under the present time, and lets go of versions that lie close to a later one.
 priv fn keep_text(backup: str, path: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let folder = "$backup/$path"
     std.sys.Fs.make_dir_all(folder)?
-    let name = stamp(std.sys.Clock.wall())
+    let now = local(std.sys.Clock.wall())
+    put_text(free_version(folder, now)?, text, .CreateNew)?
+    for name in to_drop([e.name.clone() for e in std.sys.Fs.list(folder)? if e.kind is .File], now) { let _ = drop_file("$folder/$name") }
+}
+
+/// A free name for a version from this time.
+priv fn free_version(folder: str, seconds: i64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = stamp_of(seconds)
     let n: u64 = 0
     // Two versions within a second get a number.
     while std.sys.Fs.exists("$folder/$name-$n.md")? { n += 1 }
-    put_text("$folder/$name-$n.md", text, .CreateNew)?
-    let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".md") && e.name != "newest.md"]
-    if names.len() <= VERSIONS { return }
-    names.sort()
-    for i in 0..names.len() - VERSIONS { let _ = drop_file("$folder/${names[i]}") }
+    "$folder/$name-$n.md"
+}
+
+/// The versions of a note go with it to its new name. Those of an earlier note with that name stay there too.
+priv fn move_versions(backup: str, from: str, to: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let (old, new) = ("$backup/$from", "$backup/$to")
+    if !std.sys.Fs.exists(old)? { return }
+    std.sys.Fs.make_dir_all(new)?
+    if std.sys.Fs.exists("$new/$NEWEST")? { std.sys.Fs.rename("$new/$NEWEST", free_version(new, local(std.sys.Fs.lstat("$new/$NEWEST")?.modified))?)? }
+    for e in std.sys.Fs.list(old)? {
+        if !(e.kind is .File) { continue }
+        if time_of(e.name) is .Some(t) { std.sys.Fs.rename("$old/${e.name}", free_version(new, t.0)?)? } else if e.name == NEWEST { std.sys.Fs.rename("$old/$NEWEST", "$new/$NEWEST")? }
+    }
+}
+
+/// False when some versions had to stay under the old name. Nothing is lost then.
+priv fn versions_follow(backup: str, from: str, to: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        move_versions(backup, from, to)?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// Makes the folder `path`, one part after the other, so that no link can lead out of the vault.
@@ -297,12 +333,7 @@ priv fn trash_note(root: str, path: str) -> Outcome needs { std.sys.Fs } fails {
 
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
-/// A time as `20261225-143012`, in the computer's own time zone.
-priv fn stamp(t: std.time.Timestamp) -> str needs { std.sys.Clock } {
-    let shift = try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
-    stamp_of(t.ns / 1_000_000_000 + shift)
-}
-
+/// A time as `20261225-143012`.
 fn stamp_of(seconds: i64) -> str {
     let days = seconds / 86400
     let rest = seconds % 86400

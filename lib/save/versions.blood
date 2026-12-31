@@ -1,0 +1,116 @@
+/// The versions of a note in the backup folder: which there are, what they say, and which ones are let go.
+/// Nothing here changes a file; `save.blood` keeps versions and moves them along with a note.
+namespace save
+
+/// `name` is the file in the note's backup folder. `seconds` counts from 1970 on the clock in the room.
+@derive(Eq, Show)
+pub struct Version { name: str, seconds: i64, bytes: u64 }
+
+/// So many of the newest versions always stay.
+const VERSIONS: u64 = 40
+
+/// So many stay in all.
+const MOST_VERSIONS: u64 = 300
+
+/// No version larger than this is read.
+const VERSION_BYTES: u64 = 64 * 1024 * 1024
+
+const HOUR: i64 = 3600
+const DAY: i64 = 86400
+
+/// The version that the last save replaced.
+const NEWEST: str = "newest.md"
+
+priv fn number_in(text: str) -> Option<i64> {
+    if text.is_empty() || text.len() > 9 { return .None }
+    let n: i64 = 0
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return .None }
+        n = n * 10 + (text.byte(i) - '0').to_i64()
+    }
+    .Some(n)
+}
+
+/// The time and the number in a name such as `20261225-143012-0.md`. Nothing for a file that this app did not name.
+fn time_of(name: str) -> Option<(i64, i64)> {
+    if !name.ends_with(".md") { return .None }
+    let parts = name[0..name.len() - 3].clone().split("-")
+    if parts.len() != 3 || parts[0].len() != 8 || parts[1].len() != 6 { return .None }
+    let (day, time, n) = (number_in(parts[0])?, number_in(parts[1])?, number_in(parts[2])?)
+    let (y, m, d) = (day / 10000, day / 100 % 100, day % 100)
+    if y < 1970 || m < 1 || m > 12 { return .None }
+    // Counting years from March puts the leap day last.
+    let year = if m <= 2 { y - 1 } else { y }
+    let era = year / 400
+    let yoe = year - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+    let seconds = days * DAY + time / 10000 * HOUR + time / 100 % 100 * 60 + time % 100
+    // A day or an hour that does not exist comes back as another one.
+    if stamp_of(seconds) == "${parts[0]}-${parts[1]}" { .Some((seconds, n)) } else { .None }
+}
+
+/// The dated files among `names`, the oldest first.
+priv fn in_order(names: Vec<str>) -> Vec<(i64, i64, str)> {
+    let out: Vec<(i64, i64, str)> = []
+    for name in names { if time_of(name) is .Some(t) { out.push((t.0, t.1, name.clone())) } }
+    out.sort_by { a, b => if a.0 != b.0 { std.Ord.cmp(a.0, b.0) } else { std.Ord.cmp(a.1, b.1) } }
+    out
+}
+
+/// The versions that may go. The newest 40 stay. Of the older ones, the last of every hour stays for a month, and after that the last
+/// of every day. `now` is on the clock in the room.
+fn to_drop(names: Vec<str>, now: i64) -> Vec<str> {
+    let all = in_order(names)
+    let out: Vec<str> = []
+    if all.len() <= VERSIONS { return out }
+    let stays: Vec<str> = []
+    for i in 0..all.len() - VERSIONS {
+        let step = if now - all[i].0 < 30 * DAY { HOUR } else { DAY }
+        if all[i].0 / step == all[i + 1].0 / step { out.push(all[i].2.clone()) } else { stays.push(all[i].2.clone()) }
+    }
+    let most = MOST_VERSIONS - VERSIONS
+    if stays.len() > most { for i in 0..stays.len() - most { out.push(stays[i].clone()) } }
+    out
+}
+
+/// Every version in `folder`, the newest first. Of versions in a row that say the same, one is listed.
+fn versions_in(folder: str) -> Vec<Version> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let entries = try { std.sys.Fs.list(folder)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return []
+        _ => ?
+    }
+    let all: Vec<Version> = []
+    for (seconds, _, name) in in_order([e.name.clone() for e in entries if e.kind is .File]) {
+        all.push(Version { bytes: std.sys.Fs.lstat("$folder/$name")?.len, name: name.clone(), seconds })
+    }
+    // This one has no date in its name, but the file still knows when it was written.
+    if entries.any({ e => e.kind is .File && e.name == NEWEST }) {
+        let st = std.sys.Fs.lstat("$folder/$NEWEST")?
+        all.push(Version { name: NEWEST.clone(), seconds: local(st.modified), bytes: st.len })
+    }
+    let turned = [all[all.len() - 1 - i].clone() for i in 0..all.len()]
+    turned.sort_by { a, b => std.Ord.cmp(b.seconds, a.seconds) }
+    let out: Vec<Version> = []
+    for v in turned {
+        if !out.is_empty() && out[out.len() - 1].bytes == v.bytes {
+            let same = version_in(folder, out[out.len() - 1].name) is .Ok(a) && version_in(folder, v.name) is .Ok(b) && a == b
+            if same { continue }
+        }
+        out.push(v.clone())
+    }
+    out
+}
+
+/// What a version says.
+fn version_in(folder: str, name: str) -> Result<str, str> needs { std.sys.Fs } {
+    if name != NEWEST && time_of(name) is .None { return .Err("this is not a version") }
+    let bytes = try { std.sys.Fs.read_regular_bounded("$folder/$name", VERSION_BYTES)? } catch { std.sys.IoError { .. } => return .Err("the file cannot be read") }
+    try { .Ok(std.text.from_utf8_slice(bytes.view_of())?) } catch { std.Malformed { .. } => .Err("it is not valid text") }
+}
+
+/// A time on the clock in the room, in seconds since 1970.
+fn local(t: std.time.Timestamp) -> i64 needs { std.sys.Clock } {
+    let shift = try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
+    t.ns / 1_000_000_000 + shift
+}
