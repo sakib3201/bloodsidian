@@ -42,7 +42,7 @@ priv fn Bench.tell(mut b: Bench, name: str) needs { std.sys.Stdio, std.sys.Fs } 
 
 /// Draws a frame. The time that the graphics chip takes does not count.
 priv fn frame(mut b: Bench, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, vault.Files } {
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     w.invalidate()
     let kind = w.step_host_with(s, mut sh, draw)
     let from = std.perf.now_ns()

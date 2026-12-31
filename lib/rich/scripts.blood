@@ -1,0 +1,230 @@
+/// Which writing system each letter belongs to. A font holds only a few of them, and letters of one system are joined
+/// with each other, so text is cut where the system changes.
+namespace rich
+
+/// A writing system that needs a font of its own. `family` names its font, `styles` the normal and the bold one.
+pub struct Script { name: str, normal: Vec<str>, bold: Vec<str> }
+
+/// The systems have the numbers 1 up to this one. Zero is everything the app's own fonts can write.
+pub const SCRIPTS: u64 = 26
+
+pub const HAN: u64 = 1
+const ARABIC: u64 = 2
+const HEBREW: u64 = 3
+const THAI: u64 = 20
+const LAO: u64 = 21
+const KHMER: u64 = 22
+const MYANMAR: u64 = 23
+pub const EMOJI: u64 = 26
+
+/// First and last letter of each system. In order, for halving.
+const RANGES: [(u32, u32, u64); 48] = [
+    (0x530, 0x58f, 4), (0x590, 0x5ff, HEBREW), (0x600, 0x6ff, ARABIC), (0x700, 0x74f, 24), (0x750, 0x77f, ARABIC), (0x780, 0x7bf, 25), (0x860, 0x86f, 24), (0x870, 0x8ff, ARABIC),
+    (0x900, 0x97f, 6), (0x980, 0x9ff, 7), (0xa00, 0xa7f, 8), (0xa80, 0xaff, 9), (0xb00, 0xb7f, 10), (0xb80, 0xbff, 11), (0xc00, 0xc7f, 12), (0xc80, 0xcff, 13), (0xd00, 0xd7f, 14), (0xd80, 0xdff, 15),
+    (0xe00, 0xe7f, THAI), (0xe80, 0xeff, LAO), (0xf00, 0xfff, 16), (0x1000, 0x109f, MYANMAR), (0x10a0, 0x10ff, 5), (0x1100, 0x11ff, HAN), (0x1200, 0x139f, 17), (0x13a0, 0x13ff, 18), (0x1780, 0x17ff, KHMER), (0x1800, 0x18af, 19),
+    (0x1c80, 0x1cbf, 5), (0x2d00, 0x2d2f, 5), (0x2d80, 0x2ddf, 17), (0x2e80, 0x9fff, HAN), (0xa8e0, 0xa8ff, 6), (0xa960, 0xa97f, HAN), (0xaa60, 0xaa7f, MYANMAR), (0xab00, 0xab2f, 17), (0xab70, 0xabbf, 18), (0xac00, 0xd7ff, HAN), (0xf900, 0xfaff, HAN),
+    (0xfb1d, 0xfb4f, HEBREW), (0xfb50, 0xfdff, ARABIC), (0xfe30, 0xfe4f, HAN), (0xfe70, 0xfefe, ARABIC), (0xff00, 0xffef, HAN), (0x16fe0, 0x18dff, HAN), (0x1b000, 0x1b16f, HAN), (0x1f000, 0x1faff, EMOJI), (0x20000, 0x323af, HAN),
+]
+
+priv fn noto(name: str) -> Script { Script { name: name.clone(), normal: ["NotoSans$name-Regular", "Noto Sans $name"], bold: ["NotoSans$name-SemiBold", "NotoSans$name-Bold", "Noto Sans $name"] } }
+
+/// The fonts to look for, the best first. Names of single styles come first, because they give the right weight.
+pub fn script(n: u64) -> Script {
+    match n {
+        1 => han("ja")
+        2 => Script { name: "Arabic", normal: ["NotoSansArabic-Regular", "NotoNaskhArabic-Regular", "Noto Sans Arabic", "DejaVu Sans"], bold: ["NotoSansArabic-SemiBold", "NotoSansArabic-Bold", "NotoNaskhArabic-Bold", "Noto Sans Arabic", "DejaVu Sans"] }
+        3 => Script { name: "Hebrew", normal: ["NotoSansHebrew-Regular", "NotoSansHebrew-Medium", "Noto Sans Hebrew", "DejaVu Sans"], bold: ["NotoSansHebrew-SemiBold", "NotoSansHebrew-Bold", "Noto Sans Hebrew", "DejaVu Sans"] }
+        4 => noto("Armenian")
+        5 => noto("Georgian")
+        6 => noto("Devanagari")
+        7 => noto("Bengali")
+        8 => noto("Gurmukhi")
+        9 => noto("Gujarati")
+        10 => noto("Oriya")
+        11 => noto("Tamil")
+        12 => noto("Telugu")
+        13 => noto("Kannada")
+        14 => noto("Malayalam")
+        15 => noto("Sinhala")
+        16 => Script { name: "Tibetan", normal: ["NotoSerifTibetan-Regular", "Noto Serif Tibetan"], bold: ["NotoSerifTibetan-SemiBold", "NotoSerifTibetan-Bold", "Noto Serif Tibetan"] }
+        17 => noto("Ethiopic")
+        18 => noto("Cherokee")
+        19 => noto("Mongolian")
+        20 => noto("Thai")
+        21 => noto("Lao")
+        22 => noto("Khmer")
+        23 => noto("Myanmar")
+        24 => noto("Syriac")
+        25 => noto("Thaana")
+        _ => Script { name: "Emoji", normal: ["NotoEmoji-Regular", "Noto Emoji", "Symbola"], bold: ["NotoEmoji-Bold", "NotoEmoji-Regular", "Noto Emoji", "Symbola"] }
+    }
+}
+
+/// Chinese, Japanese and Korean share letters that each of them writes a little differently. `lang` is like `ja` or `zh-TW`.
+pub fn han(lang: str) -> Script {
+    let low = lang.lower()
+    let part = if low.starts_with("ko") { "kr" } else if !low.starts_with("zh") { "jp" } else if low.contains("tw") || low.contains("hant") { "tc" } else if low.contains("hk") { "hk" } else { "sc" }
+    let big = part.upper()
+    Script {
+        name: "Chinese, Japanese and Korean"
+        normal: ["NotoSansCJK$part-Regular", "Noto Sans CJK $big", "Noto Sans $big", "Droid Sans Fallback"]
+        bold: ["NotoSansCJK$part-Bold", "Noto Sans CJK $big", "Noto Sans $big", "Droid Sans Fallback"]
+    }
+}
+
+/// The number of a letter's system.
+pub fn script_of(c: u32) -> u64 {
+    if c < 0x530 { return 0 }
+    let lo: u64 = 0
+    let hi = RANGES.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let (from, to, n) = RANGES[mid]
+        if c < from { hi = mid } else if c > to { lo = mid + 1 } else { return n }
+    }
+    0
+}
+
+/// Spaces, joiners and accents belong to the letters before them, and so does the full stop that all Indian systems share.
+priv fn follows(c: u32) -> bool {
+    c == 0x20 || c == 0xa0 || (c >= 0x300 && c < 0x370) || c == 0x964 || c == 0x965 || (c >= 0x200b && c <= 0x200f) || c == 0x20e3 || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0020 && c <= 0xe007f)
+}
+
+/// The system of a letter that comes after one of system `was`.
+fn script_after(was: u64, c: u32) -> u64 {
+    // The space of an emoji font is as wide as an emoji.
+    if follows(c) && was > 0 && !(was == EMOJI && (c == 0x20 || c == 0xa0)) { was } else { script_of(c) }
+}
+
+/// All systems in a text, one bit for each number.
+pub fn scripts_in(text: view str) -> u64 {
+    let bytes: [u8] = text
+    let seen: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        // Everything below U+0500 needs no other font, and it starts with a smaller byte than this.
+        if bytes[at] < 0xd4 {
+            at += if bytes[at] < 0xc0 { 1 } else { 2 }
+            continue
+        }
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { break }
+        seen |= 1 << script_of(d.c)
+        at += d.len
+    }
+    seen & ~1
+}
+
+/// Whether a text has Japanese kana, and whether it has Korean letters.
+pub fn eastern(text: view str) -> (bool, bool) {
+    let (kana, hangul) = (false, false)
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { break }
+        let c: u32 = d.c
+        if c >= 0x3041 && c <= 0x30ff { kana = true }
+        if c >= 0xac00 && c <= 0xd7a3 { hangul = true }
+        at += d.len
+    }
+    (kana, hangul)
+}
+
+/// Cuts a text where the system changes: first byte, end and number of each part.
+pub fn parts_of(text: view str) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    if scripts_in(text) == 0 {
+        if text.len() > 0 { out.push((0, text.len(), 0)) }
+        return out
+    }
+    let (from, at, now) = (0u64, 0u64, 0u64)
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { break }
+        let n = script_after(now, d.c)
+        if n != now && at > from {
+            out.push((from, at, now))
+            from = at
+        }
+        now = n
+        at += d.len
+    }
+    if text.len() > from { out.push((from, text.len(), now)) }
+    out
+}
+
+/// True when a text's first letter with a direction runs from right to left.
+pub fn is_rtl(text: view str) -> bool {
+    if scripts_in(text) & RTL == 0 { return false }
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { break }
+        let k = ui.tokens.bidi_class(d.c)
+        if k == ui.tokens.BIDI_L { return false }
+        if k == ui.tokens.BIDI_R || k == ui.tokens.BIDI_AL { return true }
+        at += d.len
+    }
+    false
+}
+
+/// Whether a text has a letter that runs from right to left.
+pub fn runs_left(text: view str) -> bool { scripts_in(text) & RTL != 0 }
+
+/// The systems that run from right to left.
+const RTL: u64 = 1 << ARABIC | 1 << HEBREW | 1 << 24 | 1 << 25
+
+/// The systems that are written without spaces between words.
+const NO_SPACES: u64 = 1 << HAN | 1 << THAI | 1 << LAO | 1 << KHMER | 1 << MYANMAR
+
+/// Signs that never start a line, and signs that never end one.
+const NOT_FIRST: str = "、。，．・：；！？）］｝」』】〕〉》〗〙”’ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ…‥,.:;!?)]}%"
+const NOT_LAST: str = "（［｛「『【〔〈《〖〘“‘([{$"
+
+/// Thai and Lao vowels that are written in front of the letter they follow in speech.
+priv fn leans_on_next(c: u32) -> bool { (c >= 0xe40 && c <= 0xe44) || (c >= 0xec0 && c <= 0xec4) }
+
+/// Thai and Lao vowels and signs that stay with the letter before them.
+priv fn leans_on_last(c: u32) -> bool { (c >= 0xe30 && c <= 0xe3a) || (c >= 0xe45 && c <= 0xe4e) || (c >= 0xeb0 && c <= 0xebc) || (c >= 0xec6 && c <= 0xece) }
+
+/// Places inside words where a line may break, for the systems without spaces. Chinese and Japanese follow their rules; the
+/// others break between whole letters, since real words would need a dictionary.
+pub fn breaks_in(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if scripts_in(text) & NO_SPACES == 0 { return out }
+    let at: u64 = 0
+    let was = ""
+    while at < text.len() {
+        let end = std.text.next_grapheme(text, at)
+        let sign = text[at..end].clone()
+        if at > 0 {
+            let (a, b) = (std.text.decode_char(was, 0).c, std.text.decode_char(sign, 0).c)
+            let (left, right) = (script_of(a), script_of(b))
+            let spaced = was == " " || sign == " "
+            let free = if left == HAN || right == HAN { true } else { left == right && NO_SPACES >> left & 1 == 1 && !leans_on_next(a) && !leans_on_last(b) }
+            if free && !spaced && !NOT_FIRST.contains(sign) && !NOT_LAST.contains(was) { out.push(at) }
+        }
+        was = sign
+        at = end
+    }
+    out
+}
+
+/// Brackets that turn around in text from right to left.
+priv fn turned(sign: str) -> str {
+    match sign { "(" => ")", ")" => "(", "[" => "]", "]" => "[", "{" => "}", "}" => "{", "<" => ">", ">" => "<", "«" => "»", "»" => "«", _ => sign.clone() }
+}
+
+/// Signs without a direction, such as brackets, as they are drawn in text from right to left.
+fn backwards(text: str) -> str {
+    let signs: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.text.next_grapheme(text, at)
+        signs.push(turned(text[at..end].clone()))
+        at = end
+    }
+    let out = ""
+    for i in 0..signs.len() { out.push(signs[signs.len() - 1 - i]) }
+    out
+}

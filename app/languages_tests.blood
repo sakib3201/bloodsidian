@@ -1,0 +1,105 @@
+namespace bloodsidian
+
+priv const HOME: str = "أول سطر في النص\n\n- שלום עולם\n- plain\n\nab العربية cd\n"
+
+priv fn tongue(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    for _ in 0..2 {
+        s.run_ops()
+        let _ = s.load()
+        s.prepare()
+    }
+}
+
+/// An app with one note in several scripts, open for writing.
+priv fn tongues(dir: str, text: str) -> State needs { std.sys.Fs, vault.Files, Ruler, Board } {
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    put("$dir/Home.md", text)
+    let s = State.new(dir, vault.list_all(dir), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("Home.md", "", false)
+    for _ in 0..3 {
+        s.run_ops()
+        let _ = s.load()
+        s.prepare()
+    }
+    tongue(mut s, .Edit { op: .Begin })
+    s
+}
+
+priv fn stands(s: State) -> u64 { s.drafts[s.open_draft() ?? 9].sel.caret }
+
+test "arrows move the way they point in text from right to left" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = tongues("/v", HOME)
+        tongue(mut s, .Edit { op: .Go { way: .Top, extend: false, word: false } })
+        tongue(mut s, .Edit { op: .Go { way: .Left, extend: false, word: false } })
+        assert stands(s) == 2
+        tongue(mut s, .Edit { op: .Go { way: .Right, extend: false, word: false } })
+        assert stands(s) == 0
+        // The first letter of the paragraph stands on the right.
+        let caret = s.pane.reader.caret ?? return
+        assert caret.at.x > s.pane.reader.width / 2.0
+    }
+}
+
+test "a list item from right to left has its sign on the right" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = tongues("/v", HOME)
+        let r = s.pane.reader
+        let sides = [r.sides(b, s.look) for b in r.page.note.blocks if !(b.marker is .None)]
+        let deep = s.look.space.list_indent
+        assert sides == [(0.0, deep), (deep, 0.0)]
+    }
+}
+
+test "deleting takes whole letters in any script" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let n: u64 = 0
+        for word in ["ক্ষু", "👩‍🌾", "é", "한", "ก็"] {
+            n += 1
+            let s = tongues("/v$n", "x$word")
+            tongue(mut s, .Edit { op: .Go { way: .Bottom, extend: false, word: false } })
+            tongue(mut s, .Edit { op: .Erase { back: true, word: false } })
+            let left = s.drafts[s.open_draft() ?? 9].text().clone()
+            assert "x$word".starts_with(left) && left.starts_with("x") && left.len() < word.len() + 1
+            for _ in 0..word.len() { tongue(mut s, .Edit { op: .Erase { back: true, word: false } }) }
+            assert s.drafts[s.open_draft() ?? 9].text().is_empty()
+        }
+    }
+}
+
+test "unfinished letters never reach the note" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = tongues("/v", HOME)
+        tongue(mut s, .Compose { text: "にほ" })
+        assert s.composing == "にほ" && s.drafts[s.open_draft() ?? 9].text() == HOME
+        tongue(mut s, .Compose { text: "" })
+        tongue(mut s, .Edit { op: .Type { text: "日本" } })
+        assert s.composing.is_empty() && s.drafts[s.open_draft() ?? 9].text().contains("日本")
+    }
+}
+
+test "the language of a note comes from its properties, its letters, or the computer" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let n: u64 = 0
+        for (text, lang) in [("---\nlang: zh-TW\n---\n漢字とかな", "zh-TW"), ("漢字とかな", "ja"), ("漢字 한국어", "ko"), ("漢字", "zh-CN")] {
+            n += 1
+            let s = tongues("/v$n", text)
+            s.home_lang = "zh-CN"
+            assert s.note_lang() == lang
+        }
+    }
+}
+
+test "the app speaks Bengali, and lists start with a whole letter" {
+    let look = theme.Theme { layout: theme.Layout { language: "bengali" }, ..theme.Theme.dark() }
+    assert theme.with_changes([theme.Change { name: "layout.language", value: "bengali" }]) == .Ok(look.clone())
+    let day: i64 = 20000
+    assert past_time(day * 86400 + 3660, day, look) == "আজ, 01:01" && capital(past_time(day * 86400 + 3660, day, look)) == "আজ, 01:01"
+    assert count_of(look, 3, "note") == "3টি নোট" && count_of(theme.Theme.dark(), 1, "match") == "1 match"
+    assert theme.with_changes([theme.Change { name: "layout.language", value: "klingon" }]) is .Err
+    // A text box takes the font of what is typed, and of its hint while it is empty.
+    assert field_font("abc", "নাম", 12.0) == font(.Body, 12.0)
+    assert field_font("", "নাম", 12.0) != font(.Body, 12.0) && field_font("a নাম", "", 12.0) == field_font("", "নাম", 12.0)
+}

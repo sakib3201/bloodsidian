@@ -8,6 +8,7 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     let s = State.new(args.root, vault.list_all(args.root), move kind, saved.width, saved.height)
     s.may_edit = args.edit
     s.vault = vault.read_settings(args.root)
+    s.home_lang = home_language(std.sys.Env.var_non_empty("LC_ALL") ?? std.sys.Env.var_non_empty("LC_CTYPE") ?? std.sys.Env.var_non_empty("LANG") ?? "")
     s.folders = coderef.folders(args.root, std.sys.Env.var_non_empty("HOME") ?? "")
     s.restore(saved)
     if !args.note.is_empty() {
@@ -19,8 +20,31 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     s
 }
 
+/// `bn_BD.UTF-8` as `bn-BD`.
+fn home_language(setting: str) -> str {
+    let name = setting.split(".")[0].split("@")[0].replace("_", "-")
+    if name == "C" || name == "POSIX" { "" } else { name }
+}
+
 /// Loads and lays out whatever the next frame needs. True when a note was loaded.
-fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
+fn ready(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
+    let loaded = lay_out(mut s, sh)
+    // A writing system that is new on screen needs its font, and then the lines are set again.
+    let on_show = s.scripts_on_show()
+    if on_show >> rich.HAN & 1 == 1 { s.kind.speak(s.note_lang()) }
+    if s.kind.find_fonts(on_show, mut sh) {
+        s.dress_again()
+        if s.kind.lacks.len() > s.told_lacks {
+            s.told_lacks = s.kind.lacks.len()
+            s.notice = tr(s.look, "No font for {} was found on this computer.", ["${s.kind.lacks[s.told_lacks - 1]}"])
+        }
+        let _ = lay_out(mut s, sh)
+        loaded = true
+    }
+    loaded
+}
+
+priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
     provide { Ruler.Window(sh.host_handle()), Board.Window(sh.host_handle()) } {
         // Typing belongs to the note that was open when it was typed, so it goes first.
         s.run_ops()
@@ -246,19 +270,20 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     defer sh.close()
     let s = start(args, saved, mut sh)
     s.sections = args.sections
+    if !args.language.is_empty() && s.change_look("You", [theme.Change { name: "layout.language", value: args.language.clone() }]) is .Err(why) { std.sys.Stdio.eprintln("bloodsidian: $why") }
     // Late enough that everything has finished appearing.
     s.now = 10_000_000_000
     // A second round, because pictures change the heights.
     for _ in 0..3 {
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         load_pictures_now(mut s, mut sh)
     }
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     if args.at is .Some(words) && s.open_draft() is .Some(i) {
         s.pane.editing = true
         s.drafts[i].go(s.drafts[i].text().find(words) ?? 0, false)
         s.add_op(.NoNames)
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
     }
     let scene = ui.Scene.new<Msg>(saved.width, saved.height)
     scene.prefer(.Instant)
@@ -266,11 +291,11 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     if args.find is .Some(text) {
         s.find.text = text.clone()
         s.find.on = true
-        while ready(mut s, sh) {}
+        while ready(mut s, mut sh) {}
         if args.show == "found" { s.pick_found(s.find.chosen) }
     }
     show_box(mut s, args.show)
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     let kind = scene.step_host_with(s, mut sh, draw)
     let _ = sh.present_offscreen(mut scene, kind, false)
     sh.screenshot(args.shot)
@@ -396,6 +421,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let burst = vault.Burst {}
     let save_at: u64 = 0
     let pointer = false
+    let ime_at: Option<ui.Rect> = .None
     let shown = s.path()
     let open = true
     let typist = Typist {}
@@ -458,7 +484,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         if s.run_jobs() { w.invalidate() }
         if s.tend_look(now) { w.invalidate() }
-        if ready(mut s, sh) {
+        if ready(mut s, mut sh) {
             w.invalidate()
             let keep = s.pictures()
             s.pics.keep_only(keep, mut sh)
@@ -488,6 +514,14 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
         run_errands(mut s, mut sh)
+        // An input method shows its list of words beside the cursor.
+        let writes = s.pane.editing && !s.has_panel()
+        let spot = if writes { s.caret_box() } else { Option<ui.Rect>.None }
+        if spot != ime_at {
+            ime_at = spot
+            if spot is .Some(at) { let _ = ui.WindowHost.set_ime_cursor(sh.host_handle(), [ui.ImeCursor.at(ui.Rect { y: at.y + s.look.space.tabs, ..at }, 0, 0)]) }
+        }
+        if !writes { s.composing = "" }
         if s.over != pointer {
             pointer = s.over
             let _ = sh.set_cursor(if pointer { .Pointer } else { .Default })
@@ -522,7 +556,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         for i in 0..into.len() { if into[i].kind == ui.engine.EV_BLUR { s.save_soon() } }
     }
     // Keys that came together with the wish to close.
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts, renamed ${typist.renamed} times, pasted ${typist.pasted} pictures") }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
     if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }

@@ -10,7 +10,7 @@ priv fn draw_tool(key: str, label: str, w: f32, on: bool, look: theme.Theme, mut
     let size = look.text.small
     let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(size.line), style }) { mut v =>
-        let _ = v.paint_text(label, mark_to(0.0, w, size, rgb(if on { c.text } else { c.muted }), .Body, .Center))
+        write_line(mut v, label, mark_to(0.0, w, size, rgb(if on { c.text } else { c.muted }), .Body, .Center))
         v.on_click(move msg)
     }
 }
@@ -22,9 +22,9 @@ pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
     let tool: f32 = 84.0
     v.row("vault", ui.Box { h: .Fixed(size.line + look.space.vault_gap) }) { mut v =>
         v.stack("name", ui.Box { w: .Fixed(width - tool), h: .Fixed(size.line) }) { mut v =>
-            let _ = v.paint_text(s.title, mark_at(look.space.row_corner * 2.0, width - tool - 12.0, size, rgb(look.color.text), .Bold))
+            write_line(mut v, s.title, mark_at(look.space.row_corner * 2.0, width - tool - 12.0, size, rgb(look.color.text), .Bold))
         }
-        if s.shows("quick-open") { draw_tool("quick", "Quick open", tool, false, look, mut v, .QuickOpen) }
+        if s.shows("quick-open") { draw_tool("quick", tr(look, "Quick open"), tool, false, look, mut v, .QuickOpen) }
     }
 }
 
@@ -76,7 +76,7 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                 let w = std.num.min(tab_width(room, if s.is_slim() { 1 } else { p.tabs.len() }, look), s.title_width(title) + 2.0 + mark)
                 let size = look.text.tab
                 v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
-                    let _ = v.paint_text(title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))
+                    write_line(mut v, title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))
                     if dot is .Some(ink) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - sp.dot, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
                     let lit = on && has_keys
                     let line = if lit { sp.tab_line } else { sp.rule }
@@ -86,10 +86,10 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
             }
         }
         if p.reader.steps > 0 && s.shows("step-by-step") {
-            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => "Step by step" }
+            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => tr(look, "Step by step") }
             draw_tool("steps", label, STEPS_WIDE, p.reveal is .Some(_), look, mut v, .Reveal { act: .Toggle })
         }
-        if s.may_show_sections() && s.shows("sections") { draw_tool("sections", "Sections", tool, s.sections, look, mut v, .Sections) }
+        if s.may_show_sections() && s.shows("sections") { draw_tool("sections", tr(look, "Sections"), tool, s.sections, look, mut v, .Sections) }
     }
 }
 
@@ -109,13 +109,13 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
             v.stack("s$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
                 let x = sp.row_corner * 2.0 + (std.num.min(level, 5) - 1).to_f32() * sp.sidebar_pad
                 let mark = mark_at(x, sp.sections - sp.sidebar_pad - x - 4.0, size, rgb(if on { look.color.link } else { look.color.muted }), .Body)
-                let _ = v.paint_text(name, mark)
+                write_line(mut v, name, mark)
                 v.on_click(.Section { block })
             }
         }
         if all.is_empty() {
             v.stack("none", ui.Box { h: .Fixed(size.line) }) { mut v =>
-                let _ = v.paint_text("No headings.", mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
+                write_line(mut v, tr(look, "No headings."), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
             }
         }
     }
@@ -124,9 +124,9 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
 /// What the user should know now, or nothing.
 pub fn State.message(s: State) -> str {
     if !s.notice.is_empty() { return s.notice.clone() }
-    for d in s.drafts { if !d.trouble.is_empty() { return "Cannot save ${file_title(d.path)}: ${d.trouble}. What you typed is still here, and saving is tried again." } }
+    for d in s.drafts { if !d.trouble.is_empty() { return tr(s.look, "Cannot save {}: {}. What you typed is still here, and saving is tried again.", ["${file_title(d.path)}", "${d.trouble}"]) } }
     let (here, there) = (s.path(), s.other_path())
-    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return "Another program changed ${file_title(d.path)} as well. Open it to choose a version; what you typed is not saved yet." } }
+    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return tr(s.look, "Another program changed {} as well. Open it to choose a version; what you typed is not saved yet.", ["${file_title(d.path)}"]) } }
     ""
 }
 
@@ -139,7 +139,7 @@ pub fn draw_notice(s: State, text: str, mut v: ui.View<Msg>) {
     v.stack("notice", around(at)) { mut v =>
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
         v.stack("box", within(at, style)) { mut v =>
-            let _ = v.paint_text(text, mark_at(12.0, w - 24.0, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
+            write_line(mut v, text, mark_at(12.0, w - 24.0, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
             v.on_click(.Noted)
         }
     }

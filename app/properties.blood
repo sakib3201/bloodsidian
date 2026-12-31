@@ -28,7 +28,7 @@ pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
     let look = s.look
     let c = look.color
     let n = r.props.len()
-    let label = if n == 0 { "+  Add a property" } else if r.shown.open { "⌄  Properties" } else if n == 1 { "›  1 property" } else { "›  $n properties" }
+    let label = if n == 0 { "+  ${tr(look, "Add a property")}" } else if r.shown.open { "⌄  ${tr(look, "Properties")}" } else if n == 1 { "›  ${tr(look, "1 property")}" } else { "›  ${tr(look, "{} properties", ["$n"])}" }
     let w = width_of(label, look.text.small.size, s) + 20.0
     let at = ui.Rect { x: 0.0, y: y + TOP, w, h: BUTTON }
     if r.shown.open {
@@ -37,11 +37,11 @@ pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
             draw_prop(s, p, i, ui.Rect { x: 0.0, y: y + TOP + BUTTON + look.space.tight + i.to_f32() * look.text.found.line, w: r.width, h: look.text.found.line }, mut v)
         }
         if add && n > 0 {
-            let row = ui.Rect { x: 0.0, y: y + TOP + BUTTON + look.space.tight + n.to_f32() * look.text.found.line, w: width_of("+  Add a property", look.text.found.size, s) + 20.0, h: look.text.found.line }
+            let row = ui.Rect { x: 0.0, y: y + TOP + BUTTON + look.space.tight + n.to_f32() * look.text.found.line, w: width_of("+  ${tr(look, "Add a property")}", look.text.found.size, s) + 20.0, h: look.text.found.line }
             let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)) })
             v.stack("more", around(row)) { mut v =>
                 v.stack("on", within(row, style)) { mut v =>
-                    let _ = v.paint_text("+  Add a property", mark_at(0.0, row.w, look.text.found, rgb(c.muted), .Body))
+                    write_line(mut v, "+  ${tr(look, "Add a property")}", mark_at(0.0, row.w, look.text.found, rgb(c.muted), .Body))
                     v.on_click(.Ask { question: .NewProperty })
                 }
             }
@@ -50,7 +50,7 @@ pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)), transition: .Curve(gentle(look)), animate: true })
     v.stack("props", around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
-            let _ = v.paint_text(label, mark_at(0.0, w, theme.TextSize { size: look.text.small.size, line: BUTTON }, rgb(c.muted), .Body))
+            write_line(mut v, label, mark_at(0.0, w, theme.TextSize { size: look.text.small.size, line: BUTTON }, rgb(c.muted), .Body))
             if n == 0 { v.on_click(.Ask { question: .NewProperty }) } else { v.on_click(.Props) }
         }
     }
@@ -71,7 +71,7 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
     let room = row.w - named
     v.stack("p$i", around(row)) { mut v =>
         v.stack("on", within(row, style)) { mut v =>
-            let _ = v.paint_text(p.name, mark_at(0.0, named - 12.0, size, rgb(c.muted), .Body))
+            write_line(mut v, p.name, mark_at(0.0, named - 12.0, size, rgb(c.muted), .Body))
             match p.value {
                 .YesNo { on } => {
                     let side = size.size * 0.95
@@ -81,7 +81,7 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
                             fill: if on { rgb(c.blue) } else { ui.Color.clear() }
                             border_color: rgb(if on { c.blue } else { c.strong_rule })
                     })
-                    if on { let _ = v.paint_text("✓", ui.PaintText { at: box, color: rgb(c.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) }) }
+                    if on { write_line(mut v, "✓", ui.PaintText { at: box, color: rgb(c.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) }) }
                 }
                 .List { items } => {
                     let left = x
@@ -89,16 +89,16 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
                         let w = width_of(t, size.size, s) + 16.0
                         // What does not fit is cut off with a sign.
                         if left + w > x + room {
-                            let _ = v.paint_text("…", mark_at(left, 20.0, size, rgb(c.muted), .Body))
+                            write_line(mut v, "…", mark_at(left, 20.0, size, rgb(c.muted), .Body))
                             break
                         }
                         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y: sp.tight, w, h: size.line - 2.0 * sp.tight }, fill: rgb(c.panel), radius: sp.row_corner })
-                        let _ = v.paint_text(t, mark_at(left + 8.0, w - 8.0, size, rgb(c.text), .Body))
+                        write_line(mut v, t, mark_at(left + 8.0, w - 8.0, size, rgb(c.text), .Body))
                         left += w + 6.0
                     }
                 }
-                .Raw { .. } => { let _ = v.paint_text(p.value.shown(), mark_at(x, room, theme.TextSize { size: size.size * look.text.inline_code, line: size.line }, rgb(c.muted), .Code)) }
-                _ => { let _ = v.paint_text(p.value.shown(), mark_at(x, room, size, rgb(c.text), .Body)) }
+                .Raw { .. } => { write_line(mut v, p.value.shown(), mark_at(x, room, theme.TextSize { size: size.size * look.text.inline_code, line: size.line }, rgb(c.muted), .Code)) }
+                _ => { write_line(mut v, p.value.shown(), mark_at(x, room, size, rgb(c.text), .Body)) }
             }
             if may {
                 if p.value is .YesNo { on } { v.on_click(.Edit { op: .SetProp { at: i, name: p.name.clone(), text: if on { "false" } else { "true" } } }) }
@@ -111,7 +111,7 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
         let quiet = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(c.panel)) })
         v.stack("d$i", around(place)) { mut v =>
             v.stack("on", within(place, quiet)) { mut v =>
-                let _ = v.paint_text("×", mark_at(9.0, DROP, size, rgb(c.muted), .Body))
+                write_line(mut v, "×", mark_at(9.0, DROP, size, rgb(c.muted), .Body))
                 v.on_click(.Edit { op: .DropProp { at: i, name: p.name.clone() } })
             }
         }

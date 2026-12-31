@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Checks that every text of the app can be translated: each `tr(…, "text")` has its line in every table of lib/words, no
+table has a line that is not used, and the `{}` in both agree. `--list` prints what the app says."""
+import glob, re, sys
+
+used = {}
+for path in sorted(glob.glob("app/**/*.blood", recursive=True)):
+    if path.endswith("_tests.blood"):
+        continue
+    for number, line in enumerate(open(path, encoding="utf-8"), 1):
+        for call in re.finditer(r'\btr\(', line):
+            # All texts inside this call, up to its parts: `tr(look, if a { "x" } else { "y" }, [parts])`.
+            rest = line[call.end():]
+            head = re.match(r'(?:[\w.]+), (?:"((?:[^"\\]|\\.)*)"|(if .*?|match .*?)(?:, \[|\)$|\)))', rest)
+            if not head:
+                continue
+            for text in [head[1]] if head[1] is not None else re.findall(r'"((?:[^"\\]|\\.)*)"', head[2]):
+                used.setdefault(text, f"{path}:{number}")
+# Texts that are looked up through a value, not written in the call.
+for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} matches", "You", "An agent", "The file", "Type a name.", "This name cannot be used."]:
+    used.setdefault(text, "by value")
+if "--list" in sys.argv:
+    print("\n".join(used))
+    sys.exit(0)
+
+bad = []
+for path in sorted(glob.glob("lib/words/??.blood")):
+    table = dict(re.findall(r'^    \("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\),?$', open(path, encoding="utf-8").read(), re.M))
+    bad += [f"{path}: missing: {t}   ({where})" for t, where in used.items() if t not in table]
+    bad += [f"{path}: not used any more: {t}" for t in table if t not in used]
+    bad += [f"{path}: other number of {{}}: {t}" for t, said in table.items() if t.count("{}") != said.count("{}")]
+print("\n".join(bad) or f"ok: {len(used)} texts have a translation")
+sys.exit(1 if bad else 0)

@@ -18,6 +18,11 @@ paths:
 - **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
   after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
   a note once, in small letters; `Doc.text()` puts the large ones back.
+- **Words on screen:** every text of the app goes through `tr(look, "English text", [parts])`; its Bengali line is in `lib/words/bn.blood`, and
+  `tools/words.py` (part of `just check`) says what is missing. Never put anything from a note or a file name through it. Agents and the terminal
+  get English. `--language bengali` draws a picture that way.
+- **Every script:** paint text with `write_line`, never `v.paint_text`, or other scripts show as empty squares. A text box takes `field_font`.
+  Whatever may come on screen counts in `State.scripts_on_show`, so that `ready` loads its font.
 - Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.
 - **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same
   `Msg`. `app/quick_open.blood` is one box for notes, commands and tags; `app/peek.blood` shows the note behind a link and needs `run_peek` in both window loops.

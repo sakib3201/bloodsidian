@@ -135,17 +135,17 @@ fn State.answer(mut s: State) -> bool {
     }
     if q is .Number { path, nth, name } {
         if s.take_number(path, nth, name, s.ask.text) { return true }
-        s.ask.trouble = "This is not a number."
+        s.ask.trouble = tr(s.look, "This is not a number.")
         return false
     }
     match path_from(s.ask.text) {
         .Err(why) => {
-            s.ask.trouble = why
+            s.ask.trouble = tr(s.look, why)
             false
         }
         .Ok(to) => {
             if s.tree.find(to) is .Some(_) && !(q is .Rename { path } && path == to) {
-                s.ask.trouble = "There is already a note with this name."
+                s.ask.trouble = tr(s.look, "There is already a note with this name.")
                 return false
             }
             match q {
@@ -171,7 +171,7 @@ priv fn State.text_from(mut s: State, template: str, path: str) -> str needs { v
     match vault.read_note(s.lib.root, from) {
         .Ok(src) => note.fill_template(src, note.Filling { title: file_title(path), seconds: local_seconds(), date: s.vault.date.clone(), time: s.vault.time.clone() })
         .Err(_) => {
-            s.notice = "The template ${file_title(from)} cannot be read, so the note is empty."
+            s.notice = tr(s.look, "The template {} cannot be read, so the note is empty.", ["${file_title(from)}"])
             ""
         }
     }
@@ -187,7 +187,7 @@ priv fn State.open_diary(mut s: State, week: bool) -> bool needs { save.Notes, v
         return false
     }
     if !s.may_edit {
-        s.notice = "There is no note ${file_title(path)} yet, and this vault is open for reading only."
+        s.notice = tr(s.look, "There is no note {} yet, and this vault is open for reading only.", ["${file_title(path)}"])
         return false
     }
     let _ = save.Notes.folder(std.path.parent(path) ?? "")
@@ -195,7 +195,7 @@ priv fn State.open_diary(mut s: State, week: bool) -> bool needs { save.Notes, v
     // Another program may have made it just now.
     let there = outcome is .Failed { why } && why.contains("exists")
     if !(outcome is .Done) && !there {
-        s.say_failed("Cannot make this note", outcome)
+        s.say_failed(tr(s.look, "Cannot make this note"), outcome)
         return false
     }
     s.refresh(vault.list_all(s.lib.root))
@@ -208,7 +208,7 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
     let folder = s.vault.picture_folder(path)
     let made = save.Notes.folder(folder)
     if !(made is .Done) {
-        s.say_failed("Cannot save this picture", made)
+        s.say_failed(tr(s.look, "Cannot save this picture"), made)
         return false
     }
     let stem = "Pasted image ${note.date_text(local_seconds(), "YYYYMMDDHHmmss")}"
@@ -223,7 +223,7 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
             return true
         }
         if outcome is .Failed { why } && why.contains("exists") { continue }
-        s.say_failed("Cannot save this picture", outcome)
+        s.say_failed(tr(s.look, "Cannot save this picture"), outcome)
         return false
     }
     false
@@ -244,7 +244,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     s.refresh(vault.list_all(s.lib.root))
                     s.open(path, "", false)
                     s.add_op(.Begin)
-                } else { s.say_failed("Cannot make this note", outcome) }
+                } else { s.say_failed(tr(s.look, "Cannot make this note"), outcome) }
             }
             .Rename { from, to, undo } => { if s.rename_note(from, to, undo) { changed = true } }
             .Diary { week } => { if s.open_diary(week) { changed = true } }
@@ -255,7 +255,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     continue
                 }
                 if !s.is_settled(path) {
-                    s.notice = "This note has changes that are not saved yet, so it was not deleted."
+                    s.notice = tr(s.look, "This note has changes that are not saved yet, so it was not deleted.")
                     continue
                 }
                 let outcome = save.Notes.trash(path)
@@ -263,8 +263,8 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     changed = true
                     s.forget(path)
                     s.refresh(vault.list_all(s.lib.root))
-                    s.notice = "${file_title(path)} was deleted. Ctrl+Shift+Y and then Deleted notes brings it back."
-                } else { s.say_failed("Cannot delete this note", outcome) }
+                    s.notice = tr(s.look, "{} was deleted. Ctrl+Shift+Y and then Deleted notes brings it back.", [file_title(path)])
+                } else { s.say_failed(tr(s.look, "Cannot delete this note"), outcome) }
             }
             .Versions => {
                 s.read_versions()
@@ -290,7 +290,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 } else if outcome is .Failed { why } && why.contains("exists") {
                     // It came back in the meantime; the next look at the disk compares the two.
                     if vault.read_note(s.lib.root, path) is .Ok(now) { let _ = s.drafts[i].hear(.Some(now)) }
-                } else { s.say_failed("Cannot write this note", outcome) }
+                } else { s.say_failed(tr(s.look, "Cannot write this note"), outcome) }
             }
         }
     }
@@ -321,12 +321,12 @@ priv fn State.take_theirs(mut s: State, path: str, beside: bool) -> bool needs {
     let .Some(c) = s.drafts[i].clash.clone() else { return false }
     let mine = s.drafts[i].doc.to_str()
     if beside {
-        if spare_copy(path, mine) is .Some(copy) { s.notice = "Your version is now the note ${file_title(copy)}." } else {
-            s.notice = "Cannot make a second note, so nothing was changed."
+        if spare_copy(path, mine) is .Some(copy) { s.notice = tr(s.look, "Your version is now the note {}.", ["${file_title(copy)}"]) } else {
+            s.notice = tr(s.look, "Cannot make a second note, so nothing was changed.")
             return false
         }
     } else if !(save.Notes.keep(path, mine) is .Done) {
-        s.notice = "Cannot back up your version, so nothing was changed."
+        s.notice = tr(s.look, "Cannot back up your version, so nothing was changed.")
         return false
     }
     match c.theirs {
@@ -400,9 +400,9 @@ priv fn State.close_tabs(mut s: State, path: str) {
 priv fn State.prop_hint(s: State, at: u64) -> str {
     let p = s.pane.reader.props.get_view(at) ?? return ""
     match p.value {
-        .Date { .. } => "A date looks like 2026-12-31. Enter saves it."
-        .List { .. } => "Put commas between the items. Enter saves them."
-        _ => "Enter saves it. Nothing else in the note changes."
+        .Date { .. } => tr(s.look, "A date looks like 2026-12-31. Enter saves it.")
+        .List { .. } => tr(s.look, "Put commas between the items. Enter saves them.")
+        _ => tr(s.look, "Enter saves it. Nothing else in the note changes.")
     }
 }
 
@@ -440,9 +440,9 @@ priv fn draw_wanted(w: Wanted, room: f32, kind: Type, look: theme.Theme, mut v: 
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 8.0, y: 0.0, w: room + 8.0, h: (shown + if more { 1 } else { 0 }).to_f32() * size.line + 8.0 }, fill: rgb(c.code_ground), radius: look.space.corner })
         for i in 0..=shown {
             if i == shown && !more { break }
-            let text = if i == shown { "… ${lines.len() - most} more lines, all in the note" } else { lines[i].clone() }
+            let text = if i == shown { tr(look, "… {} more lines, all in the note", ["${lines.len() - most}"]) } else { lines[i].clone() }
             let mark = mark_at(16.0, room - 8.0, size, rgb(if i == shown || i < head { c.muted } else { c.text }), .Code)
-            let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { y: 4.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
+            write_line(mut v, text, ui.PaintText { at: ui.Rect { y: 4.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
         }
     }
 }
@@ -462,8 +462,8 @@ priv fn draw_kinds(s: State, room: f32, mut v: ui.View<Msg>) {
         let on = i == s.ask.kind
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: if on { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
         v.stack("k$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
-            let name = if i == 0 { "No template" } else { file_title(s.ask.kinds[i]) }
-            let _ = v.paint_text(name, mark_at(12.0, room, size, rgb(if i == 0 { c.muted } else { c.text }), .Body))
+            let name = if i == 0 { tr(look, "No template") } else { file_title(s.ask.kinds[i]) }
+            write_line(mut v, name, mark_at(12.0, room, size, rgb(if i == 0 { c.muted } else { c.text }), .Body))
             v.on_click(.AskPick { at: i })
         }
     }
@@ -481,13 +481,13 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true
     })
     let (title, hint) = match q {
-        .New => ("New note", if s.ask.kinds.is_empty() { "Enter makes the note. A folder in front, such as Projects/Name, puts it there." } else { "Enter makes the note. The arrow keys choose a template." })
-        .Rename { .. } => ("Rename or move", s.rename_hint())
-        .NewProperty => ("Add a property", "A name, a colon and a value, such as status: seed. Enter adds it.")
-        .Delete { path } => ("Delete ${file_title(path)}?", "Enter moves it to the folder .trash in the vault. Escape keeps it.")
-        .Property { at, name } => ("Change $name", s.prop_hint(at))
-        .Run { .. } => ("Run this code?", "Enter runs it, Escape does not. This note asks again only for new or changed code.")
-        .Number { name, .. } => (name.clone(), "Enter takes the number. It is not written into the note.")
+        .New => (tr(look, "New note"), if s.ask.kinds.is_empty() { tr(look, "Enter makes the note. A folder in front, such as Projects/Name, puts it there.") } else { tr(look, "Enter makes the note. The arrow keys choose a template.") })
+        .Rename { .. } => (tr(look, "Rename or move"), s.rename_hint())
+        .NewProperty => (tr(look, "Add a property"), tr(look, "A name, a colon and a value, such as status: seed. Enter adds it."))
+        .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
+        .Property { at, name } => (tr(look, "Change {}", ["${name}"]), s.prop_hint(at))
+        .Run { .. } => (tr(look, "Run this code?"), tr(look, "Enter runs it, Escape does not. This note asks again only for new or changed code."))
+        .Number { name, .. } => (name.clone(), tr(look, "Enter takes the number. It is not written into the note."))
     }
     v.col("ask", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
         draw_keys(s, mut v)
@@ -497,7 +497,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
             v.stack("title", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                let _ = v.paint_text(title, mark_at(12.0, room, look.text.hit, rgb(c.text), .Bold))
+                write_line(mut v, title, mark_at(12.0, room, look.text.hit, rgb(c.text), .Bold))
             }
             let still = q is .Delete { .. } || q is .Run { .. }
             if q is .Run { wanted } { draw_wanted(wanted, room, s.kind, look, mut v) }
@@ -506,7 +506,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
                 if !still {
-                    v.field("field", "Name", s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .AskType { text } }
+                    v.field("field", tr(look, "Name"), s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(s.ask.text, tr(look, "Name"), size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)
                     v.on_key(.Up, ui.Mods {}, .AskStep { down: false })
@@ -516,7 +516,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             if !s.ask.kinds.is_empty() { draw_kinds(s, room, mut v) }
             v.stack("hint", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
                 let bad = !s.ask.trouble.is_empty()
-                let _ = v.paint_text(if bad { s.ask.trouble } else { hint }, mark_at(12.0, room, look.text.small, rgb(if bad { c.removed } else { c.muted }), .Body))
+                write_line(mut v, if bad { tr(look, s.ask.trouble) } else { hint }, mark_at(12.0, room, look.text.small, rgb(if bad { c.removed } else { c.muted }), .Body))
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }

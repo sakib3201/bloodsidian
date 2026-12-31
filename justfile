@@ -42,6 +42,7 @@ test:
 # Type check and lint everything we wrote, and check that only lib/save writes notes
 check:
     tools/write-places.sh
+    python3 tools/words.py
     blood check app/
     blood check mcp/
     blood lint app/ lib/ mcp/

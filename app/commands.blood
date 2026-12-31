@@ -7,35 +7,36 @@ pub struct Command { name: str, keys: str, msg: Msg }
 /// The commands that work now. A command of its own needs only a line here.
 fn State.commands(s: State) -> Vec<Command> {
     let out: Vec<Command> = [
-        Command { name: "Open a note", keys: "Ctrl+O", msg: .QuickOpen }
-        Command { name: "Search in all notes", keys: "Ctrl+Shift+F", msg: .FindOpen }
-        Command { name: "Find in this note", keys: "Ctrl+F", msg: .Here { act: .Open { replace: false } } }
-        Command { name: "Show all tags", keys: "Ctrl+T", msg: .Offer { what: .Tags } }
-        Command { name: "Show the graph", keys: "Ctrl+G", msg: .Graph { act: .Open } }
-        Command { name: "Today's note", keys: "Ctrl+D", msg: .Diary { week: false } }
-        Command { name: "This week's note", keys: "Ctrl+Shift+D", msg: .Diary { week: true } }
-        Command { name: "Show or hide the sidebar", keys: "Ctrl+\\", msg: .Sidebar }
-        Command { name: "Show or hide the sections", keys: "Ctrl+Shift+O", msg: .Sections }
-        Command { name: "Show or hide the properties", keys: "Ctrl+Shift+P", msg: .Props }
-        Command { name: "Two notes side by side, or one", keys: "Ctrl+Shift+\\", msg: .Split }
-        Command { name: "Change the look", keys: "Ctrl+Shift+L", msg: .Look { act: .Open } }
-        Command { name: "Turn movement off or on", keys: "Ctrl+Shift+M", msg: .Motion }
+        Command { name: tr(s.look, "Open a note"), keys: "Ctrl+O", msg: .QuickOpen }
+        Command { name: tr(s.look, "Search in all notes"), keys: "Ctrl+Shift+F", msg: .FindOpen }
+        Command { name: tr(s.look, "Find in this note"), keys: "Ctrl+F", msg: .Here { act: .Open { replace: false } } }
+        Command { name: tr(s.look, "Show all tags"), keys: "Ctrl+T", msg: .Offer { what: .Tags } }
+        Command { name: tr(s.look, "Show the graph"), keys: "Ctrl+G", msg: .Graph { act: .Open } }
+        Command { name: tr(s.look, "Today's note"), keys: "Ctrl+D", msg: .Diary { week: false } }
+        Command { name: tr(s.look, "This week's note"), keys: "Ctrl+Shift+D", msg: .Diary { week: true } }
+        Command { name: tr(s.look, "Show or hide the sidebar"), keys: "Ctrl+\\", msg: .Sidebar }
+        Command { name: tr(s.look, "Show or hide the sections"), keys: "Ctrl+Shift+O", msg: .Sections }
+        Command { name: tr(s.look, "Show or hide the properties"), keys: "Ctrl+Shift+P", msg: .Props }
+        Command { name: tr(s.look, "Two notes side by side, or one"), keys: "Ctrl+Shift+\\", msg: .Split }
+        Command { name: tr(s.look, "Change the look"), keys: "Ctrl+Shift+L", msg: .Look { act: .Open } }
+        Command { name: tr(s.look, "Use the app in Bengali"), keys: "", msg: .Language }
+        Command { name: tr(s.look, "Turn movement off or on"), keys: "Ctrl+Shift+M", msg: .Motion }
     ]
-    if !s.in_page { out.push(Command { name: "Git changes", keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
-    if !s.closed.is_empty() { out.push(Command { name: "Reopen the closed tab", keys: "Ctrl+Shift+T", msg: .Reopen }) }
-    if s.may_edit { out.push(Command { name: "New note", keys: "Ctrl+N", msg: .Ask { question: .New } }) }
+    if !s.in_page { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
+    if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
+    if s.may_edit { out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } }) }
     let here = s.path()
     if here.is_empty() || s.pane.reader.page.path != here { return out }
-    out.push(Command { name: "What links to this note", keys: "Ctrl+Shift+B", msg: .Backlinks })
-    out.push(Command { name: if s.marks.contains(here) { "Take this note out of the bookmarks" } else { "Bookmark this note" }, keys: "Ctrl+Shift+K", msg: .Bookmark })
-    out.push(Command { name: "Older versions of this note", keys: "Ctrl+Shift+Y", msg: .Past { act: .Open } })
-    out.push(Command { name: "Show step by step", keys: "F5", msg: .Reveal { act: .Toggle } })
-    out.push(Command { name: "Close this tab", keys: "Ctrl+W", msg: .CloseTab })
+    out.push(Command { name: tr(s.look, "What links to this note"), keys: "Ctrl+Shift+B", msg: .Backlinks })
+    out.push(Command { name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: "Ctrl+Shift+K", msg: .Bookmark })
+    out.push(Command { name: tr(s.look, "Older versions of this note"), keys: "Ctrl+Shift+Y", msg: .Past { act: .Open } })
+    out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
+    out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
     if s.may_edit {
-        out.push(Command { name: "Edit this note", keys: "Ctrl+E", msg: .Begin })
-        out.push(Command { name: "Find and replace in this note", keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })
-        out.push(Command { name: "Rename or move this note", keys: "F2", msg: .Ask { question: .Rename { path: here.clone() } } })
-        out.push(Command { name: "Delete this note", keys: "Delete", msg: .Ask { question: .Delete { path: here } } })
+        out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
+        out.push(Command { name: tr(s.look, "Find and replace in this note"), keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })
+        out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "F2", msg: .Ask { question: .Rename { path: here.clone() } } })
+        out.push(Command { name: tr(s.look, "Delete this note"), keys: tr(s.look, "Delete"), msg: .Ask { question: .Delete { path: here } } })
     }
     out
 }

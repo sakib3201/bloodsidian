@@ -13,6 +13,9 @@ paths:
   named shapes. `app/blocks/shapes.blood` alone paints it. Keep shape names stable: S8 animates by them. What cannot be
   drawn returns a `Trouble` with a line number, never a half picture. `--show large|told` draws an enlarged picture or a
   chart's numbers; `just open-all` counts what is drawn per kind.
+- **Scripts and directions:** `lib/rich/scripts.blood` says which script a letter belongs to and where a line may break; `rich.blood` cuts a line into
+  runs by script and direction. A `Run`'s bytes are in reading order and its place on the line is not, so ask `spans`, `point_of` and
+  `byte_near` instead of counting along. Look at `Many languages.md` after changes there.
 - **Movement:** state changes at once and only the picture follows; `app/player.blood` holds all of it. `lib/motion_steps` is
   the clock for steps, `lib/draw/tween.blood` what lies between two pictures. `Pictures.still` turns everything off.
   Panels fade with `State.risen`, never with `fade_enter`: Blood gives no keyboard to what is not visible yet.

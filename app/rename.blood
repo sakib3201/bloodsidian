@@ -39,12 +39,17 @@ pub fn State.run_ask(mut s: State) -> bool needs { vault.Files } {
     true
 }
 
-fn count_of(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+/// A number with its word, such as `1 note` or `3 notes`. `what` is `note`, `link` or `match`.
+fn count_of(look: theme.Theme, n: u64, what: str) -> str {
+    let one = n == 1
+    let words = match what { "note" => if one { "{} note" } else { "{} notes" }, "link" => if one { "{} link" } else { "{} links" }, _ => if one { "{} match" } else { "{} matches" } }
+    tr(look, words, ["$n"])
+}
 
 /// What the box says about the links.
 fn State.rename_hint(s: State) -> str {
-    let .Some((links, notes)) = s.ask.links else { return "Looking for links to this note…" }
-    if links == 0 { "No link has to change. A folder in front moves the note there." } else { "Changes ${count_of(links, "link")} in ${count_of(notes, "note")}. A folder in front moves the note there." }
+    let .Some((links, notes)) = s.ask.links else { return tr(s.look, "Looking for links to this note…") }
+    if links == 0 { tr(s.look, "No link has to change. A folder in front moves the note there.") } else { tr(s.look, "Changes {} in {}. A folder in front moves the note there.", [count_of(s.look, links, "link"), count_of(s.look, notes, "note")]) }
 }
 
 /// Renames a note and changes the links. With `undo`, the notes in it get their old text back if they were not changed since.
@@ -55,7 +60,7 @@ fn State.rename_note(mut s: State, from: str, to: str, undo: Vec<Followed>) -> b
         return false
     }
     if !s.is_settled(from) {
-        s.notice = "This note has changes that are not saved yet, so it keeps its name."
+        s.notice = tr(s.look, "This note has changes that are not saved yet, so it keeps its name.")
         return false
     }
     s.find.used = s.now
@@ -66,7 +71,7 @@ fn State.rename_note(mut s: State, from: str, to: str, undo: Vec<Followed>) -> b
     for u in undo { if !who.contains(u.path) { who.push(u.path.clone()) } }
     let outcome = save.Notes.rename(from, to)
     if !(outcome is .Done) {
-        s.say_failed("Cannot rename this note", outcome)
+        s.say_failed(tr(s.look, "Cannot rename this note"), outcome)
         return false
     }
     s.moved(from, to)
@@ -89,9 +94,9 @@ fn State.rename_note(mut s: State, from: str, to: str, undo: Vec<Followed>) -> b
     s.heard(touched)
     s.refresh(vault.list_all(s.lib.root))
     let told = if undo.is_empty() {
-        if links == 0 { "Renamed to ${file_title(to)}. Ctrl+Z takes it back." } else { "Renamed to ${file_title(to)}, and changed ${count_of(links, "link")} in ${count_of(done.len(), "note")}. Ctrl+Z takes it back." }
-    } else { "The note is called ${file_title(to)} again, and its links are back." }
-    s.notice = if missed.is_empty() { told } else { "$told These notes could not be changed: ${std.text.join(missed, ", ")}." }
+        if links == 0 { tr(s.look, "Renamed to {}. Ctrl+Z takes it back.", ["${file_title(to)}"]) } else { tr(s.look, "Renamed to {}, and changed {} in {}. Ctrl+Z takes it back.", ["${file_title(to)}", count_of(s.look, links, "link"), count_of(s.look, done.len(), "note")]) }
+    } else { tr(s.look, "The note is called {} again, and its links are back.", ["${file_title(to)}"]) }
+    s.notice = if missed.is_empty() { told } else { "$told ${tr(s.look, "These notes could not be changed: {}.", [std.text.join(missed, ", ")])}" }
     s.renamed = if undo.is_empty() { .Some(Renamed { from: from.clone(), to: to.clone(), notes: move done }) } else { .None }
     true
 }

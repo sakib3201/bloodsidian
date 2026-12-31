@@ -1,0 +1,107 @@
+namespace rich
+
+priv fn wide(s: str, _size: f32, _face: Face) -> f32 { std.text.grapheme_count(s).to_f32() * 10.0 }
+
+priv fn laid(src: str, width: f32) -> (note.Text, Placed) {
+    let text = note.Text { plain: src.clone() }
+    let p = place(text, Setting { size: theme.TextSize { size: 20.0, line: 30.0 } }, width, Advances.fixed(0.5), [], stretch_of(src, 20.0, .Body, Advances.fixed(0.5), wide))
+    p.settle(text, wide)
+    (move text, move p)
+}
+
+/// What a person sees on a line, from left to right, one letter at a time as it stands in the text.
+priv fn seen(t: note.Text, p: Placed, line: u64) -> Vec<str> {
+    let (from, to) = p.runs_between(line, line + 1)
+    let runs: Vec<Run> = p.runs.slice(from, to)
+    runs.sort_by { a, b => std.Ord.cmp(a.order, b.order) }
+    [t.plain[r.start.to_u64()..r.end.to_u64()].clone() for r in runs]
+}
+
+priv fn part(s: str) -> Vec<(str, u64)> { [(s[a..z].clone(), n) for (a, z, n) in parts_of(s)] }
+
+test "text is cut where the writing system changes" {
+    assert part("plain, é and Ж") == [("plain, é and Ж", 0u64)]
+    assert part("আজ আকাশ।") == [("আজ আকাশ।", 7u64)]
+    assert part("a বাংলা b") == [("a ", 0u64), ("বাংলা ", 7u64), ("b", 0u64)]
+    assert part("日本語とخط") == [("日本語と", 1u64), ("خط", 2u64)]
+    // Joined emoji stay whole.
+    assert part("👩‍🌾x") == [("👩‍🌾", 26u64), ("x", 0u64)]
+    assert part("🌱 in") == [("🌱", 26u64), (" in", 0u64)]
+    assert parts_of("").is_empty()
+    assert scripts_in("ü – “x”") == 0
+}
+
+test "the list of systems is in order" {
+    for i in 1..RANGES.len() { assert RANGES[i - 1].1 < RANGES[i].0 }
+    for n in 1..=SCRIPTS { assert !script(n).normal.is_empty() && !script(n).bold.is_empty() }
+}
+
+test "text from right to left keeps words and numbers inside readable" {
+    let (t, p) = laid("אב 12 Go ג", 400.0)
+    assert p.rtl && p.mixed
+    assert seen(t, p, 0) == ["ג", " ", "Go", " ", "12", "אב "]
+    // The first letter is on the right.
+    assert p.point_of(t.plain, 0, wide) == (100.0, 0)
+    assert p.byte_near(t.plain, 99.0, 0, wide) == 0
+    // An English line with a Hebrew word starts on the left.
+    let (t2, q) = laid("say אב now", 400.0)
+    assert !q.rtl && seen(t2, q, 0) == ["say ", "אב", " ", "now"]
+}
+
+test "brackets turn around with the text" {
+    let (t, p) = laid("א (ב) ג", 400.0)
+    let all = ""
+    for r in p.runs { if r.script == 0 { all.push(r.shown(t.plain)) } }
+    assert all == ") ("
+}
+
+test "every place in mixed text is found again" {
+    for src in ["say אב now", "אב 12 Go ג", "আজ x বাংলা", "日本語 and ก็ดี", "a (א) b"] {
+        let (t, p) = laid(src, 400.0)
+        let at: u64 = 0
+        assert !src.is_empty() && p.lines == 1
+        while at < src.len() {
+            let next = std.text.next_grapheme(src, at)
+            // The middle of each letter lies between its two sides, so one of them is nearest.
+            let spans = p.spans(src, at, next, 0, wide)
+            assert spans.len() == 1 && spans[0].1 == 10.0
+            let near = p.byte_near(src, spans[0].0 + 4.0, 0, wide)
+            assert (near == at) != (near == next)
+            at = next
+        }
+    }
+}
+
+test "chosen text in two directions is shown in parts" {
+    let (t, p) = laid("ab אבג", 400.0)
+    // From the b to after the first Hebrew letter, which stands on the far right.
+    assert p.spans(t.plain, 1, 5, 0, wide) == [(10.0, 20.0), (50.0, 10.0)]
+}
+
+test "Chinese and Japanese break inside, but not before a full stop" {
+    let (t, p) = laid("日本語、文。字", 30.0)
+    let lines = [t.plain[r.start.to_u64()..r.end.to_u64()].clone() for r in p.runs]
+    dbg(lines.clone())
+    assert lines == ["日本", "語、", "文。字"]
+    for r in p.runs { assert !NOT_FIRST.contains(t.plain[r.start.to_u64()..std.text.next_grapheme(t.plain, r.start.to_u64())]) }
+    // English in between stays whole.
+    let (t2, q) = laid("日本 word 語", 60.0)
+    let joined = ""
+    for r in q.runs { joined.push(t2.plain[r.start.to_u64()..r.end.to_u64()]) }
+    assert joined.contains("word")
+}
+
+test "random mixed text loses no letter" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let all = ["a", " ", "ক্ষু", "א", "ب", "日", "。", "ก็", "1", "(", ")", "👩‍🌾", "é", ".", "한"]
+    let src = "x"
+    for _ in 0..60 { src.push(all[rng.below(all.len())]) }
+    let (t, p) = laid(src, 90.0)
+    let at: u64 = 0
+    for r in p.runs {
+        // Only spaces at the end of a line may be left out.
+        assert t.plain[at..r.start.to_u64()].trim_view().is_empty()
+        at = r.end.to_u64()
+    }
+    assert t.plain[at..].trim_view().is_empty()
+}

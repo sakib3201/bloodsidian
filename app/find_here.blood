@@ -103,7 +103,7 @@ fn State.act_on_here(mut s: State, act: HereAct) -> bool {
             if !s.may_edit || s.here.hits.is_empty() { return false }
             let n = s.here.hits.len()
             s.replace_here([index.Edit { from: h.0, to: h.1, text: s.here.with.clone() } for h in s.here.hits])
-            s.here.said = "Replaced ${count_of(n, "match").replace("matchs", "matches")}. Ctrl+Z takes it back."
+            s.here.said = tr(s.look, "Replaced {}. Ctrl+Z takes it back.", [count_of(s.look, n, "match")])
         }
         .Close => {
             s.here.on = false
@@ -179,11 +179,11 @@ fn State.mark_here(mut s: State) needs { Ruler } {
     s.pane.reader.near = move kept
 }
 
-priv fn Here.count(h: Here) -> str {
+priv fn Here.count(h: Here, look: theme.Theme) -> str {
     if !h.said.is_empty() { return h.said.clone() }
     if h.text.is_empty() { return "" }
-    if h.hits.is_empty() { return "Not found" }
-    "${h.at + 1} of ${h.hits.len()}"
+    if h.hits.is_empty() { return tr(look, "Not found") }
+    tr(look, "{} of {}", ["${h.at + 1}", "${h.hits.len()}"])
 }
 
 /// How wide the bar is, and one button in it.
@@ -203,11 +203,11 @@ pub fn draw_here(s: State, h: Here, mut v: ui.View<Msg>) {
         let style = v.style(ui.Style { radius: sp.row_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule)), pad: ui.Insets { top: sp.tight, bottom: sp.tight, left: 2.0 } })
         v.col("box", within(at, style)) { mut v =>
             v.row("find", ui.Box { h: .Fixed(line) }) { mut v =>
-                bar_field(look, "Find in this note", h.text, w - 3.0 * BAR_BUTTON - 98.0, mut v, { move text => .Here { act: .Type { text } } }, .Here { act: .Step { back: false } }, .Here { act: .Step { back: true } })
-                let told = h.count()
+                bar_field(look, tr(look, "Find in this note"), h.text, w - 3.0 * BAR_BUTTON - 98.0, mut v, { move text => .Here { act: .Type { text } } }, .Here { act: .Step { back: false } }, .Here { act: .Step { back: true } })
+                let told = h.count(look)
                 let long = !h.said.is_empty()
                 v.stack("count", ui.Box { w: .Fixed(96.0), h: .Fill }) { mut v =>
-                    if !long { let _ = v.paint_text(told, mark_to(0.0, 88.0, theme.TextSize { size: look.text.small.size, line }, rgb(if h.hits.is_empty() { c.removed } else { c.muted }), .Body, .Right)) }
+                    if !long { write_line(mut v, told, mark_to(0.0, 88.0, theme.TextSize { size: look.text.small.size, line }, rgb(if h.hits.is_empty() { c.removed } else { c.muted }), .Body, .Right)) }
                 }
                 bar_button("back", "‹", BAR_BUTTON, look, mut v, .Here { act: .Step { back: true } })
                 bar_button("on", "›", BAR_BUTTON, look, mut v, .Here { act: .Step { back: false } })
@@ -215,9 +215,9 @@ pub fn draw_here(s: State, h: Here, mut v: ui.View<Msg>) {
             }
             if h.replace {
                 v.row("with", ui.Box { h: .Fixed(line) }) { mut v =>
-                    bar_field(look, "Replace with", h.with, w - 3.0 * BAR_BUTTON - 98.0, mut v, { move text => .Here { act: .With { text } } }, .Here { act: .One }, .Here { act: .All })
-                    bar_button("one", "Replace", 96.0, look, mut v, .Here { act: .One })
-                    bar_button("all", "All", 3.0 * BAR_BUTTON, look, mut v, .Here { act: .All })
+                    bar_field(look, tr(look, "Replace with"), h.with, w - 3.0 * BAR_BUTTON - 98.0, mut v, { move text => .Here { act: .With { text } } }, .Here { act: .One }, .Here { act: .All })
+                    bar_button("one", tr(look, "Replace"), 96.0, look, mut v, .Here { act: .One })
+                    bar_button("all", tr(look, "All"), 3.0 * BAR_BUTTON, look, mut v, .Here { act: .All })
                 }
             }
         }
@@ -231,7 +231,7 @@ priv fn bar_field(look: theme.Theme, name: str, text: str, w: f32, mut v: ui.Vie
     let size = look.text.hit
     let h = size.size * 1.5
     v.stack("input", ui.Box { w: .Fixed(w), h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-        v.field("field", name, text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }, change)
+        v.field("field", name, text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(text, name, size.size)), style: ink }, change)
         v.on_key(.Enter, ui.Mods {}, move enter)
         v.on_key(.Enter, ui.Mods { shift: true }, move other)
         v.on_key(.Escape, ui.Mods {}, .Here { act: .Close })
@@ -244,7 +244,7 @@ priv fn bar_button(key: str, label: str, w: f32, look: theme.Theme, mut v: ui.Vi
     let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.chosen)) })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fill, style }) { mut v =>
         let mark = mark_at(0.0, w, size, rgb(c.link), .Body)
-        let _ = v.paint_text(label, ui.PaintText { font: ui.Font.aligned(size.size, slot(.Body), .Center), ..mark })
+        write_line(mut v, label, ui.PaintText { font: ui.Font.aligned(size.size, slot(.Body), .Center), ..mark })
         v.on_click(move msg)
     }
 }

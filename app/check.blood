@@ -42,7 +42,7 @@ priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
         let cpu_from = cpu_ns()
         let from = std.perf.now_ns()
         w.input_with(mut s, .Wheel { x: s.width - 100.0, y: 300.0, dy: script(f) }, draw, update)
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         let kind = w.step_host_with(s, mut sh, draw)
         built.push(std.perf.now_ns() - from)
         let _ = sh.present_offscreen(mut w, kind, false)
@@ -55,13 +55,13 @@ priv fn time_scroll(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
 /// Times typing in the middle of the open note. Nothing is saved, because only the window loop saves.
 priv fn time_typing(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, std.sys.Stdio, vault.Files } {
     let _ = s.pane.reader.list.scroll_to(s.pane.reader.list.rows.total() / 2)
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     w.invalidate()
     let _ = w.step_host_with(s, mut sh, draw)
     let (x, y) = (s.side_width() + s.look.space.side + 40.0, s.height / 2.0)
     w.input_with(mut s, .Down { x, y }, draw, update)
     w.input_with(mut s, .Up { x, y }, draw, update)
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     let _ = w.step_host_with(s, mut sh, draw)
     if !s.pane.editing {
         say("typing: the click did not reach the text")
@@ -74,7 +74,7 @@ priv fn time_typing(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs
         else if n % 7 == 6 { w.input_with(mut s, .Key { key: .Down }, draw, update) }
         else if n % 5 == 4 { w.input_with(mut s, .Key { key: .Backspace }, draw, update) }
         else { w.input_with(mut s, .Commit { text: "a" }, draw, update) }
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         let kind = w.step_host_with(s, mut sh, draw)
         times.push(std.perf.now_ns() - from)
         let _ = sh.present_offscreen(mut w, kind, false)
@@ -90,17 +90,17 @@ priv fn try_sides(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool
         if step == 1 { s.split() } else if step == 2 { s.turn_to(false) }
         s.stop_writing()
         for _ in 0..2 {
-            let _ = ready(mut s, sh)
+            let _ = ready(mut s, mut sh)
             w.invalidate()
             let _ = w.step_host_with(s, mut sh, draw)
         }
         w.input_with(mut s, .Key { key: .Char { ch: 'e' }, mods: ui.Mods { cmd: true } }, draw, update)
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         w.invalidate()
         let _ = w.step_host_with(s, mut sh, draw)
         let word = "side$step"
         w.input_with(mut s, .Commit { text: word.clone() }, draw, update)
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         let there = s.open_draft() is .Some(i) && s.drafts[i].doc.to_str().contains(word)
         if !there {
             say("FAILED: typing did not reach side $step")
@@ -234,7 +234,7 @@ pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
         s.pane.wanted = .Some(Goal { path: s.tree.entries[i].path.clone() })
         // From the click until the frame is ready for the graphics card.
         let click = std.perf.now_ns()
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         w.invalidate()
         let kind = w.step_host_with(s, mut sh, draw)
         times.push(Timing { entry: i, ns: std.perf.now_ns() - click })
@@ -288,7 +288,7 @@ pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
     for t in times[0..std.num.min(times.len(), 5)] { say("  ${ms(t.ns)}  ${s.tree.entries[t.entry].path}") }
     let target = if args.note.is_empty() { s.tree.entries[longest].path.clone() } else { args.note.clone() }
     s.pane.wanted = .Some(Goal { path: target.clone() })
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     say("scrolling $target, ${s.pane.reader.rows.len()} rows")
     time_scroll(mut s, mut sh, mut w)
     time_graph(mut s, mut sh, mut w)
@@ -296,7 +296,7 @@ pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
         s.may_edit = true
         s.pane.reader = Reader.say("")
         s.open(target, "", true)
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         time_typing(mut s, mut sh, mut w)
         if !try_sides(mut s, mut sh, mut w) { return false }
     }

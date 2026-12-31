@@ -249,7 +249,8 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             let size = look.text.field
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                v.field("field", if f.about.is_empty() { "Search in all notes" } else { "What leads to ${file_title(f.about)}" }, f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .FindType { text } }
+                let empty = if f.about.is_empty() { tr(look, "Search in all notes") } else { tr(look, "What leads to {}", ["${file_title(f.about)}"]) }
+                v.field("field", empty, f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(f.text, empty, size.size)), style: ink }) { move text => .FindType { text } }
                 v.on_key(.Up, ui.Mods {}, .FindStep { down: false })
                 v.on_key(.Down, ui.Mods {}, .FindStep { down: true })
                 v.on_key(.Enter, ui.Mods {}, .FindEnter)
@@ -257,7 +258,7 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             }
             for i in f.top..std.num.min(f.top + s.find_rows(), f.rows.len()) { draw_found(s, f, i, inner, mut v) }
             v.stack("say", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
-                let _ = v.paint_text(f.summary(), mark_at(12.0, inner - 24.0, look.text.small, rgb(c.muted), .Body))
+                write_line(mut v, f.summary(look), mark_at(12.0, inner - 24.0, look.text.small, rgb(c.muted), .Body))
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.FindScroll { dy }), _ => .Pass } }
@@ -266,24 +267,24 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
 }
 
 /// The line under the results.
-priv fn Find.summary(f: Find) -> str {
+priv fn Find.summary(f: Find, look: theme.Theme) -> str {
     if !f.about.is_empty() {
-        if !f.unread.is_empty() { return "Reading the notes…" }
-        if f.hits.is_empty() { return if f.text.is_empty() { "No other note links to this one or names it." } else { "Nothing was found." } }
-        return "${count_of(f.linked, "note")} with a link, and ${count_of(f.hits.len() - f.linked, "note")} with only the name."
+        if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
+        if f.hits.is_empty() { return if f.text.is_empty() { tr(look, "No other note links to this one or names it.") } else { tr(look, "Nothing was found.") } }
+        return tr(look, "{} with a link, and {} with only the name.", [count_of(look, f.linked, "note"), count_of(look, f.hits.len() - f.linked, "note")])
     }
-    if index.read_query(f.text).is_empty() { return "Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down." }
-    if !f.unread.is_empty() { return "Reading the notes…" }
-    if f.hits.is_empty() { return "Nothing was found." }
+    if index.read_query(f.text).is_empty() { return tr(look, "Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down.") }
+    if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
+    if f.hits.is_empty() { return tr(look, "Nothing was found.") }
     let total: u64 = 0
     let most = false
     for h in f.hits {
         total += h.total
         if h.total >= index.COUNT_MAX { most = true }
     }
-    let notes = if f.hits.len() == 1 { "1 note" } else { "${f.hits.len()} notes" }
+    let notes = count_of(look, f.hits.len(), "note")
     if total == 0 { return "$notes." }
-    "${if most { "More than " } else { "" }}$total ${if total == 1 { "match" } else { "matches" }} in $notes."
+    tr(look, if most { "More than {} in {}." } else { "{} in {}." }, [count_of(look, total, "match"), notes])
 }
 
 priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
@@ -296,14 +297,14 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
     let small = theme.TextSize { size: look.text.small.size, line: size.line }
     if row.head {
         v.stack("r$i", ui.Box { h: .Fixed(size.line) }) { mut v =>
-            let _ = v.paint_text(if row.hit < f.linked { "Links to this note" } else { "Names this note without a link" }, mark_at(12.0, w - 24.0, small, rgb(c.muted), .Bold))
+            write_line(mut v, if row.hit < f.linked { tr(look, "Links to this note") } else { tr(look, "Names this note without a link") }, mark_at(12.0, w - 24.0, small, rgb(c.muted), .Bold))
         }
         return
     }
     v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
         if row.line is .Some(l) {
             let line = hit.lines[l].clone()
-            let _ = v.paint_text("${line.line}", mark_to(0.0, 52.0, small, rgb(c.muted), .Body, .Right))
+            write_line(mut v, "${line.line}", mark_to(0.0, 52.0, small, rgb(c.muted), .Body, .Right))
             if f.placed[i] is .Some(p) {
                 let x: f32 = 66.0
                 let (_, end) = p.runs_between(0, 1)
@@ -316,8 +317,8 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
             }
         } else {
             let folder = std.path.parent(hit.path) ?? ""
-            let _ = v.paint_text(file_title(hit.path), mark_at(12.0, w * 0.6, size, rgb(c.link), .Bold))
-            let _ = v.paint_text(folder, mark_to(w * 0.62, w * 0.38 - 12.0, small, rgb(c.muted), .Body, .Right))
+            write_line(mut v, file_title(hit.path), mark_at(12.0, w * 0.6, size, rgb(c.link), .Bold))
+            write_line(mut v, folder, mark_to(w * 0.62, w * 0.38 - 12.0, small, rgb(c.muted), .Body, .Right))
         }
         v.on_click(.FindPick { row: i })
     }

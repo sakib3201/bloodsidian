@@ -12,23 +12,117 @@ pub service Ruler {
 pub layer Ruler.Window(host: u64): Ruler needs { ui.WindowHost } {
     fn width(text: str, size: f32, face: rich.Face) -> f32 {
         let none: [u8] = text[0..0]
-        ui.WindowHost.measure_text(host, text, size, slot(face).to_u64(), none)
+        if rich.scripts_in(text) == 0 { return ui.WindowHost.measure_text(host, text, size, slot(face).to_u64(), none) }
+        let sum: f32 = 0.0
+        for (from, to, script) in rich.parts_of(text) { sum += ui.WindowHost.measure_text(host, text[from..to], size, slot_for(face, script).to_u64(), none) }
+        sum
     }
 }
 
 /// What the app knows about its fonts. `rise` moves a run so that all fonts on a line share a baseline.
 /// `kit` is what pictures are made with.
-pub struct Type { kit: draw.Kit, rise: Vec<f32> }
+/// `tried` has one bit for each writing system whose font was looked for, and `lacks` names those without one.
+/// `lift` is `rise` for their fonts, normal and bold. `lang` chooses the shape of Chinese, Japanese and Korean letters.
+pub struct Type { kit: draw.Kit, rise: Vec<f32>, tried: u64 = 0, lacks: Vec<str> = [], lift: Vec<f32> = [], lang: str = "" }
 
 pub fn slot(face: rich.Face) -> u8 { FIRST_FACE + face.index().to_u8() }
 
+/// The slot of the font that writes system `script`. The fonts of other systems come after the app's own.
+pub fn slot_for(face: rich.Face, script: u64) -> u8 {
+    if script == 0 { return slot(face) }
+    let bold = face is .Bold || face is .BoldItalic
+    FIRST_FACE + rich.FACES.to_u8() + (script * 2).to_u8() + (if bold { 1u8 } else { 0u8 })
+}
+
 pub fn font(face: rich.Face, size: f32) -> ui.Font { ui.Font.sized(size, slot(face)) }
+
+/// The font of a text box, which can have only one: that of the first other writing system in it, whose fonts mostly know Latin as
+/// well. An empty box shows `empty` instead.
+fn field_font(text: str, empty: str, size: f32) -> ui.Font {
+    let seen = rich.scripts_in(if text.is_empty() { empty } else { text })
+    for n in 1..rich.SCRIPTS { if seen & (1u64 << n) != 0 { return ui.Font.sized(size, slot_for(.Body, n)) } }
+    font(.Body, size)
+}
 
 /// How far down a run must move to sit on the baseline of `base` text on the same line.
 pub fn Type.drop(t: Type, base: rich.Face, base_size: f32, face: rich.Face, size: f32) -> f32 {
     t.rise[base.index()] * base_size - t.rise[face.index()] * size
 }
 
+/// The same for a run in another writing system.
+fn Type.drop_for(t: Type, base: rich.Face, base_size: f32, r: rich.Run) -> f32 {
+    if r.script == 0 { return t.drop(base, base_size, r.face, r.size) }
+    let at = slot_for(r.face, r.script.to_u64()).to_u64() - FIRST_FACE.to_u64() - rich.FACES
+    t.rise[base.index()] * base_size - (t.lift.get_cloned(at) ?? 0.36) * r.size
+}
+
+/// How high the box is for letters that reach further up and down than Latin ones, as in Bengali. There must not be room for
+/// two lines, or the text would stand at the top.
+fn roomy(line: f32, size: f32) -> f32 { std.num.max(line, size * 1.7) }
+
+/// A text of the app in the language it was set to. Each `{}` in it stands for one of `parts`. `english` is also the name of the
+/// text in `lib/words`, and what is shown when that has none.
+fn tr(look: theme.Theme, english: str, parts: Vec<str> = []) -> str { words.fill(words.find(look.layout.language, english), parts) }
+
+/// Paints one line of text, each writing system in its own font. For everything outside of notes.
+fn write_line<M>(mut v: ui.View<M>, text: str, mark: ui.PaintText) {
+    if rich.scripts_in(text) == 0 {
+        let _ = v.paint_text(text, mark)
+        return
+    }
+    let face = face_in(mark.font.face)
+    let line = rich.one_line(text, mark.font.size_pt, face)
+    line.settle(note.Text { plain: text.clone() }) { t, size, one =>
+        let sum: f32 = 0.0
+        for (from, to, script) in rich.parts_of(t) { sum += v.measure_text(t[from..to].clone(), ui.Font.sized(size, slot_for(one, script))) }
+        sum
+    }
+    let free = std.num.max(mark.at.w - line.width, 0.0)
+    let left = mark.at.x + match mark.font.align { .Left => 0.0, .Right => free, _ => free / 2.0 }
+    for r in line.runs {
+        // What does not fit is cut by the box.
+        let room = mark.at.right() - left - r.x
+        if room <= 0.0 { continue }
+        let tall = if r.script > 0 { roomy(mark.at.h, r.size) } else { mark.at.h }
+        let at = ui.Rect { x: left + r.x, y: mark.at.y - (tall - mark.at.h) / 2.0, w: std.num.min(r.w + 2.0, room), h: tall }
+        let _ = v.paint_text(r.shown(text), ui.PaintText { at, font: ui.Font.sized(r.size, slot_for(r.face, r.script.to_u64())), ..mark })
+    }
+}
+
+priv fn face_in(slot: u8) -> rich.Face {
+    for f in [rich.Face.Body, rich.Face.Bold, rich.Face.Italic, rich.Face.BoldItalic, rich.Face.Code, rich.Face.CodeItalic, rich.Face.Math] { if FIRST_FACE + f.index().to_u8() == slot { return f } }
+    .Body
+}
+
+/// Sets the language that decides between Chinese, Japanese and Korean shapes. Their font is looked for again when it changes.
+fn Type.speak(mut t: Type, lang: str) {
+    if rich.han(lang).normal == rich.han(t.lang).normal { return }
+    t.lang = lang.clone()
+    t.tried &= ~(1u64 << rich.HAN)
+}
+
+/// Looks for the fonts of the writing systems in `wanted`, which has one bit for each. They come from the computer. True
+/// when there are new ones, and everything must be laid out again.
+fn Type.find_fonts(mut t: Type, wanted: u64, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let new = wanted & ~t.tried
+    if new == 0 { return false }
+    if t.lift.is_empty() { t.lift = [0.36 for _ in 0..(rich.SCRIPTS + 1) * 2] }
+    for n in 1..=rich.SCRIPTS {
+        if new >> n & 1 == 0 { continue }
+        let known = if n == rich.HAN { rich.han(t.lang) } else { rich.script(n) }
+        let some = false
+        for heavy in [false, true] {
+            let at = slot_for(if heavy { .Bold } else { .Body }, n)
+            let got = false
+            for name in if heavy { known.bold } else { known.normal } { if !got && sh.font(at, name, if heavy { 2u8 } else { 0u8 }) { got = true } }
+            if got { some = true }
+            if sh.font_metrics(200.0, at) is .Some(m) { t.lift[n * 2 + (if heavy { 1 } else { 0 })] = (m.ascent - m.descent) / 400.0 }
+        }
+        if !some && !t.lacks.contains(known.name) { t.lacks.push(known.name) }
+    }
+    t.tried |= new
+    true
+}
 const FILES: [str; 7] = ["Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Italic.ttf", "Inter-SemiBoldItalic.ttf", "JetBrainsMono-Regular.ttf", "JetBrainsMono-Italic.ttf", "STIXTwoMath-Regular.otf"]
 
 /// The folder with the app's fonts: next to the program's folder.

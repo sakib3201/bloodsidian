@@ -1,0 +1,30 @@
+namespace words
+
+/// The languages the app speaks, as the look's setting names them.
+pub const LANGUAGES: [str; 2] = ["english", "bengali"]
+
+/// The text in `language`. `english` is its name as well, so a text without a translation stays readable.
+pub fn find(language: str, english: str) -> str {
+    if language != "bengali" { return english.clone() }
+    for i in 0..BN.len() { if BN[i].0 == english { return BN[i].1.clone() } }
+    english.clone()
+}
+
+/// Puts `parts` where the text has `{}`, one after another. What a part contains is never read as a place.
+pub fn fill(text: str, parts: Vec<str>) -> str {
+    if parts.is_empty() { return text.clone() }
+    let out = ""
+    let pieces = text.split("{}")
+    for i in 0..pieces.len() {
+        out.push(pieces[i])
+        if i + 1 < pieces.len() { out.push(parts.get_cloned(i) ?? "{}") }
+    }
+    out
+}
+
+test "texts are found and filled" {
+    assert find("english", "Undo") == "Undo" && find("bengali", "Undo") == "ফিরিয়ে নিন"
+    assert find("bengali", "Not in the table") == "Not in the table"
+    assert fill("{} of {}", ["1", "{}"]) == "1 of {}"
+    assert fill("no parts", []) == "no parts"
+}

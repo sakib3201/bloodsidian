@@ -82,6 +82,7 @@ pub fn settings() -> Vec<Setting> {
         number("layout.note_side", 16.0, 200.0, "the empty space left and right of a note")
         number("motion.time", 0.0, 0.5, "how long movements take, in seconds")
         Setting { name: "layout.sidebar_side", kind: .Words { all: ["left", "right"], many: false }, about: "on which side the sidebar is" }
+        Setting { name: "layout.language", kind: .Words { all: ["english", "bengali"], many: false }, about: "the language of the app itself" }
         Setting { name: "layout.hide", kind: .Words { all: [h.clone() for h in HIDEABLE], many: true }, about: "buttons that are not shown; their keys still work" }
     ]
 }
@@ -171,6 +172,7 @@ pub fn Theme.value(t: Theme, name: str) -> str {
         "layout.note_side" => plain(t.space.side)
         "motion.time" => plain(t.motion.gentle)
         "layout.sidebar_side" => if t.layout.sidebar_right { "right" } else { "left" }
+        "layout.language" => t.layout.language.clone()
         "layout.hide" => std.text.join(t.layout.hidden, ", ")
         _ => ""
     }
@@ -269,7 +271,7 @@ priv fn Theme.put(mut t: Theme, c: Change) -> Option<str> {
                 if !words.contains(w) { return .Some("${c.name} knows these words: ${std.text.join(words, ", ")}. It does not know $w.") }
                 if !picked.contains(w) { picked.push(w) }
             }
-            if many { t.layout.hidden = move picked } else if picked.len() == 1 { t.layout.sidebar_right = picked[0] == "right" } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
+            if many { t.layout.hidden = move picked } else if picked.len() == 1 { if c.name == "layout.language" { t.layout.language = picked[0].clone() } else { t.layout.sidebar_right = picked[0] == "right" } } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
         }
     }
     .None

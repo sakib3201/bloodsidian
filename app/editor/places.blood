@@ -199,16 +199,18 @@ fn Reader.mark_range(mut r: Reader, src: view str, low: u64, high: u64, pics: Pi
             if places[0] >= high || places[places.len() - 1] < low { continue }
             let (a, z) = (note.find_in_text(places, low), note.find_in_text(places, high))
             let p = r.rows[i].placed.get_view(f.placed) ?? continue
-            let (ax, al) = p.point_of(text, a) { t, size, face => Ruler.width(t, size, face) }
-            let (zx, zl) = p.point_of(text, z) { t, size, face => Ruler.width(t, size, face) }
+            let (_, al) = p.point_of(text, a) { t, size, face => Ruler.width(t, size, face) }
+            let (_, zl) = p.point_of(text, z) { t, size, face => Ruler.width(t, size, face) }
             for line in al..=zl {
-                let (from, to) = p.runs_between(line, line + 1)
-                let from_x = if line == al { ax } else if from < to { p.runs[from].x } else { 0.0 }
-                let to_x = if line == zl { zx } else if from < to { p.runs[to - 1].x + p.runs[to - 1].w } else { 0.0 }
+                let parts = p.spans(text, a, z, line) { t, size, face => Ruler.width(t, size, face) }
                 // The end of a line in the file can be chosen too, and shows as a narrow box.
-                let past = if line == zl && high > places[places.len() - 1] { 6.0 } else { 0.0 }
-                let w = to_x - from_x + past
-                if w > 0.0 { r.glow.push(Mark { row: i, at: ui.Rect { x: f.x + from_x, y: f.y + line.to_f32() * p.line, w, h: p.line } }) }
+                if line == zl && high > places[places.len() - 1] {
+                    if parts.is_empty() { parts.push((p.point_of(text, z) { t, size, face => Ruler.width(t, size, face) }.0, 6.0)) } else {
+                        let last = parts.len() - 1
+                        parts[last].1 += 6.0
+                    }
+                }
+                for (x, w) in parts { if w > 0.0 { r.glow.push(Mark { row: i, at: ui.Rect { x: f.x + x, y: f.y + line.to_f32() * p.line, w, h: p.line } }) } }
             }
         }
     }

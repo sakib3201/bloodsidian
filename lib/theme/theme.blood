@@ -165,7 +165,8 @@ pub struct Spaces {
 
 /// Where things are, and which buttons are not shown. The keys always work.
 @derive(Eq, Show)
-pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [] }
+/// `language` is the one the app itself speaks. Notes are not touched by it.
+pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [], language: str = "english" }
 
 /// Movement, in seconds.
 @derive(Copy, Eq, Show)

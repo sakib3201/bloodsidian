@@ -71,6 +71,10 @@ pub enum Msg {
     /// The notes that lead to the open one.
     Backlinks
     QuickType { text: str }
+    /// Unfinished letters of an input method.
+    Compose { text: str }
+    /// The app speaks English or Bengali.
+    Language
     QuickStep { down: bool }
     QuickPick { hit: u64 }
     QuickEnter
@@ -192,6 +196,12 @@ pub struct State {
     agreed: Vec<Agreed> = []
     /// Something the user should know. It goes away with a click or Escape.
     notice: str = ""
+    /// How many writing systems without a font were told about.
+    told_lacks: u64 = 0
+    /// What an input method has not finished yet.
+    composing: str = ""
+    /// The language of this computer, like `bn-BD`.
+    home_lang: str = ""
     /// The clock at the last look, in nanoseconds.
     now: u64 = 0
     /// Something of the app itself was moving at that look.
@@ -204,14 +214,14 @@ pub struct State {
     kind: Type
 }
 
-priv fn hint_for(root: str, all: vault.Listing) -> str {
-    if all.entries.is_empty() { return "There are no notes in this folder." }
-    if !all.entries[0].error.is_empty() && all.entries[0].path.is_empty() { return "Cannot open ${root}: ${all.entries[0].error}." }
-    "Choose a note on the left, or press Ctrl+O."
+priv fn hint_for(root: str, all: vault.Listing, look: theme.Theme) -> str {
+    if all.entries.is_empty() { return tr(look, "There are no notes in this folder.") }
+    if !all.entries[0].error.is_empty() && all.entries[0].path.is_empty() { return tr(look, "Cannot open {}: {}.", [root.clone(), all.entries[0].error.clone()]) }
+    tr(look, "Choose a note on the left, or press Ctrl+O.")
 }
 
 pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32, height: f32) -> State {
-    let hint = hint_for(root, all)
+    let hint = hint_for(root, all, theme.Theme.dark())
     let lib = Library.new(root, all)
     let title = std.path.file_name(root) ?? root.clone()
     let s = State { lib: move lib, title, tree: Tree.new(move all.entries), pane: Pane { reader: Reader.say(hint) }, kind: move kind, width, height }
@@ -221,6 +231,26 @@ pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32
 
 /// The path of the open note, or nothing.
 pub fn State.path(s: State) -> str { if s.pane.active < s.pane.tabs.len() { s.pane.tabs[s.pane.active].path.clone() } else { "" } }
+
+/// The language that decides how Chinese, Japanese and Korean letters look: `lang` in the properties, or else what the note
+/// itself shows, or else the computer's own language.
+fn State.note_lang(s: State) -> str {
+    for p in s.pane.reader.props { if p.name == "lang" || p.name == "language" { return p.value.shown().trim() } }
+    let r = s.pane.reader
+    if r.kana { "ja" } else if r.hangul { "ko" } else { s.home_lang.clone() }
+}
+
+/// The writing systems of everything that may be on screen, one bit for each.
+fn State.scripts_on_show(s: State) -> u64 {
+    let seen = s.lib.scripts | (if s.look.layout.language == "bengali" { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
+    if s.other is .Some(p) { seen |= p.reader.scripts }
+    if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
+    if s.quick.on { for t in s.quick.sides { seen |= rich.scripts_in(t) } }
+    if s.quick.on { for t in s.quick.hits { seen |= rich.scripts_in(t) } }
+    if s.find.on { for h in s.find.hits { for l in h.lines { seen |= rich.scripts_in(l.text) } } }
+    for p in s.pane.reader.props { seen |= rich.scripts_in(p.name) | rich.scripts_in(p.value.shown()) }
+    seen
+}
 
 pub fn State.side_width(s: State) -> f32 {
     if !s.sidebar || s.is_slim() { return 0.0 }
@@ -359,7 +389,7 @@ fn State.close_tab(mut s: State) {
     if s.pane.tabs.is_empty() {
         s.pane.active = 0
         s.pane.wanted = .None
-        s.pane.reader = Reader.say("Choose a note on the left, or press Ctrl+O.")
+        s.pane.reader = Reader.say(tr(s.look, "Choose a note on the left, or press Ctrl+O."))
         return
     }
     if s.pane.active == s.pane.tabs.len() { s.pane.active -= 1 }
@@ -426,16 +456,16 @@ priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault
                 r.set_props(note.read_props(src, note.front_end(src)), PropsShown { open: s.props, may_add: false }, s.look, view)
                 move r
             }
-            .Err(why) => Reader.say(cannot_show(why))
+            .Err(why) => Reader.say(cannot_show(why, s.look))
         }
     }
     s.pane.reader.page.path = path.clone()
 }
 
-fn cannot_show(why: vault.ReadError) -> str {
+fn cannot_show(why: vault.ReadError, look: theme.Theme) -> str {
     match why {
-        .Missing { why: reason } => "Cannot show this note: $reason."
-        .NotText => "Cannot show this note: it is not valid text."
+        .Missing { why: reason } => tr(look, "Cannot show this note: {}.", [reason.clone()])
+        .NotText => tr(look, "Cannot show this note: it is not valid text.")
     }
 }
 
@@ -444,7 +474,7 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     let folders = s.tree.open_folders()
     let top = s.tree.list.offset()
     let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
-    let hint = hint_for(s.lib.root, all)
+    let hint = hint_for(s.lib.root, all, s.look)
     s.lib = Library.new(s.lib.root, all)
     s.inside = std.Map.new()
     s.find.check = true
@@ -572,7 +602,7 @@ fn State.search(mut s: State, text: str) {
         return
     }
     if what is .Tags {
-        s.quick.pick_from(typed, [(t.name.clone(), count_of(t.notes, "note")) for t in s.books.all_tags()])
+        s.quick.pick_from(typed, [(t.name.clone(), count_of(s.look, t.notes, "note")) for t in s.books.all_tags()])
         return
     }
     let notes = s.notes()
@@ -723,7 +753,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Motion => {
             s.pics.still = !s.pics.still
             s.touched = true
-            s.notice = if s.pics.still { "Movement is off. Ctrl+Shift+M turns it on again." } else { "Movement is on." }
+            s.notice = if s.pics.still { tr(s.look, "Movement is off. Ctrl+Shift+M turns it on again.") } else { tr(s.look, "Movement is on.") }
         }
         .Run { block } => {
             s.want_run(block)
@@ -814,6 +844,13 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             cmds.focus(find_field())
         }
         .QuickType { text } => s.search(text)
+        .Language => {
+            let all = s.looks.changes.clone()
+            all.retain() { c => c.name != "layout.language" }
+            all.push(theme.Change { name: "layout.language", value: if s.look.layout.language == "english" { "bengali" } else { "english" } })
+            if s.change_look("You", all) is .Err(why) { s.notice = why }
+        }
+        .Compose { text } => { s.composing = text.clone() }
         .QuickStep { down } => s.quick.step(down)
         .QuickPick { hit } => return s.pick_any(hit, move cmds)
         .QuickEnter => {
@@ -1144,6 +1181,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 draw_sidebar(s, s.side_width(), mut v)
             }
         }
+        if !s.composing.is_empty() && s.pane.editing && !s.has_panel() { draw_composing(s, mut v) }
         if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
         if s.peek.pane is .Some(p) && !s.has_panel() { draw_peek(s, p, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }

@@ -58,6 +58,29 @@ fn State.put_name(mut s: State, i: u64, hit: u64) {
     s.drafts[i].paste(if label.is_empty() || label.contains("|") || label.contains("]") { "$name]]" } else { "$name|$label]]" })
 }
 
+/// Letters that an input method has not finished. They stand over the note at the cursor, and are never saved.
+pub fn draw_composing(s: State, mut v: ui.View<Msg>) {
+    let .Some(at) = s.caret_box() else { return }
+    let look = s.look
+    let size = look.text.body
+    v.stack("composing", around(ui.Rect { y: at.y + look.space.tabs, ..at })) { mut v =>
+        let w: f32 = 2.0
+        for (from, to, script) in rich.parts_of(s.composing) { w += v.measure_text(s.composing[from..to].clone(), ui.Font.sized(size.size, slot_for(.Body, script))) }
+        v.stack("on", ui.Box { w: .Fixed(w), h: .Fixed(at.h) }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h: at.h }, fill: rgb(look.color.panel) })
+            write_line(mut v, s.composing, mark_at(0.0, w, theme.TextSize { size: size.size, line: at.h }, rgb(look.color.text), .Body))
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at.h - 3.0, w, h: 1.5 }, fill: rgb(look.color.blue) })
+        }
+    }
+}
+
+/// Where the cursor is, measured from the corner of the note's pane in the window.
+fn State.caret_box(s: State) -> Option<ui.Rect> {
+    let m = s.pane.reader.caret ?? return .None
+    let y = ui.engine.points(s.pane.reader.list.rows.top(m.row) - s.pane.reader.list.offset()) + m.at.y
+    .Some(ui.Rect { x: m.at.x + s.pane_box(s.right).0 + s.note_side(), y, w: m.at.w, h: m.at.h })
+}
+
 /// The names, under the cursor or above it.
 pub fn draw_names(s: State, n: Names, mut v: ui.View<Msg>) {
     let .Some(m) = s.pane.reader.caret else { return }
@@ -76,9 +99,9 @@ pub fn draw_names(s: State, n: Names, mut v: ui.View<Msg>) {
                 let row = v.style(ui.Style { radius: look.space.row_corner, bg: if i == n.list.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
                 v.stack("n$i", ui.Box { h: .Fixed(line), style: row }) { mut v =>
                     let room = w - 2.0 * look.space.quick_pad
-                    let _ = v.paint_text(file_title(n.list.hits[i]), mark_at(8.0, room * 0.6, look.text.section, rgb(c.text), .Body))
+                    write_line(mut v, file_title(n.list.hits[i]), mark_at(8.0, room * 0.6, look.text.section, rgb(c.text), .Body))
                     let size = theme.TextSize { size: look.text.small.size, line }
-                    let _ = v.paint_text(if n.list.sides[i].is_empty() { std.path.parent(n.list.hits[i]) ?? "" } else { "also ${n.list.sides[i]}" }, mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
+                    write_line(mut v, if n.list.sides[i].is_empty() { std.path.parent(n.list.hits[i]) ?? "" } else { tr(look, "also {}", ["${n.list.sides[i]}"]) }, mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
                     v.on_click(.Edit { op: .PutName { hit: i } })
                 }
             }

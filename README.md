@@ -46,6 +46,13 @@ and keeping code in notes alive.
   links back.
 - The vault's files stay plain Markdown. Other tools, git and Obsidian can change them while the app is open.
 
+### Languages
+
+- Notes can be written in any script: Bengali, Hindi, Arabic, Hebrew, Chinese, Japanese, Thai and many more, also mixed in one line.
+  Arabic and Hebrew run from right to left. The fonts come from your computer (Noto fonts cover nearly everything), and the app says when
+  one is missing.
+- The app itself speaks English and Bengali: `Ctrl+P`, then "Use the app in Bengali".
+
 ### Diagrams, charts and math
 
 - Mermaid `flowchart`, `graph`, `xychart-beta`, `pie` and `quadrantChart` blocks are drawn natively. A node like

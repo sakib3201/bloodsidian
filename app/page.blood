@@ -2,14 +2,17 @@
 namespace bloodsidian
 
 /// The vault as links see it. Notes come first in `index`, then pictures.
-pub struct Library { root: str = "", index: index.Index = index.Index {}, notes: u64 = 0 }
+/// `scripts` has one bit for each writing system in the names.
+pub struct Library { root: str = "", index: index.Index = index.Index {}, notes: u64 = 0, scripts: u64 = 0 }
 
 pub fn Library.new(root: str, all: vault.Listing) -> Library {
     let paths: Vec<str> = []
     for e in all.entries { if e.kind is .Note { paths.push(e.path.clone()) } }
     let notes = paths.len()
+    let scripts: u64 = 0
+    for e in all.entries { scripts |= rich.scripts_in(e.path) }
     for p in all.pictures { paths.push(p.clone()) }
-    Library { root: root.clone(), index: index.Index.new(paths), notes }
+    Library { root: root.clone(), index: index.Index.new(paths), notes, scripts }
 }
 
 /// The path a link leads to, or nothing.

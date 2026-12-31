@@ -53,7 +53,7 @@ priv fn paint_glyph(text: str, x: f32, y: f32, size: f32, face: rich.Face, color
     let h = size * 1.2
     let w = kind.kit.width(text, size, face) + size
     let at = ui.Rect { x, y: y - kind.rise[face.index()] * size - h / 2.0, w, h }
-    let _ = v.paint_text(text, ui.PaintText { at, color, font: font(face, size) })
+    write_line(mut v, text, ui.PaintText { at, color, font: font(face, size) })
 }
 
 priv fn paint_shape(s: draw.Shape, kind: Type, mut v: ui.View<Msg>) {
@@ -65,7 +65,7 @@ priv fn paint_shape(s: draw.Shape, kind: Type, mut v: ui.View<Msg>) {
             let how: ui.TextAlign = match side { .Left => .Left, .Center => .Center, .Right => .Right }
             // Two more points than measured, so that rounding never cuts the last letter.
             let box = ui.Rect { x: at.x - (if side is .Center { 1.0 } else if side is .Right { 2.0 } else { 0.0 }), y: at.y, w: at.w + 2.0, h: at.h }
-            let _ = v.paint_text(text, ui.PaintText { at: box, color: color_of(ink), font: ui.Font.aligned(size, slot(face), how) })
+            write_line(mut v, text, ui.PaintText { at: box, color: color_of(ink), font: ui.Font.aligned(size, slot(face), how) })
         }
         .Glyph { x, y, text, size, face, ink } => paint_glyph(text, x, y, size, face, color_of(ink), kind, mut v)
         .Line { .. } | .Curve { .. } | .Arc { .. } | .Fill { .. } => ()
@@ -118,7 +118,7 @@ priv fn draw_told(d: draw.Drawing, spot: draw.Spot, s: State, mut v: ui.View<Msg
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h }, fill: rgb(c.panel), radius: look.space.corner, border_w: look.space.rule, border_color: rgb(c.strong_rule) })
             for i in 0..spot.lines.len() {
                 let mark = mark_at(11.0, w - 12.0, size, rgb(if i == 0 { c.text } else { c.muted }), if i == 0 { .Bold } else { .Body })
-                let _ = v.paint_text(spot.lines[i], ui.PaintText { at: ui.Rect { y: 6.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
+                write_line(mut v, spot.lines[i], ui.PaintText { at: ui.Rect { y: 6.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
             }
         }
     }
@@ -165,7 +165,7 @@ fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v
         let size = theme.TextSize { size: look.text.small.size, line: spot.h }
         v.stack("enlarge", around(spot)) { mut v =>
             v.stack("on", within(spot, style)) { mut v =>
-                let _ = v.paint_text("Enlarge", mark_to(0.0, spot.w, size, rgb(look.color.muted), .Body, .Center))
+                write_line(mut v, tr(look, "Enlarge"), mark_to(0.0, spot.w, size, rgb(look.color.muted), .Body, .Center))
                 v.on_click(.Enlarge { row })
             }
         }
@@ -207,7 +207,7 @@ fn draw_building(row: Row, page: Page, at: ui.Rect, wide: f32, s: State, mut v: 
     }
     let beside = has_room_beside(wide, at.w)
     let x = if beside { wide + 8.0 } else { 0.0 }
-    draw_quiet("build", "Play", ui.Rect { x: at.x + x, y: at.y + if !beside { at.h + 4.0 } else if s.may_edit { 28.0 } else { 0.0 }, w: 72.0, h: 26.0 }, false, s.look, mut v, .Play { key, count, act: .Toggle })
+    draw_quiet("build", tr(s.look, "Play"), ui.Rect { x: at.x + x, y: at.y + if !beside { at.h + 4.0 } else if s.may_edit { 28.0 } else { 0.0 }, w: 72.0, h: 26.0 }, false, s.look, mut v, .Play { key, count, act: .Toggle })
 }
 
 /// A picture over the whole window. A click or Escape closes it.
