@@ -277,6 +277,30 @@ pub fn Prop.write(p: Prop, src: str, text: str) -> Result<str, str> {
     }
 }
 
+/// The items of a list as they are written, with their quotes. Nothing for other properties.
+pub fn Prop.raw_list(p: Prop, src: str) -> Vec<str> { if p.value is .List { .. } { raw_items(src[p.start..p.end]) } else { [] } }
+
+/// Puts `items` at the end of a list, and leaves what is there untouched. `raw` says how each was written where it comes from.
+pub fn Prop.add_items(p: Prop, src: str, items: Vec<str>, raw: Vec<str>) -> Option<Patch> {
+    if !(p.value is .List { .. }) || items.is_empty() { return .None }
+    let was = src[p.start..p.end]
+    let in_line = was.starts_with("[")
+    let all = [written(items[i], if i < raw.len() { raw[i] } else { "" }, in_line) for i in 0..items.len()]
+    if in_line {
+        let before = was[1..was.len() - 1].trim()
+        let gap: str = if before.is_empty() { "" } else if before.ends_with(",") { " " } else { ", " }
+        return .Some(Patch { from: p.end - 1, to: p.end - 1, text: "$gap${std.text.join(all, ", ")}" })
+    }
+    // One item a line, moved in as far as those before.
+    let first = was.find_byte_from(0, |c: u8| c == '-') ?? 0
+    let from = first
+    while from > 0 && was.byte(from - 1) != '\n' { from -= 1 }
+    let end: str = if src.contains("\r\n") { "\r\n" } else { "\n" }
+    let text = ""
+    for t in all { text.push("$end${was[from..first]}- $t") }
+    .Some(Patch { from: p.end, to: p.end, text })
+}
+
 /// A change of the file: `from..to` becomes `text`.
 @derive(Eq, Show)
 pub struct Patch { from: u64, to: u64, text: str }

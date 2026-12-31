@@ -70,3 +70,21 @@ test "a canvas follows its file, shows in a note, and keeps its pictures in use"
         assert s.row_commands("Map.canvas").len() == 1 && s.row_commands("n.md").len() == 3
     }
 }
+
+priv fn shows_map(s: State) -> bool { s.pane.reader.page.note.blocks.any({ b => b.info == SHEET && b.cells[0].plain.contains("used.png") }) }
+
+test "what is shown inside a note is read again only when files changed" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = sheet_vault()
+        s.open("n.md", "", false)
+        beat(mut s)
+        assert shows_map(s)
+        put("/p/Map.canvas", "{\"nodes\":[]}")
+        ask_for(mut s, .Edit { op: .Begin })
+        ask_for(mut s, .Edit { op: .Type { text: "x" } })
+        assert text_of(s, "n.md").contains("x") && shows_map(s)
+        s.refresh(vault.list_all("/p"))
+        beat(mut s)
+        assert !shows_map(s)
+    }
+}

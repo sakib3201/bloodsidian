@@ -21,7 +21,8 @@ priv fn time_in(text: str, format: str) -> Option<i64> {
     let (year, month, day, hour, minute) = (1970i64, 1i64, 1i64, 0i64, 0i64)
     let (i, k) = (0u64, 0u64)
     while k < format.len() {
-        let (sign, most): (str, u64) = if format[k..].starts_with("YYYY") { ("YYYY", 4) } else if format[k..].starts_with("MM") { ("MM", 2) } else if format[k..].starts_with("DD") { ("DD", 2) } else if format[k..].starts_with("HH") { ("HH", 2) } else if format[k..].starts_with("mm") { ("mm", 2) } else if format[k..].starts_with("ss") { ("ss", 2) } else { ("", 0) }
+        // A letter of several bytes is compared byte by byte, and nothing may be cut inside it.
+        let (sign, most): (str, u64) = if !format.is_char_boundary(k) { ("", 0) } else if format[k..].starts_with("YYYY") { ("YYYY", 4) } else if format[k..].starts_with("MM") { ("MM", 2) } else if format[k..].starts_with("DD") { ("DD", 2) } else if format[k..].starts_with("HH") { ("HH", 2) } else if format[k..].starts_with("mm") { ("mm", 2) } else if format[k..].starts_with("ss") { ("ss", 2) } else { ("", 0) }
         if most == 0 {
             if i >= text.len() || text.byte(i) != format.byte(k) { return .None }
             i += 1

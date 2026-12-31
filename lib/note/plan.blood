@@ -248,7 +248,7 @@ fn read_rule(text: str) -> Option<Rule> {
             open = .Some(Nth { n: match open { .Some(n) => n.n, .None => 1 }, last: true })
             continue
         }
-        if open is .Some(_) || w.len() < 3 { return .None }
+        if open is .Some(_) || w.len() < 3 || !w.is_char_boundary(w.len() - 2) { return .None }
         let n = small_number(w[0..w.len() - 2].clone()) ?? return .None
         if n < 1 || n > 31 { return .None }
         open = .Some(Nth { n })

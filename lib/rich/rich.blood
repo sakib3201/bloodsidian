@@ -422,6 +422,26 @@ pub fn Placed.point_of(p: Placed, text: str, at: u64, width: |str, f32, Face| ->
     (if r.rtl { r.x + r.w - along } else { r.x + along }, r.line.to_u64())
 }
 
+/// The bytes of `text` in front of which the cursor can stand on a line, from left to right as they are seen.
+pub fn Placed.stops(p: Placed, text: str, line: u64, width: |str, f32, Face| -> f32 from { width }) -> Vec<u64> {
+    let (from, to) = p.runs_between(line, line + 1)
+    let all: Vec<(f32, u64)> = []
+    for i in from..to {
+        let r = p.runs[i]
+        let (start, end) = (r.start.to_u64(), r.end.to_u64())
+        let at = start
+        while at < end {
+            let along = if at == start { 0.0 } else { width(text[start..at].clone(), r.size, r.face) }
+            all.push((if r.rtl { r.x + r.w - along } else { r.x + along }, at))
+            at = std.num.min(std.text.next_grapheme(text, at), end)
+        }
+        // The end of the text, or the space at which the line was broken: it belongs to no run.
+        if i + 1 == p.runs.len() || (i + 1 == to && p.runs[to].start.to_u64() > end) { all.push((if r.rtl { r.x } else { r.x + r.w }, end)) }
+    }
+    all.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { std.Ord.cmp(a.1, b.1) } }
+    [a.1 for a in all]
+}
+
 /// The byte of `text` that is nearest to `x` on a line.
 pub fn Placed.byte_near(p: Placed, text: str, x: f32, line: u64, width: |str, f32, Face| -> f32 from { width }) -> u64 {
     let (from, to) = p.runs_between(line, line + 1)

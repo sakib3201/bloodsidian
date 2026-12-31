@@ -42,7 +42,7 @@ test "the next day follows the rules of the Tasks plugin" {
     assert next("every 6 months on the 2nd Wednesday", "2022-01-12") == "2022-07-13" && next("every January on the 15th", "2022-01-15") == "2023-01-15"
     assert next("every April and December on the 1st and 24th", "2022-04-24") == "2022-12-01" && next("every year", "2024-02-29") == "2025-02-28"
     assert next("every February on the last", "2023-02-28") == "2024-02-29" && next("every 2 weeks", "2021-10-30") == "2021-11-13"
-    for bad in ["", "every", "every 0 days", "daily", "every blue moon", "every day on Friday", "every month on the", "every week on the 5th", "every month on the 99th"] { assert next(bad, "2022-01-31") == "none" }
+    for bad in ["", "every", "every 0 days", "daily", "every blue moon", "every day on Friday", "every month on the", "every week on the 5th", "every month on the 99th", "every month on the পনেরো", "every month on the 3ক"] { assert next(bad, "2022-01-31") == "none" }
 }
 
 test "a tick writes the day, and leaves the next task above one that repeats" {

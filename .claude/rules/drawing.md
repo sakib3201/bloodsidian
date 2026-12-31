@@ -22,6 +22,8 @@ paths:
 - **Scripts and directions:** `lib/rich/scripts.blood` says which script a letter belongs to and where a line may break; `rich.blood` cuts a line into
   runs by script and direction. A `Run`'s bytes are in reading order and its place on the line is not, so ask `spans`, `point_of` and
   `byte_near` instead of counting along. Look at `Many languages.md` after changes there.
+- **Arrow keys** in a line with both directions go through `Placed.stops`, the places from left to right as they are drawn (`Reader.byte_seen_beside`). Never decide
+  by the letters beside the cursor: it gets stuck where the directions meet.
 - **Signs the fonts lack** (`✅`, `⏫`, `⏳`): `drawn_signs` in `lib/rich` paints a plain sign in their place, on screen only.
 - **Long blocks:** `Reader.fields` counts a raw block's lines along once (`Field.from`). Never look for a line's place from the start of the block again for each line.
 - **Movement:** state changes at once and only the picture follows; `app/player.blood` holds all of it. `lib/motion_steps` is

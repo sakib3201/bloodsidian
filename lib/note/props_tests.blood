@@ -114,3 +114,14 @@ test "names of tags and properties are found where they are written" {
     }
     assert is_tag("a/b") && !is_tag("a b") && !is_tag("12") && !is_tag("")
 }
+
+test "items are added to a list, and those that are there stay as they are written" {
+    for (line, want) in [
+        ("tags: [\"a, b\", 'c']", "tags: [\"a, b\", 'c', \"Smith, John\", \"007\"]"), ("tags: []", "tags: [\"Smith, John\", \"007\"]")
+        ("tags:\n  - a, b", "tags:\n  - a, b\n  - Smith, John\n  - \"007\"")
+    ] {
+        let src = "---\n$line\n---\n"
+        let e = read_props(src, src.len())[0].add_items(src, ["Smith, John", "007"], ["Smith, John", "\"007\""]) ?? Patch { from: 0, to: 0, text: "none" }
+        assert "${src[0..e.from]}${e.text}${src[e.to..]}" == "---\n$want\n---\n"
+    }
+}

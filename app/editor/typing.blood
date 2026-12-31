@@ -48,6 +48,8 @@ pub enum Op {
     NoNames
     Begin
     Leave
+    /// Closes the part that starts at `start`, or those under all headings, once the cursor has left.
+    Fold { start: Option<u64> }
     /// Save at once: Ctrl+S, or the note lost the keyboard.
     Save
 }
@@ -482,6 +484,13 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
             s.pane.editing = false
             s.drafts[i].due_ns = 1
         }
+        .Fold { start } => {
+            s.lay_draft(i)
+            match start {
+                .Some(b) => { if s.pane.reader.part_at(b) is .Some(k) { s.fold(.Part { block: k }) } }
+                .None => s.fold(.Close)
+            }
+        }
         .Save => { s.drafts[i].due_ns = 1 }
     }
     if s.drafts[i].doc.rev() != rev {
@@ -498,7 +507,35 @@ priv fn State.go(mut s: State, i: u64, way: Way, extend: bool, word: bool) needs
     match way {
         .Left | .Right => {
             // In text from right to left the arrows move the way they point as well.
-            let back = (way is .Left) != s.drafts[i].runs_left(at)
+            let (from, end) = note.line_around(s.drafts[i].text(), at)
+            let line = s.drafts[i].text()[from..end].clone()
+            // An empty line goes on as the text above it, or the cursor would turn around there.
+            let (above, words) = (from, line.clone())
+            while words.trim_view().is_empty() && above > s.drafts[i].note.front {
+                let (a, z) = note.line_around(s.drafts[i].text(), above - 1)
+                words = s.drafts[i].text()[a..z].clone()
+                above = a
+            }
+            let rtl = rich.is_rtl(words)
+            if rtl {
+                // Code starts on the left, whatever its letters are.
+                s.lay_draft(i)
+                if s.pane.reader.point_of(above, s.drafts[i].text(), s.pics, s.kind, s.look) is .Some(p) { rtl = s.pane.reader.is_rtl_at(p, s.look) }
+            }
+            let back = (way is .Left) != rtl
+            let steps = !word && (extend || !s.drafts[i].has_selection())
+            if steps && rich.runs_left(line) {
+                // Both directions may stand on one line, so the letters are taken in the order in which they are seen.
+                s.lay_draft(i)
+                let here = s.pane.reader.point_of(at, s.drafts[i].text(), s.pics, s.kind, s.look) ?? return
+                let to = match s.pane.reader.byte_seen_beside(here, at, way is .Right, s.drafts[i].text(), s.pics, s.kind, s.look) {
+                    .Ok(b) => b
+                    .Err(on) => s.drafts[i].over_gap(s.drafts[i].beside(if on { end } else { from }, !on, .Letter), !on)
+                }
+                s.drafts[i].go(to, extend)
+                s.drafts[i].wish_x = .None
+                return
+            }
             // An arrow first gives up the choice, at its near side.
             let to = if s.drafts[i].has_selection() && !extend && !word { if back { s.drafts[i].low() } else { s.drafts[i].high() } } else { s.drafts[i].beside(at, back, if word { .Word } else { .Letter }) }
             s.drafts[i].go(s.drafts[i].over_gap(to, back), extend)
@@ -531,14 +568,6 @@ priv fn State.go(mut s: State, i: u64, way: Way, extend: bool, word: bool) needs
             s.drafts[i].wish_x = if way is .Start | .End { .None } else { .Some(x) }
         }
     }
-}
-
-/// Whether the letter beside `at` belongs to text from right to left.
-priv fn Draft.runs_left(d: Draft, at: u64) -> bool {
-    let src = d.doc.text()
-    let to = if at < src.len() { d.beside(at, false, .Letter) } else { at }
-    let from = if at > d.note.front { d.beside(at, true, .Letter) } else { at }
-    rich.runs_left(src[at..to]) || rich.runs_left(src[from..at])
 }
 
 /// The empty lines between two pieces are not on show, so the cursor passes over them.

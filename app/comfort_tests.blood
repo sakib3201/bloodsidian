@@ -190,3 +190,21 @@ test "a note becomes one web page with its pictures inside" {
         }
     }
 }
+
+test "a part closes while the cursor is in it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = note_with("# T\n\n## A\n\none\n\n## B\n\ntwo\n")
+            step(mut s, .Top)
+            for (word, act, want) in [("two", FoldAct.Here, "T|A|one|B"), ("B", FoldAct.Here, "T|A|one|B"), ("one", FoldAct.Close, "T|A|B"), ("one", FoldAct.Here, "T|A|B|two")] {
+                step(mut s, .FoldPart { act: .Open })
+                let at = body_of(s).find(word) ?? 0
+                step(mut s, .Edit { op: .Begin })
+                step(mut s, .Edit { op: .Select { from: at, to: at } })
+                assert s.pane.editing
+                step(mut s, .FoldPart { act })
+                assert seen(s) == want && !s.pane.editing
+            }
+        }
+    }
+}

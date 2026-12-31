@@ -208,6 +208,7 @@ test "a plan has a bar for each task" {
     assert fits(d) && d.spots.len() == 5 && words(d).contains("Beds") && words(d).contains("Sow") && words(d).contains("Ready")
     assert fits(good(mermaid_picture(src, 240.0, kit())))
     assert day_of(1970, 1, 1) == 0 && day_of(2000, 3, 1) == 11017 && time_in("24/2/2024 07:30", "DD/MM/YYYY HH:mm") == .Some(19777 * DAY + 450)
+    assert time_in("2024年02月24日", "YYYY年MM月DD日") == .Some(19777 * DAY) && time_in("2024-02-24", "YYYY年MM月DD日") is .None
     assert trouble(mermaid_picture("gantt\n A : 3d", 800.0, kit())) == "Line 2: The first task needs a start."
     assert trouble(mermaid_picture("gantt\n A : 2026-01-05, 3x", 800.0, kit())).starts_with("Line 2: ")
     assert trouble(mermaid_picture("gantt\n A : after z, 3d", 800.0, kit())).starts_with("Line 2: ")

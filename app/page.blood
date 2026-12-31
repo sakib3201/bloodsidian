@@ -95,11 +95,22 @@ fn moved(b: note.Block, host: note.Block, first_group: u64, group: u64) -> note.
     c
 }
 
+/// What is shown inside other notes, so that it is not read again after every key: notes, and the text of canvases, drawings and
+/// bases. `State.refresh` empties it when a file changed.
+pub struct Inside { notes: std.Map<str, note.Note> = std.Map.new(), files: std.Map<str, str> = std.Map.new() }
+
+priv fn Inside.text_of(mut i: Inside, path: str, lib: Library) -> Option<str> needs { vault.Files } {
+    if i.files.get_cloned(path) is .Some(t) { return .Some(t) }
+    let .Ok(t) = vault.read_note(lib.root, path) else { return .None }
+    i.files.insert(path.clone(), t.clone())
+    .Some(t)
+}
+
 /// Puts the note at `path` in place of `host`.
-priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Library, mut inside: std.Map<str, note.Note>) needs { vault.Files } {
-    if !inside.contains(path) {
+priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Library, mut inside: Inside) needs { vault.Files } {
+    if !inside.notes.contains(path) {
         match vault.read_note(lib.root, path) {
-            .Ok(s) => { inside.insert(path.clone(), note.read(s)) }
+            .Ok(s) => { inside.notes.insert(path.clone(), note.read(s)) }
             .Err(_) => {
                 let b = host.clone()
                 say_instead(mut b, "Cannot show $path here.")
@@ -108,7 +119,7 @@ priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Li
             }
         }
     }
-    let inner = inside.get_view(path) ?? return
+    let inner = inside.notes.get_view(path) ?? return
     let from: u64 = 0
     let end = inner.blocks.len()
     if !part.is_empty() {
@@ -170,7 +181,7 @@ pub struct RawPart { from: u64, to: u64, text: str }
 
 /// Reads the note in `src`, which stands at `path`, with everything it shows.
 pub fn read_page(src: str, path: str, lib: Library) -> Page needs { vault.Files } {
-    let inside: std.Map<str, note.Note> = std.Map.new()
+    let inside = Inside {}
     make_page(if is_base(path) { base_note(src, "") } else { note.read(src) }, path, lib, .None, mut inside)
 }
 
@@ -199,7 +210,7 @@ priv fn Page.put_foot(mut p: Page, move b: note.Block, number: u64) {
 }
 
 /// Makes the page for a note that was read before.
-pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mut inside: std.Map<str, note.Note>) -> Page needs { vault.Files } {
+pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mut inside: Inside) -> Page needs { vault.Files } {
     let page = Page { path: path.clone(), note: note.Note { groups: n.groups.clone(), front: n.front } }
     let waiting = raw is .Some(_)
     // The blocks that the raw part stands for.
@@ -245,18 +256,18 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
                 b.kind = .Code
                 b.info = SHEET
                 b.text = note.Text { plain: p.clone() }
-                b.cells = [note.Text { plain: match vault.read_note(lib.root, p) { .Ok(t) => t, .Err(_) => "" } }]
+                b.cells = [note.Text { plain: inside.text_of(p, lib) ?? "" }]
                 page.note.blocks.push(move b)
             }
-            .Note { path: p, part } if is_base(p) => match vault.read_note(lib.root, p) {
-                .Ok(t) => {
+            .Note { path: p, part } if is_base(p) => match inside.text_of(p, lib) {
+                .Some(t) => {
                     b.kind = .Code
                     b.info = "base"
                     b.text = note.Text { plain: t }
                     b.cells = [note.Text { plain: part.clone() }]
                     if !page.put_answer(b, Asking { kind: .Base, from: path.clone(), only: part, text: b.text.plain.clone(), file: p }, lib) { page.note.blocks.push(move b) }
                 }
-                .Err(_) => {
+                .None => {
                     say_instead(mut b, "Cannot show $p here.")
                     page.note.blocks.push(move b)
                 }
