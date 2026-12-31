@@ -405,6 +405,15 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
 priv fn draw_glow(r: Reader, row: u64, look: theme.Theme, mut v: ui.View<Msg>) {
     for m in r.near { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: ui.Color.from_rgb(look.color.selection, 0.5) }) } }
     for m in r.glow { if m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.selection) }) } }
+    // A row of dots under a wrong word.
+    for m in r.wrong {
+        if m.row != row { continue }
+        let x = m.at.x
+        while x < m.at.x + m.at.w {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: m.under, w: look.space.spell_dot, h: look.space.spell_dot }, fill: rgb(look.color.removed), radius: look.space.spell_dot / 2.0 })
+            x += 2.0 * look.space.spell_dot
+        }
+    }
     if r.caret is .Some(m) && m.row == row { let _ = v.paint_rect(ui.PaintRect { at: m.at, fill: rgb(look.color.blue) }) }
 }
 

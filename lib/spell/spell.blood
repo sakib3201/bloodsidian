@@ -1,0 +1,201 @@
+namespace spell
+
+/// A word in a text, as bytes, and the kind of letters it is written with.
+@derive(Copy, Eq, Show)
+pub struct Word { from: u64, to: u64, letters: u64 }
+
+/// Greek and Cyrillic letters are in the app's own fonts, so `rich` does not tell them from Latin ones.
+const GREEK: u64 = 101
+const CYRILLIC: u64 = 102
+
+/// The languages whose words are not written with Latin letters, and one letter of each.
+const OTHERS: [(str, str); 30] = [
+    ("bn", "ক"), ("as", "ক"), ("hi", "क"), ("mr", "क"), ("ne", "क"), ("sa", "क"), ("pa", "ਕ"), ("gu", "ક"), ("or", "କ"), ("ta", "க"), ("te", "క"), ("kn", "ಕ"), ("ml", "ക"), ("si", "ක"),
+    ("ru", "я"), ("uk", "я"), ("be", "я"), ("bg", "я"), ("mk", "я"), ("sr", "я"), ("mn", "я"), ("kk", "я"), ("el", "α"), ("ar", "ب"), ("fa", "ب"), ("ur", "ب"), ("he", "ש"), ("hy", "ա"), ("ka", "ა"), ("am", "አ"),
+]
+
+/// The kind of letters `c` belongs to. 0 is Latin.
+priv fn letters_of(c: u32) -> u64 { if c >= 0x370 && c < 0x400 { GREEK } else if c >= 0x400 && c < 0x530 { CYRILLIC } else { rich.script_of(c) } }
+
+priv fn is_mark(c: u32) -> bool { (c >= 0x300 && c < 0x370) || c == 0x200c || c == 0x200d }
+
+/// Vowel signs and the sign that joins letters are no letters of their own, but they belong to the word.
+priv fn is_letter(c: std.text.Char) -> bool {
+    if c < 128 { return std.text.is_ascii_alpha(c.to_u8()) }
+    // Digits and full stops of the Indian systems.
+    if c >= 0x900 && c < 0xe00 { let low = c & 0x7f; return !(low >= 0x64 && low <= 0x6f) }
+    is_mark(c) || std.text.is_alphabetic(c)
+}
+
+/// Systems without spaces between words, and emoji.
+priv fn has_no_words(letters: u64) -> bool { letters == rich.HAN || letters == rich.EMOJI || (letters >= 19 && letters <= 23) }
+
+/// Whether the piece between two spaces is an address, a path or a file name.
+priv fn is_address(piece: view str) -> bool {
+    if piece.contains("/") || piece.contains("\\") || piece.contains("@") || piece.contains("_") { return true }
+    for i in 1..piece.len() {
+        if piece.byte(i) == '.' && i + 1 < piece.len() && std.text.is_ascii_alnum(piece.byte(i - 1)) && std.text.is_ascii_alnum(piece.byte(i + 1)) { return true }
+    }
+    false
+}
+
+/// `NASA`, `iPhone` and `x` are no words to look up.
+priv fn is_name(word: view str) -> bool {
+    let (letters, large) = (0u64, 0u64)
+    let at: u64 = 0
+    while at < word.len() {
+        let d = std.text.decode_char(word, at)
+        if d.len == 0 { break }
+        letters += 1
+        if at > 0 && d.c < 128 && std.text.is_ascii_upper(d.c.to_u8()) { large += 1 }
+        at += d.len
+    }
+    letters < 2 || large > 0
+}
+
+/// The words of a text that can be looked up, in order. Tags, addresses, file names, and words with digits are left out.
+pub fn words_in(text: view str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let at: u64 = 0
+    while at < text.len() {
+        while at < text.len() && std.text.is_ascii_space(text.byte(at)) { at += 1 }
+        let end = at
+        while end < text.len() && !std.text.is_ascii_space(text.byte(end)) { end += 1 }
+        if end > at && !is_address(text[at..end]) { words_of_piece(text, at, end, mut out) }
+        at = end
+    }
+    out
+}
+
+priv fn words_of_piece(text: view str, from: u64, end: u64, mut out: Vec<Word>) {
+    let at = from
+    // Whether the letter before this one makes the word something else: a tag, a digit, an entity.
+    let bad = false
+    while at < end {
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { return }
+        if !is_letter(d.c) || is_mark(d.c) {
+            // The signs # & ^ and <.
+            bad = d.c == 35 || d.c == 38 || d.c == 94 || d.c == 60 || (d.c < 128 && std.text.is_ascii_digit(d.c.to_u8()))
+            at += d.len
+            continue
+        }
+        let letters = letters_of(d.c)
+        let start = at
+        at += d.len
+        while at < end {
+            let e = std.text.decode_char(text, at)
+            if e.len == 0 { break }
+            if is_mark(e.c) || (is_letter(e.c) && letters_of(e.c) == letters) {
+                at += e.len
+                continue
+            }
+            // 39 is the plain apostrophe. One counts between two letters.
+            if (e.c == 39 || e.c == 0x2019) && at + e.len < end {
+                let f = std.text.decode_char(text, at + e.len)
+                if f.len > 0 && is_letter(f.c) && !is_mark(f.c) && letters_of(f.c) == letters {
+                    at += e.len + f.len
+                    continue
+                }
+            }
+            break
+        }
+        let digit = at < end && std.text.is_ascii_digit(text.byte(at))
+        if !bad && !digit && !has_no_words(letters) && !is_name(text[start..at]) { out.push(Word { from: start, to: at, letters }) }
+        bad = false
+    }
+}
+
+/// A word as word lists write it: with a plain apostrophe, and Bengali and Hindi letters with a dot as one letter each.
+pub fn plain(word: view str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < word.len() {
+        let d = std.text.decode_char(word, at)
+        if d.len == 0 { break }
+        at += d.len
+        if d.c == 0x2019 { out.push("'"); continue }
+        let next: u32 = if at < word.len() { std.text.decode_char(word, at).c } else { 0 }
+        let whole: str = if next == 0x9bc { if d.c == 0x9a1 { "\u{9dc}" } else if d.c == 0x9a2 { "\u{9dd}" } else if d.c == 0x9af { "\u{9df}" } else { "" } } else if d.c == 0x9c7 && next == 0x9be { "\u{9cb}" } else if d.c == 0x9c7 && next == 0x9d7 { "\u{9cc}" } else { "" }
+        if whole.is_empty() { out.push(word[at - d.len..at]) } else {
+            out.push(whole)
+            at += 3
+        }
+    }
+    out
+}
+
+priv fn language_of(list: str) -> str { std.text.lower(list.replace("-", "_").split("_")[0]) }
+
+/// The kind of letters the words of a list are written with.
+pub fn letters_in(list: str) -> u64 {
+    let lang = language_of(list)
+    for i in 0..OTHERS.len() { if OTHERS[i].0 == lang { return letters_of(std.text.decode_char(OTHERS[i].1, 0).c) } }
+    0
+}
+
+/// One list for each language: the one of this computer's country if there is one. `home` is like `bn-BD`.
+pub fn choose(all: Vec<str>, home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let here = home.replace("-", "_")
+    let sorted = all.clone()
+    sorted.sort()
+    for name in sorted {
+        let lang = language_of(name)
+        // Lists for hyphens and synonyms have the same ending.
+        if lang.len() < 2 || lang.len() > 3 || name.starts_with("hyph") || name.contains("/") { continue }
+        let known = out.find_index() { o => language_of(o) == lang }
+        match known {
+            .None => out.push(name.clone())
+            .Some(i) => if name == here || (name == "en_US" && out[i] != here) { out[i] = name.clone() }
+        }
+    }
+    if out.len() <= MANY { return out }
+    // Some systems bring the lists of all languages, and among so many nearly every slip is a word. This computer's language and
+    // English stay, and one language for each other kind of letters.
+    let mine = language_of(here)
+    let few: Vec<str> = []
+    for name in out {
+        let lang = language_of(name)
+        let kind = letters_in(name)
+        let stays = if kind == letters_in(here) { lang == mine || (kind == 0 && lang == "en") } else if kind == 0 { lang == "en" } else {
+            // The first of them in the table that has a list.
+            let first = 0u64
+            while first < OTHERS.len() && !(letters_in(OTHERS[first].0) == kind && out.any({ o => language_of(o) == OTHERS[first].0 })) { first += 1 }
+            first < OTHERS.len() && OTHERS[first].0 == lang
+        }
+        if stays { few.push(name.clone()) }
+    }
+    few
+}
+
+/// More languages than this nobody chose by hand.
+const MANY: u64 = 8
+
+/// The names of the lists in what `hunspell -D` says.
+pub fn lists_in(said: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let on = false
+    for line in said.lines() {
+        if line.starts_with("AVAILABLE DICTIONARIES") { on = true; continue }
+        if line.starts_with("LOADED DICTIONARY") { break }
+        let name = std.path.file_name(line.trim()) ?? continue
+        if on && !name.is_empty() && !out.contains(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+/// What `hunspell -a` would write instead of a word: `& beens 2 1: been, bees`.
+pub fn better_in(said: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in said.lines() {
+        if !line.starts_with("& ") { continue }
+        let at = line.find(": ") ?? continue
+        let words = line[at + 2..].clone()
+        for w in words.split(", ") {
+            let one = w.trim()
+            if !one.is_empty() && !out.contains(one) { out.push(move one) }
+        }
+    }
+    out
+}

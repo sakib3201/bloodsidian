@@ -1,0 +1,277 @@
+/// Marks words that no word list knows, and offers others for them. It is off until the user turns it on. The words are looked
+/// up on a thread of its own, and only those on show.
+namespace bloodsidian
+
+/// Something to look up.
+@derive(Eq, Show)
+pub enum SpellJob {
+    /// `told` when the user just turned it on and wants to know which lists are used.
+    Lists { home: str, told: bool }
+    Check { words: Vec<str>, home: str }
+    Better { word: str, home: str }
+}
+
+@derive(Eq, Show)
+pub enum SpellSaid {
+    Lists { lists: Vec<str>, missing: bool }
+    /// `sure` is false when hunspell could not be asked.
+    Checked { words: Vec<str>, wrong: Vec<str> }
+    Better { word: str, words: Vec<str> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum SpellAct { Turn, Fix, At { x: f32, y: f32 } }
+
+/// The word that the box offers others for, as bytes of the note at `path`.
+@derive(Eq, Show)
+pub struct SpellSpot { path: str = "", rev: u64 = 0, from: u64 = 0, to: u64 = 0, word: str = "" }
+
+pub struct Spelling {
+    /// What is known about each word: true when it is right.
+    known: std.Map<str, bool> = std.Map.new()
+    /// Words that were sent to be looked up.
+    asked: std.Map<str, bool> = std.Map.new()
+    jobs: Vec<SpellJob> = []
+    spot: SpellSpot = SpellSpot {}
+    /// What is offered for the word there. Nothing until the answer came.
+    better: Option<Vec<str>> = .None
+    /// The user's own words.
+    own: Vec<str> = []
+    unsaved: bool = false
+}
+
+/// A wrong word on show: which stretch of text it is in, its bytes there, its line, and how far down the mark goes.
+pub struct Wrong { row: u64, field: Field, from: u64, to: u64, at: ui.Rect, under: f32 }
+
+/// After this many words everything is looked up anew, so that memory does not grow for ever.
+const SPELL_KEPT: u64 = 100_000
+
+/// So few words go to hunspell at once that it never waits for us while we wait for it.
+const SPELL_BATCH: u64 = 400
+
+/// The lists that are used, found once.
+priv struct ListsKnown { all: Vec<str> = [], home: str = "", read: bool = false, missing: bool = false }
+
+priv fn ListsKnown.find(mut k: ListsKnown, home: str, again: bool) needs { Speller } {
+    if k.read && !again && k.home == home { return }
+    k.read = true
+    k.home = home.clone()
+    k.missing = false
+    k.all = match Speller.lists() {
+        .Ok(l) => spell.choose(l, home)
+        .Err(_) => {
+            k.missing = true
+            []
+        }
+    }
+}
+
+/// Answers one job. Words in letters that no list is for count as right.
+priv fn look_up(mut k: ListsKnown, job: SpellJob) -> SpellSaid needs { Speller } {
+    match job {
+        .Lists { home, .. } => {
+            k.find(home, true)
+            .Lists { lists: k.all.clone(), missing: k.missing }
+        }
+        .Check { words, home } => {
+            k.find(home, false)
+            let wrong: Vec<str> = []
+            let kinds: Vec<u64> = []
+            for l in k.all { if !kinds.contains(spell.letters_in(l)) { kinds.push(spell.letters_in(l)) } }
+            for kind in kinds {
+                // hunspell skips words that a list's letters cannot write, so each kind of letters goes to its own lists.
+                let left = [w.clone() for w in words if letters_first(w) == kind]
+                for l in k.all {
+                    if spell.letters_in(l) != kind || left.is_empty() { continue }
+                    // A word is right when one list knows it.
+                    if Speller.wrong(l, left) is .Some(bad) { left.retain() { w => bad.contains(w) } } else { left = [] }
+                }
+                for w in left { wrong.push(w.clone()) }
+            }
+            .Checked { words: words.clone(), wrong }
+        }
+        .Better { word, home } => {
+            k.find(home, false)
+            let out: Vec<str> = []
+            for l in k.all {
+                if spell.letters_in(l) != letters_first(word) { continue }
+                for w in Speller.better(l, word) { if !out.contains(w) { out.push(w.clone()) } }
+            }
+            .Better { word: word.clone(), words: out }
+        }
+    }
+}
+
+priv fn letters_first(word: str) -> u64 {
+    let all = spell.words_in(word)
+    if all.is_empty() { 0 } else { all[0].letters }
+}
+
+/// Runs on its own thread until the channel closes.
+pub fn serve_spelling(asks: std.sync.Channel<SpellJob>, said: std.sync.Channel<SpellSaid>) needs { Speller } {
+    let k = ListsKnown {}
+    loop {
+        let job = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if said.send(look_up(mut k, job)) is .Err(_) { return }
+    }
+}
+
+/// Does all jobs at once. For pictures, which have no threads.
+fn State.spell_now(mut s: State) needs { Speller } {
+    let k = ListsKnown {}
+    let jobs: Vec<SpellJob> = []
+    std.mem.swap(mut jobs, mut s.spelling.jobs)
+    for job in jobs { s.hear_spelling(look_up(mut k, job)) }
+}
+
+fn State.hear_spelling(mut s: State, said: SpellSaid) {
+    match said {
+        .Lists { lists, missing } => {
+            s.notice = if missing { tr(s.look, "Spell check needs the program hunspell, which is not on this computer.") }
+                else if lists.is_empty() { tr(s.look, "hunspell has no word lists on this computer. They come in packages such as hunspell-en or hunspell-bn.") }
+                else { tr(s.look, "Spelling is checked with these word lists: {}.", ["${std.text.join(lists, ", ")}"]) }
+        }
+        .Checked { words, wrong } => {
+            let bad: std.Map<str, bool> = std.Map.new()
+            for w in wrong { bad.insert(w.clone(), true) }
+            for w in words {
+                s.spelling.asked.remove(w)
+                s.spelling.known.insert(w.clone(), !bad.contains(w) || s.spelling.own.contains(w))
+            }
+        }
+        .Better { word, words } => {
+            if word != s.spelling.spot.word { return }
+            s.spelling.better = .Some(words.clone())
+            if s.quick.on && s.quick.what is .Spelling { s.search(s.quick.text.clone()) }
+        }
+    }
+}
+
+/// Finds the wrong words on show, and asks for those that are not known yet.
+fn State.mark_spelling(mut s: State) needs { Ruler } {
+    s.pane.reader.wrong = []
+    if !s.look.layout.spelling || s.in_page || !s.pane.reader.message.is_empty() { return }
+    if s.spelling.known.len() > SPELL_KEPT { s.spelling.known = std.Map.new() }
+    let ask: Vec<str> = []
+    let wrong: Vec<Wrong> = []
+    let on = s.pane.reader.list.shown()
+    let caret: Option<u64> = if s.pane.editing && s.open_draft() is .Some(i) { .Some(s.drafts[i].sel.caret) } else { .None }
+    for row in on.first..std.num.min(on.end, s.pane.reader.rows.len()) {
+        for f in s.pane.reader.fields(row, s.look) {
+            let b = s.pane.reader.page.note.blocks.get_view(s.pane.reader.rows[row].block) ?? continue
+            if b.kind is .Code || b.kind is .Html || b.kind is .Raw { code: true, .. } { continue }
+            let t = s.pane.reader.text_of(row, f)
+            for w in spell.words_in(t.plain) {
+                let marked = t.marks.any() { m => m.start < w.to && m.end > w.from && is_no_prose(m) }
+                if marked { continue }
+                let word = spell.plain(t.plain[w.from..w.to])
+                match s.spelling.known.get_cloned(word) {
+                    .Some(true) => ()
+                    .Some(false) => {
+                        // The word that is being typed is not finished.
+                        if caret is .Some(c) && s.pane.reader.file_range(row, f, w.from, w.to, "").1 == c && b.kind is .Raw { .. } { continue }
+                        s.pane.reader.find_wrong(row, f, w.from, w.to, t.plain, s.look, mut wrong)
+                    }
+                    .None => if !s.spelling.asked.contains(word) {
+                        s.spelling.asked.insert(word.clone(), true)
+                        ask.push(word)
+                    }
+                }
+            }
+        }
+    }
+    s.pane.reader.wrong = move wrong
+    let at: u64 = 0
+    while at < ask.len() {
+        let end = std.num.min(at + SPELL_BATCH, ask.len())
+        s.spelling.jobs.push(.Check { words: [ask[i].clone() for i in at..end], home: s.home_lang.clone() })
+        at = end
+    }
+}
+
+/// Code, formulas, links and the signs of Markdown.
+priv fn is_no_prose(m: note.Inline) -> bool { m.style.code || m.style.math || m.style.key || !(m.tone is .Plain) || m.link is .Web { .. } || m.link is .Note { .. } || m.link is .Missing }
+
+fn State.act_on_spelling(mut s: State, act: SpellAct) -> bool {
+    if act is .Turn {
+        let all = s.looks.changes.clone()
+        let on = !s.look.layout.spelling
+        all.retain() { c => c.name != "layout.spelling" }
+        if on { all.push(theme.Change { name: "layout.spelling", value: "on" }) }
+        if s.change_look("You", all) is .Err(why) { s.notice = why; return false }
+        s.spelling.known = std.Map.new()
+        s.spelling.asked = std.Map.new()
+        s.pane.reader.wrong = []
+        if on { s.spelling.jobs.push(.Lists { home: s.home_lang.clone(), told: true }) } else { s.notice = tr(s.look, "Spelling is not checked any more.") }
+        return false
+    }
+    if !s.look.layout.spelling {
+        if act is .Fix { s.notice = tr(s.look, "Spell check is off. Turn it on with Ctrl+P.") }
+        return false
+    }
+    let i = s.open_draft() ?? return false
+    let src = s.drafts[i].doc.to_str()
+    let spot: Option<SpellSpot> = .None
+    let caret = s.drafts[i].sel.caret
+    let first: Option<SpellSpot> = .None
+    for w in s.pane.reader.wrong {
+        if act is .At { x, y } {
+            let top = ui.engine.points(s.pane.reader.list.rows.top(w.row) - s.pane.reader.list.offset())
+            if x < w.at.x || x > w.at.x + w.at.w || y < top + w.at.y || y > top + w.at.y + w.at.h { continue }
+        }
+        let (from, to) = s.pane.reader.file_range(w.row, w.field, w.from, w.to, src)
+        // A word from another note, or one with signs inside, cannot be replaced here.
+        if from >= to || to > src.len() || spell.plain(src[from..to]) != spell.plain(s.pane.reader.text_of(w.row, w.field).plain[w.from..w.to]) { continue }
+        let here = SpellSpot { path: s.path(), rev: s.drafts[i].doc.rev(), from, to, word: spell.plain(src[from..to]) }
+        if first is .None { first = .Some(here.clone()) }
+        if act is .At { .. } || to >= caret || !s.pane.editing {
+            spot = .Some(here)
+            break
+        }
+    }
+    let at = match spot { .Some(p) => p, .None => first ?? {
+        if act is .Fix { s.notice = tr(s.look, "No wrong word is in view.") }
+        return false
+    } }
+    s.spelling.jobs.push(.Better { word: at.word.clone(), home: s.home_lang.clone() })
+    s.spelling.spot = move at
+    s.spelling.better = .None
+    s.offer(.Spelling)
+    true
+}
+
+/// What the box offers for the wrong word: other words, and to keep it.
+priv fn State.keep_line(s: State) -> str { tr(s.look, "“{}” is a word of mine", ["${s.spelling.spot.word}"]) }
+
+fn State.better_words(s: State) -> Vec<(str, str)> {
+    let all = match s.spelling.better { .Some(l) => l.clone(), .None => return [] }
+    let out: Vec<(str, str)> = [(w.clone(), "") for w in all]
+    out.push((s.keep_line(), ""))
+    out
+}
+
+/// Does what was chosen in the box.
+fn State.pick_word(mut s: State, name: str) {
+    let p = s.spelling.spot.clone()
+    s.quick.on = false
+    if name == s.keep_line() {
+        s.keep_word(p.word)
+        return
+    }
+    if p.path != s.path() { return }
+    // The change is done only in the text that the word was found in.
+    s.add_op(.Replace { edits: [index.Edit { from: p.from, to: p.to, text: name.clone() }], rev: p.rev })
+}
+
+priv fn State.keep_word(mut s: State, word: str) {
+    if !s.spelling.own.contains(word) { s.spelling.own.push(word.clone()) }
+    s.spelling.known.insert(word.clone(), true)
+    s.spelling.unsaved = true
+}
+
+/// Takes a word out of the user's own.
+fn State.drop_word(mut s: State, word: str) {
+    s.spelling.own.retain() { w => w != word }
+    s.spelling.known.remove(word)
+    s.spelling.unsaved = true
+}

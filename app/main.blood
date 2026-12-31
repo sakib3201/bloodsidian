@@ -138,6 +138,11 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             s.now += 1_000_000_000
             return
         }
+        "spelling" | "spell" => {
+            s.home_lang = "en-GB"
+            let _ = s.act_on_spelling(.Turn)
+            return
+        }
         "look" => {
             let all: Vec<theme.Change> = [theme.Change { name: "color.heading", value: "#ffb38a" }]
             let _ = s.change_look("An agent", all)
@@ -354,6 +359,14 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     }
     show_box(mut s, args.show)
     let _ = ready(mut s, mut sh)
+    if args.show == "spelling" || args.show == "spell" {
+        provide { Speller.Hunspell } {
+            s.spell_now()
+            let _ = ready(mut s, mut sh)
+            if args.show == "spell" && s.act_on_spelling(.Fix) { s.spell_now() }
+        }
+        let _ = ready(mut s, mut sh)
+    }
     let kind = scene.step_host_with(s, mut sh, draw)
     let _ = sh.present_offscreen(mut scene, kind, false)
     sh.screenshot(args.shot)
@@ -398,7 +411,7 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
     let line = Workers {
         runs: std.sync.Channel.unbounded<runner.Job>(), stops: std.sync.Channel.unbounded<u64>(), news: std.sync.Channel.unbounded<runner.News>()
         webs: std.sync.Channel.unbounded<GraphJob>(), placed: std.sync.Channel.unbounded<GraphDone>()
-        clips: std.sync.Channel.unbounded<ClipAsk>(), clipped: std.sync.Channel.unbounded<ClipSaid>()
+        clips: std.sync.Channel.unbounded<ClipAsk>(), clipped: std.sync.Channel.unbounded<ClipSaid>(), spells: std.sync.Channel.unbounded<SpellJob>(), spelt: std.sync.Channel.unbounded<SpellSaid>()
         gits: std.sync.Channel.unbounded<GitJob>(), said: std.sync.Channel.unbounded<GitSaid>()
     }
     // Checks run without a window, and must not take the socket of an app that is open.
@@ -415,17 +428,20 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
         let mapper = fork { place_graphs(line.webs, line.placed) }
         let clerk = fork { serve_git(line.gits, line.said) }
         let paster = fork { provide { Clip.WlPaste } { serve_clip(line.clips, line.clipped) } }
+        let speller = fork { provide { Speller.Hunspell } { serve_spelling(line.spells, line.spelt) } }
         let ear = fork { hear_agents(socket, calls, replies) }
         run_loop(mut s, mut sh, args, name, from, jobs, done, changes, saves, saved_ones, scripts, shown, calls, replies, line)
         line.stops.close()
         line.runs.close()
         line.gits.close()
         line.clips.close()
+        line.spells.close()
         line.webs.close()
         mapper.join_ok()
         hand.join_ok()
         clerk.join_ok()
         paster.join_ok()
+        speller.join_ok()
         replies.close()
         calls.close()
         ear.join_ok()
@@ -452,6 +468,8 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
     line.gits.release()
     line.clips.release()
     line.clipped.release()
+    line.spells.release()
+    line.spelt.release()
     line.webs.release()
     line.placed.release()
     line.said.release()
@@ -471,10 +489,13 @@ priv struct Workers {
     clipped: std.sync.Channel<ClipSaid>
     gits: std.sync.Channel<GitJob>
     said: std.sync.Channel<GitSaid>
+    spells: std.sync.Channel<SpellJob>
+    spelt: std.sync.Channel<SpellSaid>
 }
 
 priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     let _ = s.tend_look(std.sys.Clock.now())
+    s.spelling.own = state.load_words()
     s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { s.pics.still = true }
@@ -530,6 +551,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.hear_clip(move a)
             w.invalidate()
         }
+        while line.spelt.try_recv() is .Ok(a) {
+            s.hear_spelling(a)
+            w.invalidate()
+        }
         while line.said.try_recv() is .Ok(a) {
             s.hear_git(move a)
             w.invalidate()
@@ -572,6 +597,12 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if s.errands.picture is .Some(ask) {
             let _ = line.clips.send(ask.clone())
             s.errands.picture = .None
+        }
+        for job in s.spelling.jobs { let _ = line.spells.send(job.clone()) }
+        s.spelling.jobs = []
+        if s.spelling.unsaved {
+            s.spelling.unsaved = false
+            if !state.save_words(s.spelling.own) { s.notice = tr(s.look, "Your own words cannot be saved. They stay until the app closes.") }
         }
         for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
         run_errands(mut s, mut sh)

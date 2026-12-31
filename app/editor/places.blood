@@ -3,13 +3,13 @@ namespace bloodsidian
 
 /// A stretch of text in a row: a table cell, a line of raw text, or all of it. `x` and `y` start at the row's corner.
 @derive(Copy)
-priv struct Field { placed: u64, x: f32, y: f32, cell: u64 }
+pub struct Field { placed: u64, x: f32, y: f32, cell: u64 }
 
 /// Where the cursor stands: a row, one of its fields, a line in it, and the place in the row.
 @derive(Copy)
 pub struct Point { row: u64, field: u64, line: u64, x: f32, y: f32, h: f32 }
 
-priv fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
+fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
     let row = r.rows.get_view(at) ?? return []
     let b = r.page.note.blocks.get_view(row.block) ?? return []
     let (left, _) = r.sides(b, look)
@@ -46,6 +46,42 @@ priv fn Reader.words(r: Reader, at: u64, f: Field, src: view str) -> (str, Vec<u
         return note.raw_line(b.text.plain[from..to], b.start + from)
     }
     (if b.cells.is_empty() { b.text.plain.clone() } else { b.cells[f.cell].plain.clone() }, b.trace(src, f.cell))
+}
+
+/// The text of a field as it is drawn, with its marks.
+fn Reader.text_of(r: Reader, at: u64, f: Field) -> note.Text {
+    let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return note.Text {}
+    if b.kind is .Raw { code, .. } {
+        let (words, _) = r.words(at, f, "")
+        let marks = note.mark_raw(words, code)
+        return note.Text { plain: words, marks }
+    }
+    if b.cells.is_empty() { b.text.clone() } else { b.cells[f.cell].clone() }
+}
+
+/// Where the bytes `from` to `to` of a field stand in the file. Nothing for text of another note.
+fn Reader.file_range(r: Reader, at: u64, f: Field, from: u64, to: u64, src: view str) -> (u64, u64) {
+    if r.host(r.rows[at].block) is .Some(_) { return (0, 0) }
+    let (_, places) = r.words(at, f, src)
+    if from >= places.len() || to >= places.len() || from >= to { return (0, 0) }
+    // The end is the one of the last letter, so that signs after the word stay.
+    (places[from], places[to - 1] + 1)
+}
+
+/// Adds the places where the bytes `from` to `to` of a field are drawn: one for each line they are on.
+fn Reader.find_wrong(r: Reader, at: u64, f: Field, from: u64, to: u64, text: str, look: theme.Theme, mut out: Vec<Wrong>) needs { Ruler } {
+    let row = r.rows.get_view(at) ?? return
+    let p = row.placed.get_view(f.placed) ?? return
+    let b = r.page.note.blocks.get_view(row.block) ?? return
+    let size = setting_of(b, row.line, look).size.size
+    let (_, first) = p.point_of(text, from) { t, size, face => Ruler.width(t, size, face) }
+    let (_, last) = p.point_of(text, to) { t, size, face => Ruler.width(t, size, face) }
+    for line in first..=last {
+        let parts = p.spans(text, from, to, line) { t, size, face => Ruler.width(t, size, face) }
+        for (x, w) in parts {
+            if w > 0.0 { out.push(Wrong { row: at, field: f, from, to, at: ui.Rect { x: f.x + x, y: f.y + line.to_f32() * p.line, w, h: p.line }, under: f.y + (line.to_f32() + 0.5) * p.line + size * 0.56 }) }
+        }
+    }
 }
 
 /// For a block that came from another note: where the embed stands in this one.

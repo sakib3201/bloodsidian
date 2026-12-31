@@ -52,3 +52,20 @@ if [ -d "$box" ]; then
     flatpak build "$box" sh -c 'command -v xdg-open setsid' >/dev/null || bad "the Flatpak cannot open links"
     echo "ok: Flatpak"
 fi
+
+# The RPM is only unpacked: installing it would need the administrator.
+rpm=$(ls "$root/dist/bloodsidian-$version"-*.x86_64.rpm 2>/dev/null | head -n 1) || true
+if [ -n "$rpm" ]; then
+    mkdir "$tmp/rpm"; (cd "$tmp/rpm" && rpm2cpio "$rpm" | cpio -idm --quiet)
+    app="$tmp/rpm/usr/bin/bloodsidian"
+    [ "$("$app" --version)" = "Bloodsidian $version" ] || bad "the program in the RPM names another version"
+    ldd "$app" | grep -q "libwgpu_native.so => $tmp/rpm/" || bad "the RPM does not use its own graphics library"
+    "$app" "$HOME/Notes" --note One.md --shot "$tmp/three.png" 2> "$tmp/said"
+    [ -s "$tmp/three.png" ] && ! grep -q "font not found" "$tmp/said" || { cat "$tmp/said"; bad "the program in the RPM cannot draw"; }
+    [ ! -e "$tmp/rpm/usr/lib/bloodsidian/bin/bloodsidian-update" ] || bad "the RPM must leave updates to dnf"
+    rpm -qp --requires "$rpm" | grep -q libwgpu && bad "the RPM asks other packages for the graphics library"
+    # What it needs must be something this system can give.
+    while read -r need; do rpm -q --whatprovides "$need" >/dev/null 2>&1 || bad "the RPM needs $need, which nothing here provides"; done \
+        < <(rpm -qp --requires "$rpm" | grep -v '^rpmlib(')
+    echo "ok: RPM"
+fi

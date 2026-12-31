@@ -36,6 +36,9 @@ paths:
 - **Obsidian's settings:** `lib/vault/settings.blood` reads `.obsidian/`, and nothing writes there. `lib/note/template.blood` knows the
   date signs. `State.open_diary` makes daily and weekly notes.
 - **Copied pictures:** `Clip` in `app/browser.blood` starts `wl-paste` on a thread of its own, until Blood can do it (its issue 171).
+- **Spell check:** off until `layout.spelling` is `on` in the look. `lib/spell` picks the words, `app/spelling.blood` marks those on show and offers others, and `Speller` in
+  `app/browser.blood` runs hunspell on a thread of its own. Each kind of letters goes to its own word lists: hunspell calls a word right when a list cannot write its
+  letters. The user's own words are in the app's state. `--show spelling|spell`.
 - **Find in the note:** `app/find_here.blood`. `--show here|newprop` draws the bar and the box for a new property.
 - Run `just torture` after changing drafts, saving, renaming or watching.
 - **What is not shown:** `lib/note/remarks.blood` swaps the bytes of remarks for one stand-in byte, and `footnote.blood` the colon of a

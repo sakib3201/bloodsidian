@@ -13,6 +13,7 @@ License: MIT AND OFL-1.1 AND (MIT OR Apache-2.0)
 URL: https://bloodsidian.pages.dev/
 ExclusiveArch: x86_64
 Recommends: wl-clipboard
+Recommends: hunspell
 Recommends: google-noto-sans-vf-fonts
 Recommends: git-core
 

@@ -24,6 +24,7 @@ Package {
         Dep { name: "words" },
         Dep { name: "vault", caps: [.Clock, .Env, .Fs] },
         Dep { name: "index" },
+        Dep { name: "spell" },
         Dep { name: "state", caps: [.Fs] },
         Dep { name: "fuzzy" },
         Dep { name: "image" },

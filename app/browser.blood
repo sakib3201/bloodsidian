@@ -85,3 +85,46 @@ pub fn State.hear_clip(mut s: State, move said: ClipSaid) {
         .Err(why) => { s.notice = why }
     }
 }
+
+/// The word lists of this computer, through the program hunspell.
+pub service Speller {
+    /// The names of all lists, or why there are none.
+    fn lists() -> Result<Vec<str>, str>
+    /// Those of `words` that `list` does not know. Nothing when it could not be asked.
+    fn wrong(list: str, words: Vec<str>) -> Option<Vec<str>>
+    /// Words of `list` that are close to `word`.
+    fn better(list: str, word: str) -> Vec<str>
+}
+
+const SPELL_WAIT_NS: u64 = 10_000_000_000
+
+pub layer Speller.Hunspell: Speller needs { std.sys.Process } {
+    fn lists() -> Result<Vec<str>, str> {
+        // It names them where other programs report errors, and ends with an error when the computer's own language has none.
+        match ask_hunspell(["-D"], "") { .Some(o) => .Ok(spell.lists_in("${o.stderr}\n${o.stdout}")), .None => .Err("no hunspell") }
+    }
+    fn wrong(list: str, words: Vec<str>) -> Option<Vec<str>> {
+        let o = ask_hunspell(["-i", "UTF-8", "-d", list.clone(), "-l"], "${std.text.join(words, "\n")}\n") ?? return .None
+        if o.status is .Code { code: 0 } && !o.timed_out { .Some(o.stdout.lines()) } else { .None }
+    }
+    fn better(list: str, word: str) -> Vec<str> {
+        // The sign ^ says that a word follows, and no command.
+        match ask_hunspell(["-i", "UTF-8", "-d", list.clone(), "-a"], "^$word\n") { .Some(o) => spell.better_in(o.stdout), .None => [] }
+    }
+}
+
+/// Runs hunspell once. What it reads must be small enough to be written before it answers.
+priv fn ask_hunspell(args: Vec<str>, text: str) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let c = std.sys.command("hunspell")
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.timeout(mut c, SPELL_WAIT_NS)
+    try {
+        let child = std.sys.spawn_stdin(c)?
+        let sent = try {
+            child.write_all(std.bytes.of_str(text).view_of())?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let out = child.close()?
+        if sent { .Some(out) } else { .None }
+    } catch { std.sys.IoError { .. } => .None }
+}

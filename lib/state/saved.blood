@@ -54,6 +54,26 @@ pub layer Shelf.None: Shelf {
     fn save(_name: str, _text: str) fails { std.sys.IoError } {}
 }
 
+/// The words the user added to spell check, for all folders of notes.
+@derive(Eq, Show, std.Json)
+priv struct OwnWords { version: u64 = 1, words: Vec<str> = [] }
+
+const WORDS_NAME: str = "own-words"
+
+pub fn load_words() -> Vec<str> needs { Shelf } {
+    let text = try { Shelf.load(WORDS_NAME)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let l = try { std.json.decode<OwnWords>(text)? } catch { std.json.Bad { .. } => return [] }
+    if l.version == 1 { l.words } else { [] }
+}
+
+/// False when they could not be saved.
+pub fn save_words(words: Vec<str>) -> bool needs { Shelf } {
+    try {
+        Shelf.save(WORDS_NAME, std.json.encode(OwnWords { words: words.clone() }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
 priv fn safe(name: str) -> str {
     let out: str = ""
     for i in 0..name.len() {

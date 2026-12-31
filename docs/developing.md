@@ -17,6 +17,7 @@ For the product overview and feature tour, see [../README.md](../README.md).
 - The runtime libraries `libwayland-client`, `libxcb`, `libxkbcommon`, `freetype`, `harfbuzz`, `fontconfig` and
   `dbus-libs`. The `*-devel` headers are fetched by `just setup`; the runtime libraries must already be
   installed, because the app links against them.
+- Optional: `hunspell` and its word lists, for spell check. `DICPATH` names another folder with lists.
 - Optional: `wl-paste` (from `wl-clipboard`) for pasting pictures into notes with Ctrl+V.
 
 ### Install Blood
@@ -126,6 +127,7 @@ Other tools that run without a window:
 | Command | What it does |
 |---|---|
 | `just shot out.png "Every block.md" [--size 1200x800]` | Draws one note of `testdata/vault` to a PNG. |
+| `just shot out.png "Home.md" --edit --show spelling` | Draws the marks of the spell check; `spell` also opens its box. |
 | `just shot out.png "Garden plan.md" --edit --at Beans --show names` | Draws the editor cursor and one of the boxes. |
 | `just shot out.png "Home.md" --find beans` | Draws the search panel. |
 | `just screenshots` | Redraws the README pictures from `docs/demo-vault` into `docs/images/` (runs `tools/screenshots.sh`). |
@@ -166,7 +168,7 @@ just screenshots
 | Path | What it is |
 |---|---|
 | `app/` | The window: state, tree, reader, live editor (`app/editor/`), tabs, two panes, search, properties, git panel, graph, look, motion and painting. |
-| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps` and `words` (the app's texts in Bengali). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
+| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps`, `spell` (which words can be checked) and `words` (the app's texts in Bengali). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
 | `mcp/` | The `bloodsidian-mcp` program that coding agents start. |
 | `pkg/` | Unmodified copies of Blood packages used by the app (`md`, `mermaid`, `diff`, `psychoscript`, `ui`, ...). Never edit them here; use `just vendor NAME` and `just vendor --verify`. |
 | `assets/fonts/` | Inter, JetBrains Mono and STIX Two Math, with their licenses. |

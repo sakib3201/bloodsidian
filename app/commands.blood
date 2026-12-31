@@ -26,6 +26,8 @@ fn State.commands(s: State) -> Vec<Command> {
     ]
     if !s.in_page { out.push(Command { name: tr(s.look, "Open another folder of notes"), keys: "Ctrl+Alt+O", msg: .Offer { what: .Folders } }) }
     if !s.in_page && !s.lib.root.is_empty() { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
+    if !s.in_page { out.push(Command { name: if s.look.layout.spelling { tr(s.look, "Stop checking the spelling") } else { tr(s.look, "Check the spelling") }, keys: "", msg: .Spell { act: .Turn } }) }
+    if !s.spelling.own.is_empty() { out.push(Command { name: tr(s.look, "Take back a word of mine"), keys: "", msg: .Offer { what: .OwnWords } }) }
     if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
     out.push(Command { name: tr(s.look, "Pictures no note shows, and notes no note links to"), keys: "", msg: .Offer { what: .Loose } })
     if s.may_edit {
@@ -52,6 +54,7 @@ fn State.commands(s: State) -> Vec<Command> {
     out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
     if s.may_edit {
         out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
+        if s.look.layout.spelling && !s.in_page { out.push(Command { name: tr(s.look, "Other words for a wrong one"), keys: "F7", msg: .Spell { act: .Fix } }) }
         out.push(Command { name: tr(s.look, "Find and replace in this note"), keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })
         if s.chosen_text() is .Some(q) { out.push(Command { name: tr(s.look, "Move the chosen text to a new note"), keys: "", msg: .Ask { question: q } }) }
         out.push(Command { name: tr(s.look, "Merge this note into another"), keys: "", msg: .Offer { what: .Merge } })

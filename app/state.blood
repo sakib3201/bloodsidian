@@ -68,6 +68,7 @@ pub enum Msg {
     Section { block: u64 }
     QuickOpen
     Offer { what: Offer }
+    Spell { act: SpellAct }
     /// The notes that lead to the open one.
     Backlinks
     QuickType { text: str }
@@ -219,6 +220,7 @@ pub struct State {
     calendar: Calendar = Calendar {}
     kanban: Kanban = Kanban {}
     sheet: SheetView = SheetView {}
+    spelling: Spelling = Spelling {}
     /// The files that lie on canvases, so that they do not count as unused.
     on_canvas: Vec<str> = []
     looks: Looks = Looks {}
@@ -652,6 +654,8 @@ fn State.search(mut s: State, text: str) {
         .Row { path } => .Some([(c.name.clone(), c.keys.clone()) for c in s.row_commands(path)])
         .TagNames => .Some([(t.name.clone(), count_of(s.look, t.notes, "note")) for t in s.books.all_tags()])
         .PropNames => .Some(s.prop_names())
+        .Spelling => .Some(s.better_words())
+        .OwnWords => .Some([(w.clone(), "") for w in s.spelling.own])
         .Loose => .Some(s.loose_ends())
         .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
         _ => .None
@@ -721,6 +725,16 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
             s.quick.on = false
             let all = s.row_commands(path)
             for c in move all { if c.name == name { return take(mut s, move c.msg, move cmds) } }
+            cmds
+        }
+        .Spelling => {
+            s.pick_word(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .OwnWords => {
+            s.quick.on = false
+            s.drop_word(name)
             cmds
         }
         .Tags => {
@@ -966,6 +980,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.offer(what)
             cmds.focus(quick_field())
         }
+        .Spell { act } => { if s.act_on_spelling(act) { cmds.focus(quick_field()) } }
         .Backlinks => {
             if s.path().is_empty() { return cmds }
             s.close_panels()
@@ -1248,6 +1263,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
     v.key(.Char { ch: 'g' }, ctrl, .Graph { act: .Open })
     v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
+    v.key(.F { n: 7 }, plain, .Spell { act: .Fix })
     v.key(.F { n: 11 }, plain, .Focus)
     v.key(.Char { ch: 'e' }, ctrl_shift, .Kanban { act: .Open })
     v.key(.Char { ch: 'E' }, ctrl_shift, .Kanban { act: .Open })

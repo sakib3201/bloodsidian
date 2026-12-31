@@ -146,6 +146,8 @@ text("In", years, "years")
 
 - The small arrow beside a heading or list item closes the part under it, and `Ctrl+.` does the same. The file never changes.
 - `Tab` goes to the next cell of a table and adds a row after the last one. `/` at the start of a line lists what can be inserted.
+- Spell check is off until you choose "Check the spelling" in `Ctrl+P`. It marks wrong words on show, in several languages in one note, with the word
+  lists of the program `hunspell` (`hunspell-en`, `hunspell-bn` and so on). `F7` or a right click offers other words, or keeps yours.
 - `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
 - `Ctrl+P`, then "Save this note as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
   From a terminal: `bloodsidian FOLDER --note "Name.md" --web-page out.html`.
@@ -202,6 +204,7 @@ text("In", years, "years")
 | `Ctrl+Shift+E` | The note as a board, or as text |
 | `Ctrl+.` | Close or open the part under a heading |
 | `F11` | Only the note, or everything again |
+| `F7` | Other words for a wrong one, once spell check is on |
 | `Ctrl+Shift+U` | Count the words |
 | `Ctrl+Shift+N` | New folder |
 | `Ctrl+Shift+H` | Replace words in all notes |

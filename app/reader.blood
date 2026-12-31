@@ -83,6 +83,8 @@ pub struct Reader {
     glow: Vec<Mark> = []
     /// Places with a fainter ground: what was looked for in this note.
     near: Vec<Mark> = []
+    /// The words that no word list knows.
+    wrong: Vec<Wrong> = []
     /// The properties at the top of the note, and how much room they take above the text beyond the usual space.
     props: Vec<note.Prop> = []
     head: f32 = 0.0
@@ -337,7 +339,7 @@ fn Reader.sides(r: Reader, b: note.Block, look: theme.Theme) -> (f32, f32) {
 /// Whether a block's text runs from right to left, so that its list sign stands on the right. Code never does.
 fn starts_right(b: note.Block) -> bool { (b.kind is .Para || b.kind is .Title || b.kind is .Heading { .. }) && rich.is_rtl(b.text.plain) }
 
-priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting {
+fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting {
     let inline_code = look.text.inline_code
     if is_step_mark(b) { return rich.Setting { size: look.text.comment, inline_code } }
     match b.kind {

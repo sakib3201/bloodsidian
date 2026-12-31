@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 373] = [
+const BN: [(str, str); 388] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -375,4 +375,19 @@ const BN: [(str, str); 373] = [
     ("Thu", "বৃহ"),
     ("Fri", "শুক্র"),
     ("Sat", "শনি"),
+    ("Stop checking the spelling", "বানান দেখা বন্ধ করুন"),
+    ("Check the spelling", "বানান দেখুন"),
+    ("Take back a word of mine", "আমার একটি শব্দ ফিরিয়ে নিন"),
+    ("Other words for a wrong one", "ভুল শব্দের বদলে অন্য শব্দ"),
+    ("Your own words cannot be saved. They stay until the app closes.", "আপনার নিজের শব্দগুলো রাখা যাচ্ছে না। অ্যাপ বন্ধ হওয়া পর্যন্ত থাকবে।"),
+    ("Instead of “{}”", "“{}” এর বদলে"),
+    ("Which word is no word of yours any more?", "কোন শব্দটি আর আপনার নিজের শব্দ নয়?"),
+    ("Looking for words…", "শব্দ খোঁজা হচ্ছে…"),
+    ("Spell check needs the program hunspell, which is not on this computer.", "বানান দেখতে hunspell প্রোগ্রামটি লাগে, এই কম্পিউটারে তা নেই।"),
+    ("hunspell has no word lists on this computer. They come in packages such as hunspell-en or hunspell-bn.", "এই কম্পিউটারে hunspell এর কোনো শব্দতালিকা নেই। hunspell-en বা hunspell-bn এর মতো প্যাকেজে তা থাকে।"),
+    ("Spelling is checked with these word lists: {}.", "এই শব্দতালিকাগুলো দিয়ে বানান দেখা হচ্ছে: {}।"),
+    ("Spelling is not checked any more.", "বানান আর দেখা হচ্ছে না।"),
+    ("Spell check is off. Turn it on with Ctrl+P.", "বানান দেখা বন্ধ আছে। Ctrl+P দিয়ে চালু করুন।"),
+    ("No wrong word is in view.", "কোনো ভুল শব্দ দেখা যাচ্ছে না।"),
+    ("“{}” is a word of mine", "“{}” আমার নিজের শব্দ"),
 ]
