@@ -13,7 +13,8 @@ paths:
 
 - **Writing:** the file's text is the only truth. Every change replaces one range of bytes in a `Draft`
   (`app/editor/draft.blood`); never rebuild a note from its blocks. Without `--edit` the app only reads. Until Sakib
-  says otherwise, `--edit` is only for a copy: `just try-edit`. Never use it on the real vault, also not with `--check`.
+  says otherwise, `--edit` is only for a copy: `just try-edit`. Never use it on the real vault, also not with `--check`. The entry in the
+  menu of apps opens with `--edit`, for people; that changes nothing for agents.
 - **Who may write:** `lib/save/save.blood` alone changes notes. It compares, swaps and checks, and never replaces a
   version it has not seen. `lib/state/saved.blood` writes only the app's state in `~/.local/state/bloodsidian/`, and
   `app/browser.blood` alone may start a program. The app reads the vault only through `vault.Files`. `just check` fails

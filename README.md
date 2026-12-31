@@ -136,7 +136,7 @@ text("In", years, "years")
   `Ctrl+Z` takes that back. The newest 40 versions stay, then one of every hour for a month, then one of every day, up to
   300. They follow a note when it is renamed in the app. `Tab` in the same panel lists deleted notes, and `Enter` puts one
   back in its folder.
-- Writing is opt-in with `--edit`; without it the app cannot change a note. Writing is new, so try it on a copy with
+- From the menu of apps, notes open for writing. In a terminal, writing needs `--edit`; without it the app cannot change a note. To try it on a copy, use
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
 
@@ -239,7 +239,7 @@ There is no release yet; `just package` makes these files in `dist/` from the so
 `sha256sum -c SHA256SUMS` in the folder with the download says whether a file is exactly the released one. An archive that was installed
 brings itself up to date with `bloodsidian-update`, or every week with `bloodsidian-update --weekly`; it checks each download the same way.
 
-From the menu the app opens the folder that was open last, for reading. Choose "Open for writing" in the menu to change notes.
+From the menu the app opens the folder that was open last, and you can write in it. Right click the entry and choose "Open for reading only" to change nothing.
 
 ## Development
 

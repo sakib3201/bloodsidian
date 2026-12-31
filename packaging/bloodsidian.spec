@@ -29,8 +29,11 @@ cp -r %{tree_}/share %{buildroot}%{_datadir}
 for n in bloodsidian bloodsidian-mcp; do ln -s ../lib/bloodsidian/bin/$n %{buildroot}%{_bindir}/$n; done
 
 %files
+%dir %{_prefix}/lib/bloodsidian
 %license %{_prefix}/lib/bloodsidian/LICENSES
-%{_prefix}/lib/bloodsidian
+%{_prefix}/lib/bloodsidian/bin
+%{_prefix}/lib/bloodsidian/lib
+%{_prefix}/lib/bloodsidian/assets
 %{_bindir}/bloodsidian
 %{_bindir}/bloodsidian-mcp
 %{_datadir}/applications/%{id}.desktop
