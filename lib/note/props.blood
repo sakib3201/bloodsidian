@@ -347,17 +347,9 @@ priv fn opens_fence(line: view str, open: bool) -> bool {
     open || !line[i..].contains("`")
 }
 
-/// All tags of a note: those in its properties and those in its text, without `#`.
-pub fn tags_of(src: str, front: u64) -> Vec<str> {
-    let out: Vec<str> = []
-    for p in read_props(src, front) {
-        if p.name != "tags" && p.name != "tag" { continue }
-        match p.value {
-            .List { items } => { for t in items { out.push(t.strip_prefix("#") ?? t.clone()) } }
-            .Text { text } => { for t in text.replace(",", " ").split(" ") { if !t.is_empty() { out.push(t.strip_prefix("#") ?? t.clone()) } } }
-            _ => ()
-        }
-    }
+/// Where the tags in a note's text are, without `#`. Code is left out.
+pub fn tag_places(src: str, front: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
     let fenced = false
     let at = front
     while at < src.len() {
@@ -373,11 +365,11 @@ pub fn tags_of(src: str, front: u64) -> Vec<str> {
                 if c == '#' && !code && (i == 0 || line.byte(i - 1) == ' ' || line.byte(i - 1) == '\t') {
                     let j = i + 1
                     let letter = false
-                    while j < line.len() && (std.text.is_ascii_alnum(line.byte(j)) || line.byte(j) == '-' || line.byte(j) == '_' || line.byte(j) == '/' || line.byte(j) >= 128) {
+                    while j < line.len() && is_tag_byte(line.byte(j)) {
                         if !std.text.is_ascii_digit(line.byte(j)) { letter = true }
                         j += 1
                     }
-                    if letter { out.push(line[i + 1..j].clone()) }
+                    if letter { out.push((from + i + 1, from + j)) }
                     i = j
                     continue
                 }
@@ -387,6 +379,41 @@ pub fn tags_of(src: str, front: u64) -> Vec<str> {
         if next == at { break }
         at = next
     }
+    out
+}
+
+priv fn is_tag_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '/' || c >= 128 }
+
+/// Whether `#name` is read as one whole tag.
+pub fn is_tag(name: str) -> bool { tag_places("#$name", 0) == [(1, name.len() + 1)] }
+
+/// Where the name of property `p` is written. Nothing when it stands in an unusual way.
+pub fn Prop.name_place(p: Prop, src: str) -> Option<(u64, u64)> {
+    let at = std.num.min(p.start, src.len())
+    loop {
+        let (from, to) = line_around(src, at)
+        let line = src[from..to]
+        if line.starts_with(p.name) && line[p.name.len()..].trim_start_view().starts_with(":") { return .Some((from, from + p.name.len())) }
+        if from == 0 { return .None }
+        at = from - 1
+    }
+}
+
+/// Whether `name` can be the name of a property.
+pub fn is_prop_name(name: str) -> bool { is_name(name) }
+
+/// All tags of a note: those in its properties and those in its text, without `#`.
+pub fn tags_of(src: str, front: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in read_props(src, front) {
+        if p.name != "tags" && p.name != "tag" { continue }
+        match p.value {
+            .List { items } => { for t in items { out.push(t.strip_prefix("#") ?? t.clone()) } }
+            .Text { text } => { for t in text.replace(",", " ").split(" ") { if !t.is_empty() { out.push(t.strip_prefix("#") ?? t.clone()) } } }
+            _ => ()
+        }
+    }
+    for (from, to) in tag_places(src, front) { out.push(src[from..to].clone()) }
     out
 }
 

@@ -67,6 +67,25 @@ fn Store.list(st: Store, dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoEr
     out
 }
 
+/// Gives everything in the folder `from` a place in `to`.
+fn Store.move_below(mut st: Store, from: str, to: str) {
+    let old = [p.clone() for p in st.notes.keys() if p.starts_with("$from/")]
+    for p in old {
+        let .Some(text) = st.notes.get_cloned(p) else { continue }
+        let _ = st.notes.remove(p)
+        st.notes.insert("$to${p[from.len()..]}", text)
+    }
+    st.folders = [if f == from || f.starts_with("$from/") { "$to${f[from.len()..]}" } else { f.clone() } for f in st.folders]
+    st.changed = true
+}
+
+/// Whether there is a folder at `path`. One that holds a note need not be in the list.
+fn Store.has_folder(st: Store, path: str) -> bool {
+    if st.folders.contains(path) { return true }
+    for p in st.notes.keys() { if p.starts_with("$path/") { return true } }
+    false
+}
+
 layer HeldNotes(store: u64): vault.Files {
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
         let .Some(st) = std.hot.try_box_take<Store>(store) else { fail missing(dir) }
@@ -142,6 +161,30 @@ layer HeldSaves(store: u64): save.Notes {
         st.changed = true
         .Done
     }
+    fn rename_folder(from: str, to: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if !save.is_plain("$to/x.md") || to.starts_with("$from/") { return .Failed { why: "this name cannot be used" } }
+        if !st.has_folder(from) { return .Failed { why: "it no longer exists" } }
+        if st.has_folder(to) { return exists_already() }
+        st.move_below(from, to)
+        .Done
+    }
+    fn trash_folder(path: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if !st.has_folder(path) { return .Failed { why: "it no longer exists" } }
+        let name = std.path.file_name(path) ?? path.clone()
+        let to = ".trash/$name"
+        let n: u64 = 1
+        while st.has_folder(to) {
+            n += 1
+            to = ".trash/$name $n"
+        }
+        st.move_below(path, to)
+        .Done
+    }
+    fn trash_file(_path: str) -> save.Outcome { .Failed { why: "the demo keeps no pictures" } }
     /// There is no backup folder. The text goes to `.trash`, which the page keeps as well.
     fn keep(path: str, text: str) -> save.Outcome {
         let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }

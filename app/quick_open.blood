@@ -2,8 +2,21 @@
 namespace bloodsidian
 
 /// What the box offers. `>` typed first asks for commands, and `#` for tags.
-@derive(Copy, Eq, Show)
-pub enum Offer { Notes, Commands, Tags, Folders }
+@derive(Eq, Show)
+pub enum Offer {
+    Notes, Commands, Tags, Folders
+    /// What can be done with a note or folder of the tree.
+    Row { path: str }
+    /// The folders of the vault.
+    Dirs
+    /// The note that takes in the open one.
+    Merge
+    /// A tag or property to rename in all notes.
+    TagNames, PropNames
+    /// Pictures that no note shows, and notes that no note links to.
+    Loose
+}
+
 
 pub struct Quick {
     on: bool = false
@@ -103,7 +116,9 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             // One line high, because a taller field puts its text at the top.
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                let empty = match q.what { .Notes => tr(look, "Open a note"), .Commands => tr(look, "What should happen?"), .Tags => tr(look, "Find a tag"), .Folders => tr(look, "Which folder has your notes?") }
+                let empty = match q.what { .Notes => tr(look, "Open a note"), .Commands => tr(look, "What should happen?"), .Tags => tr(look, "Find a tag"), .Folders => tr(look, "Which folder has your notes?")
+                    .Row { path } => tr(look, "What should happen with {}?", [file_title(path)]), .Dirs => tr(look, "Which folder?"), .Merge => tr(look, "Which note should take this one in?")
+                    .TagNames => tr(look, "Which tag gets another name?"), .PropNames => tr(look, "Which property gets another name?"), .Loose => tr(look, "Pictures no note shows, and notes no note links to") }
                 v.field("field", empty, q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(q.text, empty, size.size)), style: ink }) { move text => .QuickType { text } }
                 // The field would keep these keys, so it is told what they do here.
                 v.on_key(.Up, ui.Mods {}, .QuickStep { down: false })
@@ -116,7 +131,7 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             for i in first..std.num.min(first + ROWS, q.hits.len()) { draw_hit(s, q, i, w - 2.0 * sp.quick_pad, mut v) }
             if q.hits.is_empty() {
                 v.stack("none", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, match q.what { .Notes => tr(look, "No note has this name."), .Commands => tr(look, "There is no such command."), .Tags => if s.find.unread.is_empty() { tr(look, "No note has this tag.") } else { tr(look, "Reading the notes…") }, .Folders => tr(look, "There is no such folder.") }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
+                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
                 }
             }
             if q.what is .Folders {
@@ -141,8 +156,10 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
         let path = q.hits[i].clone()
         let (name, folder) = match q.what {
             .Notes => (file_title(path), if q.sides[i].is_empty() { std.path.parent(path) ?? "" } else { tr(look, "also {}", ["${q.sides[i]}"]) })
-            .Commands => (path, q.sides[i].clone())
-            .Tags => ("#$path", q.sides[i].clone())
+            .Merge => (file_title(path), std.path.parent(path) ?? "")
+            .Commands | .Row { .. } | .Dirs | .PropNames => (path, q.sides[i].clone())
+            .Loose => (if vault.is_picture(path) { path } else { file_title(path) }, q.sides[i].clone())
+            .Tags | .TagNames => ("#$path", q.sides[i].clone())
             .Folders => (std.path.file_name(path) ?? path.clone(), s.places.short(std.path.parent(path) ?? ""))
         }
         write_line(mut v, name, mark_at(12.0, w * 0.62 - 12.0, look.text.hit, rgb(c.text), .Body))
@@ -155,15 +172,16 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
 /// Opens the box for notes, commands or tags. Other panels close.
 fn State.offer(mut s: State, what: Offer) {
     s.close_panels()
-    s.quick.what = what
+    s.quick.what = what.clone()
     s.find.check = true
+    s.named = .None
     s.search("")
 }
 
 /// Brings the box up to date while notes are read for other names and tags. True when another frame is needed.
 pub fn State.run_quick(mut s: State) -> bool needs { vault.Files } {
     if s.quick.on && s.quick.what is .Folders { return s.run_folders() }
-    if !(s.quick.on || s.names.on) || s.quick.on && s.quick.what is .Commands { return false }
+    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs) { return false }
     if s.read_books() { return true }
     if s.named == .Some(s.books.rev) { return false }
     s.sync_books()

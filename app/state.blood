@@ -81,6 +81,15 @@ pub enum Msg {
     QuickClose
     /// Tab in the list of folders.
     QuickInto
+    /// What can be done with the note or folder in `row` of the tree.
+    RowMenu { row: u64 }
+    /// A row of the tree is held, pulled to another one, and let go. `y` counts from the top of the row that is held.
+    Hold { row: u64 }
+    Pull { y: f32 }
+    LetGo { tab: bool }
+    NoPull
+    NoteIn { folder: str }
+    OpenPath { path: str, tab: bool }
     /// The search in all notes.
     FindOpen
     FindType { text: str }
@@ -600,7 +609,7 @@ fn State.notes(s: State) -> Vec<str> { [s.lib.index.paths[i].clone() for i in 0.
 
 fn State.search(mut s: State, text: str) {
     let (what, typed) = if !(s.quick.what is .Notes) { (s.quick.what, text.clone()) } else if text.starts_with(">") { (Offer.Commands, text[1..].clone()) } else if text.starts_with("#") { (Offer.Tags, text[1..].clone()) } else { (Offer.Notes, text.clone()) }
-    s.quick.what = what
+    s.quick.what = what.clone()
     s.quick.on = true
     if what is .Commands {
         s.quick.pick_from(typed, [(c.name.clone(), c.keys.clone()) for c in s.commands()])
@@ -608,6 +617,23 @@ fn State.search(mut s: State, text: str) {
     }
     if what is .Tags {
         s.quick.pick_from(typed, [(t.name.clone(), count_of(s.look, t.notes, "note")) for t in s.books.all_tags()])
+        return
+    }
+    let listed: Option<Vec<(str, str)>> = match what {
+        .Row { path } => .Some([(c.name.clone(), c.keys.clone()) for c in s.row_commands(path)])
+        .TagNames => .Some([(t.name.clone(), count_of(s.look, t.notes, "note")) for t in s.books.all_tags()])
+        .PropNames => .Some(s.prop_names())
+        .Loose => .Some(s.loose_ends())
+        .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
+        _ => .None
+    }
+    if listed is .Some(all) {
+        s.quick.pick_from(typed, all)
+        return
+    }
+    if what is .Merge {
+        let here = s.path()
+        s.quick.search(text, [n.clone() for n in s.notes() if n != here], [p.clone() for p in s.recent if p != here], s.aliases)
         return
     }
     if what is .Folders {
@@ -647,6 +673,24 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
         }
         .Folders => {
             s.go_to_folder(name)
+            cmds
+        }
+        .Merge => take(mut s, .Ask { question: .Merge { from: s.path(), into: name } }, move cmds)
+        .TagNames => take(mut s, .Ask { question: .RenameTag { name } }, move cmds)
+        .PropNames => take(mut s, .Ask { question: .RenameProp { name } }, move cmds)
+        .Dirs => {
+            s.offer(.Row { path: name })
+            cmds
+        }
+        .Loose => {
+            if vault.is_picture(name) { return take(mut s, .Ask { question: .DeleteFile { path: name } }, move cmds) }
+            s.pick(hit)
+            cmds
+        }
+        .Row { path } => {
+            s.quick.on = false
+            let all = s.row_commands(path)
+            for c in move all { if c.name == name { return take(mut s, move c.msg, move cmds) } }
             cmds
         }
         .Tags => {
@@ -699,6 +743,29 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             }
             s.touched = true
             s.fit_tree()
+        }
+        .RowMenu { row } => {
+            if row < s.tree.rows.len() {
+                s.tree.cursor = row
+                s.offer(.Row { path: s.tree.entries[s.tree.rows[row]].path.clone() })
+                cmds.focus(quick_field())
+            }
+        }
+        .NoteIn { folder } => {
+            let out = take(mut s, .Ask { question: .New }, move cmds)
+            s.ask.text = "$folder/"
+            return out
+        }
+        .OpenPath { path, tab } => s.open(path, "", tab)
+        .Hold { row } => { s.tree.held = .Some(row) }
+        .Pull { y } => s.pull(y)
+        .NoPull => s.tree.let_go()
+        .LetGo { tab } => {
+            let row = s.tree.held
+            let onto = s.tree.onto.clone()
+            let pulled = s.tree.pulled
+            s.tree.let_go()
+            if pulled { s.drop_row(row, onto) } else if row is .Some(r) { return take(mut s, .Row { row: r, tab }, move cmds) }
         }
         .Tree { step } => {
             if s.tree.step(step) is .Some(entry) {
@@ -932,7 +999,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.may_edit {
                 s.quick.on = false
                 s.find.on = false
-                let typed = !(question is .Delete { .. })
+                let typed = question.is_typed()
                 s.ask(question)
                 cmds.focus(if typed { ask_field() } else { ui.Id.none() })
             }
@@ -958,10 +1025,11 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .AskEnter => {
             let made = s.ask.on is .Some(.New)
+            let first = s.ask.on is .Some(.FindAll)
             if s.answer() {
                 s.ask.on = .None
                 if made || s.pane.editing { cmds.focus(s.note_field()) }
-            }
+            } else if first { cmds.focus(ask_field()) }
         }
         .AskClose => {
             s.ask.on = .None
@@ -1072,6 +1140,8 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     if s.may_edit {
         v.key(.Char { ch: 'e' }, ctrl, .Begin)
         v.key(.Char { ch: 'n' }, ctrl, .Ask { question: .New })
+        v.key(.Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        v.key(.Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
         let here = s.path()
         if !here.is_empty() && s.pane.reader.page.path == here {
             v.key(.F { n: 2 }, plain, .Ask { question: .Rename { path: here.clone() } })

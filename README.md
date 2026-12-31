@@ -128,6 +128,14 @@ text("In", years, "years")
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
 
+### Keep the vault tidy
+
+- Right click a note or folder in the tree to make, rename, move or delete it. Or pull it onto another folder with the mouse. All links follow,
+  and `Ctrl+Z` takes a move back. The notes of a deleted folder are under Deleted notes.
+- `Ctrl+Shift+H` replaces words in all notes. It first shows how many places change, and some of the lines. Accents count: `u` never matches `ü`.
+- `Ctrl+P` also gives a tag or a property another name everywhere, merges a note into another, gives the chosen text a note of its own,
+  and lists pictures that no note shows and notes that no note links to. Nothing is thrown away before you say so.
+
 ### Agents in your terminal
 
 - Coding agents such as Claude Code and OpenCode can read and change the open note from your own terminal through
@@ -165,6 +173,8 @@ text("In", years, "years")
 | `Ctrl+B`, `Ctrl+I` | Bold, italic |
 | `Ctrl+S`, `Ctrl+H` | Save now; find and replace in the open note |
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
+| `Ctrl+Shift+N` | New folder |
+| `Ctrl+Shift+H` | Replace words in all notes |
 | `Ctrl+Shift+Y` | Older versions of the open note; `Tab` shows deleted notes |
 | `Ctrl+Shift+G` | Git panel: commit ticked files or insert a commit (never pushes) |
 | `F5` | Show a note step by step; arrow keys go on and back |

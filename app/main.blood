@@ -158,10 +158,10 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             }
             return
         }
-        "palette" | "tags" | "links" | "peek" | "folders" => {
+        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "rowmenu" => {
             if name == "links" {
                 let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
-            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, _ => .Commands }) }
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
             s.now += 2_000_000_000
             return
         }
@@ -245,6 +245,9 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "new" => s.ask(.New)
         "rename" => s.ask(.Rename { path: s.path() })
         "newprop" => s.ask(.NewProperty)
+        "replaceall" => s.ask(.ReplaceAll { find: "the" })
+        "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
+        "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
         "delete" => s.ask(.Delete { path: s.path() })
         "property" => s.ask(.Property { at: 0, name: "title" })
         "names" => s.add_op(.Type { text: "[[wa" })

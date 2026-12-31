@@ -1,0 +1,302 @@
+/// Changing many notes at once: words, tags and properties everywhere, one note merged into another, and text that gets a note of its
+/// own. The changes go through the same door as those of a renaming, so `Ctrl+Z` takes them back.
+namespace bloodsidian
+
+/// What is done to every note.
+@derive(Eq, Show)
+pub enum Bulk {
+    Words { find: str, with: str }
+    Tag { from: str, to: str }
+    Prop { from: str, to: str }
+    /// Nothing but what is taken back.
+    Back
+}
+
+/// Why many notes change.
+enum Cause {
+    Moved { m: index.Move }
+    /// The note at `path` takes in `text`, and links to the note it came from lead there.
+    Merged { m: index.Move, path: str, text: str, title: str }
+    Bulk { what: Bulk }
+}
+
+priv fn alike(a: str, b: str) -> bool { index.fold(a, .Case) == index.fold(b, .Case) }
+
+/// The tag `t` after `from` was called `to`; `from/part` becomes `to/part`.
+priv fn tag_after(t: str, from: str, to: str) -> Option<str> {
+    let (a, b) = (t.split("/"), from.split("/"))
+    if a.len() < b.len() || !alike(std.text.join(a.slice(0, b.len()), "/"), from) { return .None }
+    let rest = a.slice(b.len(), a.len())
+    .Some(if rest.is_empty() { to.clone() } else { "$to/${std.text.join(rest, "/")}" })
+}
+
+priv fn tag_edits(src: str, from: str, to: str) -> Vec<index.Edit> {
+    let front = note.front_end(src)
+    let out: Vec<index.Edit> = []
+    for p in note.read_props(src, front) {
+        if p.name != "tags" && p.name != "tag" { continue }
+        let (items, sep): (Vec<str>, str) = match p.value {
+            .List { items } => (items.clone(), ", ")
+            .Text { text } => if text.contains(",") { ([t.trim() for t in text.split(",")], ", ") } else { ([t.clone() for t in text.split(" ") if !t.is_empty()], " ") }
+            _ => continue
+        }
+        let new: Vec<str> = []
+        let changed = false
+        for t in items {
+            let sign: str = if t.starts_with("#") { "#" } else { "" }
+            let name = match tag_after(t[sign.len()..].clone(), from, to) {
+                .Some(n) => {
+                    changed = true
+                    "$sign$n"
+                }
+                .None => t.clone()
+            }
+            // A note that had both tags has one now.
+            if !new.any({ n => alike(n, name) }) { new.push(name) }
+        }
+        if !changed { continue }
+        if p.write(src, std.text.join(new, sep)) is .Ok(text) { out.push(index.Edit { from: p.start, to: p.end, text }) }
+    }
+    for (a, b) in note.tag_places(src, front) { if tag_after(src[a..b].clone(), from, to) is .Some(text) { out.push(index.Edit { from: a, to: b, text }) } }
+    out
+}
+
+priv fn prop_edits(src: str, from: str, to: str) -> Vec<index.Edit> {
+    let props = note.read_props(src, note.front_end(src))
+    // Two properties of one name would hide one of them.
+    if !alike(from, to) && props.any({ p => alike(p.name, to) }) { return [] }
+    let out: Vec<index.Edit> = []
+    for p in props { if !p.name.is_empty() && alike(p.name, from) && p.name_place(src) is .Some((a, b)) { out.push(index.Edit { from: a, to: b, text: to.clone() }) } }
+    out
+}
+
+/// Every place of the words, but not in properties, and not in the names inside links, which would then lead nowhere.
+priv fn word_places(src: str, find: str) -> Vec<(u64, u64)> {
+    let links = index.links_at(src)
+    [(p.0, p.1) for p in places_of(src, find, note.front_end(src)) if !links.any({ l => p.0 < l.to && p.1 > l.from })]
+}
+
+fn Bulk.edits(b: Bulk, src: str) -> Vec<index.Edit> {
+    match b {
+        .Words { find, with } => [index.Edit { from: p.0, to: p.1, text: with.clone() } for p in word_places(src, find)]
+        .Tag { from, to } => tag_edits(src, from, to)
+        .Prop { from, to } => prop_edits(src, from, to)
+        .Back => []
+    }
+}
+
+/// Whether the note has a property of both names, and is therefore left alone.
+fn Bulk.leaves_out(b: Bulk, src: str) -> bool {
+    let .Prop { from, to } = b else { return false }
+    if alike(from, to) { return false }
+    let props = note.read_props(src, note.front_end(src))
+    props.any({ p => alike(p.name, from) }) && props.any({ p => alike(p.name, to) })
+}
+
+/// Changes every note that has something to change, or takes that back. True when files changed.
+fn State.change_all(mut s: State, what: Bulk, undo: Vec<Followed>) -> bool needs { save.Notes, vault.Files } {
+    s.find.used = s.now
+    while s.read_books() {}
+    s.sync_books()
+    let who = [u.path.clone() for u in undo]
+    let missed: Vec<str> = []
+    if undo.is_empty() {
+        for d in s.books.docs {
+            let text = d.text()
+            if what.leaves_out(text) { missed.push(file_title(d.path)) } else if !what.edits(text).is_empty() { who.push(d.path.clone()) }
+        }
+    }
+    let cause: Cause = .Bulk { what: what.clone() }
+    let (done, places) = s.follow_all(cause, who, undo, mut missed)
+    let told = if !undo.is_empty() { tr(s.look, "{} is as before.", [count_of(s.look, done.len(), "note")]) } else { tr(s.look, "Changed {} in {}. Ctrl+Z takes it back.", [count_of(s.look, places, "place"), count_of(s.look, done.len(), "note")]) }
+    s.notice = s.with_missed(told, missed)
+    s.renamed = if undo.is_empty() && !done.is_empty() { .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk }) } else { .None }
+    !done.is_empty()
+}
+
+priv fn starts_with_heading(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() && text.byte(i) == '#' { i += 1 }
+    i > 0 && i < 7 && i < text.len() && text.byte(i) == ' '
+}
+
+/// What `src` needs so that `add`, the text of another note called `title`, stands at its end, with the properties it does not have yet.
+fn joined(src: str, add: str, title: str) -> Vec<index.Edit> {
+    let end: str = if src.contains("\r\n") { "\r\n" } else { "\n" }
+    let (front, more) = (note.front_end(src), note.front_end(add))
+    let out: Vec<index.Edit> = []
+    let have = note.read_props(src, front)
+    let lines = ""
+    for p in note.read_props(add, more) {
+        if p.name.is_empty() { continue }
+        let at = have.find_index() { h => alike(h.name, p.name) }
+        match at {
+            .Some(i) => {
+                let (.List { items: old }, .List { items: new }) = (have[i].value.clone(), p.value.clone()) else { continue }
+                let all = old.clone()
+                for t in new { if !all.any({ o => alike(o, t) }) { all.push(t.clone()) } }
+                if all.len() == old.len() { continue }
+                if have[i].write(src, std.text.join(all, ", ")) is .Ok(text) { out.push(index.Edit { from: have[i].start, to: have[i].end, text }) }
+            }
+            .None => {
+                let (from, _) = p.name_place(add) ?? continue
+                lines.push(add[from..note.next_line(add, p.end)])
+            }
+        }
+    }
+    if !lines.is_empty() {
+        let fit = lines.replace("\r\n", "\n").replace("\n", end)
+        if front == 0 {
+            let start: u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+            out.push(index.Edit { from: start, to: start, text: "---$end$fit---$end" })
+        } else {
+            let at = note.line_around(src, front - 1).0
+            out.push(index.Edit { from: at, to: at, text: fit })
+        }
+    }
+    let body = add[more..].trim().replace("\r\n", "\n")
+    if !body.is_empty() {
+        if !starts_with_heading(body) { body = "# $title\n\n$body" }
+        let gap: str = if src[front..].trim_view().is_empty() { "" } else if src.ends_with("\n") { end } else { "$end$end" }
+        out.push(index.Edit { from: src.len(), to: src.len(), text: "$gap${body.replace("\n", end)}$end" })
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.from, b.from) }
+    out
+}
+
+/// Puts the note `from` at the end of the note `into`, lets all links follow, and then moves `from` to the trash.
+fn State.merge_notes(mut s: State, from: str, into: str) -> bool needs { save.Notes, vault.Files } {
+    // Both are asked to save, so that neither waits for the other.
+    let (a, b) = (s.waits_for(from), s.waits_for(into))
+    if a || b {
+        s.jobs.push(.Merge { from: from.clone(), into: into.clone() })
+        return false
+    }
+    if !s.is_settled(from) || !s.is_settled(into) {
+        s.notice = tr(s.look, "A note has changes that are not saved yet, so nothing was merged.")
+        return false
+    }
+    let src = match vault.read_note(s.lib.root, from) { .Ok(t) => t, .Err(why) => { s.notice = cannot_show(why, s.look); return false } }
+    s.find.used = s.now
+    while s.read_books() {}
+    s.sync_books()
+    let m = index.Move.merge(s.lib.index.paths, from, into) ?? return false
+    let who = [d.path.clone() for d in s.books.docs if d.path != from && d.path != into && m.count(d.links, d.path) > 0]
+    let missed: Vec<str> = []
+    let cause: Cause = .Merged { m, path: into.clone(), text: index.apply(src, m.edits(from, src)), title: file_title(from) }
+    // The text comes first. Until it is safe nothing else changes.
+    let (kept, _) = s.follow_all(cause, [into.clone()], [], mut missed)
+    if !missed.is_empty() {
+        s.notice = tr(s.look, "{} cannot be changed, so nothing was merged.", [file_title(into)])
+        return !kept.is_empty()
+    }
+    let (_, links) = s.follow_all(cause, who, [], mut missed)
+    // Text that arrived in the meantime is not in the other note, so the file stays.
+    if !(vault.read_note(s.lib.root, from) is .Ok(now) && now == src) {
+        s.notice = tr(s.look, "{} was changed in the meantime, so it is still there as well.", [file_title(from)])
+        return true
+    }
+    let outcome = save.Notes.trash(from)
+    if outcome is .Done { s.forget(from) } else {
+        s.say_failed(tr(s.look, "Cannot delete this note"), outcome)
+        return true
+    }
+    s.refresh(vault.list_all(s.lib.root))
+    s.open(into, "", false)
+    s.renamed = .None
+    s.notice = s.with_missed(tr(s.look, "{} is now a part of {}, and {} lead there. The old note is in the trash.", [file_title(from), file_title(into), count_of(s.look, links, "link")]), missed)
+    true
+}
+
+/// Gives the text `from..to` of the note at `path` a note of its own, and leaves a link to it.
+fn State.take_out(mut s: State, path: str, from: u64, to: u64, text: str, into: str) -> bool needs { save.Notes, vault.Files } {
+    let i = s.draft_at(path) ?? return false
+    let same = s.drafts[i].doc.to_str().get_view(from, to) is .Some(now) && now == text
+    if !same || s.drafts[i].needs_care() {
+        s.notice = tr(s.look, "The text was changed in the meantime, so nothing was moved.")
+        return false
+    }
+    let m = index.Move.carry(s.lib.index.paths, path, into)
+    let outcome = save.Notes.create(into, "${index.apply(text, m.edits(path, text))}\n")
+    if !(outcome is .Done) {
+        s.say_failed(tr(s.look, "Cannot make this note"), outcome)
+        return false
+    }
+    s.refresh(vault.list_all(s.lib.root))
+    let short = s.lib.path_for(file_title(into), path) is .Some(p) && p == into
+    let i = s.draft_at(path) ?? return true
+    s.drafts[i].change([index.Edit { from, to, text: "[[${if short { file_title(into) } else { into[0..into.len() - 3].clone() }}]]" }])
+    s.drafts[i].touch(s.now)
+    s.drafts[i].due_ns = 1
+    s.touched = true
+    s.other_is_stale(path)
+    if s.pane.reader.page.path == path { s.show_draft(i, true) }
+    s.notice = tr(s.look, "The text is now in the note {}.", [file_title(into)])
+    true
+}
+
+/// Pictures that no note shows or names, and notes that no other note links to, each with what it is.
+fn State.loose_ends(s: State) -> Vec<(str, str)> {
+    // Until every note was read, what looks unused may be in use.
+    if s.find.check || !s.find.unread.is_empty() { return [] }
+    let used: std.Map<u64, bool> = std.Map.new()
+    for d in s.books.docs {
+        for l in d.links { if s.lib.index.find(l, d.path) is .Some(i) && s.lib.index.paths[i] != d.path { used.insert(i, true) } }
+    }
+    let out: Vec<(str, str)> = []
+    for i in 0..s.lib.index.paths.len() {
+        if used.contains(i) { continue }
+        let path = s.lib.index.paths[i].clone()
+        if i < s.lib.notes {
+            out.push((path, tr(s.look, "no note links here")))
+            continue
+        }
+        // HTML and the like may name a picture without a link that is known here.
+        let name = index.fold(std.path.file_name(path) ?? path, .Accents)
+        if !s.books.docs.any({ d => index.fold(d.low, .Accents).contains(name) }) { out.push((path, tr(s.look, "picture that no note shows"))) }
+    }
+    // Pictures first: they are what is mostly thrown away.
+    let pictures = [o.clone() for o in out if vault.is_picture(o.0)]
+    for o in out { if !vault.is_picture(o.0) { pictures.push(o.clone()) } }
+    pictures
+}
+
+/// The names of all properties, with how many notes have each.
+fn State.prop_names(s: State) -> Vec<(str, str)> {
+    let found: Vec<(str, u64)> = []
+    for d in s.books.docs {
+        let text = d.text()
+        for p in note.read_props(text, note.front_end(text)) {
+            if p.name.is_empty() { continue }
+            let at = found.find_index() { f => alike(f.0, p.name) }
+            match at {
+                .Some(i) => { found[i].1 += 1 }
+                .None => found.push((p.name.clone(), 1))
+            }
+        }
+    }
+    found.sort_by { a, b => std.Ord.cmp(a.0, b.0) }
+    [(f.0.clone(), count_of(s.look, f.1, "note")) for f in found]
+}
+
+/// How many lines the box shows of what will change.
+const SAMPLES: u64 = 6
+
+/// What `b` would change: how many places, in how many notes, and the first lines.
+fn State.foresee(s: State, b: Bulk) -> (u64, u64, Vec<str>) {
+    let (places, notes, lines) = (0u64, 0u64, Vec.new<str>())
+    for d in s.books.docs {
+        let text = d.text()
+        let edits = b.edits(text)
+        if edits.is_empty() { continue }
+        places += edits.len()
+        notes += 1
+        for e in edits {
+            if lines.len() >= SAMPLES { break }
+            let (from, to) = note.line_around(text, e.from)
+            let line = "${file_title(d.path)}: ${text[from..to].trim()}"
+            if !lines.contains(line) { lines.push(line) }
+        }
+    }
+    (places, notes, lines)
+}

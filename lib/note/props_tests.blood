@@ -101,3 +101,16 @@ test "changing one item of a list leaves the others as they are written" {
 test "code within a line does not hide the tags below it" {
     assert tags_of("```ls``` lists files\n\n#real\n\n```\n#no\n```\n#too\n", 0) == ["real", "too"]
 }
+
+test "names of tags and properties are found where they are written" {
+    let src = "---\nstatus: seed\nlist:\n  - a\n---\n#one `#no` x#no #two/three\n```\n#no\n```\n#12 #\u{9ac}\u{9be}"
+    let front = front_end(src)
+    assert [src[p.0..p.1].clone() for p in tag_places(src, front)] == ["one", "two/three", "\u{9ac}\u{9be}"]
+    let props = read_props(src, front)
+    assert props.len() == 2
+    for p in props {
+        let (a, b) = p.name_place(src) ?? (0, 0)
+        assert src[a..b] == p.name && a > 0
+    }
+    assert is_tag("a/b") && !is_tag("a b") && !is_tag("12") && !is_tag("")
+}

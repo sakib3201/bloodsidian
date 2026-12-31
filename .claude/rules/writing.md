@@ -22,6 +22,9 @@ paths:
   `app/versions.blood` is the panel (`Ctrl+Shift+Y`, `--show versions|deleted`). Going back keeps the present text first, then changes the draft.
 - **Names and links:** `lib/index/moves.blood` decides which links must change after a move, `app/rename.blood` changes them, through
   the draft of a note that is open or through `lib/save`, and takes them back. `just torture` renames as well.
+- **Changing many notes:** everything goes through `State.follow_all` (`app/rename.blood`) with a `Cause`: a move of a note or folder, a merge,
+  or a `Bulk` from `app/tidy.blood` (words, tags, properties). It waits for unsaved drafts and keeps what `Ctrl+Z` needs. Never write a second loop.
+  Folders move and go to `.trash` only through `lib/save`. A list of what is unused must wait until all notes were read.
 - **Comparing text:** `lib/index/letters.blood` says which letters are the same. `fold(text, .Accents)` is for the search, `.Case` for whatever
   names a note or changes text. Never compare names or words with `ascii_lower_str`. `plain` keeps where each letter was in the file.
 - **What Markdown must not read** (formulas, `[[links]]`, a lone `~`) is hidden before `md` sees it, in `lib/note/inline.blood`.

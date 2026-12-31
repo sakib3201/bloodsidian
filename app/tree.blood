@@ -12,6 +12,10 @@ pub struct Tree {
     list: ui.VList
     /// The folder that was opened last. Its rows glide in.
     opened: Option<u64> = .None
+    /// The row the pointer holds, whether it was pulled away, and the folder it would go to: the empty one is the vault itself.
+    held: Option<u64> = .None
+    pulled: bool = false
+    onto: Option<str> = .None
 }
 
 @derive(Copy, Eq, Show)
@@ -67,6 +71,43 @@ pub fn Tree.set_open(mut t: Tree, folders: Vec<str>) {
     for f in folders { known.insert(f.clone(), true) }
     for i in 0..t.open.len() { t.open[i] = t.entries[i].kind is .Folder && known.contains(t.entries[i].path) }
     t.show_rows()
+}
+
+fn Tree.let_go(mut t: Tree) {
+    t.held = .None
+    t.pulled = false
+    t.onto = .None
+}
+
+/// The held row was pulled `y` from its own top. `line` is how high a row is.
+fn State.pull(mut s: State, y: f32) {
+    let row = s.tree.held ?? return
+    let line = s.tree_row()
+    if !s.may_edit || row >= s.tree.rows.len() || (!s.tree.pulled && y > -0.4 * line && y < 1.4 * line) { return }
+    s.tree.pulled = true
+    let from = s.tree.entries[s.tree.rows[row]].path.clone()
+    let to = row.to_f32() + (y / line).floor()
+    let onto = if to < 0.0 || to.to_u64() >= s.tree.rows.len() { "" } else {
+        let e = s.tree.entries[s.tree.rows[to.to_u64()]].clone()
+        if e.kind is .Folder { e.path } else { std.path.parent(e.path) ?? "" }
+    }
+    // Where it is already, or into itself, it does not go.
+    let stays = onto == (std.path.parent(from) ?? "") || onto == from || onto.starts_with("$from/")
+    s.tree.onto = if stays { .None } else { .Some(onto) }
+}
+
+/// The row `row` was let go over the folder `onto`.
+fn State.drop_row(mut s: State, row: Option<u64>, onto: Option<str>) {
+    let (.Some(r), .Some(folder)) = (row, onto.clone()) else { return }
+    if r >= s.tree.rows.len() { return }
+    let e = s.tree.entries[s.tree.rows[r]].clone()
+    let name = std.path.file_name(e.path) ?? return
+    let to = if folder.is_empty() { name.clone() } else { "$folder/$name" }
+    if s.tree.find(to) is .Some(_) {
+        s.notice = tr(s.look, "There is already something called {} in that folder.", [name])
+        return
+    }
+    s.jobs.push(if e.kind is .Folder { .MoveFolder { from: e.path.clone(), to, undo: [] } } else { .Rename { from: e.path.clone(), to, undo: [] } })
 }
 
 /// Whether `entry` lies in the folder that was just opened.
@@ -132,21 +173,22 @@ pub fn draw_tree(t: Tree, open: Option<u64>, width: f32, line: f32, look: theme.
         for r in at.first..at.end {
             let i = t.rows[r]
             let here = open is .Some(o) && o == i
-            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor, t.is_fresh(i), width, line, look, mut v)
+            let goal = t.onto is .Some(p) && !p.is_empty() && t.entries[i].path == p
+            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor || goal, t.is_fresh(i), goal, t.held == .Some(r), width, line, look, mut v)
         }
     }
 }
 
-priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, fresh: bool, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, fresh: bool, goal: bool, held: bool, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     let c = look.color
     let size = theme.TextSize { size: look.text.sidebar.size, line }
     let folder = e.kind is .Folder
     let style = v.style(ui.Style {
         radius: look.space.row_corner
-        bg: if here { .Some(rgb(c.blue)) } else { .None }
+        bg: if here { .Some(rgb(c.blue)) } else if goal { .Some(rgb(c.chosen)) } else { .None }
         hover_bg: .Some(rgb(if here { c.blue } else { c.panel }))
         border_w: if cursor && !here { 1.0 } else { 0.0 }
-        border: if cursor && !here { .Some(rgb(c.rule)) } else { .None }
+        border: if cursor && !here { .Some(rgb(if goal { c.blue } else { c.rule })) } else { .None }
         transition: .Curve(gentle(look)), animate: true
         fade_enter: fresh, enter_dy: if fresh { -look.space.quick_drop } else { 0.0 }
     })
@@ -163,8 +205,11 @@ priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: 
     }
     v.on_input() { move e =>
         match e.kind {
-            .Down { button: .Left, .. } => .Take
-            .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) { .Send(.Row { row, tab: e.mods.cmd }) } else { .Take }
+            .Down { button: .Left, .. } => .Send(.Hold { row })
+            .Down { button: .Right, .. } => .Send(.RowMenu { row })
+            .Move => if held { .Send(.Pull { y: e.y }) } else { .Pass }
+            .Up { button: .Left } => if held { .Send(.LetGo { tab: e.mods.cmd }) } else { .Take }
+            .Cancel => if held { .Send(.NoPull) } else { .Pass }
             .Wheel { dy, .. } => .Send(.ScrollTree { dy })
             _ => .Pass
         }

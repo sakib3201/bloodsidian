@@ -72,6 +72,12 @@ pub fn Index.find(x: Index, name: str, from: str) -> Option<u64> {
     best
 }
 
+/// Whether `name`, written in the note `from`, is the whole way to file `i`: from the note's folder or from the vault.
+fn Index.is_way(x: Index, name: str, from: str, i: u64) -> bool {
+    let path = key_of(x.paths[i])
+    path == key_of(tidy("${folder_of(from)}/$name")) || path == key_of(tidy(name))
+}
+
 priv fn Index.comes_first(x: Index, a: u64, b: u64, home: str) -> bool {
     let a_home = folder_of(x.paths[a]) == home
     let b_home = folder_of(x.paths[b]) == home

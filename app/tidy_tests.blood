@@ -1,0 +1,220 @@
+/// Folders, merging, moving text out and changing all notes, on a vault in memory.
+namespace bloodsidian
+
+priv fn at(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => "(gone)" }
+}
+
+/// Sends a message and lets everything that follows from it happen, as the window does.
+priv fn perform(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    for _ in 0..4 {
+        turn(mut s)
+        while s.run_ask() {}
+        let _ = s.run_quick()
+        for job in s.take_saves(false) {
+            let outcome = save.Notes.write(job.path, job.base, job.text, job.keep)
+            s.save_done(job, outcome)
+        }
+        let _ = s.run_jobs()
+        s.now += 2_000_000_000
+    }
+}
+
+priv fn answer(mut s: State, move q: Question, text: str) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    perform(mut s, .Ask { question: move q })
+    perform(mut s, .AskType { text: text.clone() })
+    perform(mut s, .AskEnter)
+}
+
+priv fn row_at(s: State, path: str) -> u64 { s.tree.row_of(s.tree.find(path) ?? 0) ?? 99 }
+
+priv fn small_vault() -> State needs { std.sys.Fs, vault.Files } {
+    put("/e/Home.md", "To [[Beds]], [b](Garden/Beds.md) and ![p](Garden/pics/bed.png). Green #plan/a")
+    put("/e/Garden/Beds.md", "---\ntags: [plan, soil]\nstatus: seed\n---\nBeds are green. [[Home]] ![p](pics/bed.png)")
+    put("/e/Garden/Deep/Soil.md", "---\nStatus: dry\n---\nSoil. `#plan` #plans Grün [[Beds]]")
+    put("/e/Garden/pics/bed.png", "P")
+    put("/e/loose.png", "L")
+    put("/e/Alone.md", "greener")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/e", vault.list_all("/e"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("Home.md", "", false)
+    s
+}
+
+test "a folder is made, moved with its links, taken back and deleted" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            let home = at("/e/Home.md")
+            answer(mut s, .NewFolder { inside: "" }, "Work/New")
+            assert s.tree.find("Work/New") is .Some(_)
+            answer(mut s, .NewFolder { inside: "" }, "Garden")
+            assert s.ask.trouble.contains("already a folder")
+            perform(mut s, .AskClose)
+            // The open note has words that are not saved yet, and they come along.
+            s.open("Garden/Beds.md", "", false)
+            perform(mut s, .Begin)
+            let _ = update(mut s, .Edit { op: .Type { text: "New " } }, ui.Cmds.new<Msg>())
+            perform(mut s, .Ask { question: .RenameFolder { path: "Garden" } })
+            assert s.ask.text == "Garden" && s.ask.links == .Some((0, 0))
+            perform(mut s, .AskType { text: "Garden/In" })
+            perform(mut s, .AskEnter)
+            assert s.ask.trouble.contains("into itself")
+            perform(mut s, .AskType { text: "Work/Plot" })
+            assert s.ask.links == .Some((2, 1))
+            perform(mut s, .AskEnter)
+            assert s.path() == "Work/Plot/Beds.md" && at("/e/Work/Plot/Beds.md").contains("New Beds are green. [[Home]] ![p](pics/bed.png)")
+            assert at("/e/Home.md") == "To [[Beds]], [b](Work/Plot/Beds.md) and ![p](Work/Plot/pics/bed.png). Green #plan/a"
+            assert at("/e/Garden/Beds.md") == "(gone)" && at("/e/Work/Plot/Deep/Soil.md").contains("Soil.")
+            perform(mut s, .Unrename)
+            assert at("/e/Home.md") == home && s.path() == "Garden/Beds.md" && at("/e/Garden/Deep/Soil.md").contains("Soil.")
+            perform(mut s, .Ask { question: .DeleteFolder { path: "Garden" } })
+            assert at("/e/Garden/Beds.md").contains("New Beds")
+            perform(mut s, .AskEnter)
+            assert s.tree.find("Garden") is .None && s.path() != "Garden/Beds.md"
+            assert at("/e/.trash/Garden/Beds.md").contains("New Beds") && at("/e/.trash/Garden/pics/bed.png") == "P"
+        }
+    }
+}
+
+test "a row pulled onto a folder moves there" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            turn(mut s)
+            let (from, to) = (row_at(s, "Alone.md"), row_at(s, "Garden"))
+            let line = s.tree_row()
+            // A small shake is a click.
+            perform(mut s, .Hold { row: from })
+            perform(mut s, .Pull { y: line * 0.9 })
+            assert !s.tree.pulled && s.tree.onto is .None
+            perform(mut s, .Pull { y: (to.to_f32() - from.to_f32() + 0.5) * line })
+            assert s.tree.pulled && s.tree.onto == .Some("Garden")
+            perform(mut s, .LetGo { tab: false })
+            assert at("/e/Garden/Alone.md") == "greener" && at("/e/Alone.md") == "(gone)" && s.tree.held is .None
+            // A folder does not go into itself, and nothing goes where it already is.
+            let garden = row_at(s, "Garden")
+            perform(mut s, .Hold { row: garden })
+            perform(mut s, .Pull { y: -3.0 * line })
+            assert s.tree.onto is .None
+            perform(mut s, .LetGo { tab: false })
+            assert at("/e/Garden/Beds.md") != "(gone)"
+            // One that is not allowed to write pulls nothing.
+            s.may_edit = false
+            perform(mut s, .Hold { row: garden })
+            perform(mut s, .Pull { y: 5.0 * line })
+            assert !s.tree.pulled
+        }
+    }
+}
+
+test "a merged note is all there, and its links lead to the other one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            perform(mut s, .Ask { question: .Merge { from: "Garden/Beds.md", into: "Home.md" } })
+            assert at("/e/Garden/Beds.md") != "(gone)"
+            perform(mut s, .AskEnter)
+            assert at("/e/Home.md") == "---\ntags: [plan, soil]\nstatus: seed\n---\nTo [[Home]], [b](Home.md) and ![p](Garden/pics/bed.png). Green #plan/a\n\n# Beds\n\nBeds are green. [[Home]] ![p](Garden/pics/bed.png)\n"
+            assert at("/e/Garden/Deep/Soil.md").contains("[[Home]]") && at("/e/.trash/Beds.md").contains("Beds are green")
+            assert s.tree.find("Garden/Beds.md") is .None && s.path() == "Home.md"
+        }
+    }
+}
+
+test "joining keeps what both notes say in their properties" {
+    let src = "---\r\ntags: [a]\r\nstatus: old\r\n---\r\nOne\r\n"
+    let out = index.apply(src, joined(src, "---\ntags:\n  - A\n  - b\nstatus: new\ndue: 2026-12-31\n---\n## Two\nText\n", "Two"))
+    assert out == "---\r\ntags: [a, b]\r\nstatus: old\r\ndue: 2026-12-31\r\n---\r\nOne\r\n\r\n## Two\r\nText\r\n"
+    assert index.apply("One", joined("One", "", "Two")) == "One"
+    assert index.apply("", joined("", "x", "ক")) == "# ক\n\nx\n"
+}
+
+test "chosen text gets a note of its own, and Ctrl+Z brings it back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            s.open("Garden/Beds.md", "", false)
+            perform(mut s, .Begin)
+            perform(mut s, .Edit { op: .All })
+            let q = s.chosen_text() ?? return
+            answer(mut s, q, "Taken")
+            assert at("/e/Taken.md") == "Beds are green. [[Home]] ![p](Garden/pics/bed.png)\n"
+            assert at("/e/Garden/Beds.md") == "---\ntags: [plan, soil]\nstatus: seed\n---\n[[Taken]]"
+            perform(mut s, .Edit { op: .Undo })
+            assert at("/e/Garden/Beds.md").contains("Beds are green") && at("/e/Taken.md") != "(gone)"
+        }
+    }
+}
+
+test "words change in all notes, exactly as typed, and come back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            let was = [at("/e/$n.md") for n in ["Home", "Garden/Beds", "Garden/Deep/Soil", "Alone"]]
+            answer(mut s, .FindAll, "green")
+            assert s.ask.on is .Some(.ReplaceAll { find: "green" }) && s.ask.links == .Some((3, 3)) && s.ask.lines.len() == 3
+            perform(mut s, .AskType { text: "blue" })
+            perform(mut s, .AskEnter)
+            assert at("/e/Home.md").contains(" blue #plan/a") && at("/e/Garden/Beds.md").contains("Beds are blue.") && at("/e/Alone.md") == "blueer"
+            // `ü` is another letter than `u`, also here.
+            assert at("/e/Garden/Deep/Soil.md") == was[2]
+            perform(mut s, .Unrename)
+            assert [at("/e/$n.md") for n in ["Home", "Garden/Beds", "Garden/Deep/Soil", "Alone"]] == was
+            // What another program changed in the meantime is not touched, and the message says so.
+            answer(mut s, .FindAll, "green")
+            perform(mut s, .AskType { text: "blue" })
+            perform(mut s, .AskEnter)
+            put("/e/Alone.md", "blueer and more")
+            perform(mut s, .Unrename)
+            assert at("/e/Alone.md") == "blueer and more" && at("/e/Home.md") == was[0] && s.notice.contains("Alone")
+        }
+    }
+    // The names in links stay, or they would lead nowhere.
+    let b: Bulk = .Words { find: "beds", with: "x" }
+    assert index.apply("beds [[Beds]] [beds](beds.md) বাগান beds", b.edits("beds [[Beds]] [beds](beds.md) বাগান beds")).ends_with("বাগান x")
+    assert index.apply("a [[Beds]]", b.edits("a [[Beds]]")) == "a [[Beds]]"
+}
+
+test "tags and properties get another name everywhere" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            answer(mut s, .RenameTag { name: "plan" }, "no good")
+            assert s.ask.trouble.contains("no spaces")
+            perform(mut s, .AskClose)
+            answer(mut s, .RenameTag { name: "plan" }, "#idea")
+            assert at("/e/Home.md").ends_with("#idea/a") && at("/e/Garden/Beds.md").contains("tags: [idea, soil]")
+            assert at("/e/Garden/Deep/Soil.md").contains("`#plan` #plans")
+            answer(mut s, .RenameProp { name: "status" }, "state")
+            assert at("/e/Garden/Beds.md").contains("\nstate: seed\n") && at("/e/Garden/Deep/Soil.md").contains("\nstate: dry\n")
+        }
+    }
+    // Two tags that become one stand there once. A property that is already there is not doubled.
+    let t: Bulk = .Tag { from: "a", to: "b" }
+    let src = "---\ntags: [a, b, a/c]\n---\n"
+    assert index.apply(src, t.edits(src)) == "---\ntags: [b, b/c]\n---\n"
+    let p: Bulk = .Prop { from: "a", to: "b" }
+    assert p.edits("---\na: 1\nb: 2\n---\n").is_empty() && p.leaves_out("---\na: 1\nb: 2\n---\n")
+}
+
+test "pictures and notes that nothing leads to are listed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            // Until every note was read, a picture may still be in use.
+            let _ = update(mut s, .Offer { what: .Loose }, ui.Cmds.new<Msg>())
+            assert s.quick.hits.is_empty() && s.loose_ends().is_empty()
+            perform(mut s, .Offer { what: .Loose })
+            assert s.quick.hits.len() == 3
+            assert [l.0.clone() for l in s.loose_ends()] == ["loose.png", "Garden/Deep/Soil.md", "Alone.md"]
+            assert s.quick.on
+            perform(mut s, .QuickPick { hit: 0 })
+            assert s.ask.on is .Some(.DeleteFile { path }) && path == "loose.png" && at("/e/loose.png") == "L"
+            perform(mut s, .AskEnter)
+            assert at("/e/loose.png") == "(gone)" && at("/e/.trash/loose.png") == "L"
+        }
+    }
+}

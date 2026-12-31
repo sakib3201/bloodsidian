@@ -25,7 +25,15 @@ fn State.commands(s: State) -> Vec<Command> {
     if !s.in_page { out.push(Command { name: tr(s.look, "Open another folder of notes"), keys: "Ctrl+Alt+O", msg: .Offer { what: .Folders } }) }
     if !s.in_page && !s.lib.root.is_empty() { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
     if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
-    if s.may_edit { out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } }) }
+    out.push(Command { name: tr(s.look, "Pictures no note shows, and notes no note links to"), keys: "", msg: .Offer { what: .Loose } })
+    if s.may_edit {
+        out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } })
+        out.push(Command { name: tr(s.look, "New folder"), keys: "Ctrl+Shift+N", msg: .Ask { question: .NewFolder { inside: "" } } })
+        out.push(Command { name: tr(s.look, "Rename, move or delete a folder"), keys: "", msg: .Offer { what: .Dirs } })
+        out.push(Command { name: tr(s.look, "Replace in all notes"), keys: "Ctrl+Shift+H", msg: .Ask { question: .FindAll } })
+        out.push(Command { name: tr(s.look, "Rename a tag everywhere"), keys: "", msg: .Offer { what: .TagNames } })
+        out.push(Command { name: tr(s.look, "Rename a property everywhere"), keys: "", msg: .Offer { what: .PropNames } })
+    }
     let here = s.path()
     if here.is_empty() || s.pane.reader.page.path != here { return out }
     out.push(Command { name: tr(s.look, "What links to this note"), keys: "Ctrl+Shift+B", msg: .Backlinks })
@@ -36,8 +44,40 @@ fn State.commands(s: State) -> Vec<Command> {
     if s.may_edit {
         out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
         out.push(Command { name: tr(s.look, "Find and replace in this note"), keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })
+        if s.chosen_text() is .Some(q) { out.push(Command { name: tr(s.look, "Move the chosen text to a new note"), keys: "", msg: .Ask { question: q } }) }
+        out.push(Command { name: tr(s.look, "Merge this note into another"), keys: "", msg: .Offer { what: .Merge } })
         out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "F2", msg: .Ask { question: .Rename { path: here.clone() } } })
         out.push(Command { name: tr(s.look, "Delete this note"), keys: tr(s.look, "Delete"), msg: .Ask { question: .Delete { path: here } } })
+    }
+    out
+}
+
+/// The question about the chosen text of the open note, without the spaces around it. Nothing when none is chosen.
+fn State.chosen_text(s: State) -> Option<Question> {
+    if !s.pane.editing { return .None }
+    let d = s.drafts.get_view(s.open_draft() ?? return .None) ?? return .None
+    let text = d.selected()
+    let from = d.low() + text.len() - text.trim_start_view().len()
+    let clean = text.trim()
+    if clean.is_empty() { .None } else { .Some(.TakeOut { path: s.path(), from, to: from + clean.len(), text: clean }) }
+}
+
+/// What can be done with the note or folder at `path` in the tree.
+fn State.row_commands(s: State, path: str) -> Vec<Command> {
+    let e = s.tree.entries.get_view(s.tree.find(path) ?? return []) ?? return []
+    let out: Vec<Command> = []
+    if e.kind is .Folder {
+        if !s.may_edit { return out }
+        out.push(Command { name: tr(s.look, "New note here"), keys: "", msg: .NoteIn { folder: path.clone() } })
+        out.push(Command { name: tr(s.look, "New folder here"), keys: "", msg: .Ask { question: .NewFolder { inside: path.clone() } } })
+        out.push(Command { name: tr(s.look, "Rename or move this folder"), keys: "", msg: .Ask { question: .RenameFolder { path: path.clone() } } })
+        out.push(Command { name: tr(s.look, "Delete this folder"), keys: "", msg: .Ask { question: .DeleteFolder { path: path.clone() } } })
+        return out
+    }
+    out.push(Command { name: tr(s.look, "Open in a new tab"), keys: "", msg: .OpenPath { path: path.clone(), tab: true } })
+    if s.may_edit {
+        out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "", msg: .Ask { question: .Rename { path: path.clone() } } })
+        out.push(Command { name: tr(s.look, "Delete this note"), keys: "", msg: .Ask { question: .Delete { path: path.clone() } } })
     }
     out
 }
