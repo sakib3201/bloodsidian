@@ -24,6 +24,9 @@ and keeping code in notes alive.
 - Opens an existing Obsidian vault in place, with the same files, links, folders and properties Obsidian sees.
 - Tabs, back and forward history, quick open, a resizable sidebar that one click hides, a section list, two side-by-side panes and
   remembered reading positions.
+- `Ctrl+P` runs any command by a few letters of its name. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
+- `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
+- Bookmarks above the tree (`Ctrl+Shift+K`), closed tabs that come back (`Ctrl+Shift+T`), and tabs by number (`Ctrl+1` to `Ctrl+9`).
 - Built for long notes: full-width text, quiet dark theme, fast layout and smooth scrolling.
 - The window is native and GPU-drawn. Nothing is rendered in a browser.
 

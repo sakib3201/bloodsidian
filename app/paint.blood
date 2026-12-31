@@ -218,8 +218,8 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
                     .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) {
                         .Send(.Follow { row, cell, mark: m.to_u64(), tab: e.mods.cmd })
                     } else { .Take }
-                    .Move => if over { .Pass } else { .Send(.Over { on: true }) }
-                    .Leave => .Send(.Over { on: false })
+                    .Move => if over { .Pass } else { .Send(.Over { at: .Some(LinkSpot { row, cell, mark: m.to_u64(), x: box.x, y: box.y, h: box.h }) }) }
+                    .Leave => .Send(.Over { at: .None })
                     .Wheel { dy, .. } => .Send(.ScrollNote { dy })
                     _ => .Pass
                 }

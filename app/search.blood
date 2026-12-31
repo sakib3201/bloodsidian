@@ -1,13 +1,17 @@
 /// The box that searches the text of all notes.
 namespace bloodsidian
 
-/// A row of the results: a note, or a line in it.
+/// A row of the results: a note, a line in it, or the words above a group of notes.
 @derive(Copy, Eq, Show)
-pub struct FindRow { hit: u64, line: Option<u64> = .None }
+pub struct FindRow { hit: u64, line: Option<u64> = .None, head: bool = false }
 
 pub struct Find {
     on: bool = false
     text: str = ""
+    /// The note whose backlinks are shown. Empty while all notes are searched.
+    about: str = ""
+    /// How many of the results link to it. The others only name it.
+    linked: u64 = 0
     hits: Vec<index.Hit> = []
     rows: Vec<FindRow> = []
     /// The lines on show, laid out. They have the same places as `rows`.
@@ -22,6 +26,20 @@ pub struct Find {
     unread: Vec<str> = []
     /// When the text of the notes was last needed.
     used: u64 = 0
+}
+
+/// Shows the box for all notes, or for those that lead to the note `about`.
+fn Find.show_about(mut f: Find, about: str) {
+    if f.about != about || !about.is_empty() {
+        f.text = ""
+        f.hits = []
+        f.rows = []
+        f.placed = []
+    }
+    f.about = about.clone()
+    f.on = true
+    f.check = true
+    f.stale = true
 }
 
 /// How much is read from disk between two frames, in bytes.
@@ -45,7 +63,7 @@ pub fn State.heard(mut s: State, paths: Vec<str>) {
 }
 
 /// A row can be chosen when it leads to a place: a line, or a note that was found without one.
-priv fn Find.may_choose(f: Find, row: u64) -> bool { f.rows[row].line is .Some(_) || f.hits[f.rows[row].hit].lines.is_empty() }
+priv fn Find.may_choose(f: Find, row: u64) -> bool { !f.rows[row].head && (f.rows[row].line is .Some(_) || f.hits[f.rows[row].hit].lines.is_empty()) }
 
 pub fn Find.step(mut f: Find, down: bool, shown: u64) {
     let i = f.chosen
@@ -84,7 +102,7 @@ fn State.read_books(mut s: State) -> bool needs { vault.Files } {
         // A note that cannot be read can still be found by its name.
         let text = match vault.read_note(s.lib.root, path) { .Ok(t) => t, .Err(_) => "" }
         size += text.len() + 1000
-        s.books.add(path, text, note.tags_of(text, note.front_end(text)))
+        s.books.add(path, text, note.tags_of(text, note.front_end(text)), note.aliases_of(text, note.front_end(text)))
         s.find.stale = true
     }
     !s.find.unread.is_empty()
@@ -99,10 +117,11 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
         s.find.stale = false
         // What was typed and is not saved yet counts as well, and what was undone no longer does.
         s.sync_books()
-        s.find.hits = s.books.search(index.read_query(s.find.text))
+        if s.find.about.is_empty() { s.find.hits = s.books.search(index.read_query(s.find.text)) } else { s.find_leads() }
         s.find.rows = []
         s.find.placed = []
         for h in 0..s.find.hits.len() {
+            if !s.find.about.is_empty() && (h == 0 || h == s.find.linked) { s.find.rows.push(FindRow { hit: h, head: true }) }
             s.find.rows.push(FindRow { hit: h })
             for l in 0..s.find.hits[h].lines.len() { s.find.rows.push(FindRow { hit: h, line: .Some(l) }) }
         }
@@ -122,6 +141,26 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
     more
 }
 
+/// Finds the notes that link to the one in question, and those that only name it. What is typed narrows them down.
+priv fn State.find_leads(mut s: State) {
+    let path = s.find.about.clone()
+    let want = index.fold(s.find.text.trim(), .Accents)
+    s.find.hits = s.books.backlinks(s.lib.index, path)
+    s.find.hits.retain() { h => tells(h, want) }
+    s.find.linked = s.find.hits.len()
+    let named = s.books.mentions(path, s.names_of(path))
+    for h in move named { if tells(h, want) { s.find.hits.push(move h) } }
+}
+
+/// The title of a note and its other names.
+fn State.names_of(s: State, path: str) -> Vec<str> {
+    let out: Vec<str> = [file_title(path)]
+    for d in s.books.docs { if d.path == path { for a in d.aliases { out.push(a.clone()) } } }
+    out
+}
+
+priv fn tells(h: index.Hit, want: str) -> bool { want.is_empty() || index.fold(h.path, .Accents).contains(want) || h.lines.any({ l => index.fold(l.text, .Accents).contains(want) }) }
+
 priv fn found_text(l: index.HitLine) -> note.Text {
     note.Text { plain: l.text.clone(), marks: [note.Inline { start: m.0, end: m.1, style: note.Style { bold: true } } for m in l.marks] }
 }
@@ -131,7 +170,7 @@ priv fn found_setting(look: theme.Theme) -> rich.Setting { rich.Setting { size: 
 /// Opens what a row leads to.
 fn State.pick_found(mut s: State, row: u64) {
     s.find.on = false
-    if row >= s.find.rows.len() { return }
+    if row >= s.find.rows.len() || s.find.rows[row].head { return }
     let r = s.find.rows[row]
     let path = s.find.hits[r.hit].path.clone()
     if s.tree.find(path) is .None { return }
@@ -210,7 +249,7 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             let size = look.text.field
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                v.field("field", "Search in all notes", f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .FindType { text } }
+                v.field("field", if f.about.is_empty() { "Search in all notes" } else { "What leads to ${file_title(f.about)}" }, f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .FindType { text } }
                 v.on_key(.Up, ui.Mods {}, .FindStep { down: false })
                 v.on_key(.Down, ui.Mods {}, .FindStep { down: true })
                 v.on_key(.Enter, ui.Mods {}, .FindEnter)
@@ -228,6 +267,11 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
 
 /// The line under the results.
 priv fn Find.summary(f: Find) -> str {
+    if !f.about.is_empty() {
+        if !f.unread.is_empty() { return "Reading the notes…" }
+        if f.hits.is_empty() { return if f.text.is_empty() { "No other note links to this one or names it." } else { "Nothing was found." } }
+        return "${count_of(f.linked, "note")} with a link, and ${count_of(f.hits.len() - f.linked, "note")} with only the name."
+    }
     if index.read_query(f.text).is_empty() { return "Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down." }
     if !f.unread.is_empty() { return "Reading the notes…" }
     if f.hits.is_empty() { return "Nothing was found." }
@@ -250,6 +294,12 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
     let hit = f.hits[row.hit].clone()
     let style = v.style(ui.Style { radius: look.space.row_corner, bg: if i == f.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
     let small = theme.TextSize { size: look.text.small.size, line: size.line }
+    if row.head {
+        v.stack("r$i", ui.Box { h: .Fixed(size.line) }) { mut v =>
+            let _ = v.paint_text(if row.hit < f.linked { "Links to this note" } else { "Names this note without a link" }, mark_at(12.0, w - 24.0, small, rgb(c.muted), .Bold))
+        }
+        return
+    }
     v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
         if row.line is .Some(l) {
             let line = hit.lines[l].clone()

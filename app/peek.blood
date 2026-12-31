@@ -1,0 +1,181 @@
+/// The small view of the note behind a link, while the pointer rests on it.
+namespace bloodsidian
+
+/// A link on show: its row, its table cell or 0, its mark, and where it stands in the row.
+@derive(Copy, Eq, Show)
+pub struct LinkSpot { row: u64, cell: u64, mark: u64, x: f32, y: f32, h: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum PeekAct {
+    /// The pointer moved into the view, or out of it.
+    Stay
+    Leave
+    Scroll { dy: f32 }
+    Open
+}
+
+pub struct Peek {
+    /// The link, the side it is on, and since when the pointer rests there.
+    at: Option<LinkSpot> = .None
+    right: bool = false
+    since: u64 = 0
+    /// The pointer is on the view itself.
+    held: bool = false
+    pane: Option<Pane> = .None
+    /// Where a click leads.
+    path: str = ""
+    part: str = ""
+    box: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// How long the pointer rests before the view opens, and how long the view waits for the pointer to come over.
+const REST_NS: u64 = 450_000_000
+const LINGER_NS: u64 = 250_000_000
+
+fn State.rest_on(mut s: State, at: Option<LinkSpot>) {
+    s.over = at is .Some(_)
+    s.peek.since = s.now
+    if at is .Some(_) {
+        if s.peek.at != at || s.peek.right != s.right { s.peek = Peek { since: s.now, right: s.right } }
+        s.peek.at = at
+    } else if s.peek.pane is .None { s.peek.at = .None }
+}
+
+/// Rests on the first link of the open note. For pictures.
+fn State.rest_on_first(mut s: State) {
+    for i in 0..s.pane.reader.rows.len() {
+        let row = s.pane.reader.rows.get_view(i) ?? break
+        if row.placed.is_empty() { continue }
+        let b = s.pane.reader.page.note.blocks.get_view(row.block) ?? continue
+        for r in row.placed[0].runs {
+            let .Some(m) = r.mark else { continue }
+            if b.cells.is_empty() && b.text.marks[m.to_u64()].link is .Note { .. } {
+                let line = row.placed[0].line
+                s.rest_on(.Some(LinkSpot { row: i, cell: 0, mark: m.to_u64(), x: r.x, y: row.above + row.pad_top + r.line.to_f32() * line, h: line }))
+                return
+            }
+        }
+    }
+}
+
+fn State.act_on_peek(mut s: State, act: PeekAct) {
+    match act {
+        .Stay => { s.peek.held = true }
+        .Leave => {
+            s.peek.held = false
+            s.peek.since = s.now
+            s.over = false
+        }
+        .Scroll { dy } => { 
+            let taken: Option<Pane> = .None
+            std.mem.swap(mut taken, mut s.peek.pane)
+            if move taken is .Some(p) {
+                let _ = p.reader.list.scroll_by(dy)
+                s.peek.pane = .Some(move p)
+            }
+         }
+        .Open => {
+            let (path, part) = (s.peek.path.clone(), s.peek.part.clone())
+            s.peek = Peek {}
+            if !path.is_empty() { s.open(path, part, false) }
+        }
+    }
+}
+
+/// The note and the part that the link at `at` leads to.
+priv fn State.behind(s: State, at: LinkSpot) -> Option<(str, str)> {
+    let row = s.pane.reader.rows.get_view(at.row)?
+    let b = s.pane.reader.page.note.blocks.get_view(row.block)?
+    let link = if at.cell == 0 { b.text.marks.get_view(at.mark)?.link.clone() } else { b.cells.get_view(at.cell - 1)?.marks.get_view(at.mark)?.link.clone() }
+    let .Note { target } = link else { return .None }
+    let t = index.split_target(target)
+    let path = s.lib.path_for(t.name, s.pane.reader.page.path_of(row.block))?
+    if vault.is_picture(path) { .None } else { .Some((path, t.part)) }
+}
+
+/// Opens and closes the view as time passes. True when something changed.
+pub fn State.run_peek(mut s: State) -> bool needs { vault.Files, Ruler } {
+    let .Some(at) = s.peek.at else { return false }
+    if s.has_panel() || s.is_slim() || s.pane.editing || s.pane.wanted is .Some(_) {
+        let had = s.peek.pane is .Some(_)
+        s.peek = Peek {}
+        return had
+    }
+    if s.peek.pane is .Some(_) {
+        if s.over || s.peek.held || s.now < s.peek.since + LINGER_NS { return false }
+        s.peek = Peek {}
+        return true
+    }
+    if s.now < s.peek.since + REST_NS || s.peek.right != s.right && s.other is .None { return false }
+    let turned = s.peek.right != s.right
+    if turned { s.flip() }
+    let done = s.lay_peek(at)
+    if turned { s.flip() }
+    if !done { s.peek.at = .None }
+    done
+}
+
+priv fn State.lay_peek(mut s: State, at: LinkSpot) -> bool needs { vault.Files, Ruler } {
+    let .Some((path, part)) = s.behind(at) else { return false }
+    let text = match s.draft_at(path) {
+        .Some(i) => s.drafts[i].doc.to_str()
+        .None => match vault.read_note(s.lib.root, path) { .Ok(t) => t, .Err(_) => return false }
+    }
+    let sp = s.look.space
+    let (left, room) = s.pane_box(s.right)
+    let w = std.num.min(sp.peek, room - 2.0 * sp.sidebar_pad)
+    let inner = w - 2.0 * sp.box_x
+    let most = std.num.min(sp.peek_high, s.note_view() * 0.6)
+    let r = Reader.open(read_page(text, path, s.lib), most, s.look)
+    if !r.message.is_empty() || r.page.note.blocks.is_empty() { return false }
+    r.now = s.now
+    r.prepare(inner, most, s.pics, s.kind, s.look)
+    if !part.is_empty() && r.page.note.find_part(part) is .Some((block, _)) {
+        r.goal = .Some(r.spot_at(block, s.look))
+        r.prepare(inner, most, s.pics, s.kind, s.look)
+    }
+    let h = std.num.min(ui.engine.points(r.list.rows.total()), most)
+    let row = ui.engine.points(s.pane.reader.list.rows.top(at.row) - s.pane.reader.list.offset()) + sp.tabs
+    let below = row + at.y + at.h
+    // Above the link when there is no room below it.
+    let y = if below + h + sp.tight > s.height && row + at.y - h > 0.0 { row + at.y - h - sp.tight } else { below + sp.tight }
+    let x = std.num.min(left + s.note_side() + at.x, left + room - w - sp.sidebar_pad)
+    s.peek.box = ui.Rect { x: std.num.max(x, 0.0), y, w, h }
+    s.peek.path = path
+    s.peek.part = part
+    s.peek.pane = .Some(Pane { reader: move r })
+    true
+}
+
+/// Nothing in the view does what it does in a note.
+priv fn in_peek(move msg: Msg) -> Msg {
+    match msg {
+        .ScrollNote { dy } => .Peek { act: .Scroll { dy } }
+        .Follow { .. } => .Peek { act: .Open }
+        _ => .Peek { act: .Stay }
+    }
+}
+
+pub fn draw_peek(s: State, p: Pane, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let at = s.peek.box
+    let held = s.peek.held
+    v.scope("peek", { move msg => in_peek(move msg) }) { mut v =>
+        v.stack("at", around(at)) { mut v =>
+            let style = v.style(ui.Style { overlay: true, radius: look.space.quick_corner, bg: .Some(rgb(c.panel)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true, pad: ui.Insets { left: look.space.box_x, right: look.space.box_x } })
+            v.col("box", within(at, style)) { mut v =>
+                draw_reader(s, p, mut v)
+            }
+        }
+    }
+    v.on_input() { move e => match e.kind {
+            .Move => if held { .Pass } else { .Send(.Peek { act: .Stay }) }
+            .Leave => .Send(.Peek { act: .Leave })
+            .Down { .. } => .Take
+            .Up { .. } => .Send(.Peek { act: .Open })
+            .Wheel { dy, .. } => .Send(.Peek { act: .Scroll { dy } })
+            _ => .Pass
+        }
+    }
+}

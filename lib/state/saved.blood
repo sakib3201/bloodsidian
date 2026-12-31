@@ -28,6 +28,8 @@ pub struct Saved {
     folders: Vec<str> = []
     /// Notes in the order they were last open, newest first.
     recent: Vec<str> = []
+    /// The bookmarks.
+    marks: Vec<str> = []
     readings: Vec<Reading> = []
 }
 

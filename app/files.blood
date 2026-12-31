@@ -349,6 +349,8 @@ fn State.moved(mut s: State, from: str, to: str) {
         s.flip()
     }
     for p in mut s.recent { if p == from { p = to.clone() } }
+    for p in mut s.marks { if p == from { p = to.clone() } }
+    for p in mut s.closed { if p == from { p = to.clone() } }
     if s.readings.get_cloned(from) is .Some(spot) { s.readings.insert(to.clone(), spot) }
     if s.draft_at(from) is .Some(i) { s.drafts[i].path = to.clone() }
     for w in mut s.ops { if w.path == from { w.path = to.clone() } }

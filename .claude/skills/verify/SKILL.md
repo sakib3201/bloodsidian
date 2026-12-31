@@ -25,7 +25,7 @@ description: Check a change to Bloodsidian before calling it done. Says which ch
 - `just shot out.png "Garden plan.md" --edit --at "Beans" --show names` also draws the cursor and the boxes
   (`new`, `rename`, `delete`, `names`, `conflict`, `selection`, `versions`, `deleted`). `--check --edit` times typing and saves nothing.
 - `just shot out.png "Home.md" --find beans` draws the search; `--show split|props|property|found` the rest of slice 4;
-  `--show git|commits|run|output` the git panel and running code (nothing really runs).
+  `--show git|commits|run|output` the git panel and running code (nothing really runs); `--show palette|tags|links|peek` the box for commands and tags, the backlinks, and the note behind the first link.
 - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
 - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
 - `just vendor NAME` copies a Blood package into `pkg/` (`psychoscript` comes from its own repository); `just vendor --verify` checks that none was changed.

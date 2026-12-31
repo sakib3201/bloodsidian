@@ -19,6 +19,9 @@ what you write appears there at once, and one press of Ctrl+Z takes your last ch
 
 Change as little as possible, and leave the user's words as they are. Never edit the open note's file yourself.
 
+`get_backlinks` tells which notes link to a note, and which only name it: use it for "where do I mention this?" and before
+you suggest links.
+
 ## What a note can show
 
 - Mermaid blocks: flowcharts, pie, xychart and quadrant charts.

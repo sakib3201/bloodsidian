@@ -1,0 +1,176 @@
+/// The palette, tags, other names, backlinks, bookmarks, closed tabs, and the view behind a link.
+namespace bloodsidian
+
+priv fn library() -> State needs { std.sys.Fs, vault.Files } {
+    put("/l/Garden.md", "---\naliases: [Beds, বাগান]\ntags: [Work/plan]\n---\n# Garden\n\nTo [[Shed]].\n\n## Deep\n\nHere it is deep.")
+    put("/l/Shed.md", "Back to [[Garden#Deep]]. The beds are wide. #work")
+    put("/l/Notes/Log.md", "The garden grows.\n\n[[Garden]] and [[Garden]]")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/l", vault.list_all("/l"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn go(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    for _ in 0..3 {
+        s.run_ops()
+        let _ = s.load()
+        s.prepare()
+        let _ = s.run_find()
+        let _ = s.run_quick()
+        let _ = s.run_peek()
+    }
+}
+
+test "a command is found by a few letters and does what its key does" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        go(mut s, .Offer { what: .Commands })
+        assert s.quick.on && s.quick.hits.contains("Search in all notes") && !s.quick.hits.contains("Close this tab")
+        go(mut s, .QuickType { text: "grph" })
+        assert s.quick.hits[0] == "Show the graph" && s.quick.sides[0] == "Ctrl+G"
+        go(mut s, .QuickEnter)
+        assert s.graph.on && !s.quick.on
+        // The sign in front asks for commands in the box for notes as well.
+        go(mut s, .QuickOpen)
+        assert !s.graph.on && s.quick.what is .Notes
+        go(mut s, .QuickType { text: ">props" })
+        go(mut s, .QuickEnter)
+        assert s.props
+        // Every command has a name of its own, or the wrong one could run.
+        s.open("Shed.md", "", false)
+        let _ = s.load()
+        let all = [c.name.clone() for c in s.commands()]
+        for i in 0..all.len() { for j in 0..i { assert all[i] != all[j] } }
+    }
+}
+
+test "other names find a note, and a link made with one shows it" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        go(mut s, .QuickOpen)
+        go(mut s, .QuickType { text: "বাগা" })
+        assert s.quick.hits == ["Garden.md"] && s.quick.sides == ["বাগান"]
+        go(mut s, .QuickEnter)
+        assert s.path() == "Garden.md"
+        go(mut s, .QuickOpen)
+        go(mut s, .QuickPick { hit: s.quick.hits.find_index() { p => p == "Shed.md" } ?? 9 })
+        go(mut s, .Begin)
+        go(mut s, .Edit { op: .Type { text: "[[" } })
+        go(mut s, .Edit { op: .Type { text: "bed" } })
+        assert s.names.on && s.names.list.hits[0] == "Garden.md"
+        go(mut s, .Edit { op: .PutName { hit: 0 } })
+        assert s.drafts[s.open_draft() ?? 9].doc.to_str().starts_with("[[Garden|Beds]]Back")
+    }
+}
+
+test "tags are listed with their notes, and one leads to the search" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        go(mut s, .Offer { what: .Tags })
+        assert s.quick.hits.len() == 2 && s.quick.sides == ["2 notes", "1 note"] && s.quick.hits[1] == "Work/plan"
+        go(mut s, .QuickType { text: "plan" })
+        go(mut s, .QuickEnter)
+        assert s.find.on && s.find.hits.len() == 1 && s.find.hits[0].path == "Garden.md"
+    }
+}
+
+test "backlinks and mentions are listed apart, and lead to their lines" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        s.open("Garden.md", "", false)
+        go(mut s, .Backlinks)
+        assert [h.path.clone() for h in s.find.hits] == ["Notes/Log.md", "Shed.md", "Notes/Log.md", "Shed.md"] && s.find.linked == 2
+        assert s.find.rows[0].head && s.find.chosen == 2 && [r.head for r in s.find.rows].len() == 10
+        go(mut s, .FindType { text: "shed" })
+        assert [h.path.clone() for h in s.find.hits] == ["Shed.md", "Shed.md"] && s.find.linked == 1
+        go(mut s, .FindEnter)
+        assert s.path() == "Shed.md" && !s.find.on
+        // The search in all notes starts afresh.
+        go(mut s, .FindOpen)
+        assert s.find.about.is_empty() && s.find.hits.is_empty()
+    }
+}
+
+test "agents can ask what leads to a note" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        let .Ok(said) = s.answer_agent("get_backlinks", "{\"path\":\"Garden.md\"}") else {
+            assert false
+            return
+        }
+        assert said.contains("\"links\":[{\"path\":\"Notes/Log.md\",\"count\":2,\"lines\":[{\"line\":3,") && said.contains("\"mentions\":[{\"path\":\"Notes/Log.md\",\"count\":1")
+        assert s.answer_agent("get_backlinks", "{\"path\":\"../x.md\"}") is .Err(_) && s.answer_agent("get_backlinks", "{}") is .Err(_)
+    }
+}
+
+test "closed tabs come back in turn, and tabs have numbers" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        for p in ["Garden.md", "Shed.md", "Notes/Log.md"] {
+            s.open(p, "", true)
+            let _ = s.load()
+        }
+        go(mut s, .CloseTab)
+        go(mut s, .CloseTab)
+        assert [t.path.clone() for t in s.pane.tabs] == ["Garden.md"]
+        go(mut s, .Reopen)
+        go(mut s, .Reopen)
+        assert [t.path.clone() for t in s.pane.tabs] == ["Garden.md", "Shed.md", "Notes/Log.md"] && s.path() == "Notes/Log.md"
+        go(mut s, .Reopen)
+        assert s.pane.tabs.len() == 3 && !s.notice.is_empty()
+        go(mut s, .Tab { at: 1 })
+        assert s.path() == "Shed.md"
+        go(mut s, .Tab { at: 7 })
+        assert s.path() == "Shed.md"
+    }
+}
+
+test "bookmarks are kept, follow a new name, and make room above the tree" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        s.open("Shed.md", "", false)
+        let high = s.tree.list.view
+        go(mut s, .Bookmark)
+        assert s.marks == ["Shed.md"] && s.tree.list.view < high
+        s.moved("Shed.md", "Hut.md")
+        assert s.marks == ["Hut.md"]
+        s.moved("Hut.md", "Shed.md")
+        let again = library()
+        again.restore(s.to_save())
+        assert again.marks == ["Shed.md"]
+        go(mut again, .OpenMark { at: 0, tab: false })
+        assert again.path() == "Shed.md"
+        go(mut again, .Bookmark)
+        assert again.marks.is_empty() && again.tree.list.view == high
+    }
+}
+
+test "resting on a link shows the note at its part, and leaving closes it" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = library()
+        s.now = 1_000_000_000
+        s.open("Shed.md", "", false)
+        let _ = s.load()
+        s.prepare()
+        s.rest_on_first()
+        assert s.over && !s.run_peek() && s.peek.pane is .None
+        s.now += 500_000_000
+        assert s.run_peek() && s.peek.path == "Garden.md" && s.peek.part == "Deep"
+        // The pointer goes over to the view, and may take a moment for it.
+        go(mut s, .Over { at: .None })
+        assert s.peek.pane is .Some(_)
+        go(mut s, .Peek { act: .Stay })
+        s.now += 900_000_000
+        assert !s.run_peek() && s.peek.pane is .Some(_)
+        go(mut s, .Peek { act: .Leave })
+        s.now += 900_000_000
+        assert s.run_peek() && s.peek.pane is .None && s.path() == "Shed.md"
+        s.rest_on_first()
+        s.now += 500_000_000
+        assert s.run_peek()
+        go(mut s, .Peek { act: .Open })
+        assert s.path() == "Garden.md" && s.peek.pane is .None
+    }
+}

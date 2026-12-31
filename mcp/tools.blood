@@ -14,6 +14,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "get_context", about: "Which note is open in Bloodsidian, its version, the section on screen, the cursor's line and the text the user selected." }
         Tool { name: "read_note", about: "The whole text of a note as it is now, with what was typed but not saved yet, and its version.", args: [Arg { name: "path", about: "The note's path in the vault, such as Projects/Plan.md. Leave it out for the open note." }] }
         Tool { name: "open_note", about: "Shows a note to the user.", args: [Arg { name: "path", about: "The note's path in the vault.", must: true }, Arg { name: "heading", about: "A heading to go to." }] }
+        Tool { name: "get_backlinks", about: "Which notes link to a note, and which name it without a link, with the lines that do.", args: [Arg { name: "path", about: "The note's path in the vault. Leave it out for the open note." }] }
         Tool {
             name: "replace_selection", writes: true, about: "Replaces what the user selected in the open note, or exactly the text in old_text. Everything else in the note stays as it is."
             args: [Arg { name: "text", about: "The new text, as Markdown.", must: true }, Arg { name: "version", about: "The note's version this change was made for.", must: true }, Arg { name: "old_text", about: "The text to replace, copied exactly. It must occur once in the note. Leave it out to replace the user's selection." }]

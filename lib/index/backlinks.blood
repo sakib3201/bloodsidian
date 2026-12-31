@@ -1,0 +1,140 @@
+/// Which notes lead to a note, and which only name it.
+namespace index
+
+/// A line of `text` as the results show it, with the parts `spans` of it marked. All lie in that line.
+priv fn line_of(text: str, spans: Vec<(u64, u64)>) -> HitLine {
+    let first = spans[0].0
+    let start = first
+    while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+    let stop = line_end(text, first)
+    let above = text[0..start].count("\n")
+    let from = start
+    while from < first && text.byte(from) <= 32 { from += 1 }
+    let lead: str = ""
+    if first - from > WIDTH / 2 {
+        from = first - WIDTH / 3
+        while !text.is_char_boundary(from) { from += 1 }
+        lead = "…"
+    }
+    let to = std.num.min(stop, from + WIDTH)
+    while !text.is_char_boundary(to) { to -= 1 }
+    let marks: Vec<(u64, u64)> = []
+    for (a, b) in spans { if b <= to { marks.push((a - from + lead.len(), b - from + lead.len())) } }
+    let shown = text[from..to].clone().replace("\t", " ").replace("\r", " ")
+    HitLine { at: first, line: above + 1, text: "$lead$shown${if to < stop { "…" } else { "" }}", marks: move marks }
+}
+
+/// A note with the places found in it, line by line. Nothing when there are none.
+priv fn hit_of(path: str, text: str, spans: Vec<(u64, u64)>) -> Option<Hit> {
+    if spans.is_empty() { return .None }
+    let hit = Hit { path: path.clone(), lines: [], total: spans.len(), named: false }
+    let i: u64 = 0
+    while i < spans.len() && hit.lines.len() < LINES_MAX {
+        let end = line_end(text, spans[i].0)
+        let here: Vec<(u64, u64)> = []
+        while i < spans.len() && spans[i].0 <= end {
+            here.push(spans[i])
+            i += 1
+        }
+        hit.lines.push(line_of(text, here))
+    }
+    .Some(move hit)
+}
+
+/// Whether the link `name` in the note `from` leads to `path`.
+priv fn Index.leads(x: Index, name: str, from: str, path: str) -> bool { x.find(name, from) is .Some(i) && x.paths[i] == path }
+
+/// The notes that link to the one at `path`, in the order of their paths, with the lines that do.
+pub fn Books.backlinks(l: Books, x: Index, path: str) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for d in l.docs {
+        if d.path == path { continue }
+        if !d.links.any({ n => x.leads(n, d.path, path) }) { continue }
+        let text = d.text()
+        let spans: Vec<(u64, u64)> = []
+        for a in links_at(text) { if x.leads(a.name, d.path, path) { spans.push((a.from, a.to)) } }
+        if hit_of(d.path, text, spans) is .Some(h) { out.push(move h) }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.path, b.path) }
+    out
+}
+
+/// Whether the letter that ends or starts at `at` goes on with a word. Chinese, Japanese and Thai have no spaces between words,
+/// so their letters never do.
+priv fn is_in_word(low: str, at: u64, before: bool) -> bool {
+    let i = at
+    if before {
+        if at == 0 { return false }
+        i -= 1
+        while !low.is_char_boundary(i) { i -= 1 }
+    }
+    if i >= low.len() { return false }
+    let c = std.text.decode_char(low, i).c.to_u64()
+    if c < 128 { return std.text.is_ascii_alnum(low.byte(i)) || c == '_' }
+    let joins = (c >= 0x0e00 && c < 0x0f00) || (c >= 0x2000 && c < 0x2070) || (c >= 0x3000 && c < 0xe000) || (c >= 0xff00 && c < 0x10000) || c >= 0x1f000
+    !joins && c >= 0xc0
+}
+
+/// The notes that name `path` in their words without a link. `names` are its title and its other names.
+pub fn Books.mentions(l: Books, path: str, names: Vec<str>) -> Vec<Hit> {
+    let wanted: Vec<str> = []
+    for n in names {
+        let low = fold(n.trim(), .Case)
+        // One letter would be found everywhere.
+        if low.len() >= 2 && std.text.decode_char(low, 0).len < low.len() && !wanted.contains(low) { wanted.push(low) }
+    }
+    let loose = [fold(n, .Accents) for n in wanted]
+    let out: Vec<Hit> = []
+    for d in l.docs {
+        if d.path == path || !loose.any({ n => d.low.contains(n) }) { continue }
+        let text = d.text()
+        let p = plain(text, .Case)
+        let spans: Vec<(u64, u64)> = []
+        let (_, shut) = scan(text)
+        for n in wanted {
+            let i: u64 = 0
+            while next_match(p.low, n, i) is .Some(m) {
+                i = m + n.len()
+                if is_in_word(p.low, m, true) || is_in_word(p.low, i, false) { continue }
+                let (a, b) = (p.at[m], p.end(i))
+                if shut.any({ s => a < s.1 && b > s.0 }) || spans.any({ s => a < s.1 && b > s.0 }) { continue }
+                spans.push((a, b))
+            }
+        }
+        spans.sort()
+        if hit_of(d.path, text, spans) is .Some(h) { out.push(move h) }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.path, b.path) }
+    out
+}
+
+/// A tag, and how many notes have it or one below it.
+@derive(Eq, Show)
+pub struct TagCount { name: str, notes: u64 }
+
+/// All tags, by name and as they are written first. `work/plan` counts for `work` as well.
+pub fn Books.all_tags(l: Books) -> Vec<TagCount> {
+    let out: Vec<TagCount> = []
+    let place: std.Map<str, u64> = std.Map.new()
+    for d in l.docs {
+        let own: Vec<str> = []
+        for t in d.written {
+            let parts = t.split("/")
+            for n in 1..=parts.len() {
+                let whole = std.text.join(parts.slice(0, n), "/")
+                let key = fold(whole, .Accents)
+                if whole.is_empty() || own.contains(key) { continue }
+                own.push(key.clone())
+                match place.get_cloned(key) {
+                    .Some(i) => { out[i].notes += 1 }
+                    .None => {
+                        place.insert(key, out.len())
+                        out.push(TagCount { name: whole, notes: 1 })
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by { a, b => std.Ord.cmp(fold(a.name, .Accents), fold(b.name, .Accents)) }
+    out
+}

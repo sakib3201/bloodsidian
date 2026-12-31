@@ -389,3 +389,15 @@ pub fn tags_of(src: str, front: u64) -> Vec<str> {
     }
     out
 }
+
+/// The other names of a note, from its properties.
+pub fn aliases_of(src: str, front: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in read_props(src, front) {
+        let name = std.text.lower(p.name)
+        if name != "aliases" && name != "alias" { continue }
+        let all: Vec<str> = match p.value { .List { items } => items.clone(), .Text { text } => [t.clone() for t in text.split(",")], _ => [] }
+        for a in all { if !a.trim_view().is_empty() && !out.contains(a.trim()) { out.push(a.trim()) } }
+    }
+    out
+}

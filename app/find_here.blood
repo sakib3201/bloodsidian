@@ -134,7 +134,7 @@ pub fn State.run_here(mut s: State) -> bool needs { vault.Files } {
         if s.here.path != path && !s.here.path.is_empty() { s.here.from = 0 }
         s.find.used = s.now
         if s.source_of(path) is .None && vault.read_note(s.lib.root, path) is .Ok(text) {
-            s.books.add(path, text, note.tags_of(text, note.front_end(text)))
+            s.books.add(path, text, note.tags_of(text, note.front_end(text)), note.aliases_of(text, note.front_end(text)))
             s.find.unread.retain() { p => p != path }
         }
         let src = s.source_of(path) ?? ""

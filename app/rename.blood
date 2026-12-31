@@ -15,7 +15,7 @@ const TRIES: u64 = 3
 fn State.sync_books(mut s: State) {
     for d in s.drafts {
         let text = d.doc.to_str()
-        if s.books.has(d.path, text) is .Some(same) && !same { s.books.put(d.path, text, note.tags_of(text, d.note.front)) }
+        if s.books.has(d.path, text) is .Some(same) && !same { s.books.put(d.path, text, note.tags_of(text, d.note.front), note.aliases_of(text, d.note.front)) }
     }
 }
 

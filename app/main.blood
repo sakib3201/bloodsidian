@@ -44,6 +44,8 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
             s.flip()
         }
         if s.run_find() { loaded = true }
+        if s.run_quick() { loaded = true }
+        if s.run_peek() { loaded = true }
         if s.run_graph() { loaded = true }
         if s.lay_past() { loaded = true }
         loaded
@@ -129,6 +131,13 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
                 s.git.message = "Plan the summer beds"
                 if !s.git.items.is_empty() { s.act_on_git(.Tick { path: s.git.items[0].path.clone() }) }
             }
+            return
+        }
+        "palette" | "tags" | "links" | "peek" => {
+            if name == "links" {
+                let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(if name == "tags" { .Tags } else { .Commands }) }
+            s.now += 2_000_000_000
             return
         }
         "deleted" => {

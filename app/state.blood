@@ -17,7 +17,9 @@ pub enum Msg {
     /// A link was clicked. `cell` is 0 for a block's own text, or one more than the table cell.
     Follow { row: u64, cell: u64, mark: u64, tab: bool }
     /// The pointer is over a link, or left it.
-    Over { on: bool }
+    Over { at: Option<LinkSpot> }
+    /// The small view of the note behind a link.
+    Peek { act: PeekAct }
     Fold { group: u64 }
     Copy { block: u64 }
     /// The pointer is over a picture in row `row`, at a point of the picture, or it left.
@@ -56,10 +58,18 @@ pub enum Msg {
     Tab { at: u64 }
     NextTab { back: bool }
     CloseTab
+    /// Brings back the tab that was closed last.
+    Reopen
+    /// Keeps the open note in the list above the tree, or takes it out.
+    Bookmark
+    OpenMark { at: u64, tab: bool }
     Sidebar
     Sections
     Section { block: u64 }
     QuickOpen
+    Offer { what: Offer }
+    /// The notes that lead to the open one.
+    Backlinks
     QuickType { text: str }
     QuickStep { down: bool }
     QuickPick { hit: u64 }
@@ -132,6 +142,13 @@ pub struct State {
     errands: Errands = Errands {}
     quick: Quick = Quick {}
     find: Find = Find {}
+    /// The other names of notes, and the books they were read from.
+    aliases: Vec<Alias> = []
+    named: Option<u64> = .None
+    /// The notes in the list above the tree, and the tabs that were closed, the last one at the end.
+    marks: Vec<str> = []
+    closed: Vec<str> = []
+    peek: Peek = Peek {}
     /// The picture that fills the window.
     large: Option<draw.Drawing> = .None
     /// The text of all notes, once something was searched.
@@ -218,7 +235,7 @@ pub fn State.is_slim(s: State) -> bool { s.width < s.look.space.slim }
 pub fn State.shows_sidebar(s: State) -> bool { if s.is_slim() { s.drawer } else { s.sidebar } }
 
 /// How high a row of the tree is.
-priv fn State.tree_row(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } else { s.look.text.sidebar.line } }
+fn State.tree_row(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } else { s.look.text.sidebar.line } }
 
 /// Whether a button is shown. Its key works in any case.
 fn State.shows(s: State, button: str) -> bool { !s.look.layout.hidden.contains(button) }
@@ -250,7 +267,7 @@ pub fn State.note_view(s: State) -> f32 { std.num.max(s.height - s.look.space.ta
 /// Roughly how wide a tab's title is.
 pub fn State.title_width(s: State, title: str) -> f32 { rich.plain_width(title, .Body, s.kind.kit.adv) * s.look.text.tab.size }
 
-priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap, 0.0) }
+priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap - s.marks_height(), 0.0) }
 
 fn State.fit_tree(mut s: State) {
     let view = s.tree_view()
@@ -331,6 +348,8 @@ fn State.close_tab(mut s: State) {
     if s.pane.tabs.is_empty() { return }
     let _ = s.keep_reading()
     s.stop_writing()
+    s.closed.push(s.path())
+    if s.closed.len() > 30 { s.closed = s.closed.slice(1, s.closed.len()) }
     try { let _ = s.pane.tabs.remove(s.pane.active)? } catch { std.NotFound { .. } => return }
     s.touched = true
     if s.pane.tabs.is_empty() && s.other is .Some(_) {
@@ -497,7 +516,7 @@ pub fn State.to_save(mut s: State) -> state.Saved {
     state.Saved {
         width: s.width, height: s.height, side: s.side ?? 0.0, sidebar: s.sidebar, sections: s.sections, props: s.props, still: s.pics.still
         tabs: [t.path.clone() for t in s.pane.tabs], active: s.pane.active, second, second_active, right: s.right, share: s.share, folders: s.tree.open_folders()
-        recent: [p.clone() for p in s.recent if exists.contains(p)], readings
+        recent: [p.clone() for p in s.recent if exists.contains(p)], marks: [p.clone() for p in s.marks if exists.contains(p)], readings
     }
 }
 
@@ -519,6 +538,7 @@ pub fn State.restore(mut s: State, saved: state.Saved) {
     s.pics.still = saved.still
     s.side = if saved.side > 0.0 { .Some(s.side_within(saved.side)) } else { .None }
     s.recent = saved.recent.clone()
+    s.marks = saved.marks.clone()
     for r in saved.readings { s.readings.insert(r.path.clone(), r.spot) }
     s.pane.restore(saved.tabs, saved.active, s.tree)
     if !s.pane.tabs.is_empty() { s.want_active() }
@@ -544,12 +564,22 @@ priv fn State.side_within(s: State, x: f32) -> f32 {
 fn State.notes(s: State) -> Vec<str> { [s.lib.index.paths[i].clone() for i in 0..s.lib.notes] }
 
 fn State.search(mut s: State, text: str) {
+    let (what, typed) = if !(s.quick.what is .Notes) { (s.quick.what, text.clone()) } else if text.starts_with(">") { (Offer.Commands, text[1..].clone()) } else if text.starts_with("#") { (Offer.Tags, text[1..].clone()) } else { (Offer.Notes, text.clone()) }
+    s.quick.what = what
+    s.quick.on = true
+    if what is .Commands {
+        s.quick.pick_from(typed, [(c.name.clone(), c.keys.clone()) for c in s.commands()])
+        return
+    }
+    if what is .Tags {
+        s.quick.pick_from(typed, [(t.name.clone(), count_of(t.notes, "note")) for t in s.books.all_tags()])
+        return
+    }
     let notes = s.notes()
     // The open note is no use as the first suggestion.
     let here = s.path()
     let recent = [p.clone() for p in s.recent if p != here]
-    s.quick.on = true
-    s.quick.search(text, notes, recent)
+    s.quick.search(text, notes, recent, s.aliases)
 }
 
 /// Shows the open note's properties, or hides them.
@@ -562,6 +592,40 @@ priv fn State.show_props(mut s: State) {
 priv fn State.pick(mut s: State, hit: u64) {
     s.quick.on = false
     if s.quick.hits.get_cloned(hit) is .Some(p) { s.open(p, "", false) }
+}
+
+/// Does what the chosen row of the box says.
+priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let name = s.quick.hits.get_cloned(hit) ?? return cmds
+    match s.quick.what {
+        .Notes => {
+            s.pick(hit)
+            cmds
+        }
+        .Tags => {
+            s.quick.on = false
+            let out = take(mut s, .FindOpen, move cmds)
+            s.find.text = if name.contains(" ") { "tag:\"$name\"" } else { "tag:$name" }
+            out
+        }
+        .Commands => {
+            s.quick.on = false
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            let all = s.commands()
+            for c in move all { if c.name == name { return take(mut s, move c.msg, move cmds) } }
+            cmds
+        }
+    }
+}
+
+/// Closes what lies over the notes, so that something else can be shown there.
+fn State.close_panels(mut s: State) {
+    s.quick.on = false
+    s.find.on = false
+    s.graph.on = false
+    s.looks.on = false
+    s.past.on = false
+    s.peek = Peek {}
 }
 
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -623,7 +687,8 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.touched = true
         }
         .Follow { row, cell, mark, tab } => s.follow_link(row, cell, mark, tab)
-        .Over { on } => { s.over = on }
+        .Over { at } => s.rest_on(at)
+        .Peek { act } => s.act_on_peek(act)
         .Fold { group } => s.pane.reader.fold(group, view, s.look)
         .Copy { block } => {
             if block < s.pane.reader.page.note.blocks.len() {
@@ -708,6 +773,15 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if n > 1 { s.switch_to((s.pane.active + if back { n - 1 } else { 1 }) % n) }
         }
         .CloseTab => s.close_tab()
+        .Reopen => s.reopen()
+        .Bookmark => s.bookmark()
+        .OpenMark { at, tab } => {
+            if s.marks.get_cloned(at) is .Some(p) && s.tree.find(p) is .Some(_) {
+                s.stop_writing()
+                s.open(p, "", tab)
+                s.drawer = false
+            }
+        }
         .Sidebar => {
             if s.is_slim() {
                 s.drawer = !s.drawer
@@ -726,31 +800,33 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.touched = true
         }
         .QuickOpen => {
-            s.find.on = false
-            s.graph.on = false
-            s.looks.on = false
-            s.past.on = false
-            s.search("")
+            s.offer(.Notes)
             cmds.focus(quick_field())
+        }
+        .Offer { what } => {
+            s.offer(what)
+            cmds.focus(quick_field())
+        }
+        .Backlinks => {
+            if s.path().is_empty() { return cmds }
+            s.close_panels()
+            s.find.show_about(s.path())
+            cmds.focus(find_field())
         }
         .QuickType { text } => s.search(text)
         .QuickStep { down } => s.quick.step(down)
-        .QuickPick { hit } => s.pick(hit)
+        .QuickPick { hit } => return s.pick_any(hit, move cmds)
         .QuickEnter => {
             let hit = s.quick.chosen
-            s.pick(hit)
+            return s.pick_any(hit, move cmds)
         }
         .QuickClose => {
             s.quick.on = false
             if s.pane.editing { cmds.focus(s.note_field()) }
         }
         .FindOpen => {
-            s.quick.on = false
-            s.graph.on = false
-            s.looks.on = false
-            s.past.on = false
-            s.find.on = true
-            s.find.check = true
+            s.close_panels()
+            s.find.show_about("")
             cmds.focus(find_field())
         }
         .FindType { text } => {
@@ -860,6 +936,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ctrl_alt, .Look { act: .Undo })
     v.key(.Char { ch: '0' }, ctrl_alt, .Look { act: .Plain })
     v.key(.Char { ch: 'o' }, ctrl, .QuickOpen)
+    v.key(.Char { ch: 'p' }, ctrl, .Offer { what: .Commands })
+    v.key(.Char { ch: 't' }, ctrl, .Offer { what: .Tags })
+    v.key(.Char { ch: 'b' }, ctrl_shift, .Backlinks)
+    v.key(.Char { ch: 'B' }, ctrl_shift, .Backlinks)
     v.key(.Char { ch: '\\' }, ctrl, .Sidebar)
     v.key(.Char { ch: 'o' }, ctrl_shift, .Sections)
     v.key(.Char { ch: 'O' }, ctrl_shift, .Sections)
@@ -982,6 +1062,15 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Tab, ctrl, .NextTab { back: false })
     v.key(.Tab, ctrl_shift, .NextTab { back: true })
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab)
+    v.key(.Char { ch: 't' }, ctrl_shift, .Reopen)
+    v.key(.Char { ch: 'T' }, ctrl_shift, .Reopen)
+    v.key(.Char { ch: 'k' }, ctrl_shift, .Bookmark)
+    v.key(.Char { ch: 'K' }, ctrl_shift, .Bookmark)
+    // While a version has to be chosen, these keys choose it.
+    if s.open_clash() is .None {
+        for n in 1u32..9 { v.key(.Char { ch: '0' + n }, ctrl, .Tab { at: n.to_u64() - 1 }) }
+        if !s.pane.tabs.is_empty() { v.key(.Char { ch: '9' }, ctrl, .Tab { at: s.pane.tabs.len() - 1 }) }
+    }
     v.key(.Left, alt, .Travel { back: true })
     v.key(.Right, alt, .Travel { back: false })
     if s.here.on {
@@ -1007,6 +1096,7 @@ priv fn draw_sidebar(s: State, side: f32, mut v: ui.View<Msg>) {
     let appears = v.style(ui.Style { fade_enter: true, transition: .Curve(gentle(s.look)), animate: true })
     v.col("side", ui.Box { w: .Fixed(side - sp.grip), h: .Fill, pad: ui.Insets.all(sp.sidebar_pad), style: appears }) { mut v =>
         draw_vault_name(s, inside, mut v)
+        if !s.marks.is_empty() { draw_marks(s, inside, mut v) }
         let here = s.path()
         draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
     }
@@ -1055,6 +1145,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
+        if s.peek.pane is .Some(p) && !s.has_panel() { draw_peek(s, p, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }

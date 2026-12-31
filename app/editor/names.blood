@@ -33,7 +33,7 @@ fn State.offer_names(mut s: State, i: u64) {
     let here = s.path()
     let notes = [p.clone() for p in s.notes() if p != here]
     s.names.from = from
-    s.names.list.search(text, notes, s.recent)
+    s.names.list.search(text, notes, s.recent, s.aliases)
     s.names.on = !s.names.list.hits.is_empty()
 }
 
@@ -50,10 +50,12 @@ fn State.put_name(mut s: State, i: u64, hit: u64) {
     let title = file_title(path)
     // The short name, unless it leads to another note.
     let name = if s.lib.path_for(title, s.drafts[i].path) is .Some(p) && p == path { title } else { path[0..path.len() - 3].clone() }
+    // Found by another name, the link shows that name.
+    let label = s.names.list.sides.get_cloned(hit) ?? ""
     let closed = s.drafts[i].text()[at..].starts_with("]]")
     s.drafts[i].go(from, false)
     s.drafts[i].go(if closed { at + 2 } else { at }, true)
-    s.drafts[i].paste("$name]]")
+    s.drafts[i].paste(if label.is_empty() || label.contains("|") || label.contains("]") { "$name]]" } else { "$name|$label]]" })
 }
 
 /// The names, under the cursor or above it.
@@ -76,7 +78,7 @@ pub fn draw_names(s: State, n: Names, mut v: ui.View<Msg>) {
                     let room = w - 2.0 * look.space.quick_pad
                     let _ = v.paint_text(file_title(n.list.hits[i]), mark_at(8.0, room * 0.6, look.text.section, rgb(c.text), .Body))
                     let size = theme.TextSize { size: look.text.small.size, line }
-                    let _ = v.paint_text(std.path.parent(n.list.hits[i]) ?? "", mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
+                    let _ = v.paint_text(if n.list.sides[i].is_empty() { std.path.parent(n.list.hits[i]) ?? "" } else { "also ${n.list.sides[i]}" }, mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
                     v.on_click(.Edit { op: .PutName { hit: i } })
                 }
             }

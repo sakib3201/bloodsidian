@@ -101,8 +101,14 @@ priv fn add_address(mut out: Vec<LinkAt>, text: str, from: u64, to: u64, how: Li
 }
 
 /// All links of a note, with their places.
-pub fn links_at(text: str) -> Vec<LinkAt> {
+pub fn links_at(text: str) -> Vec<LinkAt> { scan(text).0 }
+
+/// The links of a note, and the ranges that are no plain words: code, and links from their first sign to their last.
+fn scan(text: str) -> (Vec<LinkAt>, Vec<(u64, u64)>) {
     let out: Vec<LinkAt> = []
+    let shut: Vec<(u64, u64)> = []
+    // Where the last `[` stood, for `[text](address)`.
+    let open: Option<u64> = .None
     let i: u64 = 0
     let fresh = true
     // Whether the line above was empty or indented code, whether this one may belong to a list, and whether it is in a table.
@@ -124,6 +130,7 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
             if is_item(text, first) && (deep < 4 || listed) { listed = true } else if gap && deep == 0 { listed = false }
             if gap && deep >= 4 && !listed {
                 // Indented code.
+                shut.push((i, line_end(text, first)))
                 i = line_end(text, first) + 1
                 continue
             }
@@ -135,12 +142,14 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
             fresh = false
             if definition(text, at) is .Some((from, to, how)) {
                 add_address(mut out, text, from, to, how)
+                shut.push((i, line_end(text, at)))
                 i = line_end(text, at)
                 continue
             }
             if is_fence(text, at) {
                 let mark = text.byte(at)
                 let n = run_of(text, at, mark)
+                let began = i
                 i = line_end(text, at) + 1
                 while i < text.len() {
                     let from = i
@@ -150,6 +159,7 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
                     i = line_end(text, from) + 1
                     if closes { break }
                 }
+                shut.push((began, std.num.min(i, text.len())))
                 fresh = true
                 continue
             }
@@ -176,6 +186,7 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
                 }
                 j += std.num.max(m, 1)
             }
+            if end > i + n { shut.push((i, end)) }
             i = end
             continue
         }
@@ -188,10 +199,12 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
                 if end < j && text.byte(end) == '|' && text.byte(end - 1) == '\\' { end -= 1 }
                 let (from, to) = trimmed(text, i + 2, end)
                 if from < to { out.push(LinkAt { name: text[from..to].clone(), from, to, how: .Wiki }) }
+                shut.push((i, j + 2))
                 i = j + 2
                 continue
             }
         }
+        if c == '[' { open = .Some(i) }
         if c == ']' && i + 1 < text.len() && text.byte(i + 1) == '(' {
             let j = i + 2
             let deep: u64 = 1
@@ -219,12 +232,13 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
                 }
             }
             add_address(mut out, text, from, to, how)
+            shut.push((open ?? i, std.num.min(j + 1, text.len())))
             i = j
             continue
         }
         i += 1
     }
-    out
+    (move out, move shut)
 }
 
 /// A link between two notes, and how often it is written, in either direction.

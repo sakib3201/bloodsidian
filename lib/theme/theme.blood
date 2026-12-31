@@ -131,6 +131,9 @@ pub struct Spaces {
     quick: f32 = 620.0
     quick_pad: f32 = 8.0
     quick_corner: f32 = 12.0
+    /// The view of a note behind a link, and how high it gets.
+    peek: f32 = 520.0
+    peek_high: f32 = 340.0
     /// The box that searches in all notes.
     find: f32 = 900.0
     /// The names of properties.

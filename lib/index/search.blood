@@ -4,7 +4,7 @@ namespace index
 /// A note as the search sees it. `low` is its text with small letters, and `caps` tells which letters were large: the
 /// distance from each one to the next, where 255 means 255 further and none there. So a note is kept only once. Only when
 /// other letters were changed too, `raw` has the text as it is written, and `caps` is empty. Lines are the same in both.
-pub struct Doc { path: str, low: str, caps: Vec<u8>, raw: str = "", low_path: str, tags: Vec<str>, links: Vec<str> = [] }
+pub struct Doc { path: str, low: str, caps: Vec<u8>, raw: str = "", low_path: str, tags: Vec<str>, links: Vec<str> = [], aliases: Vec<str> = [], written: Vec<str> = [] }
 
 /// `rev` grows whenever something in it changes.
 pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
@@ -62,7 +62,7 @@ priv fn read_doc(path: str, text: str, tags: Vec<str>) -> Doc {
     let low = fold(text, .Accents)
     let same = std.text.is_ascii(text) || low == std.text.ascii_lower_str(text)
     let (caps, raw): (Vec<u8>, str) = if same { (caps_of(text), "") } else { ([], text.clone()) }
-    Doc { path: path.clone(), low, caps, raw, low_path: fold(path, .Accents), tags: [fold(t, .Accents) for t in tags], links: links_in(text) }
+    Doc { path: path.clone(), low, caps, raw, low_path: fold(path, .Accents), tags: [fold(t, .Accents) for t in tags], links: links_in(text), written: tags.clone() }
 }
 
 priv fn caps_of(text: [u8]) -> Vec<u8> {
@@ -100,14 +100,17 @@ fn Doc.part(d: Doc, from: u64, to: u64) -> str {
 pub fn Doc.text(d: Doc) -> str { if d.raw.is_empty() { d.part(0, d.low.len()) } else { d.raw.clone() } }
 
 /// Puts a note in that is not there yet.
-pub fn Books.add(mut l: Books, path: str, text: str, tags: Vec<str>) {
+pub fn Books.add(mut l: Books, path: str, text: str, tags: Vec<str>, aliases: Vec<str> = []) {
     l.rev += 1
-    l.docs.push(read_doc(path, text, tags))
+    let doc = read_doc(path, text, tags)
+    doc.aliases = aliases.clone()
+    l.docs.push(move doc)
 }
 
 /// Puts a note in, or replaces it.
-pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
+pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>, aliases: Vec<str> = []) {
     let doc = read_doc(path, text, tags)
+    doc.aliases = aliases.clone()
     l.rev += 1
     let known = l.docs.find_index() { d => d.path == path }
     if known is .Some(i) { l.docs[i] = move doc } else { l.docs.push(move doc) }
