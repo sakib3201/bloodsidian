@@ -1,0 +1,188 @@
+/// Closing the parts of a note under a heading or a list item. Only the screen changes, never the file.
+namespace bloodsidian
+
+/// The level of a heading, also of one the cursor is in. 0 for everything else.
+priv fn level_of(b: note.Block) -> u64 { match b.kind { .Heading { level } => level, .Raw { level, .. } => level, _ => 0 } }
+
+/// Whether block `b`, somewhere below `head`, belongs to it as long as everything between them does.
+priv fn belongs(head: note.Block, b: note.Block) -> bool {
+    if b.is_foot() { return false }
+    let level = level_of(head)
+    if level > 0 { return b.group is .Some(_) || level_of(b) == 0 || level_of(b) > level }
+    b.depth > head.depth || (b.depth == head.depth && b.depth > 0 && b.marker is .None && b.quote >= head.quote)
+}
+
+/// Whether block `i` has something under it that can be closed.
+fn Reader.may_fold(r: Reader, i: u64) -> bool {
+    let all = r.page.note.blocks
+    if i + 1 >= all.len() || r.page.note.is_embedded(all[i]) { return false }
+    let heads = (level_of(all[i]) > 0 && all[i].group is .None) || (!(all[i].marker is .None) && !(all[i].kind is .Title))
+    heads && belongs(all[i], all[i + 1])
+}
+
+/// Where the part under block `i` ends.
+priv fn Reader.part_end(r: Reader, i: u64) -> u64 {
+    let end = i + 1
+    while end < r.page.note.blocks.len() && belongs(r.page.note.blocks[i], r.page.note.blocks[end]) { end += 1 }
+    end
+}
+
+/// How a part is remembered: its kind, its letters without signs, and how many alike come before it.
+priv fn part_name(b: note.Block, mut seen: std.Map<str, u64>) -> str {
+    let name = "${level_of(b)}.${b.depth} "
+    let from: u64 = 0
+    let text = b.text.plain
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 128 || std.text.is_ascii_alnum(c) { continue }
+        name.push(text[from..i])
+        from = i + 1
+    }
+    name.push(text[from..text.len()])
+    let n = seen.get(name) ?? 0
+    seen.insert(name.clone(), n + 1)
+    "$name $n"
+}
+
+/// The parts that can be closed: the block each one starts with, and its name.
+priv fn Reader.parts(r: Reader) -> Vec<(u64, str)> {
+    let seen: std.Map<str, u64> = std.Map.new()
+    let out: Vec<(u64, str)> = []
+    for i in 0..r.page.note.blocks.len() { if r.may_fold(i) { out.push((i, part_name(r.page.note.blocks[i], mut seen))) } }
+    out
+}
+
+/// Works out which blocks closed parts hide. A part with the cursor in it opens.
+fn Reader.find_away(mut r: Reader) {
+    r.closed = []
+    r.away = []
+    if r.shut.is_empty() { return }
+    r.away = [false for _ in r.page.note.blocks]
+    for (i, name) in r.parts() {
+        if !r.shut.contains(name) { continue }
+        let end = r.part_end(i)
+        let writing = false
+        for k in i + 1..end { if r.page.note.blocks[k].kind is .Raw { .. } { writing = true } }
+        if writing {
+            r.shut.retain() { n => n != name }
+            continue
+        }
+        r.closed.push(i)
+        for k in i + 1..end { r.away[k] = true }
+    }
+}
+
+fn Reader.is_away(r: Reader, block: u64) -> bool { block < r.away.len() && r.away[block] }
+
+/// Opens every closed part that hides `block`, because something there is to be seen.
+fn Reader.uncover(mut r: Reader, block: u64, look: theme.Theme) {
+    if !r.is_away(block) { return }
+    for (i, name) in r.parts() { if i < block && r.part_end(i) > block { r.shut.retain() { n => n != name } } }
+    r.build(ui.engine.points(r.list.view), look)
+}
+
+/// Shows the note with other parts closed. What was at the top of the view stays there, or else the heading that hides it.
+priv fn Reader.close_parts(mut r: Reader, move shut: Vec<str>, view: f32, look: theme.Theme) {
+    let spot = r.spot()
+    r.shut = move shut
+    r.build(view, look)
+    let top = spot.block
+    while top > 0 && r.is_away(top) { top -= 1 }
+    r.goal = .Some(if top == spot.block { spot } else { r.spot_at(top, look) })
+}
+
+/// Closes the part that starts at `block`, or opens it.
+fn Reader.fold_part(mut r: Reader, block: u64, view: f32, look: theme.Theme) {
+    let all = r.parts()
+    let at = all.find_index() { p => p.0 == block } ?? return
+    let shut = r.shut.clone()
+    if shut.contains(all[at].1) { shut.retain() { n => n != all[at].1 } } else { shut.push(all[at].1.clone()) }
+    r.close_parts(move shut, view, look)
+}
+
+/// Closes the parts under all headings, or opens everything.
+fn Reader.fold_all(mut r: Reader, close: bool, view: f32, look: theme.Theme) {
+    let shut: Vec<str> = []
+    if close { for (i, name) in r.parts() { if level_of(r.page.note.blocks[i]) > 1 { shut.push(name.clone()) } } }
+    r.close_parts(move shut, view, look)
+}
+
+/// The part to close when a key asks for it: the one the cursor is in, or the one at the top of the view.
+fn State.part_here(mut s: State) -> Option<u64> {
+    let r = s.pane.reader
+    let from = r.spot().block
+    if s.pane.editing { if r.page.note.blocks.find_index({ b => b.kind is .Raw { .. } }) is .Some(i) { from = i } }
+    let i = from
+    loop {
+        if r.may_fold(i) && !r.is_away(i) && (i == from || r.part_end(i) > from) { return .Some(i) }
+        if i == 0 { break }
+        i -= 1
+    }
+    // Nothing starts above, so the next one will do.
+    for k in from..r.page.note.blocks.len() { if r.may_fold(k) && !r.is_away(k) { return .Some(k) } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum FoldAct { Part { block: u64 }, Here, Close, Open }
+
+fn State.fold(mut s: State, act: FoldAct) {
+    let view = s.note_view()
+    match act {
+        .Part { block } => s.pane.reader.fold_part(block, view, s.look)
+        .Here => { if s.part_here() is .Some(b) { s.pane.reader.fold_part(b, view, s.look) } }
+        .Close => s.pane.reader.fold_all(true, view, s.look)
+        .Open => s.pane.reader.fold_all(false, view, s.look)
+    }
+    // The cursor may stand in what was closed. It goes, or the part would open at once.
+    if s.pane.editing && !s.pane.reader.closed.is_empty() { s.stop_writing() }
+    s.keep_folds()
+}
+
+/// Remembers what is closed, for when the note is opened again.
+fn State.keep_folds(mut s: State) {
+    let path = s.pane.reader.page.path.clone()
+    if s.pane.reader.shut.is_empty() { let _ = s.shut.remove(path) } else { s.shut.insert(path, s.pane.reader.shut.clone()) }
+}
+
+/// How large the arrow beside a heading or list item is, and how far it stands from it.
+const ARROW: f32 = 16.0
+
+/// Where the arrow of row `n` stands, from the corner of the pane. `gap` is the empty side of the note.
+priv fn Reader.arrow_at(r: Reader, n: u64, gap: f32, look: theme.Theme) -> Option<ui.Rect> {
+    let row = r.rows.get_view(n) ?? return .None
+    if !row.laid || !r.may_fold(row.block) { return .None }
+    let b = r.page.note.blocks.get_view(row.block) ?? return .None
+    let (left, right) = r.sides(b, look)
+    let item = level_of(b) == 0
+    let x = if starts_right(b) { r.width - right + (if item { look.space.list_indent } else { 0.0 }) + 4.0 } else { left - (if item { look.space.list_indent } else { 0.0 }) - ARROW - 4.0 }
+    let top = ui.engine.points(r.list.rows.top(n) - r.list.offset()) + row.above + row.pad_top
+    .Some(ui.Rect { x: std.num.max(gap + x, 1.0), y: top, w: ARROW, h: setting_of(b, 0, look).size.line })
+}
+
+/// The block whose arrow is at this point.
+fn Reader.arrow_under(r: Reader, x: f32, y: f32, gap: f32, look: theme.Theme) -> Option<u64> {
+    if !r.message.is_empty() { return .None }
+    let shown = r.list.shown()
+    for n in shown.first..std.num.min(shown.end, r.rows.len()) {
+        let at = r.arrow_at(n, gap, look) ?? continue
+        if x >= at.x - 4.0 && x < at.x + at.w + 4.0 && y >= at.y && y < at.y + at.h { return .Some(r.rows[n].block) }
+    }
+    .None
+}
+
+/// The arrows beside what can be closed. They stand left of the text, where the rows themselves cannot draw.
+fn draw_arrows(s: State, p: Pane, gap: f32, mut v: ui.View<Msg>) {
+    let r = p.reader
+    if !r.message.is_empty() || p.reveal is .Some(_) { return }
+    let shown = r.list.shown()
+    for n in shown.first..std.num.min(shown.end, r.rows.len()) {
+        let at = r.arrow_at(n, gap, s.look) ?? continue
+        let closed = r.closed.contains(r.rows[n].block)
+        // Those of open list items are fainter: a long list has many.
+        let item = level_of(r.page.note.blocks[r.rows[n].block]) == 0
+        let size = theme.TextSize { size: s.look.text.body.size, line: at.h }
+        let mark = mark_to(at.x, at.w, size, rgb(if closed { s.look.color.blue } else if item { s.look.color.rule } else { s.look.color.strong_rule }), .Bold, .Center)
+        write_line(mut v, if closed { "›" } else { "⌄" }, ui.PaintText { at: ui.Rect { y: at.y + mark.at.y, ..mark.at }, ..mark })
+    }
+}

@@ -185,6 +185,7 @@ layer HeldSaves(store: u64): save.Notes {
         .Done
     }
     fn trash_file(_path: str) -> save.Outcome { .Failed { why: "the demo keeps no pictures" } }
+    fn web_page(_at: str, _text: str) -> Result<str, str> { .Err("the page keeps no files") }
     /// There is no backup folder. The text goes to `.trash`, which the page keeps as well.
     fn keep(path: str, text: str) -> save.Outcome {
         let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }

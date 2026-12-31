@@ -39,6 +39,12 @@ fn State.commands(s: State) -> Vec<Command> {
     out.push(Command { name: tr(s.look, "What links to this note"), keys: "Ctrl+Shift+B", msg: .Backlinks })
     out.push(Command { name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: "Ctrl+Shift+K", msg: .Bookmark })
     out.push(Command { name: tr(s.look, "Older versions of this note"), keys: "Ctrl+Shift+Y", msg: .Past { act: .Open } })
+    out.push(Command { name: tr(s.look, "Close or open this part"), keys: "Ctrl+.", msg: .FoldPart { act: .Here } })
+    out.push(Command { name: tr(s.look, "Close all parts under headings"), keys: "", msg: .FoldPart { act: .Close } })
+    out.push(Command { name: tr(s.look, "Open all closed parts"), keys: "", msg: .FoldPart { act: .Open } })
+    out.push(Command { name: tr(s.look, "Only the note, or everything again"), keys: "F11", msg: .Focus })
+    out.push(Command { name: tr(s.look, "Count the words"), keys: "Ctrl+Shift+U", msg: .Count })
+    if !s.in_page { out.push(Command { name: tr(s.look, "Save this note as a web page"), keys: "", msg: .Ask { question: .WebPage { path: here.clone() } } }) }
     out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
     out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
     if s.may_edit {
@@ -80,4 +86,18 @@ fn State.row_commands(s: State, path: str) -> Vec<Command> {
         out.push(Command { name: tr(s.look, "Delete this note"), keys: "", msg: .Ask { question: .Delete { path: path.clone() } } })
     }
     out
+}
+
+/// How many words people read in a minute.
+const PACE: u64 = 230
+
+/// Says how long the note is, or the chosen text.
+fn State.count_words(mut s: State) {
+    if !s.pane.reader.message.is_empty() { return }
+    let chosen = if s.pane.editing && s.open_draft() is .Some(i) { s.drafts[i].selected() } else { "" }
+    // The page has the open paragraph as it is written, so what is typed is read as a note.
+    let n = if !chosen.is_empty() { note.read(chosen).length() } else if s.open_draft() is .Some(i) { s.drafts[i].note.length() } else { s.pane.reader.page.note.length() }
+    let words = if n.sure { "${n.words}" } else { tr(s.look, "about {}", ["${n.words}"]) }
+    let time = "${std.num.max((n.words + PACE - 1) / PACE, 1)}"
+    s.notice = if chosen.is_empty() { tr(s.look, "This note: {} words, {} letters, {} min to read.", [words, "${n.letters}", time]) } else { tr(s.look, "Chosen text: {} words, {} letters, {} min to read.", [words, "${n.letters}", time]) }
 }

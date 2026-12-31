@@ -64,6 +64,10 @@ pub struct Reader {
     /// Which callouts are folded, and where every group is.
     folded: Vec<bool> = []
     spans: Vec<Span> = []
+    /// The names of the closed parts, the blocks they start with, and which blocks they hide.
+    shut: Vec<str> = []
+    closed: Vec<u64> = []
+    away: Vec<bool> = []
     prints: Vec<u32> = []
     /// Where to go once the rows there are laid out.
     goal: Option<state.Spot> = .None
@@ -137,11 +141,12 @@ priv fn guess_height(b: note.Block, look: theme.Theme) -> f32 {
     }
 }
 
-pub fn Reader.open(move page: Page, view: f32, look: theme.Theme) -> Reader {
+/// `shut` names the parts that were closed before.
+pub fn Reader.open(move page: Page, view: f32, look: theme.Theme, shut: Vec<str> = []) -> Reader {
     if page.note.blocks.is_empty() { return Reader.say(tr(look, "This note is empty.")) }
     let folded = [starts_folded(g) for g in page.note.groups]
     let prints = [print_of_block(b) for b in page.note.blocks]
-    let r = Reader { page: move page, list: empty_list(), folded, prints }
+    let r = Reader { page: move page, list: empty_list(), folded, prints, shut: shut.clone() }
     r.build(view, look)
     r
 }
@@ -230,7 +235,7 @@ priv fn Reader.hidden(r: Reader, b: note.Block) -> bool {
 }
 
 /// Makes the rows from the blocks, after opening a note or folding a callout.
-priv fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
+fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
     r.build_rows(look)
     r.build_list(view, look)
 }
@@ -253,12 +258,13 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         spans[g].right = right
     }
     r.head = props_height(r.props.len(), r.shown, look)
+    r.find_away()
     let before: Option<u64> = .None
     let step: u64 = 0
     for i in 0..r.page.note.blocks.len() {
         let b = r.page.note.blocks.get_view(i) ?? break
         if is_step_mark(b) { step += 1 }
-        if r.hidden(b) { continue }
+        if r.is_away(i) || r.hidden(b) { continue }
         let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look) + if before is .None { r.head } else { 0.0 }
         before = .Some(i)
         let lines = if b.kind is .Table { cols } { b.cells.len() / std.num.max(cols, 1) } else { 1 }
@@ -422,7 +428,7 @@ priv fn table_columns(b: note.Block, cols: u64, width: f32, kind: Type, look: th
     column_edges(natural, width)
 }
 
-priv fn points_in(s: str) -> f32 {
+fn points_in(s: str) -> f32 {
     let n = try { std.num.parse_u64(s.trim())? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
     std.num.min(n, 10000).to_f32()
 }
@@ -712,6 +718,7 @@ pub fn Reader.spot(r: Reader) -> state.Spot {
 }
 
 priv fn Reader.go(mut r: Reader, spot: state.Spot, pics: Pictures, kind: Type, look: theme.Theme) needs { Ruler } {
+    r.uncover(spot.block, look)
     // The block may be hidden in a folded callout; then the next one on show will do.
     let i = r.rows.find_index() { row => row.block >= spot.block } ?? r.rows.len() - 1
     let exact = r.rows[i].block == spot.block

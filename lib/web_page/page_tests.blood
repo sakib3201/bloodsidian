@@ -1,0 +1,62 @@
+namespace web_page
+
+priv fn body_of(src: str) -> str {
+    let kit = draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }
+    body(Sheet { title: "T", note: note.read(src) }, kit).replace("\n", "").replace(" dir=\"auto\"", "")
+}
+
+/// Whether every tag is closed in the right order.
+priv fn is_whole(html: str) -> bool {
+    let open: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let from = html.find_byte_from(at, |c: u8| c == '<') ?? break
+        let to = html.find_byte_from(from, |c: u8| c == '>') ?? return false
+        let tag = html[from + 1..to].clone()
+        at = to + 1
+        if tag.starts_with("!") || tag.ends_with("/") { continue }
+        if tag.starts_with("/") {
+            if open.is_empty() || open[open.len() - 1] != tag[1..] { return false }
+            open.truncate(open.len() - 1)
+            continue
+        }
+        let name = tag[0..tag.find(" ") ?? tag.len()].clone()
+        if name != "br" && name != "hr" && name != "input" && name != "img" && name != "meta" { open.push(name) }
+    }
+    open.is_empty()
+}
+
+test "lists stand in each other as in the note" {
+    let html = body_of("- a\n  - b\n    1. c\n    2. d\n- [x] e\n- [/] f\n\nend\n\n3. g")
+    assert html == "<ul><li><p id=\"b0\">a</p><ul><li><p id=\"b1\">b</p><ol><li><p id=\"b2\">c</p></li><li><p id=\"b3\">d</p></li></ol></li></ul></li><li class=\"task\"><input type=\"checkbox\" disabled checked><p id=\"b4\">e</p></li><li class=\"task\"><span class=\"sign\">/</span><p id=\"b5\">f</p></li></ul><p id=\"b6\">end</p><ol start=\"3\"><li><p id=\"b7\">g</p></li></ol>"
+}
+
+test "nothing in a note becomes code of the page" {
+    let html = body_of("<script>x</script>\n\n# <b> & \"q\"\n\n`<i>` [a](https://e.org/?a=1&b=\"2\") [bad](javascript:x) [[N|<u>]]\n\n```html\n<script>\n```\n\n| <a> | b |\n|---|--:|\n| 1 | 2 |")
+    assert !html.contains("javascript")
+    assert !html.contains("<script") && !html.contains("<i>") && !html.contains("<b>") && !html.contains("<a>")
+    assert html.contains("<strong> &amp; &quot;q&quot;</strong>") && html.contains("&lt;a&gt;") && html.contains("class=\"right\"") && is_whole(html)
+}
+
+test "boxes, quotes, footnotes and formulas are whole" {
+    let html = body_of("> [!tip]- Fold\n> - in\n>   > deep\n> \n> out\n\n> quote\n\n- item\n\n  > [!note] In a list\n  > x\n\nText[^1] and $$x^2$$ and [up](#Head).\n\n## Head\n\n[^1]: The foot.")
+    assert is_whole(html) && html.contains("<details class=\"callout tip\"><summary") && html.contains("<blockquote>") && html.contains("<svg")
+    assert html.contains("The foot.") && html.contains("href=\"#b")
+}
+
+test "any blocks give a page with every tag closed" (seed: u64) {
+    let parts = ["- a\n", "  - b\n", "> q\n", "> - r\n", "1. n\n", "\n", "\n", "text **b** _i_\n", "> [!note]+ T\n", "```\nx\n```\n", "| a | b |\n|---|---|\n| 1 | 2 |\n", "    - deep\n", "# H\n", "^[foot]\n"]
+    let n = seed
+    let src = ""
+    for _ in 0..40 {
+        n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        src.push(parts[(n >> 33) % parts.len()])
+    }
+    assert is_whole(body_of(src))
+}
+
+test "a picture is written as shapes" {
+    let d = draw.Drawing { w: 10.0, h: 5.5 }
+    d.line("l", draw.Pt { x: -1.25, y: 0.0 }, draw.Pt { x: 3.0, y: 4.004 }, draw.Pen { ink: draw.ink(0x0a0bff) })
+    assert svg(d, "a<b").contains("viewBox=\"0 0 10 5.50\"") && svg(d, "a<b").contains("M-1.25 0L3 4") && svg(d, "a<b").contains("#0a0bff") && svg(d, "a<b").contains("a&lt;b")
+}

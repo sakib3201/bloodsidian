@@ -139,6 +139,7 @@ priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                 let gap = s.note_side()
                 v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v =>
                     draw_agent_marks(s, p, gap, mut v)
+                    draw_arrows(s, p, gap, mut v)
                     if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, mut v) }
                 }
                 v.on_input() { move e => note_input(s, p, e, gap) }

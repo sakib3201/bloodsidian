@@ -63,6 +63,7 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     // Of two sides, only the one with the keyboard shows the blue line.
     let has_keys = s.other is .None || s.right == right
     v.row("tabs", ui.Box { h: .Fixed(sp.tabs), pad: ui.Insets { left: if right { sp.tab_gap } else { sp.tight }, top: sp.tight, right: sp.sidebar_pad } }) { mut v =>
+        if s.focus { return }
         if !right { draw_side_button(s, mut v) }
         v.row("list", ui.Box { h: .Fill, gap: sp.tab_gap }) { mut v =>
             for i in 0..p.tabs.len() {

@@ -43,6 +43,9 @@ pub shareable service Notes {
     fn bring_back(note: Gone) -> Outcome
     /// What the version called `name` says.
     fn version(path: str, name: str) -> Result<str, str>
+    /// Writes a new web page at the full path `at`, or beside it when something is there. Says where it is. It works in a vault that is
+    /// only read as well, because no file that exists is changed.
+    fn web_page(at: str, text: str) -> Result<str, str>
 }
 
 /// `root` must be the vault's real path, and `backup` a folder outside it.
@@ -99,6 +102,7 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
             trash_named(root, path)?
         } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
+    fn web_page(at: str, text: str) -> Result<str, str> { try { new_page(at, text)? } catch { std.sys.IoError { kind, .. } => .Err(say_why(kind)) } }
     fn keep(path: str, text: str) -> Outcome {
         try {
             if !is_plain(path) { fail std.sys.io(.Invalid, path) }
@@ -119,7 +123,7 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
 }
 
 /// Changes nothing.
-pub layer Notes.ReadOnly: Notes {
+pub layer Notes.ReadOnly: Notes needs { std.sys.Fs } {
     fn write(_path: str, _base: str, _text: str, _keep: bool) -> Outcome { read_only() }
     fn create(_path: str, _text: str) -> Outcome { read_only() }
     fn picture(_path: str, _bytes: [u8]) -> Outcome { read_only() }
@@ -135,6 +139,20 @@ pub layer Notes.ReadOnly: Notes {
     fn gone_text(_note: Gone) -> Result<str, str> { .Err("this vault is open for reading only") }
     fn bring_back(_note: Gone) -> Outcome { read_only() }
     fn version(_path: str, _name: str) -> Result<str, str> { .Err("this vault is open for reading only") }
+    fn web_page(at: str, text: str) -> Result<str, str> { try { new_page(at, text)? } catch { std.sys.IoError { kind, .. } => .Err(say_why(kind)) } }
+}
+
+priv fn new_page(at: str, text: str) -> Result<str, str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = std.path.file_name(at) ?? ""
+    if !at.starts_with("/") || !std.text.lower(name).ends_with(".html") || name.starts_with(".") { fail std.sys.io(.Invalid, at) }
+    let to = at.clone()
+    let n: u64 = 1
+    while std.sys.Fs.exists(to)? {
+        n += 1
+        to = "${at[0..at.len() - 5]} $n.html"
+    }
+    put_text(to, text, .CreateNew)?
+    .Ok(to)
 }
 
 priv fn read_only() -> Outcome { .Failed { why: "this vault is open for reading only" } }

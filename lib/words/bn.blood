@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 303] = [
+const BN: [(str, str); 331] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -305,4 +305,32 @@ const BN: [(str, str); 303] = [
     ("No link has to change. A folder in front moves this one there.", "কোনো লিংক বদলাতে হবে না। সামনে ফোল্ডার লিখলে এটি সেখানে যাবে।"),
     ("Changes {} in {}. A folder in front moves this one there.", "{} বদলাবে, {}-তে। সামনে ফোল্ডার লিখলে এটি সেখানে যাবে।"),
     ("Left empty, Enter deletes them: {} in {}.", "ফাঁকা রেখে Enter চাপলে মুছে যাবে: {}, {}-তে।"),
+    ("Close or open this part", "এই অংশ বন্ধ করুন বা খুলুন"),
+    ("Close all parts under headings", "শিরোনামের নিচের সব অংশ বন্ধ করুন"),
+    ("Open all closed parts", "বন্ধ সব অংশ খুলুন"),
+    ("Only the note, or everything again", "শুধু নোট দেখান, বা আবার সবকিছু"),
+    ("Count the words", "শব্দ গুনুন"),
+    ("Only the note is shown. F11 brings the rest back.", "শুধু নোট দেখা যাচ্ছে। F11 চাপলে বাকি সব ফিরবে।"),
+    ("about {}", "প্রায় {}"),
+    ("This note: {} words, {} letters, {} min to read.", "এই নোট: {}টি শব্দ, {}টি অক্ষর, পড়তে {} মিনিট।"),
+    ("Chosen text: {} words, {} letters, {} min to read.", "বাছাই করা লেখা: {}টি শব্দ, {}টি অক্ষর, পড়তে {} মিনিট।"),
+    ("Heading", "শিরোনাম"),
+    ("Smaller heading", "ছোট শিরোনাম"),
+    ("Title", "বড় শিরোনাম"),
+    ("List", "তালিকা"),
+    ("Numbered list", "সংখ্যার তালিকা"),
+    ("Task", "কাজ"),
+    ("Table", "টেবিল"),
+    ("Callout", "নোটিশ বাক্স"),
+    ("Quote", "উদ্ধৃতি"),
+    ("Code", "কোড"),
+    ("Diagram", "ডায়াগ্রাম"),
+    ("Formula", "সূত্র"),
+    ("Line", "রেখা"),
+    ("Link to a note", "নোটের লিংক"),
+    ("Save this note as a web page", "এই নোট ওয়েব পেজ হিসেবে সংরক্ষণ করুন"),
+    ("Enter saves it. No file is replaced.", "Enter চাপলে সংরক্ষণ হবে। আগের ফাইল বদলাবে না।"),
+    ("The web page is saved: {}.", "ওয়েব পেজ সংরক্ষণ হয়েছে: {}।"),
+    ("Cannot save the web page: {}.", "ওয়েব পেজ সংরক্ষণ করা যাচ্ছে না: {}।"),
+    ("Type a whole path, such as ~/Downloads/Note.html.", "পুরো পথ লিখুন, যেমন ~/Downloads/Note.html।"),
 ]

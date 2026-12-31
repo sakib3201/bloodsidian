@@ -1,0 +1,191 @@
+/// Closed parts, tables with Tab, the `/` list, the focus view and counting, on a vault in memory.
+namespace bloodsidian
+
+priv fn note_with(text: str) -> State needs { std.sys.Fs, vault.Files } {
+    put("/f/n.md", text)
+    put("/f/other.md", "x")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/f", vault.list_all("/f"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("n.md", "", false)
+    s
+}
+
+priv fn step(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    turn(mut s)
+    turn(mut s)
+}
+
+/// The words of the rows on show.
+priv fn seen(s: State) -> str { std.text.join([s.pane.reader.page.note.blocks[r.block].text.plain.clone() for r in s.pane.reader.rows], "|") }
+
+priv fn body_of(s: State) -> str { s.drafts[s.open_draft() ?? 0].doc.to_str() }
+
+test "parts under headings and list items close, open, and open for the cursor" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = note_with("# T\n\n## A\n\none\n\n### Deep\n\ntwo\n\n## A\n\nthree\n\n- x\n  - y\n    - z\n- w\n")
+            step(mut s, .Top)
+            assert seen(s) == "T|A|one|Deep|two|A|three|x|y|z|w"
+            // The second heading called A is not the first one.
+            step(mut s, .FoldPart { act: .Part { block: 5 } })
+            assert seen(s) == "T|A|one|Deep|two|A"
+            step(mut s, .FoldPart { act: .Part { block: 1 } })
+            assert seen(s) == "T|A|A"
+            step(mut s, .FoldPart { act: .Part { block: 5 } })
+            step(mut s, .FoldPart { act: .Part { block: 7 } })
+            assert seen(s) == "T|A|A|three|x|w"
+            // It stays closed when the note is opened again.
+            s.open("other.md", "", false)
+            step(mut s, .Top)
+            s.open("n.md", "", false)
+            step(mut s, .Top)
+            assert seen(s) == "T|A|A|three|x|w"
+            // A link into a closed part opens it.
+            s.open("n.md", "Deep", false)
+            step(mut s, .Noted)
+            assert seen(s) == "T|A|one|Deep|two|A|three|x|w"
+            step(mut s, .FoldPart { act: .Close })
+            assert seen(s) == "T|A|A"
+            // So does the cursor, and what is typed lands where it belongs.
+            let at = body_of(s).find("two") ?? 0
+            step(mut s, .Edit { op: .Select { from: at, to: at } })
+            step(mut s, .Edit { op: .Type { text: "!" } })
+            assert body_of(s).contains("!two") && seen(s) == "T|A|one|Deep|!two|A"
+            step(mut s, .FoldPart { act: .Open })
+            assert seen(s).ends_with("x|y|z|w")
+        }
+    }
+}
+
+test "Tab goes from cell to cell and adds a row" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let src = "Before\n\n| a | b\\|c |\n| --- | --- |\n| ক | [[x\\|y]] |\n\nAfter"
+            let s = note_with(src)
+            step(mut s, .Top)
+            let at = src.find("a |") ?? 0
+            step(mut s, .Edit { op: .Select { from: at, to: at } })
+            let cells: Vec<str> = []
+            for _ in 0..3 {
+                step(mut s, .Edit { op: .Indent { back: false } })
+                cells.push(s.drafts[s.open_draft() ?? 0].selected())
+            }
+            assert cells == ["b\\|c", "ক", "[[x\\|y]]"] && body_of(s) == src
+            step(mut s, .Edit { op: .Indent { back: true } })
+            assert s.drafts[s.open_draft() ?? 0].selected() == "ক"
+            step(mut s, .Edit { op: .Indent { back: false } })
+            step(mut s, .Edit { op: .Indent { back: false } })
+            step(mut s, .Edit { op: .Type { text: "new" } })
+            step(mut s, .Edit { op: .Indent { back: false } })
+            step(mut s, .Edit { op: .Type { text: "row" } })
+            assert body_of(s) == src.replace("[[x\\|y]] |", "[[x\\|y]] |\n| new |row  |") || body_of(s) == src.replace("[[x\\|y]] |", "[[x\\|y]] |\n| new | row |")
+            step(mut s, .Edit { op: .Undo })
+            step(mut s, .Edit { op: .Undo })
+            step(mut s, .Edit { op: .Undo })
+            assert body_of(s) == src
+        }
+    }
+}
+
+test "a slash at the start of a line offers what can be inserted" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = note_with("Words\n")
+            step(mut s, .Top)
+            step(mut s, .Edit { op: .Select { from: 5, to: 5 } })
+            for t in [" and", "/", "or"] { step(mut s, .Edit { op: .Type { text: t.clone() } }) }
+            assert !s.names.on
+            step(mut s, .Edit { op: .Enter })
+            step(mut s, .Edit { op: .Enter })
+            step(mut s, .Edit { op: .Type { text: "/" } })
+            assert s.names.on && s.names.slash && s.names.list.hits.len() > 10
+            step(mut s, .Edit { op: .Type { text: "tab" } })
+            assert s.names.list.hits.get_cloned(0) == .Some("Table")
+            step(mut s, .Edit { op: .PutName { hit: 0 } })
+            assert body_of(s).contains("and/or\n\n|  |  |\n| --- | --- |\n|  |  |") && !s.names.on
+            step(mut s, .Edit { op: .Type { text: "x" } })
+            assert body_of(s).contains("| x |  |")
+            // One step back brings the typed letters again.
+            step(mut s, .Edit { op: .Undo })
+            step(mut s, .Edit { op: .Undo })
+            assert body_of(s).ends_with("/tab\n")
+            step(mut s, .Edit { op: .Erase { back: true, word: true } })
+            step(mut s, .Edit { op: .Type { text: "link" } })
+            step(mut s, .Edit { op: .PutName { hit: 0 } })
+            assert s.names.on && !s.names.slash && s.names.list.hits == ["other.md"]
+        }
+    }
+}
+
+test "every piece the slash offers is read as what its name says" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            for hit in 0..13 {
+                let s = note_with("Words\n/")
+                step(mut s, .Top)
+                step(mut s, .Edit { op: .Select { from: 7, to: 7 } })
+                s.offer_names(0)
+                let sign = s.names.list.sides[hit].clone()
+                step(mut s, .Edit { op: .PutName { hit } })
+                step(mut s, .Edit { op: .Type { text: "new" } })
+                let n = note.read(body_of(s))
+                let good = n.blocks.any({ b => match sign {
+                    "##" | "###" | "#" => b.kind is .Heading { level } && level == sign.len() && b.text.plain == "new"
+                    "| |" => b.kind is .Table { cols: 2 }
+                    "> [!note]" => b.kind is .Title
+                    ">" => b.quote > 0
+                    "```" | "```mermaid" | "$$$$" => b.kind is .Code
+                    "---" => b.kind is .Rule
+                    // Under a line of words a list needs no empty line, only the number 1 does the same.
+                    _ => !(b.marker is .None)
+                } })
+                assert good && n.blocks[0].text.plain == "Words" && n.blocks[0].kind is .Para
+            }
+        }
+    }
+}
+
+test "the focus view hides the rest and the count knows chosen text" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = note_with("One two three")
+            step(mut s, .Top)
+            let wide = s.note_width()
+            step(mut s, .Focus)
+            assert !s.shows_sidebar() && s.side_width() == 0.0 && s.note_width() > wide
+            step(mut s, .Focus)
+            assert s.shows_sidebar() && s.note_width() == wide
+            step(mut s, .Count)
+            assert s.notice.contains("3 words") && s.notice.contains("1 min")
+            step(mut s, .Edit { op: .Select { from: 0, to: 7 } })
+            step(mut s, .Count)
+            assert s.notice.starts_with("Chosen") && s.notice.contains("2 words")
+        }
+    }
+}
+
+test "a note becomes one web page with its pictures inside" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            put("/f/p.png", "P")
+            put("/home/me/Downloads/other.html", "x")
+            let s = note_with("# T <b\n\n![[p.png|300]] ![[gone.png]]\n\n%%step%%\n\n```mermaid\nflowchart TD\n  A --> B\n```\n")
+            s.places.home = "/home/me"
+            step(mut s, .Top)
+            step(mut s, .Edit { op: .Select { from: 2, to: 2 } })
+            step(mut s, .Edit { op: .Type { text: "New " } })
+            step(mut s, .Ask { question: .WebPage { path: "n.md" } })
+            assert s.ask.text == "~/Downloads/n.html"
+            step(mut s, .AskEnter)
+            let _ = s.run_jobs()
+            let html = std.sys.Fs.read_text("/home/me/Downloads/n.html")?
+            // What was typed a moment ago is on it, saved or not.
+            assert html.contains("New T &lt;b") && html.contains("<svg") && !html.contains("step%%")
+            assert s.notice.contains("~/Downloads/n.html")
+            let page = s.web_page("n.md", "![[p.png|300]]\n")
+            assert page.contains("width=\"300\" src=\"data:image/png;base64,UA==\"")
+        }
+    }
+}

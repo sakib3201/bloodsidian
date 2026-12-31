@@ -102,7 +102,7 @@ bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench]
 
 `--show` is mainly for pictures and debugging: `split`, `props`, `graph`, `near`, `look`, `git`, `commits`,
 `run`, `output`, `playing`, `played`, `steps`, `large`, `told`, `here`, `new`, `newprop`, `rename`,
-`replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
+`folded`, `focus`, `count`, `slash`, `webpage`, `replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
 opens a match.
 
 ## Branches

@@ -89,6 +89,11 @@ pub enum Msg {
     LetGo { tab: bool }
     NoPull
     NoteIn { folder: str }
+    FoldPart { act: FoldAct }
+    /// Hides everything but the note, or brings it back.
+    Focus
+    /// Says how long the note is.
+    Count
     OpenPath { path: str, tab: bool }
     /// The search in all notes.
     FindOpen
@@ -152,6 +157,10 @@ pub struct State {
     share: f32 = 0.5
     /// Where reading stopped in each note, and the notes in the order they were last open.
     readings: std.Map<str, state.Spot> = std.Map.new()
+    /// The closed parts of each note, by name.
+    shut: std.Map<str, Vec<str>> = std.Map.new()
+    /// Nothing but the note is shown.
+    focus: bool = false
     recent: Vec<str> = []
     pics: Pictures = Pictures {}
     errands: Errands = Errands {}
@@ -267,7 +276,7 @@ fn State.scripts_on_show(s: State) -> u64 {
 }
 
 pub fn State.side_width(s: State) -> f32 {
-    if !s.sidebar || s.is_slim() { return 0.0 }
+    if !s.sidebar || s.is_slim() || s.focus { return 0.0 }
     let sp = s.look.space
     s.side ?? (if s.width < sp.narrow { sp.sidebar_narrow } else { sp.sidebar })
 }
@@ -276,7 +285,7 @@ pub fn State.side_width(s: State) -> f32 {
 pub fn State.is_slim(s: State) -> bool { s.width < s.look.space.slim }
 
 /// Whether the sidebar can be seen now.
-pub fn State.shows_sidebar(s: State) -> bool { if s.is_slim() { s.drawer } else { s.sidebar } }
+pub fn State.shows_sidebar(s: State) -> bool { if s.is_slim() { s.drawer } else { s.sidebar && !s.focus } }
 
 /// How high a row of the tree is.
 fn State.tree_row(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } else { s.look.text.sidebar.line } }
@@ -284,7 +293,7 @@ fn State.tree_row(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } el
 /// Whether a button is shown. Its key works in any case.
 fn State.shows(s: State, button: str) -> bool { !s.look.layout.hidden.contains(button) }
 
-pub fn State.may_show_sections(s: State) -> bool { s.width >= s.look.space.narrow && s.other is .None }
+pub fn State.may_show_sections(s: State) -> bool { !s.focus && s.width >= s.look.space.narrow && s.other is .None }
 
 fn State.shows_sections(s: State) -> bool { s.sections && s.may_show_sections() && s.pane.reader.message.is_empty() }
 
@@ -466,7 +475,7 @@ priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault
     if s.may_edit { s.read_draft(path, view) } else {
         s.pane.reader = match vault.read_note(s.lib.root, path) {
             .Ok(src) => {
-                let r = Reader.open(read_page(src, path, s.lib), view, s.look)
+                let r = Reader.open(read_page(src, path, s.lib), view, s.look, s.shut.get_cloned(path) ?? [])
                 r.set_props(note.read_props(src, note.front_end(src)), PropsShown { open: s.props, may_add: false }, s.look, view)
                 move r
             }
@@ -803,6 +812,13 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Follow { row, cell, mark, tab } => s.follow_link(row, cell, mark, tab)
         .Over { at } => s.rest_on(at)
         .Peek { act } => s.act_on_peek(act)
+        .FoldPart { act } => s.fold(act)
+        .Focus => {
+            s.focus = !s.focus
+            s.drawer = false
+            if s.focus && !s.pane.editing { s.notice = tr(s.look, "Only the note is shown. F11 brings the rest back.") }
+        }
+        .Count => s.count_words()
         .Fold { group } => s.pane.reader.fold(group, view, s.look)
         .Copy { block } => {
             if block < s.pane.reader.page.note.blocks.len() {
@@ -1141,7 +1157,9 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'e' }, ctrl, .Begin)
         v.key(.Char { ch: 'n' }, ctrl, .Ask { question: .New })
         v.key(.Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        v.key(.Char { ch: 'N' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
         v.key(.Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
+        v.key(.Char { ch: 'H' }, ctrl_shift, .Ask { question: .FindAll })
         let here = s.path()
         if !here.is_empty() && s.pane.reader.page.path == here {
             v.key(.F { n: 2 }, plain, .Ask { question: .Rename { path: here.clone() } })
@@ -1165,6 +1183,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
     v.key(.Char { ch: 'g' }, ctrl, .Graph { act: .Open })
     v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
+    v.key(.F { n: 11 }, plain, .Focus)
+    v.key(.Char { ch: '.' }, ctrl, .FoldPart { act: .Here })
+    v.key(.Char { ch: 'u' }, ctrl_shift, .Count)
+    v.key(.Char { ch: 'U' }, ctrl_shift, .Count)
     v.key(.Char { ch: 'm' }, ctrl_shift, .Motion)
     v.key(.Char { ch: 'M' }, ctrl_shift, .Motion)
     if s.pane.reveal is .Some(_) && !s.pane.editing && !s.here.on {
@@ -1260,7 +1282,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
         v.row("app", ui.Box { h: .Fill }) { mut v =>
             let right = s.look.layout.sidebar_right
-            let beside = s.sidebar && !s.is_slim()
+            let beside = s.sidebar && !s.is_slim() && !s.focus
             if beside && !right {
                 draw_sidebar(s, s.side_width(), mut v)
                 draw_edge(s, mut v)

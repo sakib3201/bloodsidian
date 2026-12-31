@@ -200,3 +200,18 @@ test "notes of a deleted folder come back to their places" {
         for bad in ["a/n.md", "a", "../p.jpg", ".trash/p.jpg", "p.jpg"] { assert Notes.trash_file(bad) is .Failed { .. } }
     }
 }
+
+test "a web page never replaces a file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/a.html", "mine")?
+        for w in 0..2 {
+            let done = if w == 0 { provide { Notes.ReadOnly } { Notes.web_page("/h/a.html", "new") } } else { provide { Notes.Disk("/v", "/b") } { Notes.web_page("/h/a.html", "new") } }
+            assert done == .Ok("/h/a ${w + 2}.html") && read("/h/a ${w + 2}.html") == "new"
+        }
+        assert read("/h/a.html") == "mine"
+        provide { Notes.ReadOnly } {
+            for bad in ["h/x.html", "/h/x.md", "/h/.html", "/none/x.html", ""] { assert Notes.web_page(bad, "x") is .Err(_) }
+        }
+        assert names("/h")? == ["a 2.html", "a 3.html", "a.html"]
+    }
+}

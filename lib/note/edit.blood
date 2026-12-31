@@ -353,3 +353,9 @@ pub fn Block.task_mark(b: Block, src: view str) -> Option<u64> {
     }
     .None
 }
+
+/// Whether the line that holds byte `at` has nothing but blanks.
+pub fn is_blank_line(src: view str, at: u64) -> bool {
+    let (from, to) = line_around(src, at)
+    src[from..to].trim_view().is_empty()
+}

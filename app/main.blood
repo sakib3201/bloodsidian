@@ -245,8 +245,19 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "new" => s.ask(.New)
         "rename" => s.ask(.Rename { path: s.path() })
         "newprop" => s.ask(.NewProperty)
+        "folded" => s.fold(.Close)
+        "focus" => { let _ = update(mut s, .Focus, ui.Cmds.new<Msg>()) }
+        "count" => s.count_words()
+        "slash" => {
+            let end = s.drafts[0].doc.len()
+            s.add_op(.Select { from: end, to: end })
+            s.add_op(.Enter)
+            s.add_op(.Enter)
+            s.add_op(.Type { text: "/" })
+        }
         "replaceall" => s.ask(.ReplaceAll { find: "the" })
         "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
+        "webpage" => s.ask(.WebPage { path: s.path() })
         "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
         "delete" => s.ask(.Delete { path: s.path() })
         "property" => s.ask(.Property { at: 0, name: "title" })
@@ -267,6 +278,34 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
 }
 
 /// Draws the app once, off screen, and writes a PNG.
+/// `--web-page`: writes the note as a web page and says where it is.
+priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, vault.Files } {
+    let saved = sized(args, state.Saved {})
+    let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return false }
+    defer sh.close()
+    let s = start(args, saved, mut sh)
+    let path = s.path()
+    let text = match vault.read_note(args.root, path) {
+        .Ok(t) => t
+        .Err(_) => {
+            std.sys.Stdio.eprintln("bloodsidian: there is no note called ${args.note}")
+            return false
+        }
+    }
+    let at = if args.web_page.starts_with("/") { args.web_page.clone() } else { "${vault.real_path(".")}/${args.web_page}" }
+    match provide { save.Notes.ReadOnly } { save.Notes.web_page(at, s.web_page(path, text)) } {
+        .Ok(to) => {
+            std.sys.Stdio.eprintln("bloodsidian: saved $to")
+            true
+        }
+        .Err(why) => {
+            std.sys.Stdio.eprintln("bloodsidian: could not save $at: $why")
+            false
+        }
+    }
+}
+
 priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
@@ -666,7 +705,7 @@ pub fn main() -> u8 {
         }
         let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
             if !args.last { args.root = vault.real_path(args.root) }
-            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
+            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() { save_web_page(args) } else if !args.shot.is_empty() { take_shot(args) } else {
                 if args.last { args.root = last_folder() }
                 let went = true
                 while true {
@@ -679,7 +718,7 @@ pub fn main() -> u8 {
                 went
             }
         }
-        if !ok { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
+        if !ok && args.web_page.is_empty() { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
         if ok { 0 } else { 1 }
     }
 }

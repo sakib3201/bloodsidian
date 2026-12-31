@@ -128,6 +128,16 @@ text("In", years, "years")
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
 
+### Comfort while writing
+
+- The small arrow beside a heading or list item closes the part under it, and `Ctrl+.` does the same. The file never changes.
+- `Tab` goes to the next cell of a table and adds a row after the last one. `/` at the start of a line lists what can be inserted.
+- `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
+- `Ctrl+P`, then "Save this note as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
+  From a terminal: `bloodsidian FOLDER --note "Name.md" --web-page out.html`.
+- Templates fill in `{{date}}` and `{{title}}`, and also the dates and the title written for the Templater plugin, such as `<% tp.date.now("YYYY-MM-DD", 7) %>`.
+  Its programs are not run.
+
 ### Keep the vault tidy
 
 - Right click a note or folder in the tree to make, rename, move or delete it. Or pull it onto another folder with the mouse. All links follow,
@@ -173,6 +183,9 @@ text("In", years, "years")
 | `Ctrl+B`, `Ctrl+I` | Bold, italic |
 | `Ctrl+S`, `Ctrl+H` | Save now; find and replace in the open note |
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
+| `Ctrl+.` | Close or open the part under a heading |
+| `F11` | Only the note, or everything again |
+| `Ctrl+Shift+U` | Count the words |
 | `Ctrl+Shift+N` | New folder |
 | `Ctrl+Shift+H` | Replace words in all notes |
 | `Ctrl+Shift+Y` | Older versions of the open note; `Tab` shows deleted notes |

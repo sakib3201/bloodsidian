@@ -1,0 +1,84 @@
+/// How long a note is.
+namespace note
+
+/// `sure` is false when the text has a script without spaces between words, such as Thai, where the number is a guess.
+@derive(Copy, Eq, Show)
+pub struct Length { words: u64 = 0, letters: u64 = 0, sure: bool = true }
+
+/// How many letters a word has on average in scripts that write no spaces.
+const JOINED: u64 = 5
+
+@derive(Copy)
+priv enum Sort { Gap, Sign, Letter, Whole, Joined }
+
+priv fn sort_of(c: u32) -> Sort {
+    if c <= 32 || c == 0xa0 || c == 0x3000 || (c >= 0x2000 && c <= 0x200b) { return .Gap }
+    if c < 128 { return if std.text.is_ascii_alnum(c.to_u8()) { .Letter } else { .Sign } }
+    // Signs, arrows, pictures and full stops of other scripts.
+    if c < 0xc0 || (c >= 0x2010 && c <= 0x2bff) || (c >= 0x3001 && c <= 0x303f) || (c >= 0xff00 && c <= 0xff0f) || c == 0x964 || c == 0x965 || c == 0x60c || c == 0x61b || c == 0x61f || c == 0x6d4 || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0x1f000 && c <= 0x1faff) { return .Sign }
+    // Each sign of Chinese and Japanese counts as a word, as other programs do.
+    if (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x3ffff) { return .Whole }
+    if (c >= 0xe00 && c <= 0xeff) || (c >= 0x1000 && c <= 0x109f) || (c >= 0x1780 && c <= 0x17ff) { return .Joined }
+    .Letter
+}
+
+pub fn count_text(text: str) -> Length {
+    let n = Length {}
+    let inside = false
+    let joined: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.len == 0 { break }
+        at += d.len
+        let c: u32 = d.c
+        match sort_of(c) {
+            .Gap => { inside = false }
+            // `don't` and `well-known` are one word.
+            .Sign => { n.letters += 1 }
+            .Letter => {
+                n.letters += 1
+                if !inside { n.words += 1 }
+                inside = true
+            }
+            .Whole => {
+                n.letters += 1
+                n.words += 1
+                inside = false
+            }
+            .Joined => {
+                n.letters += 1
+                joined += 1
+                n.sure = false
+            }
+        }
+    }
+    n.words += (joined + JOINED - 1) / JOINED
+    n
+}
+
+/// The words a reader sees: headings, paragraphs, lists and tables, without code and without what other notes say.
+pub fn Note.length(n: Note) -> Length {
+    let sum = Length {}
+    for b in n.blocks {
+        if b.kind is .Code || b.kind is .Html || b.kind is .Embed || n.is_from_another(b) { continue }
+        for t in b.cells { sum.add(count_text(t.plain)) }
+        if b.cells.is_empty() { sum.add(count_text(b.text.plain)) }
+    }
+    sum
+}
+
+priv fn Length.add(mut a: Length, b: Length) {
+    a.words += b.words
+    a.letters += b.letters
+    a.sure = a.sure && b.sure
+}
+
+test "words are counted in every script" {
+    assert count_text("Don't stop - it's well-known, 3 times!") == Length { words: 6, letters: 32 }
+    assert count_text("") == Length {} && count_text("— … 🌱").words == 0
+    assert count_text("আমি ভাত খাই।").words == 3 && count_text("我吃饭。").words == 3
+    let thai = count_text("ฉันกินข้าว")
+    assert thai.words == 2 && !thai.sure
+    assert read("---\na: b\n---\n# One two\n\n- three [four](x)\n\n```\nfive\n```\n\n| six | seven |\n|---|---|\n| eight | 9 |").length().words == 8
+}

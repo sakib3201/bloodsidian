@@ -19,6 +19,7 @@ Package {
         Dep { name: "note" },
         Dep { name: "rich" },
         Dep { name: "theme" },
+        Dep { name: "web_page" },
         Dep { name: "words" },
         Dep { name: "vault", caps: [.Clock, .Env, .Fs] },
         Dep { name: "index" },

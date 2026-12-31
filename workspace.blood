@@ -16,6 +16,7 @@ Workspace {
         "lib/state",
         "lib/theme",
         "lib/vault",
+        "lib/web_page",
         "lib/words",
         "mcp",
         "pkg/abi",
