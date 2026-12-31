@@ -5,7 +5,7 @@ set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: web/build.sh FOLDER" >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); st="$root/.cache/web-stage"
 mkdir -p "$1" "$st"; out=$(cd "$1" && pwd)
-blood="$root/.cache/blood-v0.0.22"
+blood="$root/.cache/blood-v0.0.28"
 [ -d "$blood/pkg/ui/web" ] || "$root/tools/vendor.sh" --verify
 rsync -a --delete --exclude .blood --exclude /app/in_browser.blood "$root/app" "$root/lib" "$root/mcp" "$root/pkg" "$st/"
 rsync -a "$blood/pkg/ui/web" "$st/pkg/ui/"

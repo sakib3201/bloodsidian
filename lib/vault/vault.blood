@@ -18,7 +18,7 @@ pub enum ReadError { Missing { why: str }, NotText }
 priv fn say_why(kind: std.sys.IoKind) -> str {
     match kind {
         .NotFound => "it no longer exists"
-        .Denied => "you do not have permission"
+        .Denied | .NotPermitted => "you do not have permission"
         _ => "the disk reported an error"
     }
 }
@@ -108,7 +108,7 @@ const PICTURE_BYTES: u64 = 64 * 1024 * 1024
 
 pub fn read_picture(root: str, path: str) -> Result<std.bytes.Bytes, str> needs { Files } {
     try { .Ok(Files.read_small("$root/$path", PICTURE_BYTES)?) } catch {
-        std.sys.IoError { kind, .. } => .Err(if kind is .NotFound || kind is .Denied { say_why(kind) } else { "the file is too large or cannot be read" })
+        std.sys.IoError { kind, .. } => .Err(if kind is .NotFound || kind is .Denied || kind is .NotPermitted { say_why(kind) } else { "the file is too large or cannot be read" })
     }
 }
 

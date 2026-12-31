@@ -5,8 +5,8 @@
 #   tools/vendor.sh --verify     fail if pkg/ differs from the release
 set -euo pipefail
 
-tag=v0.0.22
-commit=0d07ddcf8972
+tag=v0.0.28
+commit=c3b7430d145e
 url=https://github.com/anomalyco/blood
 
 # Psychoscript has a repository of its own.

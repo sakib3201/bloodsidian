@@ -8,7 +8,8 @@ description: Check a change to Bloodsidian before calling it done. Says which ch
 1. Always: `just check` and `just test`.
 2. For the files that changed (`git diff --stat develop`), also run what the list below names for them.
 3. For anything visible: draw it with `just shot` at 1200x800 and at 390x780, and look at the pictures.
-4. Say what ran and what came out. If something was not run, say so.
+4. After a new version of Blood or a change to `pkg/`: everything below, `web/build.sh`, and pictures and `just bench` next to the old build.
+5. Say what ran and what came out. If something was not run, say so.
 
 ## What each command is for
 

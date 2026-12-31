@@ -1,6 +1,6 @@
 # Developing Bloodsidian
 
-Bloodsidian is a native Linux desktop app written in [Blood](https://github.com/anomalyco/blood) 0.0.22 with its
+Bloodsidian is a native Linux desktop app written in [Blood](https://github.com/anomalyco/blood) 0.0.28 with its
 `ui` library. This guide gets the source code building and running on your machine, then covers the commands,
 screenshots and repository layout.
 
@@ -11,7 +11,7 @@ For the product overview and feature tour, see [../README.md](../README.md).
 - **Linux x86-64**, tested on Fedora 45 (KDE Plasma, Wayland). The setup script downloads Fedora RPMs with
   `dnf download`, so another distro needs the same headers and libraries installed another way.
 - **A Vulkan driver**.
-- **Blood 0.0.22** on `PATH` (the workspace pins `toolchain: "0.0.22"` in `workspace.blood`).
+- **Blood 0.0.28** on `PATH` (the workspace pins `toolchain: "0.0.28"` in `workspace.blood`).
 - **Clang 19 or newer** and `lld`.
 - **`just`**, plus `git`, `curl`, `rpm2cpio`, `cpio`, `unzip` and `sha256sum` for setup.
 - The runtime libraries `libwayland-client`, `libxcb`, `libxkbcommon`, `freetype`, `harfbuzz`, `fontconfig` and
@@ -27,7 +27,7 @@ Install the official installer, or use a Blood you already have:
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
 sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version   # should print blood 0.0.22
+blood --version   # should print blood 0.0.28
 ```
 
 `blood new` and `blood guide` are useful while reading the code. Blood is pre-alpha and changes quickly;
