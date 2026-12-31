@@ -30,7 +30,10 @@ priv fn theme_in(changes: Vec<theme.Change>) -> str {
 fn Looks.dressed(l: Looks, changes: Vec<theme.Change>) -> Result<theme.Theme, str> {
     let name = theme_in(changes)
     if name.is_empty() { return theme.with_changes(changes) }
-    let t = l.themes.find() { t => t.name == name } ?? return .Err("There is no file $name.json in the folder themes.")
+    let .Some(t) = l.themes.find({ t => t.name == name }) else {
+        let own = theme.built_in(name) ?? return .Err("There is no file $name.json in the folder themes.")
+        return theme.with_changes(changes, own)
+    }
     if t.changes.is_empty() && !t.why.is_empty() { return .Err("themes/$name.json: ${t.why}") }
     theme.with_changes(changes, t.changes)
 }
@@ -55,10 +58,11 @@ priv fn Looks.with_theme(l: Looks, name: str) -> Vec<theme.Change> {
     out
 }
 
-/// The rows of the box: the app's own look, and all files.
+/// The rows of the box: the app's own look, the themes it brings along, and all files. A file replaces a theme with the same name.
 fn State.theme_rows(s: State) -> Vec<(str, str)> {
     let now = theme_in(s.looks.changes)
     let out: Vec<(str, str)> = [(OWN_THEME, if now.is_empty() { tr(s.look, "in use") } else { "" })]
+    for name in theme.built_in_names() { if !s.looks.themes.any({ t => t.name == name }) { out.push((name.clone(), if name == now { tr(s.look, "in use") } else { "" })) } }
     for t in s.looks.themes { if t.name != OWN_THEME { out.push((t.name.clone(), if !t.why.is_empty() { tr(s.look, "cannot be used") } else if t.name == now { tr(s.look, "in use") } else { "" })) } }
     out
 }
@@ -144,9 +148,14 @@ fn State.follow_theme(mut s: State) needs { state.LookFile } {
     if !s.looks.themes[i].why.is_empty() { s.notice = tr(s.look, "{}: {} The look stays as it was.", ["themes/$name.json", s.looks.themes[i].why.clone()]) }
 }
 
-/// Wears the theme in a file anywhere on disk, for a picture. False when it cannot be used, and `notice` says why.
+/// Wears a theme of the app, or the one in a file anywhere on disk, for a picture. False when it cannot be used, and `notice` says why.
 fn State.wear_file(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     let name = (std.path.file_name(path) ?? path).replace(".json", "")
+    if theme.built_in(path) is .Some(_) {
+        s.choose_theme(path)
+        s.notice = ""
+        return true
+    }
     let t = Themed { name: name.clone(), text: "" }
     match try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None } {
         .Some(text) => t.read(text)

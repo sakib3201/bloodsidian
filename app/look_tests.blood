@@ -136,7 +136,12 @@ test "a theme is tried on, kept or put back, and the user's own sizes stay" {
         let mine = s.look.clone()
         let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
         tend(mut s)
-        assert s.quick.hits == ["Bloodsidian", "Broken", "Greedy", "Paper"] && s.quick.chosen == 0 && s.look == mine
+        assert s.quick.hits == ["Bloodsidian", "Daylight", "Warm paper", "Soft dark", "High contrast", "Broken", "Greedy", "Paper"] && s.quick.chosen == 0 && s.look == mine
+        // The app's own are seen at once.
+        for name in theme.built_in_names() {
+            let _ = update(mut s, .QuickStep { down: true }, ui.Cmds.new<Msg>())
+            assert s.look != mine && s.look.value("color.ground") == (theme.built_in(name) ?? [])[0].value && s.look.text.title.size == 40.0
+        }
         // Broken ones change nothing, and the third is shown at once.
         for _ in 0..2 { let _ = update(mut s, .QuickStep { down: true }, ui.Cmds.new<Msg>()); assert s.look == mine }
         let _ = update(mut s, .QuickStep { down: true }, ui.Cmds.new<Msg>())
@@ -149,7 +154,7 @@ test "a theme is tried on, kept or put back, and the user's own sizes stay" {
             let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
             assert s.look == mine && s.kind.kit.look == mine
             let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
-            let _ = update(mut s, .QuickType { text: "pap" }, ui.Cmds.new<Msg>())
+            let _ = update(mut s, .QuickType { text: "Paper" }, ui.Cmds.new<Msg>())
             assert s.look.color.ground == 0x101418
         }
         let _ = update(mut s, .QuickEnter, ui.Cmds.new<Msg>())
@@ -193,5 +198,21 @@ test "a theme that is not there leaves the look alone until its file comes" {
         let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
         tend(mut s)
         assert s.look.color.ground == 0x101418 && s.looks.trouble.is_empty()
+    }
+}
+
+test "a theme of the app needs no file, and a file with its name replaces it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        put("$LOOKS/look.json", "{\"theme\": \"Daylight\"}")
+        let s = moving_desk()
+        tend(mut s)
+        assert s.look.color.ground == 0xffffff && s.looks.trouble.is_empty()
+        put("$LOOKS/themes/Daylight.json", PAPER)
+        let later = moving_desk()
+        tend(mut later)
+        assert later.look.color.ground == 0x101418
+        let _ = update(mut later, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
+        tend(mut later)
+        assert later.quick.hits.filter({ h => h == "Daylight" }).len() == 1
     }
 }

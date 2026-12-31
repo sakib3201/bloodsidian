@@ -27,7 +27,7 @@ and keeping code in notes alive.
 - `Ctrl+P` runs any command by a few letters of its name. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
 - `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
 - Bookmarks above the tree (`Ctrl+Shift+K`), closed tabs that come back (`Ctrl+Shift+T`), and tabs by number (`Ctrl+1` to `Ctrl+9`).
-- Built for long notes: full-width text, quiet dark theme, fast layout and smooth scrolling.
+- Built for long notes: full-width text, quiet dark and light themes, fast layout and smooth scrolling.
 - The window is native and GPU-drawn. Nothing is rendered in a browser.
 
 ### Obsidian notes, as they are
@@ -196,8 +196,8 @@ text("In", years, "years")
 
 - Colours, sizes and layout live in `~/.config/bloodsidian/look.json` as named settings, and apply as soon as the file
   is saved. `lib/theme/settings.blood` lists every setting.
-- **Themes:** `Ctrl+P`, then "Choose a theme". Each one is shown while you go through the list; `Enter` keeps it and `Escape`
-  puts the old look back. A theme is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, sizes and space, and changes
+- **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
+  puts the old look back. A theme of your own is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, charts, sizes and space, and changes
   apply as soon as it is saved. Your own sizes and layout stay on top of any theme; colours you changed go, and `Ctrl+Alt+Z` brings them back.
 - Unreadable looks and damaged files are refused; the last good look stays. `--plain-look` starts without the file.
 - `Ctrl+Shift+L` lists look changes, `Ctrl+Alt+Z` undoes the last one and `Ctrl+Alt+0` restores the default look.

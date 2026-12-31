@@ -55,3 +55,18 @@ test "a damaged file says what is wrong" {
     assert read_changes("{\"size.body\": [1]}") is .Err(_)
     assert read_changes("{} and more") is .Err(_)
 }
+
+test "every theme of the app can be used, and changes every colour" {
+    assert built_in_names().len() == 4 && built_in("Nothing") is .None
+    for name in built_in_names() {
+        let all = built_in(name) ?? []
+        for s in settings() { assert !(s.kind is .Color) || all.any({ c => c.name == s.name }) }
+        assert with_changes(all) is .Ok(_)
+        let t = match with_changes(all) { .Ok(t) => t, .Err(_) => Theme.dark() }
+        assert read_theme(write_changes(all)) is .Ok(again) && again == all
+        // Letters in changed lines, and charts, which the rules for people's own looks do not ask for as strictly.
+        for (ink, ground) in [(t.color.added, t.color.added_ground), (t.color.removed, t.color.removed_ground), (t.color.code_comment, t.color.added_ground), (t.color.code_comment, t.color.removed_ground)] { assert contrast(ink, ground) >= 4.5 }
+        for i in 0..6 { assert contrast(t.color.series[i], t.color.ground) >= 3.0 }
+    }
+    assert why_not("color.chart2", "#101010").contains("color.chart2")
+}

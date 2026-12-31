@@ -50,6 +50,12 @@ pub fn settings() -> Vec<Setting> {
         color("color.removed_ground", "in code: removed ground")
         color("color.added_word", "in code: added word")
         color("color.removed_word", "in code: removed word")
+        color("color.chart1", "in charts: the first row of numbers, and blue")
+        color("color.chart2", "in charts: the second, and orange")
+        color("color.chart3", "in charts: the third, and green")
+        color("color.chart4", "in charts: the fourth, and yellow")
+        color("color.chart5", "in charts: the fifth, and pink")
+        color("color.chart6", "in charts: the sixth")
         number("size.body", 12.0, 32.0, "the text of notes")
         number("size.title", 18.0, 64.0, "the first heading")
         number("size.heading2", 14.0, 48.0, "second headings")
@@ -141,6 +147,12 @@ pub fn Theme.value(t: Theme, name: str) -> str {
         "color.removed_ground" => hex(t.color.removed_ground)
         "color.added_word" => hex(t.color.added_word)
         "color.removed_word" => hex(t.color.removed_word)
+        "color.chart1" => hex(t.color.series[0])
+        "color.chart2" => hex(t.color.series[1])
+        "color.chart3" => hex(t.color.series[2])
+        "color.chart4" => hex(t.color.series[3])
+        "color.chart5" => hex(t.color.series[4])
+        "color.chart6" => hex(t.color.series[5])
         "size.body" => plain(t.text.body.size)
         "size.title" => plain(t.text.title.size)
         "size.heading2" => plain(t.text.heading2.size)
@@ -205,6 +217,12 @@ priv fn Theme.put_color(mut t: Theme, name: str, c: u32) {
         "color.removed_ground" => { t.color.removed_ground = c }
         "color.added_word" => { t.color.added_word = c }
         "color.removed_word" => { t.color.removed_word = c }
+        "color.chart1" => { t.color.series[0] = c }
+        "color.chart2" => { t.color.series[1] = c }
+        "color.chart3" => { t.color.series[2] = c }
+        "color.chart4" => { t.color.series[3] = c }
+        "color.chart5" => { t.color.series[4] = c }
+        "color.chart6" => { t.color.series[5] = c }
         _ => ()
     }
 }
@@ -307,7 +325,7 @@ pub fn Theme.trouble(t: Theme) -> Option<str> {
     pairs.push(("color.blue", c.blue, "color.ground", c.ground, 3.0))
     pairs.push(("color.selection", c.selection, "color.ground", c.ground, 1.3))
     pairs.push(("color.strong_rule", c.strong_rule, "color.ground", c.ground, 1.5))
-    for i in 0..6 { pairs.push(("The colour ${i + 1} of charts", c.series[i], "color.ground", c.ground, 2.6)) }
+    for i in 0..6 { pairs.push(("color.chart${i + 1}", c.series[i], "color.ground", c.ground, 2.6)) }
     for (a, ink, b, ground, least) in pairs {
         let have = contrast(ink, ground)
         if have < least { return .Some("$a on $b would be hard to see: the contrast is ${plain(have)}, and it must be at least ${plain(least)}.") }
