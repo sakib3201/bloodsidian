@@ -26,6 +26,7 @@ paths:
 - **Changing many notes:** everything goes through `State.follow_all` (`app/rename.blood`) with a `Cause`: a move of a note or folder, a merge,
   or a `Bulk` from `app/tidy.blood` (words, tags, properties). It waits for unsaved drafts and keeps what `Ctrl+Z` needs. Never write a second loop.
   Folders move and go to `.trash` only through `lib/save`. A list of what is unused must wait until all notes were read.
+- **Lists of a property** grow through `Prop.add_items`, which leaves the rest as it is written. `Prop.write` takes `a, b` as typed by a person and splits at commas.
 - **Comparing text:** `lib/index/letters.blood` says which letters are the same. `fold(text, .Accents)` is for the search, `.Case` for whatever
   names a note or changes text. Never compare names or words with `ascii_lower_str`. `plain` keeps where each letter was in the file.
 - **What Markdown must not read** (formulas, `[[links]]`, a lone `~`) is hidden before `md` sees it, in `lib/note/inline.blood`.

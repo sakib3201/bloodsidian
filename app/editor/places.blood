@@ -208,6 +208,37 @@ fn Reader.byte_beside(mut r: Reader, from: Point, x: f32, up: bool, src: view st
     .Some(r.byte_in_row(to, x, y, src, pics, kind, look))
 }
 
+/// Whether the paragraph at this place is drawn from right to left.
+fn Reader.is_rtl_at(r: Reader, at: Point, look: theme.Theme) -> bool {
+    let fields = r.fields(at.row, look)
+    let f = fields.get_view(at.field) ?? return false
+    match r.rows[at.row].placed.get_view(f.placed) { .Some(p) => p.rtl, .None => false }
+}
+
+/// The byte whose place is the next one to the right or left of the cursor, as it is drawn. At the side of the
+/// paragraph it says instead whether the way leads on in the text, or back.
+fn Reader.byte_seen_beside(mut r: Reader, from: Point, at: u64, right: bool, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> Result<u64, bool> needs { Ruler } {
+    r.need_row(from.row, pics, kind, look)
+    let fields = r.fields(from.row, look)
+    let f = fields.get_view(from.field) ?? return .Err(right)
+    let (text, places) = r.words(from.row, f, src)
+    let p = r.rows[from.row].placed.get_view(f.placed) ?? return .Err(right)
+    let all = p.stops(text, from.line) { t, size, face => Ruler.width(t, size, face) }
+    let here = note.find_in_text(places, at)
+    let k = all.find_index() { b => b == here } ?? return .Err(right)
+    // A tab is several spaces with one place.
+    while if right { k + 1 < all.len() } else { k > 0 } {
+        k = if right { k + 1 } else { k - 1 }
+        if places[all[k]] != at { return .Ok(places[all[k]]) }
+    }
+    // The line of this paragraph that is read before or after this one.
+    let on = right != p.rtl
+    if if on { from.line + 1 >= p.lines } else { from.line == 0 } { return .Err(on) }
+    let next = p.stops(text, if on { from.line + 1 } else { from.line - 1 }) { t, size, face => Ruler.width(t, size, face) }
+    if next.is_empty() { return .Err(on) }
+    .Ok(places[next[if right { 0 } else { next.len() - 1 }]])
+}
+
 /// The start or end of the line the cursor is on, as it is drawn.
 fn Reader.line_side(mut r: Reader, from: Point, end: bool, src: view str, pics: Pictures, kind: Type, look: theme.Theme) -> u64 needs { Ruler } {
     r.byte_in_row(from.row, if end { 1.0e6 } else { -1.0 }, from.y + from.h / 2.0, src, pics, kind, look)

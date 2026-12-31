@@ -103,3 +103,42 @@ test "the app speaks Bengali, and lists start with a whole letter" {
     assert field_font("abc", "নাম", 12.0) == font(.Body, 12.0)
     assert field_font("", "নাম", 12.0) != font(.Body, 12.0) && field_font("a নাম", "", 12.0) == field_font("", "নাম", 12.0)
 }
+
+test "arrows pass every letter where two directions meet, and never get stuck" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let texts = ["ab العربية cd", "abc שלום", "שלום abc 12 עולם", "\tשלום x", "ab العربية cd ".repeat(30).trim()]
+        for n in 0..texts.len() {
+            let text = texts[n].clone()
+            let s = tongues("/v$n", "$text\n")
+            // Code always starts on the left.
+            let rtl = rich.is_rtl(text) && !text.starts_with("\t")
+            // From the side where reading ends to the other one, and back again.
+            for (first, way) in [(Way.Top, if rtl { Way.Left } else { Way.Right }), (Way.Bottom, if rtl { Way.Right } else { Way.Left })] {
+                tongue(mut s, .Edit { op: .Go { way: first, extend: false, word: false } })
+                if first is .Bottom { tongue(mut s, .Edit { op: .Select { from: text.len(), to: text.len() } }) }
+                let seen: Vec<u64> = [stands(s)]
+                let last = -1.0e9f32
+                for _ in 0..600 {
+                    tongue(mut s, .Edit { op: .Go { way, extend: false, word: false } })
+                    let at = stands(s)
+                    if at == seen[seen.len() - 1] { break }
+                    // No place comes twice.
+                    if seen.contains(at) { assert "$n: $at again after ${seen}" == ""; break }
+                    seen.push(at)
+                    if n < 4 && s.pane.reader.caret is .Some(c) {
+                        let x = if way is .Right { c.at.x } else { -c.at.x }
+                        assert x >= last - 0.01 || at >= text.len()
+                        last = x
+                    }
+                }
+                // From the start of the text every letter is reached.
+                let (letters, k) = (0u64, 0u64)
+                while k < text.len() {
+                    k = std.text.next_grapheme(text, k)
+                    letters += 1
+                }
+                assert seen.len() > (if first is .Top { letters } else { 1 })
+            }
+        }
+    }
+}

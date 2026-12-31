@@ -206,7 +206,7 @@ pub struct State {
     /// What to do to which note, in the order it came.
     ops: Vec<Wish> = []
     /// The notes that are shown inside others, so that they are not read again after every key.
-    inside: std.Map<str, note.Note> = std.Map.new()
+    inside: Inside = Inside {}
     ask: Ask = Ask {}
     here: Here = Here {}
     /// What Obsidian's settings say about folders.
@@ -530,7 +530,7 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     std.mem.swap(mut answers, mut s.lib.answers)
     s.lib = Library.new(s.lib.root, all)
     s.lib.answers = move answers
-    s.inside = std.Map.new()
+    s.inside = Inside {}
     s.find.check = true
     s.here.stale = true
     s.sheet.stale = true

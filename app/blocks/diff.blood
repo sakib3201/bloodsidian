@@ -217,13 +217,13 @@ fn lay_diff(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, look
     let title = if r.from == r.to { "${r.file}, line ${r.from}" } else { "${r.file}, lines ${r.from}–${r.to}" }
     let found: Option<coderef.Found> = .None
     for s in pics.seen { if s.nth == nth && s.path == page.path { found = s.found.clone() } }
-    let (code, from, said) = match found ?? return .Some(say_ref(title, tr(look, "Reading…"), look)) {
+    let (code, from, said, changed) = match found ?? return .Some(say_ref(title, tr(look, "Reading…"), look)) {
         .Missing { why } => return .Some(say_ref(title, why, look))
-        .Same { code } => (code, r.from, "")
-        .Moved { code, from } => (code, from, tr(look, "Moved: it starts at line {} now", ["${from}"]))
-        .Changed { code } => (code, r.from, tr(look, "Changed since you wrote this"))
+        .Same { code } => (code, r.from, "", false)
+        .Moved { code, from } => (code, from, tr(look, "Moved: it starts at line {} now", ["${from}"]), false)
+        .Changed { code } => (code, r.from, tr(look, "Changed since you wrote this"), true)
     }
-    let old = if said.starts_with("Changed") { r.code.clone() } else { code.clone() }
+    let old = if changed { r.code.clone() } else { code.clone() }
     let c = diff_note.compare(old, code, from)
     c.path = r.file.clone()
     // Unchanged code is not folded.

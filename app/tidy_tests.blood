@@ -218,3 +218,32 @@ test "pictures and notes that nothing leads to are listed" {
         }
     }
 }
+
+test "merging keeps every item of a list, with its commas and its links" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            put("/e/Home.md", "---\nabout: [\"[[Beds]]\", \"Smith, John\"]\n---\nHome")
+            put("/e/Garden/Beds.md", "---\nabout:\n  - Doe, Jane\n  - smith, john\n  - plants\n---\nBeds")
+            s.refresh(vault.list_all("/e"))
+            perform(mut s, .Ask { question: .Merge { from: "Garden/Beds.md", into: "Home.md" } })
+            perform(mut s, .AskEnter)
+            assert at("/e/Home.md") == "---\nabout: [\"[[Home]]\", \"Smith, John\", \"Doe, Jane\", plants]\n---\nHome\n\n# Beds\n\nBeds\n"
+        }
+    }
+}
+
+test "a picture that is only named in the text is in use" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = small_vault()
+            put("/e/My Grün.v2.PNG", "x")
+            put("/e/ed.png", "x")
+            put("/e/Alone.md", "ক<img src='my grün.v2.png'> and x.pngs, bed.jpg")
+            s.refresh(vault.list_all("/e"))
+            perform(mut s, .Offer { what: .Loose })
+            // `ed.png` is the end of `bed.png`, which is named, so it may be in use.
+            assert [l.0.clone() for l in s.loose_ends() if vault.is_picture(l.0)] == ["loose.png"]
+        }
+    }
+}

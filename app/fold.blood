@@ -128,15 +128,30 @@ pub enum FoldAct { Part { block: u64 }, Here, Close, Open }
 
 fn State.fold(mut s: State, act: FoldAct) {
     let view = s.note_view()
+    if s.pane.editing {
+        // The cursor may stand in what is to be closed, and would open it again. So it leaves first, and then the part closes.
+        let part: Option<u64> = match act { .Part { block } => .Some(block), .Here => s.part_here(), _ => .None }
+        let closes = match part { .Some(b) => !s.pane.reader.closed.contains(b), .None => act is .Close }
+        if closes {
+            let start: Option<u64> = match part { .Some(b) => .Some(s.pane.reader.page.note.blocks[b].start), .None => .None }
+            s.stop_writing()
+            s.add_op(.Fold { start })
+            return
+        }
+    }
     match act {
         .Part { block } => s.pane.reader.fold_part(block, view, s.look)
         .Here => { if s.part_here() is .Some(b) { s.pane.reader.fold_part(b, view, s.look) } }
         .Close => s.pane.reader.fold_all(true, view, s.look)
         .Open => s.pane.reader.fold_all(false, view, s.look)
     }
-    // The cursor may stand in what was closed. It goes, or the part would open at once.
-    if s.pane.editing && !s.pane.reader.closed.is_empty() { s.stop_writing() }
     s.keep_folds()
+}
+
+/// The block of this note that starts at byte `start` and can be closed.
+fn Reader.part_at(r: Reader, start: u64) -> Option<u64> {
+    for i in 0..r.page.note.blocks.len() { if r.page.note.blocks[i].start == start && r.may_fold(i) { return .Some(i) } }
+    .None
 }
 
 /// Remembers what is closed, for when the note is opened again.

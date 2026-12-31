@@ -147,3 +147,16 @@ test "a commit becomes a block of the note" {
         assert text_of(s, "dev.md") == DEV_NOTE && !s.git.trouble.is_empty()
     }
 }
+
+test "changed code shows its change in every language of the app" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = dev_desk()
+        s.look.layout.language = "bengali"
+        put("/d/code.py", "one\nTWO\nthree\n")
+        s.now = 9_000_000_000
+        assert s.look_at_refs()
+        s.prepare()
+        let d = change_in(s, "ref")
+        assert !d.said.is_empty() && !d.said.starts_with("Changed") && d.pages[0].count == "+1 −1"
+    }
+}
