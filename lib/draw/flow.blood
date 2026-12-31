@@ -194,14 +194,24 @@ priv fn bend_for(scene: mermaid.Scene, e: mermaid.LayoutEdge) -> Option<Bend> {
     .Some(Bend { from: a, turn, to: b })
 }
 
-/// New ways for all arrows out of a box, if one of them runs behind another box. Only for charts that go to the right.
+/// Whether an arrow comes into its box from above or below, although the chart goes to the right.
+priv fn ends_askew(scene: mermaid.Scene, points: Vec<Pt>, e: mermaid.LayoutEdge) -> bool {
+    if points.is_empty() || e.reversed || e.self_loop || e.to_subgraph is .Some(_) { return false }
+    let to = scene.nodes.find() { n => n.id == e.to } ?? return false
+    points[points.len() - 1].x > to.rect.x + 1.0
+}
+
+/// New ways for all arrows out of a box, if one of them runs behind another box, or if several leave it and one ends
+/// askew. Only for charts that go to the right.
 priv fn bends(scene: mermaid.Scene) -> Vec<Option<Bend>> {
     let out: Vec<Option<Bend>> = [.None for _ in 0..scene.edges.len()]
     if !(scene.dir is .Right) { return out }
     for e in scene.edges {
         let way: Vec<Pt> = []
         for p in e.waypoints { way.push(spot_of(p)) }
-        if !runs_behind(scene, way, e) { continue }
+        let fan: u64 = 0
+        for o in scene.edges { if o.from == e.from { fan += 1 } }
+        if !runs_behind(scene, way, e) && !(fan > 1 && ends_askew(scene, way, e)) { continue }
         for i in 0..scene.edges.len() {
             if scene.edges[i].from == e.from { out[i] = bend_for(scene, scene.edges[i]) }
         }
@@ -241,7 +251,7 @@ pub fn flowchart(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> {
 /// Places a flowchart at its natural size. With `turn`, one that goes down goes to the right, and the other way round.
 priv fn placed(src: str, room: f32, turn: bool, k: Kit) -> Result<Drawing, Trouble> {
     let scene = try {
-        let .Flowchart(chart) = mermaid.parse(with_key(src, k.look))?
+        let .Flowchart(chart) = mermaid.parse(with_key(src, k.look))? else { return .Err(Trouble { why: "This is not a flowchart." }) }
         let style = flow_style(k, room)
         if turn {
             chart.dir = match chart.dir { .Down | .Up => .Right, .Right | .Left => .Down }

@@ -2,7 +2,7 @@
 namespace bloodsidian
 
 /// Movement as the look asks for it: a fast start and a soft stop.
-pub fn gentle(look: theme.Theme) -> ui.motion.Spring { ui.motion.Spring { duration: look.motion.gentle, bounce: 0.0 } }
+pub fn gentle(look: theme.Theme) -> motion.Spring { motion.Spring { duration: look.motion.gentle, bounce: 0.0 } }
 
 /// A small text button.
 priv fn draw_tool(key: str, label: str, w: f32, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {

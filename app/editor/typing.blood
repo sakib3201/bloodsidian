@@ -215,6 +215,7 @@ fn State.hear_disk(mut s: State) -> bool needs { vault.Files } {
             if s.drafts[i].hear(.Some(src.clone())) is .Newer {
                 let spot = s.pane.reader.spot()
                 s.drafts[i].replace_all(src)
+                s.names.on = false
                 s.show_draft(i, true)
                 s.pane.reader.goal = .Some(spot.find_in(s.pane.reader.prints))
                 return true

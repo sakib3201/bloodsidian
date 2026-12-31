@@ -1,5 +1,5 @@
 Workspace {
-    toolchain: "0.0.22"
+    toolchain: "0.0.28"
     members: [
         "app",
         "lib/bridge",
@@ -22,10 +22,14 @@ Workspace {
         "pkg/color",
         "pkg/diff",
         "pkg/fuzzy",
+        "pkg/git/config",
+        "pkg/gpu",
+        "pkg/html",
         "pkg/image",
         "pkg/math/tex",
         "pkg/md",
         "pkg/mermaid",
+        "pkg/motion",
         "pkg/psychoscript",
         "pkg/regex",
         "pkg/svg",

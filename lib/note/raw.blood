@@ -53,7 +53,7 @@ priv fn front_signs(line: str) -> u64 {
         let list = if j > i { c == '.' || c == ')' } else { c == '-' || c == '*' || c == '+' }
         if list && j + 1 < line.len() && is_blank(line.byte(j + 1)) {
             i = j + 2
-            if has(line, i, "[ ] ") || has(line, i, "[x] ") || has(line, i, "[X] ") { i += 4 }
+            if box_at(line, i) is .Some(_) { i = std.num.min(i + 4, line.len()) }
         }
     }
     let h = i

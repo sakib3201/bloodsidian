@@ -153,8 +153,8 @@ text("In", years, "years")
 
 ## Development
 
-Bloodsidian is written in Blood 0.0.22 and uses its native `ui` library. It needs Linux x86-64 (Fedora 45 is the
-tested setup), a Vulkan driver, Blood 0.0.22, Clang 19+ and `just`.
+Bloodsidian is written in Blood 0.0.28 and uses its native `ui` library. It needs Linux x86-64 (Fedora 45 is the
+tested setup), a Vulkan driver, Blood 0.0.28, Clang 19+ and `just`.
 
 See **[docs/developing.md](docs/developing.md)** for the full developer guide: installing Blood and Clang, running
 `just setup`, building and running the app from source, the test and check commands, regenerating the screenshots,

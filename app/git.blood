@@ -200,7 +200,7 @@ pub fn State.hear_git(mut s: State, move said: GitSaid) {
             }
             s.add_op(.AddBlock { text: patch_block(id, file, text) })
         }
-        .Trouble { why } => { s.git.trouble = "${std.text.upper(why[0..1].clone())}${why[1..]}." }
+        .Trouble { why } => { s.git.trouble = "${capital(why)}." }
     }
 }
 
@@ -349,4 +349,11 @@ priv fn draw_git_row(g: Git, i: u64, w: f32, look: theme.Theme, kind: Type, mut 
             }
         }
     }
+}
+
+/// Git may speak any language, so the first letter can be longer than one byte.
+fn capital(text: str) -> str {
+    if text.is_empty() { return "Git gave no reason" }
+    let n = std.text.decode_char(text, 0).len
+    "${std.text.upper(text[0..n].clone())}${text[n..text.len()]}"
 }

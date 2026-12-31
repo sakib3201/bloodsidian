@@ -28,7 +28,7 @@ priv fn strokes(points: Vec<(f32, f32)>, unit: f32, st: ui.canvas.StrokeStyle, m
 }
 
 priv fn circle(unit: f32, st: ui.canvas.StrokeStyle, mut ctx: ui.canvas.Ctx) {
-    ctx.arc(ui.canvas.Pt { x: 10.0 * unit, y: 10.0 * unit }, 7.5 * unit, 0.0, ui.motion.TAU, st)
+    ctx.arc(ui.canvas.Pt { x: 10.0 * unit, y: 10.0 * unit }, 7.5 * unit, 0.0, motion.TAU, st)
 }
 
 pub fn draw_icon(icon: Icon, side: f32, ink: ui.Color, width: f32, mut ctx: ui.canvas.Ctx) {

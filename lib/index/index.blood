@@ -18,9 +18,9 @@ pub enum Aim {
     Refused { scheme: str }
 }
 
-/// The name as links compare it: lower case, and without `.md`.
+/// The name as links compare it: in small letters, each written one way, and without `.md`.
 priv fn key_of(path: str) -> str {
-    let low = std.text.lower(path)
+    let low = fold(path, .Case)
     if low.ends_with(".md") { low[0..low.len() - 3].clone() } else { low }
 }
 
@@ -57,9 +57,11 @@ pub fn Index.find(x: Index, name: str, from: str) -> Option<u64> {
     let beside = key_of(tidy("${folder_of(from)}/$name"))
     let last = last_part(if want.is_empty() { beside } else { want })
     let all = x.by_name.lookup(last) ?? return .None
-    for i in all { if key_of(x.paths[i]) == want { return .Some(i) } }
+    // `./` and `../` say that the way starts at `from`'s folder and nowhere else.
+    let near = name.starts_with("../") || name.starts_with("./")
+    if !near { for i in all { if key_of(x.paths[i]) == want { return .Some(i) } } }
     for i in all { if key_of(x.paths[i]) == beside { return .Some(i) } }
-    if want.is_empty() || name.starts_with("../") || name.starts_with("./") { return .None }
+    if want.is_empty() || near { return .None }
     let home = folder_of(from)
     let best: Option<u64> = .None
     for i in all {

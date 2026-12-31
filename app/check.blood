@@ -119,7 +119,7 @@ priv fn time_search(mut s: State) needs { std.sys.Stdio, vault.Files } {
     say("search: ${s.books.docs.len()} notes read in ${ms(std.perf.now_ns() - from)}")
     let words = ["t", "th", "the", "the plan", "\"in the\"", "zzzz", "path:a the", "tag:plan", "e a i"]
     let many = index.Books {}
-    for n in 0..10 { for d in s.books.docs { many.docs.push(index.Doc { path: "$n/${d.path}", low: d.low.clone(), caps: d.caps.clone(), low_path: d.low_path.clone(), tags: d.tags.clone() }) } }
+    for n in 0..10 { for d in s.books.docs { many.docs.push(index.Doc { path: "$n/${d.path}", low: d.low.clone(), caps: d.caps.clone(), raw: d.raw.clone(), low_path: d.low_path.clone(), tags: d.tags.clone() }) } }
     let (once, ten): (Vec<u64>, Vec<u64>) = ([], [])
     for text in words {
         let q = index.read_query(text)

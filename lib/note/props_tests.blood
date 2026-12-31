@@ -85,3 +85,19 @@ test "a property goes with all its lines" {
     assert gone(src, 4) == ""
     assert drop_prop("---\na: 1\n---\nText", 13, 0) == .Some(Patch { from: 0, to: 13, text: "" })
 }
+
+priv fn relisted(src: str, text: str) -> str {
+    match read_props(src, src.len())[0].write(src, text) { .Ok(t) => t, .Err(e) => e }
+}
+
+test "changing one item of a list leaves the others as they are written" {
+    let line = "---\ncodes: [\"007\", 'x', y]\n---\n"
+    assert relisted(line, "007, x, z") == "[\"007\", 'x', z]"
+    assert relisted(line, "008, x, y") == "[\"008\", 'x', y]"
+    assert relisted(line, "x, y") == "['x', y]" && relisted(line, "new, 007, x, y") == "[new, \"007\", 'x', y]"
+    assert relisted("---\ncodes:\n  - \"007\"\n  - x\n---\n", "007, y") == "\n  - \"007\"\n  - y"
+}
+
+test "code within a line does not hide the tags below it" {
+    assert tags_of("```ls``` lists files\n\n#real\n\n```\n#no\n```\n#too\n", 0) == ["real", "too"]
+}

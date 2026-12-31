@@ -31,12 +31,15 @@ const HERE_MAX: u64 = 10000
 pub fn places_of(src: str, words: str, from: u64) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     if words.is_empty() { return out }
-    let (low, want) = (std.text.ascii_lower_str(src), std.text.ascii_lower_str(words))
-    let at = from
+    let want = index.fold(words, .Case)
+    if want.is_empty() { return out }
+    let p = index.plain(src, .Case)
+    let i: u64 = 0
     while out.len() < HERE_MAX {
-        let i = try { low.find_from(want, at)? } catch { std.NotFound { .. } => break }
-        at = i + want.len()
-        out.push((i, at))
+        let m = try { p.low.find_from(want, i)? } catch { std.NotFound { .. } => break }
+        i = m + want.len()
+        // What is found may be replaced, so only whole letters count.
+        if p.at[m] >= from && p.is_start(m) && p.is_start(i) { out.push((p.at[m], p.at[i])) }
     }
     out
 }

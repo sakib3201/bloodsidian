@@ -53,3 +53,15 @@ test "only web and mail addresses may leave the app" {
     assert aim_of("My%20note.md#Top") == .File { target: Target { name: "My note.md", part: "Top" } }
     assert aim_of("50%.md") == .File { target: Target { name: "50%.md" } }
 }
+
+test "./ starts at the note's own folder, also when the root has a note of that name" {
+    let x = Index.new(["Budget.md", "Sub/Budget.md", "Sub/Other.md"])
+    assert x.find("./Budget.md", "Sub/Other.md") == .Some(1) && x.find("../Budget.md", "Sub/Other.md") == .Some(0)
+    assert x.find("./Nothing.md", "Sub/Other.md") == .None
+}
+
+test "a name is found however its letters are stored" {
+    let x = Index.new(["S\u{326}antier.md", "Übung.md"])
+    assert x.find("Șantier", "a.md") == .Some(0) && x.find("u\u{308}BUNG", "a.md") == .Some(1)
+    assert x.find("Santier", "a.md") == .None
+}

@@ -39,7 +39,16 @@ const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", 
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// The signs that stand for a part of a date, longer ones first.
-const SIGNS: [str; 25] = ["YYYY", "gggg", "GGGG", "MMMM", "dddd", "MMM", "ddd", "YY", "MM", "DD", "HH", "hh", "mm", "ss", "ww", "WW", "M", "D", "H", "h", "m", "s", "w", "W", "A"]
+const SIGNS: [str; 38] = [
+    "YYYY", "gggg", "GGGG", "MMMM", "DDDD", "dddd", "MMM", "DDD", "ddd", "YY", "MM", "DD", "dd", "HH", "hh", "mm", "ss", "ww", "WW", "Mo", "Do", "do", "Qo", "wo", "Wo",
+    "M", "D", "d", "H", "h", "m", "s", "w", "W", "Q", "E", "A", "a",
+]
+
+/// 1st, 2nd, 3rd, 4th and so on.
+priv fn ordinal(n: i64) -> str {
+    let teen = n % 100 >= 11 && n % 100 <= 13
+    "$n${if teen { "th" } else { match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" } }}"
+}
 
 priv fn part_of_date(sign: str, seconds: i64) -> str {
     let days = seconds / 86400
@@ -67,6 +76,22 @@ priv fn part_of_date(sign: str, seconds: i64) -> str {
         "ss" => two(second)
         "s" => "$second"
         "A" => if hour < 12 { "AM" } else { "PM" }
+        "a" => if hour < 12 { "am" } else { "pm" }
+        "Do" => ordinal(day)
+        "Mo" => ordinal(month)
+        "Q" => "${(month + 2) / 3}"
+        "Qo" => ordinal((month + 2) / 3)
+        "DDD" => "${days - new_year(year) + 1}"
+        "DDDD" => {
+            let n = days - new_year(year) + 1
+            if n < 100 { "0${two(n)}" } else { "$n" }
+        }
+        "dd" => DAYS[weekday(days).to_u64()][0..2].clone()
+        "d" => "${weekday(days)}"
+        "do" => ordinal(weekday(days))
+        "E" => "${(weekday(days) + 6) % 7 + 1}"
+        "wo" => ordinal(week_of(days, false).1)
+        "Wo" => ordinal(week_of(days, true).1)
         "gggg" => "${week_of(days, false).0}"
         "ww" => two(week_of(days, false).1)
         "w" => "${week_of(days, false).1}"

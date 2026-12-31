@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep { name: "ui", allow_ffi: true },
         Dep { name: "ui.tokens" },
-        Dep { name: "ui.doc" },
+        Dep { name: "ui.doc" }, Dep { name: "motion" },
         Dep { name: "save", caps: [.Clock, .Fs] },
         Dep { name: "draw" },
         Dep { name: "bridge", caps: [.Clock, .Env, .Fs, .Net], allow_ffi: true },
