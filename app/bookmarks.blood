@@ -1,0 +1,54 @@
+/// Bookmarks above the tree, and tabs that come back.
+namespace bloodsidian
+
+/// How many bookmarks are shown at most, so that the tree keeps its room.
+const MARKS_SHOWN: u64 = 8
+
+fn State.bookmark(mut s: State) {
+    let path = s.path()
+    if path.is_empty() { return }
+    if s.marks.contains(path) { s.marks.retain() { p => p != path } } else if s.marks.len() == MARKS_SHOWN {
+        s.notice = tr(s.look, "There is room for {} bookmarks. Open one of them and press Ctrl+Shift+K to take it out.", ["${MARKS_SHOWN}"])
+        return
+    } else { s.marks.push(path) }
+    s.touched = true
+    s.fit_tree()
+}
+
+/// How much height the bookmarks take from the tree.
+fn State.marks_height(s: State) -> f32 { if s.marks.is_empty() { 0.0 } else { s.marks.len().to_f32() * s.tree_row() + 2.0 * s.look.space.vault_gap + s.look.space.rule } }
+
+pub fn draw_marks(s: State, width: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let line = s.tree_row()
+    let size = theme.TextSize { size: look.text.sidebar.size, line }
+    let here = s.path()
+    v.col("marks", ui.Box { h: .Fixed(s.marks_height()) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: s.marks_height() - look.space.vault_gap - look.space.rule, w: width, h: look.space.rule }, fill: rgb(c.rule) })
+        for i in 0..s.marks.len() {
+            let path = s.marks[i].clone()
+            // The blue row is the one in the tree, so here only the letters tell which note is open.
+            let ink = if path == here { c.link } else { c.text }
+            let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(c.panel)) })
+            v.stack("m$path", ui.Box { h: .Fixed(line), style }) { mut v =>
+                let x = look.space.row_corner * 2.0
+                write_line(mut v, "★", mark_at(x, 14.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Body))
+                write_line(mut v, file_title(path), mark_at(x + 18.0, width - x - 24.0, size, rgb(ink), .Body))
+                v.on_input() { move e => match e.kind { .Down { button: .Left, .. } => .Take, .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) { .Send(.OpenMark { at: i, tab: e.mods.cmd }) } else { .Take }, _ => .Pass } }
+            }
+        }
+    }
+}
+
+/// Brings back the tab that was closed last, if its note is still there.
+fn State.reopen(mut s: State) {
+    while !s.closed.is_empty() {
+        let path = s.closed[s.closed.len() - 1].clone()
+        s.closed.truncate(s.closed.len() - 1)
+        if s.tree.find(path) is .None { continue }
+        s.open(path, "", true)
+        return
+    }
+    s.notice = tr(s.look, "No tab was closed since the app was opened.")
+}

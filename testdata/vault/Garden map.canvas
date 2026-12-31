@@ -1,0 +1,105 @@
+{
+	"nodes": [
+		{
+			"id": "g1",
+			"x": -420,
+			"y": -220,
+			"width": 800,
+			"height": 520,
+			"type": "group",
+			"label": "Before the frost ends",
+			"color": "4"
+		},
+		{
+			"id": "a",
+			"x": -390,
+			"y": -180,
+			"width": 320,
+			"height": 210,
+			"type": "text",
+			"text": "# Beds\n- south bed: beans\n- north bed: herbs\n- [x] dig over\n- [ ] spread compost",
+			"color": "4"
+		},
+		{
+			"id": "b",
+			"x": 30,
+			"y": -180,
+			"width": 320,
+			"height": 300,
+			"type": "file",
+			"file": "Garden plan.md"
+		},
+		{
+			"id": "c",
+			"x": -390,
+			"y": 110,
+			"width": 320,
+			"height": 150,
+			"type": "text",
+			"text": "মাটি প্রস্তুত করা, তারপর বীজ বোনা। Two weeks later the seedlings move outside, if the nights stay mild."
+		},
+		{
+			"id": "d",
+			"x": 480,
+			"y": -180,
+			"width": 300,
+			"height": 220,
+			"type": "file",
+			"file": "attachments/square.png"
+		},
+		{
+			"id": "e",
+			"x": 480,
+			"y": 120,
+			"width": 300,
+			"height": 80,
+			"type": "link",
+			"url": "https://example.org/seeds"
+		},
+		{
+			"id": "f",
+			"x": 480,
+			"y": 260,
+			"width": 300,
+			"height": 90,
+			"type": "text",
+			"text": "**Harvest** in July",
+			"color": "2"
+		}
+	],
+	"edges": [
+		{
+			"id": "1",
+			"fromNode": "a",
+			"fromSide": "right",
+			"toNode": "b",
+			"toSide": "left",
+			"label": "plan"
+		},
+		{
+			"id": "2",
+			"fromNode": "a",
+			"fromSide": "bottom",
+			"toNode": "c",
+			"toSide": "top"
+		},
+		{
+			"id": "3",
+			"fromNode": "b",
+			"fromSide": "right",
+			"toNode": "d",
+			"toSide": "left",
+			"color": "5"
+		},
+		{
+			"id": "4",
+			"fromNode": "c",
+			"fromSide": "right",
+			"toNode": "f",
+			"toSide": "left",
+			"fromEnd": "arrow",
+			"label": "twelve weeks",
+			"color": "2"
+		}
+	]
+}

@@ -1,0 +1,107 @@
+/// The connection to the bus of this user's desktop.
+namespace bus
+
+pub struct Line { fd: std.os.Fd, serial: u32 = 0 }
+
+/// How long the bus may take for the rest of something that it began to send.
+const PATIENCE_MS: u64 = 3000
+
+priv fn is_ready(fd: std.os.Fd, ms: u64) -> bool needs { std.os.Libc } {
+    let fds = std.os.poll_batch_fd(fd.borrow(), std.os.POLLIN)
+    try { std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms.to_i32())? > 0 } catch { std.os.Errno { .. } => false }
+}
+
+/// Reads exactly `n` bytes, or nothing when the bus is gone or too slow.
+priv fn take(fd: std.os.Fd, n: u64) -> Option<Vec<u8>> needs { std.os.Libc } {
+    let out: Vec<u8> = []
+    while out.len() < n {
+        if !is_ready(fd, PATIENCE_MS) { return .None }
+        let buf = Vec.zeroed_u8(std.num.min(n - out.len(), 65536))
+        let got = try { std.os.read(fd, mut buf.view_of_mut())? } catch { std.os.Errno { .. } => return .None }
+        if got == 0 { return .None }
+        for i in 0..got { out.push(buf[i]) }
+    }
+    .Some(out)
+}
+
+priv fn put(fd: std.os.Fd, bytes: Vec<u8>) -> bool needs { std.os.Libc } {
+    try {
+        std.os.send_all(fd, bytes.view_of())?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
+/// One line of the greeting. It is read byte by byte, because what follows belongs to the first message.
+priv fn heard(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    let out: Vec<u8> = []
+    while out.len() < 512 {
+        let b = take(fd, 1) ?? return ""
+        if b[0] == '\n' { break }
+        out.push(b[0])
+    }
+    std.text.from_utf8_lossy(out.view_of()).trim()
+}
+
+/// Connects without a name of one's own.
+fn connect(place: str) -> Option<Line> needs { std.os.Libc, std.sys.Unix } {
+    let fd = try { std.sys.Unix.connect(place)? } catch { std.sys.IoError { .. } => return .None }
+    // The bus sees who the user is from the connection itself.
+    let ok = put(fd, std.bytes.of_str("\0AUTH EXTERNAL\r\n")) && heard(fd).starts_with("DATA") && put(fd, std.bytes.of_str("DATA\r\n")) && heard(fd).starts_with("OK") && put(fd, std.bytes.of_str("BEGIN\r\n"))
+    let line = Line { fd: move fd }
+    if ok && line.ask_bus("Hello", "", []) is .Some(_) { return .Some(move line) }
+    line.leave()
+    .None
+}
+
+/// Connects, and takes `name`. Nothing when there is no bus, or another program has the name.
+pub fn join(place: str, name: str) -> Option<Line> needs { std.os.Libc, std.sys.Unix } {
+    let line = connect(place)?
+    let p = Packer {}
+    p.text(name)
+    // Do not wait in line for the name.
+    p.number(4)
+    if line.ask_bus("RequestName", "su", move p.out) is .Some(m) {
+        let r = Reader { bytes: m.body.clone() }
+        if r.number() == .Some(1) { return .Some(move line) }
+    }
+    line.leave()
+    .None
+}
+
+/// The number of the last message that was sent.
+pub fn Line.asked(l: Line) -> u32 { l.serial }
+
+pub fn Line.leave(move l: Line) needs { std.os.Libc } {
+    let Line { fd, .. } = move l
+    std.os.close_quiet(move fd)
+}
+
+/// Sends a message. False when the bus is gone.
+pub fn Line.send(mut l: Line, move m: Message) -> bool needs { std.os.Libc } {
+    l.serial += 1
+    m.serial = l.serial
+    put(l.fd, m.pack())
+}
+
+fn Line.ask_bus(mut l: Line, member: str, signature: str, move body: Vec<u8>) -> Option<Message> needs { std.os.Libc } {
+    if !l.send(Message { path: "/org/freedesktop/DBus", interface: "org.freedesktop.DBus", member: member.clone(), to: "org.freedesktop.DBus", signature: signature.clone(), body: move body }) { return .None }
+    let mine = l.serial
+    for _ in 0..20 {
+        let m = l.next(PATIENCE_MS).message ?? return .None
+        if m.answers == mine { return if m.kind == ANSWER { .Some(m) } else { .None } }
+    }
+    .None
+}
+
+/// What came: a message, or nothing in time, or the end of the connection.
+pub struct News { message: Option<Message> = .None, over: bool = false }
+
+/// Waits up to `ms` for the next message.
+pub fn Line.next(l: Line, ms: u64) -> News needs { std.os.Libc } {
+    if !is_ready(l.fd, ms) { return News {} }
+    let head = take(l.fd, 16) ?? return News { over: true }
+    let long = length_of(head) ?? return News { over: true }
+    let rest = take(l.fd, long - 16) ?? return News { over: true }
+    for b in rest { head.push(b) }
+    match unpack(head) { .Some(m) => News { message: .Some(m) }, .None => News { over: true } }
+}

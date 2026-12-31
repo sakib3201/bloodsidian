@@ -55,6 +55,7 @@ priv fn diary(w: Vec<str>, usual: str) -> Diary {
 
 pub fn read_settings(root: str) -> Settings needs { Files } {
     let s = Settings {}
+    if root.is_empty() { return s }
     let place = words(root, "app.json", "", ["attachmentFolderPath"])[0].clone()
     // `./` and what follows it start at the note's folder.
     s.beside = place == "." || place.starts_with("./")
@@ -65,7 +66,7 @@ pub fn read_settings(root: str) -> Settings needs { Files } {
     s.time = or(t[2], s.time)
     let d = words(root, "daily-notes.json", "", ["folder", "format", "template"])
     s.day = diary(d, s.day.format)
-    let w = words(root, "periodic-notes.json", "weekly", ["folder", "format", "template"])
+    let w = words(root, "plugins/periodic-notes/data.json", "weekly", ["folder", "format", "template"])
     s.week = diary(w, s.week.format)
     s
 }

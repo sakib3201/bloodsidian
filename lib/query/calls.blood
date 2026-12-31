@@ -1,0 +1,492 @@
+/// The functions of Dataview, and those of Bases with the ones that belong to a kind of value.
+namespace query
+
+priv fn arg(a: Vec<Val>, i: u64) -> Val { a.get_cloned(i) ?? .Null }
+
+priv fn num_of(v: Val) -> Option<f64> {
+    match v {
+        .Num { n } => .Some(n)
+        .Yes { on } => .Some(if on { 1.0 } else { 0.0 })
+        .Text { text: t } => {
+            // The first number in the text, as in `18 years`.
+            let i: u64 = 0
+            while i < t.len() && !std.text.is_ascii_digit(t.byte(i)) { i += 1 }
+            let from = if i > 0 && t.byte(i - 1) == '-' { i - 1 } else { i }
+            while i < t.len() && (std.text.is_ascii_digit(t.byte(i)) || (t.byte(i) == '.' && i + 1 < t.len() && std.text.is_ascii_digit(t.byte(i + 1)))) { i += 1 }
+            if from == i { .None } else { read_number(t[from..i].clone()) }
+        }
+        _ => .None
+    }
+}
+
+priv fn items_in(v: Val) -> Vec<Val> { match v { .List { items } => items.clone(), .Null => [], _ => [v.clone()] } }
+
+fn round_to(n: f64, digits: f64) -> f64 {
+    let by: f64 = 1.0
+    let k: f64 = 0.0
+    while k < digits && k < 12.0 { by *= 10.0; k += 1.0 }
+    (n * by + 0.5).floor() / by
+}
+
+fn sorted(items: Vec<Val>) -> Vec<Val> {
+    let out = items.clone()
+    out.sort_by { a, b => compare(a, b) }
+    out
+}
+
+fn unique(items: Vec<Val>) -> Vec<Val> {
+    let out: Vec<Val> = []
+    for v in items { if !out.any({ o => same(o, v) }) { out.push(v.clone()) } }
+    out
+}
+
+priv fn place_in(n: f64, count: u64) -> u64 {
+    let k = if n < 0.0 { n + count.to_f64() } else { n }
+    if k <= 0.0 { 0 } else { std.num.min(k.to_u64(), count) }
+}
+
+priv fn part_of(v: Val, from: Val, to: Val) -> Val {
+    let count = match v { .List { items } => items.len(), .Text { text: t } => count_letters(t), _ => return .Null }
+    let a = place_in(num_of(from) ?? 0.0, count)
+    let b = if is_null(to) { count } else { place_in(num_of(to) ?? 0.0, count) }
+    match v { .List { items } => .List { items: if a < b { items.slice(a, b) } else { [] } }, .Text { text: t } => text(letters(t, a, b)), _ => .Null }
+}
+
+/// Whether `v` holds `what`: an item of a list, words in a text, or a name in a row.
+priv fn holds(v: Val, what: Val, fold: bool, exact: bool) -> bool {
+    match v {
+        .List { items } => items.any({ i => if exact || !(i is .Text { .. } | .List { .. }) { same(i, what) } else { holds(i, what, fold, false) } })
+        .Text { text: t } => {
+            let w = what.word()
+            if exact { return t.contains(w) }
+            if fold { index.fold(t, .Case).contains(index.fold(w, .Case)) } else { t.contains(w) }
+        }
+        .Row { fields } => fields.any({ f => f.name == what.word() })
+        .Link { to, label } => link_label(to, label).contains(what.word()) || to.contains(what.word())
+        _ => false
+    }
+}
+
+priv fn has_word(t: str, word: str) -> bool {
+    let (low, want) = (index.fold(t, .Case), index.fold(word, .Case))
+    let from: u64 = 0
+    while !want.is_empty() {
+        let at = try { low.find_from(want, from)? } catch { std.NotFound { .. } => return false }
+        let end = at + want.len()
+        if (at == 0 || !letter(low.byte(at - 1))) && (end >= low.len() || !letter(low.byte(end))) { return true }
+        from = end
+    }
+    false
+}
+
+fn sum(items: Vec<Val>) -> Val fails { Oops } {
+    let out: Val = .Null
+    for v in items { if !is_null(v) { out = if is_null(out) { v.clone() } else { apply_op(.Plus, out, v, true)? } } }
+    out
+}
+
+fn mean(items: Vec<Val>) -> Val {
+    let (n, all) = (0.0f64, 0.0f64)
+    for v in items { if v is .Num { n: x } { n += 1.0; all += x } }
+    if n == 0.0 { .Null } else { number(all / n) }
+}
+
+fn best(items: Vec<Val>, large: bool) -> Val {
+    let out: Val = .Null
+    for v in items { if !is_null(v) && (is_null(out) || (if large { compare(v, out) is .Greater } else { compare(v, out) is .Less })) { out = v.clone() } }
+    out
+}
+
+priv fn padded(t: str, wide: f64, with: str, left: bool) -> str {
+    let out = t.clone()
+    let n = count_letters(t).to_f64()
+    let sign = if with.is_empty() { " " } else { with }
+    while n < wide && out.len() < MOST_TEXT {
+        out = if left { "$sign$out" } else { "$out$sign" }
+        n += 1.0
+    }
+    out
+}
+
+fn title_case(t: str) -> str {
+    let out: Vec<str> = []
+    for w in t.split(" ") {
+        let first = letters(w, 0, 1)
+        out.push("${std.text.upper(first)}${std.text.lower(w[first.len()..].clone())}")
+    }
+    std.text.join(out, " ")
+}
+
+/// Days such as `som`, the start of the month.
+priv fn World.named_day(w: World, name: str) -> Val {
+    let today = w.now / 86400
+    let first = today - (num_of(read_value(note.date_text(w.now, "D"))) ?? 1.0).to_i64() + 1
+    let year = note.day_of("${note.date_text(w.now, "YYYY")}-01-01") ?? today
+    let monday = today - (today + 3) % 7
+    if name == "now" { return .Day { at: w.now, timed: true } }
+    let day = match name {
+        "tomorrow" => today + 1
+        "yesterday" => today - 1
+        "sow" | "start-of-week" => monday
+        "eow" | "end-of-week" => monday + 6
+        "som" => first
+        "eom" => note.months_later(first, 1) - 1
+        "soy" => year
+        "eoy" => note.months_later(year, 12) - 1
+        _ => today
+    }
+    .Day { at: day * 86400, timed: false }
+}
+
+priv fn World.to_day(w: World, v: Val) -> Val {
+    match v {
+        .Day { .. } => v.clone()
+        .Text { text: t } => if read_day(t) is .Some(d) { d } else { .Null }
+        .Link { to, label } => {
+            if read_day(link_label(to, label)) is .Some(d) { return d }
+            match w.page_at(to, w.here) { .Some(at) => w.file_field(at, "day", true), .None => .Null }
+        }
+        .List { items } => .List { items: [w.to_day(i) for i in items] }
+        _ => .Null
+    }
+}
+
+/// The value of a function given as `(x) => …` for some items.
+priv fn World.run(w: World, e: Expr, i: u64, with: Vec<Val>, s: Scope, mut m: Meter) -> Val fails { Oops } {
+    let .Lambda { names, body } = e.nodes[i] else { fail oops("Here a function such as (x) => x.name is missing.") }
+    let inner = s.with("", .Null)
+    for k in 0..names.len() { inner.own.push(Field { name: names[k].clone(), val: arg(with, k) }) }
+    w.eval(e, body, inner, mut m)?
+}
+
+/// Functions that work on each item when they get a list.
+const EACH: [str; 23] = ["lower", "upper", "round", "trunc", "floor", "ceil", "number", "string", "replace", "regexreplace", "split", "startswith", "endswith", "padleft", "padright", "substring", "truncate", "dateformat", "striptime", "link", "dur", "date", "regexmatch"]
+
+fn World.call_dql(w: World, e: Expr, name: str, args: Vec<u64>, s: Scope, mut m: Meter) -> Val fails { Oops } {
+    if name.starts_with("day ") { return w.named_day(name[4..].clone()) }
+    // These get a function, which is not a value.
+    if name == "map" || name == "filter" || name == "minby" || name == "maxby" || name == "reduce" || ((name == "all" || name == "any" || name == "none") && args.len() == 2 && e.nodes[args[1]] is .Lambda { .. }) {
+        if args.len() < 2 { fail oops("$name needs a list and a function.") }
+        let items = items_in(w.eval(e, args[0], s, mut m)?)
+        if name == "reduce" {
+            if !(e.nodes[args[1]] is .Lambda { .. }) {
+                let sign = w.eval(e, args[1], s, mut m)?.word()
+                let op: Op = match sign { "+" => .Plus, "-" => .Minus, "*" => .Times, "/" => .Over, _ => fail oops("reduce knows +, -, * and /.") }
+                let out = arg(items, 0)
+                for k in 1..items.len() { out = apply_op(op, out, items[k], true)? }
+                return out
+            }
+            let out = arg(items, 0)
+            for k in 1..items.len() { out = w.run(e, args[1], [out, items[k].clone()], s, mut m)? }
+            return out
+        }
+        let results: Vec<Val> = []
+        for i in items { results.push(w.run(e, args[1], [i.clone()], s, mut m)?) }
+        match name {
+            "map" => return .List { items: move results }
+            "filter" => return .List { items: [items[k].clone() for k in 0..items.len() if results[k].is_true()] }
+            "all" => return yes(results.all({ r => r.is_true() }))
+            "any" => return yes(results.any({ r => r.is_true() }))
+            "none" => return yes(!results.any({ r => r.is_true() }))
+            _ => {
+                let at: Option<u64> = .None
+                for k in 0..results.len() {
+                    if is_null(results[k]) { continue }
+                    if at is .Some(b) && !(if name == "maxby" { compare(results[k], results[b]) is .Greater } else { compare(results[k], results[b]) is .Less }) { continue }
+                    at = .Some(k)
+                }
+                return match at { .Some(k) => items[k].clone(), .None => .Null }
+            }
+        }
+    }
+    // Only the chosen side is worked out.
+    if name == "choice" && args.len() == 3 { return w.eval(e, if w.eval(e, args[0], s, mut m)?.is_true() { args[1] } else { args[2] }, s, mut m)? }
+    let a = w.all(e, args, s, mut m)?
+    if EACH.any({ n => n == name }) && arg(a, 0) is .List { items } {
+        let out: Vec<Val> = []
+        for i in items {
+            let one = a.clone()
+            one[0] = i.clone()
+            out.push(w.plain_call(name, one, mut m)?)
+        }
+        return .List { items: move out }
+    }
+    w.plain_call(name, a, mut m)?
+}
+
+priv fn World.plain_call(w: World, name: str, a: Vec<Val>, mut m: Meter) -> Val fails { Oops } {
+    let x = arg(a, 0)
+    let y = arg(a, 1)
+    let all = items_in(x)
+    match name {
+        "date" => match (x, y) {
+            (.Null, _) => .Null
+            (.Text { text: t }, _) => if DAY_NAMES.any({ d => d == t }) { w.named_day(t) } else { w.to_day(x) }
+            _ => w.to_day(x)
+        }
+        "dur" => match x { .Span { .. } => x, .Text { text: t } => read_span(t) ?? .Null, _ => .Null }
+        "number" => match num_of(x) { .Some(n) => number(n), .None => .Null }
+        "string" => text(w.words(x))
+        "link" | "embed" => {
+            if is_null(x) { return .Null }
+            let (to, label): (str, str) = match x { .Link { to: l, label: d } => (l.clone(), d.clone()), _ => (x.word(), "") }
+            .Link { to, label: if is_null(y) || y is .Yes { .. } { label } else { y.word() } }
+        }
+        "elink" => .Link { to: x.word(), label: if is_null(y) { x.word() } else { y.word() } }
+        "typeof" => text(x.kind())
+        "round" => match num_of(x) { .Some(n) => number(round_to(n, num_of(y) ?? 0.0)), .None => .Null }
+        "trunc" => match num_of(x) { .Some(n) => number(n.trunc()), .None => .Null }
+        "floor" => match num_of(x) { .Some(n) => number(n.floor()), .None => .Null }
+        "ceil" => match num_of(x) { .Some(n) => number(n.ceil()), .None => .Null }
+        "min" => best(if a.len() == 1 { all } else { a.clone() }, false)
+        "max" => best(if a.len() == 1 { all } else { a.clone() }, true)
+        "sum" => sum(all)?
+        "average" => mean(all)
+        "product" => {
+            let out: f64 = 1.0
+            for v in all { if v is .Num { n } { out *= n } }
+            number(out)
+        }
+        "contains" => yes(holds(x, w.same_link(y), false, false))
+        "icontains" => yes(holds(x, w.same_link(y), true, false))
+        "econtains" => yes(holds(x, w.same_link(y), false, true))
+        "containsword" => match x { .List { items } => .List { items: [yes(has_word(i.word(), y.word())) for i in items] }, _ => yes(has_word(x.word(), y.word())) }
+        "extract" => .Row { fields: [Field { name: a[k].word(), val: w.get(x, a[k].word(), true) } for k in 1..a.len()] }
+        "sort" => .List { items: sorted(all) }
+        "reverse" => .List { items: [all[all.len() - 1 - k].clone() for k in 0..all.len()] }
+        "length" => match x { .Null => number(0.0), .Text { text: t } => number(count_letters(t).to_f64()), .Row { fields } => number(fields.len().to_f64()), _ => number(all.len().to_f64()) }
+        "nonnull" => .List { items: [v.clone() for v in all if !is_null(v)] }
+        "firstvalue" => {
+            for v in all { if !is_null(v) { return v.clone() } }
+            .Null
+        }
+        "all" => yes((if a.len() == 1 { all } else { a.clone() }).all({ v => v.is_true() }))
+        "any" => yes((if a.len() == 1 { all } else { a.clone() }).any({ v => v.is_true() }))
+        "none" => yes(!(if a.len() == 1 { all } else { a.clone() }).any({ v => v.is_true() }))
+        "join" => text(std.text.join([v.word() for v in all], if a.len() < 2 { ", " } else { y.word() }))
+        "unique" => .List { items: unique(all) }
+        "flat" => {
+            let deep = num_of(y) ?? 1.0
+            while deep >= 1.0 {
+                let next: Vec<Val> = []
+                for v in all { match v { .List { items } => { for i in items { next.push(i.clone()) } }, _ => next.push(v.clone()) } }
+                all = move next
+                deep -= 1.0
+            }
+            .List { items: all }
+        }
+        "slice" | "substring" => part_of(x, y, arg(a, 2))
+        "regextest" => yes(m.fits(y.word(), x.word(), "", false)?)
+        "regexmatch" => yes(m.fits(y.word(), x.word(), "", true)?)
+        "regexreplace" => text(m.swap(x.word(), y.word(), "", arg(a, 2).word(), true)?)
+        "replace" => text(x.word().replace(y.word(), arg(a, 2).word()))
+        "lower" => if is_null(x) { .Null } else { text(std.text.lower(x.word())) }
+        "upper" => if is_null(x) { .Null } else { text(std.text.upper(x.word())) }
+        "split" => {
+            let parts = [text(t) for t in m.swap(x.word(), y.word(), "", "\u{1}", true)?.split("\u{1}")]
+            if num_of(arg(a, 2)) is .Some(n) && n >= 0.0 && n.to_u64() < parts.len() { parts.truncate(n.to_u64()) }
+            .List { items: parts }
+        }
+        "startswith" => yes(x.word().starts_with(y.word()))
+        "endswith" => yes(x.word().ends_with(y.word()))
+        "padleft" | "padright" => text(padded(x.word(), num_of(y) ?? 0.0, arg(a, 2).word(), name == "padleft"))
+        "truncate" => {
+            let t = x.word()
+            let n = (num_of(y) ?? 0.0).to_u64()
+            let tail = if a.len() > 2 { a[2].word() } else { "..." }
+            if count_letters(t) <= n { text(t) } else { text("${letters(t, 0, n - std.num.min(count_letters(tail), n))}$tail") }
+        }
+        "default" | "ldefault" => match x { .List { items } if name == "default" => .List { items: [if is_null(i) { y.clone() } else { i.clone() } for i in items] }, _ => if is_null(x) { y } else { x } }
+        "choice" => fail oops("choice needs three values.")
+        "list" | "array" => .List { items: a.clone() }
+        "object" => .Row { fields: [Field { name: a[2 * k].word(), val: a[2 * k + 1].clone() } for k in 0..a.len() / 2] }
+        "striptime" => match w.to_day(x) { .Day { at, .. } => .Day { at: at - at % 86400, timed: false }, _ => .Null }
+        "dateformat" => match w.to_day(x) { .Day { at, .. } => text(note.date_text(std.num.max(at, 0), moment_signs(y.word()))), _ => .Null }
+        "localtime" | "display" => x
+        "meta" => match x { .Link { to, label } => link_parts(to, label), _ => .Null }
+        _ => fail oops("Bloodsidian does not know the function “$name”.")
+    }
+}
+
+priv fn link_parts(to: str, label: str) -> Val {
+    let cut = to.find("#") ?? to.len()
+    let rest: Val = if cut < to.len() { text(to[cut + 1..].clone()) } else { .Null }
+    .Row { fields: [Field { name: "display", val: text(label) }, Field { name: "path", val: text(to[0..cut].clone()) }, Field { name: "subpath", val: rest }] }
+}
+
+/// Dataview writes the signs of dates in the way of Luxon: `yyyy-MM-dd` in place of `YYYY-MM-DD`.
+fn moment_signs(t: str) -> str {
+    let out = t.replace("yyyy", "YYYY").replace("yy", "YY").replace("dd", "DD").replace("cccc", "dddd").replace("EEEE", "dddd").replace("ccc", "ddd").replace("EEE", "ddd")
+    out = out.replace("LLLL", "MMMM").replace("LLL", "MMM").replace("LL", "MM").replace("kkkk", "GGGG").replace("DDdd", "dddd").replace("DDd", "ddd")
+    // A single `d` is a day of the month.
+    let i: u64 = 0
+    let done = ""
+    while i < out.len() {
+        let next = i + 1
+        while next < out.len() && !out.is_char_boundary(next) { next += 1 }
+        let alone = out.byte(i) == 'd' && (i == 0 || out.byte(i - 1) != 'd') && (next >= out.len() || out.byte(next) != 'd')
+        done.push(if alone { "D" } else { out[i..next].clone() })
+        i = next
+    }
+    done
+}
+
+fn World.words(w: World, v: Val) -> str { match v { .File { at } | .Page { at } => w.pages[at].path.clone(), _ => v.word() } }
+
+/// A link with the whole path of its note, so that it can be found among others.
+priv fn World.same_link(w: World, v: Val) -> Val { if v is .Link { .. } | .File { .. } | .Page { .. } { w.as_link(v) } else { v.clone() } }
+
+/// The functions of Bases that belong to no value.
+fn World.call_base(w: World, e: Expr, name: str, args: Vec<u64>, s: Scope, mut m: Meter) -> Val fails { Oops } {
+    if name == "if" {
+        if args.len() < 2 { fail oops("if needs a question and a value.") }
+        if w.eval(e, args[0], s, mut m)?.is_true() { return w.eval(e, args[1], s, mut m)? }
+        return if args.len() > 2 { w.eval(e, args[2], s, mut m)? } else { .Null }
+    }
+    let a = w.all(e, args, s, mut m)?
+    let x = arg(a, 0)
+    match name {
+        "date" => w.to_day(x)
+        "now" => .Day { at: w.now, timed: true }
+        "today" => w.named_day("today")
+        "duration" => match x { .Text { text: t } => read_span(t) ?? .Null, _ => x }
+        "file" => match x { .File { .. } => x, .Link { to, .. } | .Text { text: to } => match w.page_at(to, w.here) { .Some(at) => .File { at }, .None => .Null }, _ => .Null }
+        "link" => {
+            let label = if a.len() > 1 { a[1].word() } else { "" }
+            match x { .File { .. } | .Page { .. } => match w.as_link(x) { .Link { to, .. } => .Link { to, label }, v => v }, .Link { to, label: old } => .Link { to: to.clone(), label: if label.is_empty() { old.clone() } else { label } }, .Null => .Null, _ => match read_link(x.word()) { .Some(l) => l, .None => .Link { to: x.word(), label } } }
+        }
+        "image" => match x { .Link { .. } => x, .Null => .Null, _ => .Link { to: x.word(), label: "" } }
+        "list" => .List { items: items_in(x) }
+        "number" => match x { .Day { at, .. } => number(at.to_f64() * 1000.0), .Null => .Null, _ => match num_of(x) { .Some(n) => number(n), .None => .Null } }
+        "min" | "max" => best(if a.len() == 1 { items_in(x) } else { a.clone() }, name == "max")
+        "escapeHTML" | "html" => text(x.word())
+        "icon" => .Null
+        _ => fail oops("Bloodsidian does not know the function “$name”.")
+    }
+}
+
+/// A function that is called on a value, such as `tags.contains("x")`.
+fn World.method(w: World, e: Expr, of: u64, name: str, args: Vec<u64>, s: Scope, mut m: Meter) -> Val fails { Oops } {
+    // `note.x()` and `file.x()` belong to the row.
+    let x = w.eval(e, of, s, mut m)?
+    if name == "map" || name == "filter" || name == "reduce" {
+        if args.is_empty() { fail oops("$name needs an expression.") }
+        let items = items_in(x)
+        let out: Vec<Val> = []
+        let sum: Val = if name == "reduce" && args.len() > 1 { w.eval(e, args[1], s, mut m)? } else { .Null }
+        for k in 0..items.len() {
+            let inner = s.with("value", items[k]).with("index", number(k.to_f64())).with("acc", sum)
+            let v = w.eval(e, args[0], inner, mut m)?
+            if name == "map" { out.push(v) } else if name == "reduce" { sum = v } else if v.is_true() { out.push(items[k].clone()) }
+        }
+        return if name == "reduce" { sum } else { .List { items: move out } }
+    }
+    if (name == "replace" || name == "split" || name == "matches") && !args.is_empty() && e.nodes[args[0]] is .Pattern { text: p, flags } {
+        if name == "matches" { return yes(m.fits(x.word(), p, flags, false)?) }
+        if name == "replace" { return text(m.swap(x.word(), p, flags, if args.len() > 1 { w.eval(e, args[1], s, mut m)?.word() } else { "" }, flags.contains("g"))?) }
+        return .List { items: [text(t) for t in m.swap(x.word(), p, flags, "\u{1}", true)?.split("\u{1}")] }
+    }
+    if e.nodes[of] is .Pattern { text: p, flags } && name == "matches" { return yes(m.fits(w.eval(e, args.get_cloned(0) ?? return .Null, s, mut m)?.word(), p, flags, false)?) }
+    let a = w.all(e, args, s, mut m)?
+    let y = arg(a, 0)
+    match name {
+        "isTruthy" => return yes(x.is_true())
+        "isEmpty" => return yes(x.is_empty())
+        "isType" => return yes(x.kind() == y.word() || (y.word() == "list" && x is .List { .. }) || (y.word() == "file" && x is .File { .. }))
+        "toString" => return text(w.words(x))
+        _ => ()
+    }
+    if x is .File { at } | .Page { at } {
+        match name {
+            "hasTag" => return yes(a.any({ t => w.pages[at].has_tag(t.word()) }))
+            "inFolder" => return yes(w.pages[at].in_folder(y.word()))
+            "hasProperty" => return yes(w.pages[at].fields.any({ f => f.name == y.word() }))
+            "hasLink" => return yes(match w.target(y) { .Some(to) => w.leads(at, to), .None => w.pages[at].links.any({ l => l == y.word() }) })
+            "asLink" => return .Link { to: w.pages[at].path.clone(), label: if is_null(y) { "" } else { y.word() } }
+            _ => fail oops("Bloodsidian does not know the function “$name” of a file.")
+        }
+    }
+    if x is .Null {
+        // What is not there holds nothing.
+        return match name { "contains" | "containsAny" | "containsAll" | "startsWith" | "endsWith" | "linksTo" => yes(false), _ => .Null }
+    }
+    if x is .Link { to, .. } && !is_address(to) {
+        match name {
+            "asFile" => return match w.page_at(to, w.here) { .Some(at) => .File { at }, .None => .Null }
+            "linksTo" => return match (w.page_at(to, w.here), w.target(y)) { (.Some(p), .Some(q)) => yes(w.leads(p, q)), _ => yes(false) }
+            _ => ()
+        }
+    }
+    match name {
+        "contains" => return yes(holds(x, w.same_link(y), false, x is .List { .. }) || (x is .List { items } && items.any({ i => same(w.as_link(i), w.as_link(y)) })))
+        "containsAny" => return yes(a.any({ v => holds(x, w.same_link(v), false, x is .List { .. }) }))
+        "containsAll" => return yes(a.all({ v => holds(x, w.same_link(v), false, x is .List { .. }) }))
+        "slice" => return part_of(x, y, arg(a, 1))
+        _ => ()
+    }
+    match x {
+        .Num { n } => match name {
+            "abs" => return number(if n < 0.0 { 0.0 - n } else { n })
+            "ceil" => return number(n.ceil())
+            "floor" => return number(n.floor())
+            "round" => return number(round_to(n, num_of(y) ?? 0.0))
+            "toFixed" => return text(std.text.fmt_f64_fixed(n, std.num.min((num_of(y) ?? 0.0).to_u64(), 20)))
+            _ => ()
+        }
+        .Day { at, timed } => match name {
+            "date" => return .Day { at: at - at % 86400, timed: false }
+            "format" => return text(note.date_text(std.num.max(at, 0), y.word()))
+            "time" => return text(note.date_text(std.num.max(at, 0), "HH:mm:ss"))
+            "relative" => return text(far_off(at - w.now, timed))
+            _ => ()
+        }
+        .List { items } => match name {
+            "flat" => return w.plain_call("flat", [x.clone()], mut m)?
+            "join" => return text(std.text.join([w.words(v) for v in items], y.word()))
+            "reverse" => return w.plain_call("reverse", [x.clone()], mut m)?
+            "sort" => return .List { items: sorted(items) }
+            "unique" => return .List { items: unique(items) }
+            "sum" => return sum(items)?
+            "mean" => return mean(items)
+            "min" | "max" => return best(items, name == "max")
+            _ => ()
+        }
+        _ => ()
+    }
+    let t = x.word()
+    match name {
+        "startsWith" => yes(t.starts_with(y.word()))
+        "endsWith" => yes(t.ends_with(y.word()))
+        "lower" => text(std.text.lower(t))
+        "upper" => text(std.text.upper(t))
+        "title" => text(title_case(t))
+        "trim" => text(t.trim())
+        "replace" => text(t.replace(y.word(), arg(a, 1).word()))
+        "repeat" => text(repeated(t, num_of(y) ?? 0.0))
+        "reverse" => {
+            let n = count_letters(t)
+            text(std.text.join([letters(t, n - 1 - k, n - k) for k in 0..n], ""))
+        }
+        "split" => {
+            let parts = [text(p) for p in t.split(y.word())]
+            if num_of(arg(a, 1)) is .Some(n) && n >= 0.0 && n.to_u64() < parts.len() { parts.truncate(n.to_u64()) }
+            .List { items: parts }
+        }
+        _ => fail oops("Bloodsidian does not know the function “$name” of a ${x.kind()}.")
+    }
+}
+
+/// The note that a value stands for.
+priv fn World.target(w: World, v: Val) -> Option<u64> {
+    match v { .File { at } | .Page { at } => .Some(at), .Link { to, .. } | .Text { text: to } => w.page_at(to, w.here), _ => .None }
+}
+
+/// Such as `3 days ago`.
+priv fn far_off(by: i64, timed: bool) -> str {
+    let n = if by < 0 { -by } else { by }
+    if !timed && n < 86400 { return "today" }
+    if n < 60 { return "just now" }
+    let (count, word): (i64, str) = if n < 3600 { (n / 60, "minute") } else if n < 86400 { (n / 3600, "hour") } else if n < 2592000 { (n / 86400, "day") } else if n < 31536000 { (n / 2592000, "month") } else { (n / 31536000, "year") }
+    let what = if count == 1 { "1 $word" } else { "$count ${word}s" }
+    if by < 0 { "$what ago" } else { "in $what" }
+}

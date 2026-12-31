@@ -1,0 +1,104 @@
+namespace query
+
+fn sample() -> World {
+    let made: Vec<PageData> = [
+        page_of("Books/Dune.md", "---\nrating: 5\npages: 600\nauthor: \"[[Frank Herbert]]\"\ntags: [book, book/scifi]\nread: 2026-03-01\n---\nGood | long.\n\n- [ ] Lend it 📅 2027-01-05\n- [x] Read it\n")
+        page_of("Books/Emma.md", "---\nrating: 4\npages: 400\ntags: book\nauthor: [[Jane Austen]]\nread: 2026-05-09\n---\nMood:: calm\nSee [[Dune]].\n")
+        page_of("Books/Ulysses.md", "---\nrating: 3\npages: 700\ntags: [book]\ngenres: [novel, modern]\n---\n[mood:: hard]\n")
+        page_of("Home.md", "[[Dune]] and [[Emma]]\n")
+        PageData { path: "pic.png" },
+    ]
+    let w = World.new(move made, (note.day_of("2026-12-31") ?? 0) * 86400 + 3600)
+    w.ask_from("Home.md")
+    w
+}
+
+fn want(got: str, right: str) {
+    if got != right { let _ = dbg(got.clone()) }
+    assert(got == right)
+}
+
+fn told(r: Result<Answer, Oops>) -> str { match r { .Ok(a) => a.mark.clone(), .Err(o) => "! ${o.text()}" } }
+fn ask(q: str) -> str { told(dataview(q, sample(), Words {})) }
+fn ask_view(q: str, only: str) -> str {
+    let w = sample()
+    told(base(q, only, mut w, Words {}))
+}
+fn ask_base(q: str) -> str { ask_view(q, "") }
+
+test "a table with a filter, an order and names" {
+    want(ask("TABLE rating AS \"Stars\", pages * 2\nFROM #book\nWHERE rating >= 4\nSORT rating DESC"), "| File | Stars | pages * 2 |\n| --- | --- | --- |\n| [[Books/Dune.md\\|Dune]] | 5 | 1200 |\n| [[Books/Emma.md\\|Emma]] | 4 | 800 |\n")
+}
+
+test "lists, sources and links" {
+    want(ask("LIST FROM \"Books\" AND -outgoing([[Home]])"), "- [[Books/Ulysses.md|Ulysses]]\n")
+    want(ask("LIST rating FROM outgoing([[Home]]) SORT file.name"), "- [[Books/Dune.md|Dune]]: 5\n- [[Books/Emma.md|Emma]]: 4\n")
+    want(ask("LIST WITHOUT ID mood WHERE mood"), "- calm\n- hard\n")
+    want(ask("LIST FROM #none"), "*No results*\n")
+    want(ask("LIST WHERE contains(file.inlinks, [[Home]]) LIMIT 1"), "- [[Books/Dune.md|Dune]]\n")
+}
+
+test "groups, flatten and functions" {
+    want(ask("TABLE length(rows) AS n, sum(rows.pages) AS pages FROM #book GROUP BY rating > 3 AS good"), "| Group | n | pages |\n| --- | --- | --- |\n| false | 1 | 700 |\n| true | 2 | 1000 |\n")
+    want(ask("LIST rows.file.link FROM #book GROUP BY dateformat(read, \"yyyy\") AS year"), "- No value\n    - [[Books/Ulysses.md|Ulysses]]\n- 2026\n    - [[Books/Dune.md|Dune]]\n    - [[Books/Emma.md|Emma]]\n")
+    want(ask("TABLE WITHOUT ID g FLATTEN genres AS g WHERE g"), "| g |\n| --- |\n| novel |\n| modern |\n")
+    want(ask("LIST WITHOUT ID join(map(genres, (g) => upper(g)), \"+\") WHERE genres"), "- NOVEL+MODERN\n")
+    want(ask("LIST WITHOUT ID date(today) - dur(1 day) FROM \"Home\""), "- 2026-12-30\n")
+    want(ask("LIST WHERE read <= date(2026-03-01) AND read"), "- [[Books/Dune.md|Dune]]\n")
+}
+
+test "tasks of notes" {
+    want(ask("TASK WHERE !completed AND due < date(today) + dur(7 days)"), "- [ ] Lend it 📅 2027-01-05 · [[Books/Dune.md|Dune]]\n")
+    want(ask("TASK FROM #book GROUP BY completed"), "\n**false**\n\n- [ ] Lend it 📅 2027-01-05 · [[Books/Dune.md|Dune]]\n\n**true**\n\n- [x] Read it · [[Books/Dune.md|Dune]]\n")
+}
+
+test "what cannot be answered says why" {
+    assert(ask("CALENDAR file.day").contains("CALENDAR"))
+    assert(ask("TABLE a FROM").starts_with("! "))
+    assert(ask("LIST\nWHERE foo(1)").contains("foo"))
+    assert(ask("LIST\nFROM #book\nWHERE (rating").contains("Line") || ask("LIST\nFROM #book\nWHERE (rating").contains("end"))
+    assert(ask_base("filters: file.nope(1)\nviews:\n  - type: table").contains("nope"))
+    assert(ask("LIST SORT file.ctime").contains("mtime"))
+    assert(ask_base("filters:\n  xor:\n    - a").contains("xor"))
+    assert(ask_base("formulas:\n  a: formula.a\nviews:\n  - type: table\n    order: [formula.a]").contains("asks for itself"))
+}
+
+const BASE: str = "filters:\n  and:\n    - file.hasTag(\"book\")\nformulas:\n  hours: (pages / 50).round(1)\n  label: 'if(rating > 4, \"top\", \"fine\")'\nproperties:\n  rating:\n    displayName: Stars\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n      - rating\n      - formula.hours\n      - formula.label\n    sort:\n      - property: rating\n        direction: DESC\n    summaries:\n      pages: Sum\n"
+
+test "a base with formulas, names, an order and a sum" {
+    want(ask_base(BASE), "| File | Stars | hours | label |\n| --- | --- | --- | --- |\n| [[Books/Dune.md\\|Dune]] | 5 | 12 | top |\n| [[Books/Emma.md\\|Emma]] | 4 | 8 | fine |\n| [[Books/Ulysses.md\\|Ulysses]] | 3 | 14 | fine |\n\n**pages** (Sum): 1700\n")
+}
+
+test "views of a base, one by its name, groups and limits" {
+    let src = "$BASE  - type: list\n    name: Short\n    filters:\n      or:\n        - author == link(\"Jane Austen\")\n        - 'read < \"2026-04-01\"'\n    order: [file.name, read]\n    limit: 5\n"
+    assert(views_of(src) == ["All", "Short"])
+    want(ask_view(src, "short"), "- [[Books/Dune.md|Dune]] · 2026-03-01\n- [[Books/Emma.md|Emma]] · 2026-05-09\n")
+    assert(ask_view(src, "Nope").contains("Nope"))
+    let grouped = ask_base("views:\n  - type: table\n    filters: file.inFolder(\"Books\")\n    groupBy:\n      property: formula.big\n      direction: DESC\nformulas:\n  big: pages > 500\n")
+    assert(grouped.starts_with("\n**big: true**"))
+    assert(grouped.contains("**big: false**"))
+}
+
+test "a base also sees files that are no notes" {
+    want(ask_base("filters: 'file.ext == \"png\"'\nviews:\n  - type: list\n"), "- [[pic.png|pic.png]]\n")
+}
+
+test "functions of bases" {
+    for (f, out) in [("'\"a-b\".split(\"-\").reverse().join(\"/\")'", "b/a"), ("(date(\"2026-03-05\") - read).days", "4"), ("read + \"1M\"", "2026-04-01"), ("read.format(\"D.M.YYYY\")", "1.3.2026"), ("'[1, 2, 3].filter(value > 1).map(value * 2).join(\" \")'", "4 6"), ("'\"Hello\".replace(/l+/, \"L\")'", "HeLo"), ("tags.contains(\"book\") && !missing", "true"), ("missing.isEmpty()", "true"), ("\"[1, 2, 3].reduce(acc + value, 0)\"", "6"), ("pages.toFixed(2)", "600.00")] {
+        want(ask_base("filters: 'file.name == \"Dune.md\"'\nformulas:\n  x: $f\nviews:\n  - type: list\n    order: [formula.x]\n"), "- $out\n")
+    }
+}
+
+test "nothing that is typed stops the program" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let parts = ["TABLE", " ", "LIST", "\n", "WHERE", "(", ")", "[", "]", "\"", "'", "ক", "😀", "a", ".", "1", "-", "=>", "x", ",", "|", "FROM", "#", "[[", "]]", "date(", "views:", "  - ", ": ", "filters:", "/", "\\", "GROUP BY", "ü"]
+    for _ in 0..400 {
+        let t = ""
+        for _ in 0..r.below(14) { t.push(parts[r.below(parts.len())]) }
+        let _ = ask(t)
+        let _ = ask("LIST $t")
+        let _ = ask_base(t)
+        let _ = read_yaml(t)
+        assert(page_of("a.md", t).path == "a.md")
+    }
+}

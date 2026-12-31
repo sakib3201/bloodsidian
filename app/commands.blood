@@ -1,0 +1,113 @@
+/// Everything the app can do, by name.
+namespace bloodsidian
+
+/// A command: its name, the keys that do the same, and what it does.
+pub struct Command { name: str, keys: str, msg: Msg }
+
+/// The commands that work now. A command of its own needs only a line here.
+fn State.commands(s: State) -> Vec<Command> {
+    let out: Vec<Command> = [
+        Command { name: tr(s.look, "Open a note"), keys: "Ctrl+O", msg: .QuickOpen }
+        Command { name: tr(s.look, "Search in all notes"), keys: "Ctrl+Shift+F", msg: .FindOpen }
+        Command { name: tr(s.look, "Find in this note"), keys: "Ctrl+F", msg: .Here { act: .Open { replace: false } } }
+        Command { name: tr(s.look, "Show all tags"), keys: "Ctrl+T", msg: .Offer { what: .Tags } }
+        Command { name: tr(s.look, "Show the graph"), keys: "Ctrl+G", msg: .Graph { act: .Open } }
+        Command { name: tr(s.look, "Show all tasks"), keys: "Ctrl+J", msg: .Tasks }
+        Command { name: tr(s.look, "Show the calendar"), keys: "Ctrl+Shift+J", msg: .Calendar { act: .Open } }
+        Command { name: tr(s.look, "Today's note"), keys: "Ctrl+D", msg: .Diary { week: false } }
+        Command { name: tr(s.look, "This week's note"), keys: "Ctrl+Shift+D", msg: .Diary { week: true } }
+        Command { name: tr(s.look, "Show or hide the sidebar"), keys: "Ctrl+\\", msg: .Sidebar }
+        Command { name: tr(s.look, "Show or hide the sections"), keys: "Ctrl+Shift+O", msg: .Sections }
+        Command { name: tr(s.look, "Show or hide the properties"), keys: "Ctrl+Shift+P", msg: .Props }
+        Command { name: tr(s.look, "Two notes side by side, or one"), keys: "Ctrl+Shift+\\", msg: .Split }
+        Command { name: tr(s.look, "Change the look"), keys: "Ctrl+Shift+L", msg: .Look { act: .Open } }
+        Command { name: tr(s.look, "Use the app in Bengali"), keys: "", msg: .Language }
+        Command { name: tr(s.look, "Turn movement off or on"), keys: "Ctrl+Shift+M", msg: .Motion }
+    ]
+    if !s.in_page { out.push(Command { name: tr(s.look, "Choose a theme"), keys: "", msg: .Offer { what: .Themes } }) }
+    if !s.in_page { out.push(Command { name: tr(s.look, "Save this look as a theme"), keys: "", msg: .Ask { question: .SaveTheme } }) }
+    if !s.in_page { out.push(Command { name: tr(s.look, "Open the folder of themes"), keys: "", msg: .Look { act: .Folder } }) }
+    if !s.in_page { out.push(Command { name: if s.looks.follows() { tr(s.look, "Stop following the desktop's light and dark") } else { tr(s.look, "Follow the desktop's light and dark") }, keys: "", msg: .Look { act: .Follow } }) }
+    if !s.in_page { out.push(Command { name: tr(s.look, "Open another folder of notes"), keys: "Ctrl+Alt+O", msg: .Offer { what: .Folders } }) }
+    if !s.in_page && !s.lib.root.is_empty() { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
+    if !s.in_page { out.push(Command { name: if s.look.layout.spelling { tr(s.look, "Stop checking the spelling") } else { tr(s.look, "Check the spelling") }, keys: "", msg: .Spell { act: .Turn } }) }
+    if !s.spelling.own.is_empty() { out.push(Command { name: tr(s.look, "Take back a word of mine"), keys: "", msg: .Offer { what: .OwnWords } }) }
+    if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
+    out.push(Command { name: tr(s.look, "Pictures no note shows, and notes no note links to"), keys: "", msg: .Offer { what: .Loose } })
+    if s.may_edit {
+        out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } })
+        out.push(Command { name: tr(s.look, "New folder"), keys: "Ctrl+Shift+N", msg: .Ask { question: .NewFolder { inside: "" } } })
+        out.push(Command { name: tr(s.look, "Rename, move or delete a folder"), keys: "", msg: .Offer { what: .Dirs } })
+        out.push(Command { name: tr(s.look, "Replace in all notes"), keys: "Ctrl+Shift+H", msg: .Ask { question: .FindAll } })
+        out.push(Command { name: tr(s.look, "Rename a tag everywhere"), keys: "", msg: .Offer { what: .TagNames } })
+        out.push(Command { name: tr(s.look, "Rename a property everywhere"), keys: "", msg: .Offer { what: .PropNames } })
+    }
+    let here = s.path()
+    if here.is_empty() || s.pane.reader.page.path != here { return out }
+    out.push(Command { name: tr(s.look, "What links to this note"), keys: "Ctrl+Shift+B", msg: .Backlinks })
+    out.push(Command { name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: "Ctrl+Shift+K", msg: .Bookmark })
+    out.push(Command { name: tr(s.look, "Older versions of this note"), keys: "Ctrl+Shift+Y", msg: .Past { act: .Open } })
+    out.push(Command { name: tr(s.look, "Close or open this part"), keys: "Ctrl+.", msg: .FoldPart { act: .Here } })
+    out.push(Command { name: tr(s.look, "Close all parts under headings"), keys: "", msg: .FoldPart { act: .Close } })
+    out.push(Command { name: tr(s.look, "Open all closed parts"), keys: "", msg: .FoldPart { act: .Open } })
+    out.push(Command { name: tr(s.look, "Only the note, or everything again"), keys: "F11", msg: .Focus })
+    out.push(Command { name: tr(s.look, "Count the words"), keys: "Ctrl+Shift+U", msg: .Count })
+    if !s.in_page { out.push(Command { name: tr(s.look, "Save this note as a web page"), keys: "", msg: .Ask { question: .WebPage { path: here.clone() } } }) }
+    out.push(Command { name: tr(s.look, "Show this note as a board"), keys: "Ctrl+Shift+E", msg: .Kanban { act: .Open } })
+    out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
+    out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
+    if s.may_edit {
+        out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
+        if s.look.layout.spelling && !s.in_page { out.push(Command { name: tr(s.look, "Other words for a wrong one"), keys: "F7", msg: .Spell { act: .Fix } }) }
+        out.push(Command { name: tr(s.look, "Find and replace in this note"), keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })
+        if s.chosen_text() is .Some(q) { out.push(Command { name: tr(s.look, "Move the chosen text to a new note"), keys: "", msg: .Ask { question: q } }) }
+        out.push(Command { name: tr(s.look, "Merge this note into another"), keys: "", msg: .Offer { what: .Merge } })
+        out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "F2", msg: .Ask { question: .Rename { path: here.clone() } } })
+        out.push(Command { name: tr(s.look, "Delete this note"), keys: tr(s.look, "Delete"), msg: .Ask { question: .Delete { path: here } } })
+    }
+    out
+}
+
+/// The question about the chosen text of the open note, without the spaces around it. Nothing when none is chosen.
+fn State.chosen_text(s: State) -> Option<Question> {
+    if !s.pane.editing { return .None }
+    let d = s.drafts.get_view(s.open_draft() ?? return .None) ?? return .None
+    let text = d.selected()
+    let from = d.low() + text.len() - text.trim_start_view().len()
+    let clean = text.trim()
+    if clean.is_empty() { .None } else { .Some(.TakeOut { path: s.path(), from, to: from + clean.len(), text: clean }) }
+}
+
+/// What can be done with the note or folder at `path` in the tree.
+fn State.row_commands(s: State, path: str) -> Vec<Command> {
+    let e = s.tree.entries.get_view(s.tree.find(path) ?? return []) ?? return []
+    let out: Vec<Command> = []
+    if e.kind is .Folder {
+        if !s.may_edit { return out }
+        out.push(Command { name: tr(s.look, "New note here"), keys: "", msg: .NoteIn { folder: path.clone() } })
+        out.push(Command { name: tr(s.look, "New folder here"), keys: "", msg: .Ask { question: .NewFolder { inside: path.clone() } } })
+        out.push(Command { name: tr(s.look, "Rename or move this folder"), keys: "", msg: .Ask { question: .RenameFolder { path: path.clone() } } })
+        out.push(Command { name: tr(s.look, "Delete this folder"), keys: "", msg: .Ask { question: .DeleteFolder { path: path.clone() } } })
+        return out
+    }
+    out.push(Command { name: tr(s.look, "Open in a new tab"), keys: "", msg: .OpenPath { path: path.clone(), tab: true } })
+    if s.may_edit && !(e.kind is .Sheet) {
+        out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "", msg: .Ask { question: .Rename { path: path.clone() } } })
+        out.push(Command { name: tr(s.look, "Delete this note"), keys: "", msg: .Ask { question: .Delete { path: path.clone() } } })
+    }
+    out
+}
+
+/// How many words people read in a minute.
+const PACE: u64 = 230
+
+/// Says how long the note is, or the chosen text.
+fn State.count_words(mut s: State) {
+    if !s.pane.reader.message.is_empty() { return }
+    let chosen = if s.pane.editing && s.open_draft() is .Some(i) { s.drafts[i].selected() } else { "" }
+    // The page has the open paragraph as it is written, so what is typed is read as a note.
+    let n = if !chosen.is_empty() { note.read(chosen).length() } else if s.open_draft() is .Some(i) { s.drafts[i].note.length() } else { s.pane.reader.page.note.length() }
+    let words = if n.sure { "${n.words}" } else { tr(s.look, "about {}", ["${n.words}"]) }
+    let time = "${std.num.max((n.words + PACE - 1) / PACE, 1)}"
+    s.notice = if chosen.is_empty() { tr(s.look, "This note: {} words, {} letters, {} min to read.", [words, "${n.letters}", time]) } else { tr(s.look, "Chosen text: {} words, {} letters, {} min to read.", [words, "${n.letters}", time]) }
+}

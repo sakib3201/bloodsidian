@@ -5,12 +5,12 @@ set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: web/build.sh FOLDER" >&2; exit 2; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); st="$root/.cache/web-stage"
 mkdir -p "$1" "$st"; out=$(cd "$1" && pwd)
-blood="$root/.cache/blood-v0.0.22"
+blood="$root/.cache/blood-v0.0.28"
 [ -d "$blood/pkg/ui/web" ] || "$root/tools/vendor.sh" --verify
 rsync -a --delete --exclude .blood --exclude /app/in_browser.blood "$root/app" "$root/lib" "$root/mcp" "$root/pkg" "$st/"
 rsync -a "$blood/pkg/ui/web" "$st/pkg/ui/"
 sed 's|"pkg/ui/tokens",|"pkg/ui/tokens", "pkg/ui/web",|' "$root/workspace.blood" > "$st/workspace.blood"
-names='"open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "set_width", "open_vault", "settle", "news", "tell", "read_said", "take_clip"'
+names='"open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "set_width", "open_vault", "settle", "news", "tell", "read_said", "take_clip", "take_sizes"'
 sed -i "s|Dep { name: \"ui.doc\" },|Dep { name: \"ui.doc\" }, Dep { name: \"ui.web\" },|; s|symbols: \[\"mallopt\"|symbols: [$names, \"mallopt\"|" "$st/app/package.blood"
 cmp -s "$root/web/in_browser.blood" "$st/app/in_browser.blood" || cp "$root/web/in_browser.blood" "$st/app/in_browser.blood"
 cd "$st"

@@ -2,7 +2,7 @@
 namespace note
 
 /// Collects text piece by piece, with the styles that are open at the moment.
-priv struct Builder {
+struct Builder {
     out: std.bytes.Bytes = std.bytes.Bytes.new()
     marks: Vec<Inline> = []
     bold: u64 = 0
@@ -10,15 +10,20 @@ priv struct Builder {
     strike: u64 = 0
     link: Link = .None
     mark: bool = false
+    /// The HTML tags that are open, with their names.
+    tags: Vec<(str, Tag)> = []
 }
 
 priv fn Builder.add(mut b: Builder, text: [u8], code: bool) {
     if text.len == 0 { return }
     let style = Style { bold: b.bold > 0, italic: b.italic > 0, strike: b.strike > 0, code }
-    b.add_as(text, style, b.link.clone())
+    if b.tags.is_empty() { b.add_as(text, style, b.link.clone()) } else {
+        let (dressed, link) = b.in_tags(style, b.link)
+        b.add_as(text, dressed, move link)
+    }
 }
 
-priv fn Builder.add_as(mut b: Builder, text: [u8], given: Style, move link: Link) {
+fn Builder.add_as(mut b: Builder, text: [u8], given: Style, move link: Link) {
     if text.len == 0 { return }
     let style = given
     if b.mark { style.mark = true }
@@ -43,7 +48,7 @@ priv fn Builder.take(mut b: Builder, x: md.Inline) {
         .Code { text } => b.add(text, true)
         .Html { text } => {
             let tag = std.text.from_utf8_lossy(text)
-            if std.text.lower(tag).starts_with("<br") { b.out.push_byte('\n') } else { b.add(text, false) }
+            if std.text.lower(tag).starts_with("<br") { b.out.push_byte('\n') } else if !b.take_tag(tag) { b.add(text, false) }
         }
         .Autolink { text, kind, .. } => {
             let shown = std.text.from_utf8_lossy(text)
@@ -85,16 +90,40 @@ fn formula_at(s: view str, at: u64) -> Option<(u64, u64, u64)> {
 
 priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
-/// The first letter that stands in for a formula while the text around it is read. Nobody types these.
-const STAND_IN: u32 = 0xe000
-const MOST_FORMULAS: u64 = 4000
+/// The first letter that stands in for something while the text around it is read. Nobody types these, and all of them
+/// begin with the byte `STAND_BYTE`.
+const STAND_IN: u32 = 0x100000
+const STAND_BYTE: u8 = 0xf4
+const MOST_HIDDEN: u64 = 60000
 
-/// Takes the formulas out of the source, because their signs mean something else in Markdown.
-priv fn hide_formulas(src: str) -> (str, Vec<str>) {
-    let found: Vec<str> = []
+/// What Markdown must not read, because its signs mean something else there.
+priv enum Hidden {
+    Math { text: str }
+    Note { target: str, label: str, src: str }
+    /// A single `~`, which crosses nothing out.
+    Tilde
+}
+
+/// Where the link that starts with `[[` at `at` ends, and what it says: the name, and the text to show.
+priv fn note_link_at(s: view str, at: u64) -> Option<(str, str, u64)> {
+    let close = next_of(s, "]]", at + 2) ?? return .None
+    let inside = s[at + 2..close]
+    if inside.trim_view().is_empty() || inside.contains("\n") || inside.contains("[[") { return .None }
+    let bar = inside.find_byte_from(0, |c: u8| c == '|') ?? inside.len()
+    let target = inside[0..bar].clone()
+    let label = if bar < inside.len() { inside[bar + 1..].clone() } else { "" }
+    // In a table the bar is written `\|`.
+    if target.ends_with("\\") { target = target[0..target.len() - 1].clone() }
+    if label.is_empty() { label = target.clone() }
+    .Some((target.trim(), label, close + 2))
+}
+
+/// Takes formulas, links to notes and lone `~` out of the source.
+priv fn hide(src: str) -> (str, Vec<Hidden>) {
+    let found: Vec<Hidden> = []
     let out = std.bytes.Bytes.new()
     let (at, i) = (0u64, 0u64)
-    while i < src.len() && found.len() < MOST_FORMULAS {
+    while i < src.len() && found.len() < MOST_HIDDEN {
         let c = src.byte(i)
         if c == '\\' { i += 2; continue }
         if c == '`' {
@@ -103,22 +132,60 @@ priv fn hide_formulas(src: str) -> (str, Vec<str>) {
             i = match find_from(src, src[i..i + n].clone(), i + n) { .Some(e) => e + n, .None => i + n }
             continue
         }
-        if c == '$' && formula_at(src, i) is .Some((from, to, end)) {
-            out.push_str(src[at..i].clone())
-            out.push_str(std.text.from_scalar(STAND_IN + found.len().to_u32()))
-            found.push(src[from..to].clone())
-            at = end
-            i = end
-            continue
+        let end = i
+        if c == '$' && formula_at(src, i) is .Some((from, to, stop)) {
+            found.push(.Math { text: src[from..to].clone() })
+            end = stop
         }
-        i += 1
+        if c == '[' && i + 1 < src.len() && src.byte(i + 1) == '[' && note_link_at(src, i) is .Some((target, label, stop)) {
+            // An embed that cannot be shown in place, such as in a table, becomes a link.
+            let from = if i > at && src.byte(i - 1) == '!' { i - 1 } else { i }
+            out.push_str(src[at..from].clone())
+            at = i
+            found.push(.Note { target, label, src: src[from..stop].clone() })
+            end = stop
+        }
+        if c == '~' {
+            let n: u64 = 1
+            while i + n < src.len() && src.byte(i + n) == '~' { n += 1 }
+            if n > 1 {
+                i += n
+                continue
+            }
+            found.push(.Tilde)
+            end = i + 1
+        }
+        if end == i { i += 1; continue }
+        out.push_str(src[at..i].clone())
+        let _ = out.push_scalar(STAND_IN + found.len().to_u32() - 1)
+        at = end
+        i = end
     }
     out.push_str(src[at..src.len()].clone())
     (std.text.from_utf8_lossy(out.view_of()), found)
 }
 
-/// Puts the formulas back, each with a mark of its own.
-priv fn show_formulas(t: Text, found: Vec<str>) -> Text {
+/// Puts the source of what was hidden back into an address.
+priv fn whole_address(url: str, found: Vec<Hidden>) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < url.len() {
+        let d = std.text.decode_char(url, i)
+        if d.c >= STAND_IN && (d.c - STAND_IN).to_u64() < found.len() {
+            match found[(d.c - STAND_IN).to_u64()] {
+                .Math { text } => out.push_str("$${text}$")
+                .Note { src, .. } => out.push_str(src)
+                .Tilde => out.push_str("~")
+            }
+        } else { out.push_str(url[i..i + d.len].clone()) }
+        i += d.len
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Puts what was hidden back. A formula and a link get a mark of their own.
+priv fn unhide(move t: Text, found: Vec<Hidden>, mut inl: md.Inlines, cell: bool) -> Text {
+    for m in mut t.marks { if m.link is .Web { url } && url.find_byte_from(0, |c: u8| c == STAND_BYTE) is .Some(_) { m.link = .Web { url: whole_address(url, found) } } }
     let b = Builder {}
     let (at, i) = (0u64, 0u64)
     while i < t.plain.len() {
@@ -127,7 +194,23 @@ priv fn show_formulas(t: Text, found: Vec<str>) -> Text {
         if d.c >= STAND_IN && (d.c - STAND_IN).to_u64() < found.len() {
             copy_part(mut b, t, at, i)
             let style = style_at(t, i)
-            b.add_as(found[(d.c - STAND_IN).to_u64()], Style { math: true, strike: style.strike }, .None)
+            match found[(d.c - STAND_IN).to_u64()] {
+                .Math { text } => b.add_as(text, Style { math: true, strike: style.strike }, .None)
+                .Tilde => b.add_as("~", style, link_at(t, i))
+                .Note { target, label, .. } => {
+                    if label.trim() == target { b.add_as(label, style, .Note { target: target.clone() }) } else {
+                        // The text of a link may have styles of its own.
+                        let words = read_words(mut inl, label, cell)
+                        let from: u64 = 0
+                        for m in words.marks {
+                            b.add_as(words.plain[from..m.start], style, .Note { target: target.clone() })
+                            b.add_as(words.plain[m.start..m.end], both(style, m.style), .Note { target: target.clone() })
+                            from = m.end
+                        }
+                        b.add_as(words.plain[from..words.plain.len()], style, .Note { target: target.clone() })
+                    }
+                }
+            }
             at = i + d.len
         }
         i += d.len
@@ -136,14 +219,28 @@ priv fn show_formulas(t: Text, found: Vec<str>) -> Text {
     Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
 }
 
+priv fn both(a: Style, b: Style) -> Style {
+    Style {
+        bold: a.bold || b.bold, italic: a.italic || b.italic, strike: a.strike || b.strike, code: a.code || b.code, mark: a.mark || b.mark, math: a.math || b.math
+        sup: a.sup || b.sup, sub: a.sub || b.sub, under: a.under || b.under, key: a.key || b.key, quiet: a.quiet || b.quiet
+    }
+}
+
 /// Reads one paragraph, heading or table cell.
 fn read_inline(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
-    if std.bytes.find_byte(src, 0, src.len, '$') < src.len {
-        let whole = std.text.from_utf8_lossy(src)
+    for i in 0..src.len { if src[i] == VEIL { return read_inline(mut inl, unveil(std.text.from_utf8_lossy(src)).trim(), cell) } }
+    let needs = false
+    for i in 0..src.len {
+        let c = src[i]
         // Text that already holds such letters is left alone.
-        if !whole.contains("\u{e000}") {
-            let (rest, found) = hide_formulas(whole)
-            if !found.is_empty() { return show_formulas(read_words(mut inl, rest, cell), found) }
+        if c == STAND_BYTE { return read_words(mut inl, src, cell) }
+        if c == '$' || c == '~' || (c == '[' && i + 1 < src.len && src[i + 1] == '[') { needs = true }
+    }
+    if needs {
+        let (rest, found) = hide(std.text.from_utf8_lossy(src))
+        if !found.is_empty() {
+            let t = read_words(mut inl, rest, cell)
+            return unhide(move t, found, mut inl, cell)
         }
     }
     read_words(mut inl, src, cell)
@@ -153,7 +250,6 @@ priv fn read_words(mut inl: md.Inlines, src: [u8], cell: bool) -> Text {
     let b = Builder {}
     if cell { inl.parse_cell(src) { x => b.take(x) } } else { inl.parse(src) { x => b.take(x) } }
     let text = Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
-    if text.plain.contains("[[") { text = find_note_links(text) }
     if text.plain.contains("==") { find_highlights(text) } else { text }
 }
 
@@ -179,39 +275,14 @@ priv fn copy_part(mut b: Builder, t: Text, from: u64, to: u64) {
     if at < to { b.add_as(t.plain[at..to], Style {}, .None) }
 }
 
-/// Turns `[[note]]` and `[[note|label]]` into links. `![[note]]` becomes one too where
-/// it cannot be shown in place, such as in a table.
-priv fn find_note_links(t: Text) -> Text {
-    let b = Builder {}
-    let at: u64 = 0
-    let look: u64 = 0
-    loop {
-        let .Some(open) = find_from(t.plain, "[[", look) else { break }
-        let .Some(close) = find_from(t.plain, "]]", open + 2) else { break }
-        let inside = t.plain[open + 2..close].clone()
-        if in_code(t, open) || inside.trim().is_empty() || inside.contains("\n") || inside.contains("[[") {
-            look = open + 1
-            continue
-        }
-        let bar = find_from(inside, "|", 0)
-        let target = match bar { .Some(i) => inside[0..i].clone(), .None => inside.clone() }
-        let label = match bar { .Some(i) => inside[i + 1..inside.len()].clone(), .None => inside.clone() }
-        // In a table the bar is written `\|`.
-        if target.ends_with("\\") { target = target[0..target.len() - 1].clone() }
-        let from = if open > at && t.plain.byte(open - 1) == '!' { open - 1 } else { open }
-        copy_part(mut b, t, at, from)
-        let style = style_at(t, open)
-        b.add_as(if label.is_empty() { target } else { label }, style, .Note { target: target.trim() })
-        at = close + 2
-        look = at
-    }
-    copy_part(mut b, t, at, t.plain.len())
-    Text { plain: std.text.from_utf8_lossy(b.out.view_of()), marks: move b.marks }
-}
-
 priv fn style_at(t: Text, at: u64) -> Style {
     for m in t.marks { if m.start <= at && at < m.end { return m.style } }
     Style {}
+}
+
+priv fn link_at(t: Text, at: u64) -> Link {
+    for m in t.marks { if m.start <= at && at < m.end { return m.link.clone() } }
+    .None
 }
 
 /// Turns `==text==` into highlighted text. As in Obsidian, the marks must touch the text.

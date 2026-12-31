@@ -1,0 +1,6 @@
+/// The app's own texts in other languages. A new language is one more file with a table, and one more line in `table`.
+Package {
+    name: "words"
+    version: "0.1.0"
+    caps: []
+}

@@ -131,6 +131,9 @@ pub struct Spaces {
     quick: f32 = 620.0
     quick_pad: f32 = 8.0
     quick_corner: f32 = 12.0
+    /// The view of a note behind a link, and how high it gets.
+    peek: f32 = 520.0
+    peek_high: f32 = 340.0
     /// The box that searches in all notes.
     find: f32 = 900.0
     /// The names of properties.
@@ -144,6 +147,12 @@ pub struct Spaces {
     comment: f32 = 54.0
     /// The git panel.
     git: f32 = 760.0
+    /// The panel with the versions of a note, and the list in it.
+    versions: f32 = 1080.0
+    versions_list: f32 = 210.0
+    /// The calendar, and a column of a board.
+    calendar: f32 = 440.0
+    board_column: f32 = 290.0
     /// How far left of the text the bar is that marks what an agent wrote.
     agent_gap: f32 = 14.0
     /// In script blocks: the names of controls, how long a slider is, its line, and what is dragged.
@@ -155,11 +164,14 @@ pub struct Spaces {
     quick_drop: f32 = 6.0
     corner: f32 = 4.0
     row_corner: f32 = 3.0
+    /// One dot of the row under a wrong word.
+    spell_dot: f32 = 2.0
 }
 
 /// Where things are, and which buttons are not shown. The keys always work.
 @derive(Eq, Show)
-pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [] }
+/// `language` is the one the app itself speaks. Notes are not touched by it.
+pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [], language: str = "english", spelling: bool = false }
 
 /// Movement, in seconds.
 @derive(Copy, Eq, Show)

@@ -1,0 +1,185 @@
+/// Files that are a picture: Obsidian's canvas and the drawings of Excalidraw. They are only read, never changed.
+namespace draw
+
+/// Something on a sheet with a file or address behind it.
+@derive(Eq, Show)
+pub struct Held { at: Area, to: str }
+
+/// A sheet ready to be shown. `pictures` are drawn over the shapes, each inside its area.
+@derive(Eq, Show)
+pub struct Sheet { drawing: Drawing = Drawing {}, pictures: Vec<Held> = [], links: Vec<Held> = [] }
+
+@derive(Copy, Eq)
+priv enum SheetKind { None, Canvas, Excalidraw, ExcalidrawNote }
+
+priv fn kind_of(path: str) -> SheetKind {
+    let low = std.text.lower(path)
+    if low.ends_with(".canvas") { .Canvas } else if low.ends_with(".excalidraw") { .Excalidraw } else if low.ends_with(".excalidraw.md") { .ExcalidrawNote } else { .None }
+}
+
+pub fn is_sheet(path: str) -> bool { kind_of(path) != .None }
+
+/// Reads the sheet in `src`. `inside` has the text of the notes that lie on it, by their path.
+pub fn read_sheet(path: str, src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Trouble> {
+    let sheet = match kind_of(path) {
+        .Canvas => read_canvas(src, inside, k)
+        .Excalidraw => read_excalidraw(src, std.Map.new(), k)
+        .ExcalidrawNote => {
+            let json = drawing_in(src) ?? return .Err(Trouble { why: "There is no drawing in this note, or it is damaged." })
+            read_excalidraw(json, files_named(src), k)
+        }
+        .None => return .Err(Trouble { why: "This is no drawing." })
+    }
+    match move sheet {
+        .Ok(s) => .Ok(s.at_corner())
+        .Err(t) => .Err(t)
+    }
+}
+
+/// Room around everything on a sheet.
+const SHEET_EDGE: f32 = 24.0
+
+/// Moves everything so that it begins at 0, whatever numbers the file uses.
+priv fn Sheet.at_corner(s: Sheet) -> Sheet {
+    let corners: Vec<Pt> = []
+    let areas = [x.form.reach() for x in s.drawing.shapes]
+    for h in s.pictures { areas.push(h.at) }
+    for a in areas {
+        corners.push(Pt { x: a.x, y: a.y })
+        corners.push(Pt { x: a.right(), y: a.bottom() })
+    }
+    let all = around(corners, SHEET_EDGE)
+    let to = Put { f: 1.0, x: -all.x, y: -all.y }
+    Sheet {
+        drawing: Drawing { w: all.w, h: all.h, shapes: [x.put(to) for x in s.drawing.shapes] }
+        pictures: [Held { at: h.at.by(to), to: h.to.clone() } for h in s.pictures]
+        links: [Held { at: h.at.by(to), to: h.to.clone() } for h in s.links]
+    }
+}
+
+/// `#abc` or `#aabbcc`, or nothing.
+fn hex_color(text: str) -> Option<u32> {
+    if !text.starts_with("#") || (text.len() != 4 && text.len() != 7 && text.len() != 9) { return .None }
+    let out: u32 = 0
+    for i in 1..std.num.min(text.len(), 7) {
+        let c = std.text.lower(text).byte(i)
+        let n: u32 = if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return .None }
+        out = if text.len() == 4 { out * 256 + n * 17 } else { out * 16 + n }
+    }
+    .Some(out)
+}
+
+/// The point of a curve with two handles after the share `t` of its way.
+fn on_curve(a: Pt, c1: Pt, c2: Pt, b: Pt, t: f32) -> Pt {
+    let u = 1.0 - t
+    let (i, j, k, l) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+    Pt { x: a.x * i + c1.x * j + c2.x * k + b.x * l, y: a.y * i + c1.y * j + c2.y * k + b.y * l }
+}
+
+/// A curve with two handles, as four curves with one.
+fn Drawing.bend(mut d: Drawing, name: str, a: Pt, c1: Pt, c2: Pt, b: Pt, pen: Pen) {
+    for n in 0..4 {
+        let t = n.to_f32() / 4.0
+        let (p, m, q) = (on_curve(a, c1, c2, b, t), on_curve(a, c1, c2, b, t + 0.125), on_curve(a, c1, c2, b, t + 0.25))
+        // The curve goes through the middle, so the handle lies as far beyond it.
+        d.add("$name $n", .Curve { a: p, by: Pt { x: 2.0 * m.x - (p.x + q.x) / 2.0, y: 2.0 * m.y - (p.y + q.y) / 2.0 }, b: q, pen })
+    }
+}
+
+/// The tip of an arrow that comes from `from` and ends at `at`.
+fn Drawing.tip(mut d: Drawing, name: str, from: Pt, at: Pt, size: f32, i: Ink) {
+    let (dx, dy) = (at.x - from.x, at.y - from.y)
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    if long < 0.01 { return }
+    let (ux, uy) = (dx / long * size, dy / long * size)
+    d.fill(name, [Tri { a: at, b: Pt { x: at.x - ux - uy * 0.45, y: at.y - uy + ux * 0.45 }, c: Pt { x: at.x - ux + uy * 0.45, y: at.y - uy - ux * 0.45 } }], i)
+}
+
+/// The middle of an area, high enough for one line. With room for two, the line would stand at the top.
+fn Area.middle(a: Area, size: f32) -> Area { Area { y: a.y + a.h / 2.0 - size * 0.7, h: size * 1.4, ..a } }
+
+/// Cuts text into lines that fit. Words that are too long are cut as well.
+fn Kit.lines(k: Kit, text: str, size: f32, face: rich.Face, room: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split("\n") {
+        let line = ""
+        for word in part.split(" ") {
+            let longer = if line.is_empty() { word.clone() } else { "$line $word" }
+            if k.width(longer, size, face) <= room {
+                line = longer
+                continue
+            }
+            if !line.is_empty() { out.push(line.clone()) }
+            line = ""
+            let at: u64 = 0
+            while at < word.len() {
+                let end = at + 1
+                while end < word.len() && !word.is_char_boundary(end) { end += 1 }
+                let next = "$line${word[at..end]}"
+                if !line.is_empty() && k.width(next, size, face) > room {
+                    out.push(line.clone())
+                    line = word[at..end].clone()
+                } else { line = next }
+                at = end
+            }
+        }
+        out.push(line)
+    }
+    out
+}
+
+/// Shows a note's text in `at`, as much of it as fits.
+fn Drawing.note_text(mut d: Drawing, name: str, src: str, at: Area, k: Kit) {
+    let look = k.look
+    let y = at.y
+    let count: u64 = 0
+    for b in note.read(src).blocks {
+        let (size, face): (f32, rich.Face) = match b.kind {
+            .Heading { level } => (if level <= 1 { 24.0 } else if level == 2 { 20.0 } else { 17.0 }, .Bold)
+            .Code => (14.0, .Code)
+            _ => (16.0, .Body)
+        }
+        let line = size * 1.45
+        if b.kind is .Rule {
+            d.line("$name rule $count", Pt { x: at.x, y: y + 8.0 }, Pt { x: at.right(), y: y + 8.0 }, Pen { ink: ink(look.color.rule) })
+            y += 16.0
+            count += 1
+            continue
+        }
+        let sign: str = match b.marker { .Bullet => "•", .Number { n } => "$n.", .Task { .. } => "", .None => "" }
+        let left = at.x + 18.0 * b.depth.to_f32()
+        let room = std.num.max(at.right() - left, 40.0)
+        let text = if b.kind is .Table { cols } {
+            let rows = ""
+            for i in 0..b.cells.len() {
+                if i > 0 { rows.push(if i % cols == 0 { "\n" } else { " · " }) }
+                rows.push(b.cells[i].plain)
+            }
+            rows
+        } else if b.kind is .Embed && !b.target.is_empty() { b.target.clone() } else { b.text.plain.clone() }
+        let first = true
+        for t in k.lines(text, size, face, room) {
+            if y + line > at.bottom() + 1.0 {
+                if count > 0 { d.add("$name more", .Label { at: Area { x: at.x, y: at.bottom() - 6.0, w: at.w, h: 14.0 }, text: "…", size: 16.0, face: .Body, side: .Center, ink: ink(look.color.muted) }) }
+                return
+            }
+            if first && !sign.is_empty() { d.add("$name sign $count", .Label { at: Area { x: left - 18.0, y, w: 18.0, h: line }, text: sign.clone(), size, face: .Body, side: .Left, ink: ink(look.color.muted) }) }
+            if first && b.marker is .Task { done, .. } {
+                // Not every font has a sign for a box.
+                let box = Area { x: left - 18.0, y: y + line / 2.0 - 6.0, w: 12.0, h: 12.0 }
+                d.add("$name box $count", .Box { at: box, fill: Ink {}, border: Pen { ink: ink(look.color.muted), width: 1.25 }, corner: 3.0 })
+                if done {
+                    let pen = Pen { ink: ink(look.color.blue), width: 2.0 }
+                    let low = Pt { x: box.x + 5.0, y: box.y + 9.0 }
+                    d.line("$name tick $count", Pt { x: box.x + 2.5, y: box.y + 6.0 }, low, pen)
+                    d.line("$name tick end $count", low, Pt { x: box.x + 10.0, y: box.y + 3.0 }, pen)
+                }
+            }
+            first = false
+            d.add("$name line $count", .Label { at: Area { x: left, y, w: room, h: line }, text: t.clone(), size, face, side: .Left, ink: ink(look.color.text) })
+            y += line
+            count += 1
+        }
+        y += if b.tight { 2.0 } else { 8.0 }
+    }
+}

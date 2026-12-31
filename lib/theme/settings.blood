@@ -50,6 +50,12 @@ pub fn settings() -> Vec<Setting> {
         color("color.removed_ground", "in code: removed ground")
         color("color.added_word", "in code: added word")
         color("color.removed_word", "in code: removed word")
+        color("color.chart1", "in charts: the first row of numbers, and blue")
+        color("color.chart2", "in charts: the second, and orange")
+        color("color.chart3", "in charts: the third, and green")
+        color("color.chart4", "in charts: the fourth, and yellow")
+        color("color.chart5", "in charts: the fifth, and pink")
+        color("color.chart6", "in charts: the sixth")
         number("size.body", 12.0, 32.0, "the text of notes")
         number("size.title", 18.0, 64.0, "the first heading")
         number("size.heading2", 14.0, 48.0, "second headings")
@@ -82,6 +88,8 @@ pub fn settings() -> Vec<Setting> {
         number("layout.note_side", 16.0, 200.0, "the empty space left and right of a note")
         number("motion.time", 0.0, 0.5, "how long movements take, in seconds")
         Setting { name: "layout.sidebar_side", kind: .Words { all: ["left", "right"], many: false }, about: "on which side the sidebar is" }
+        Setting { name: "layout.language", kind: .Words { all: ["english", "bengali"], many: false }, about: "the language of the app itself" }
+        Setting { name: "layout.spelling", kind: .Words { all: ["off", "on"], many: false }, about: "whether wrong words in notes are marked; needs hunspell" }
         Setting { name: "layout.hide", kind: .Words { all: [h.clone() for h in HIDEABLE], many: true }, about: "buttons that are not shown; their keys still work" }
     ]
 }
@@ -139,6 +147,12 @@ pub fn Theme.value(t: Theme, name: str) -> str {
         "color.removed_ground" => hex(t.color.removed_ground)
         "color.added_word" => hex(t.color.added_word)
         "color.removed_word" => hex(t.color.removed_word)
+        "color.chart1" => hex(t.color.series[0])
+        "color.chart2" => hex(t.color.series[1])
+        "color.chart3" => hex(t.color.series[2])
+        "color.chart4" => hex(t.color.series[3])
+        "color.chart5" => hex(t.color.series[4])
+        "color.chart6" => hex(t.color.series[5])
         "size.body" => plain(t.text.body.size)
         "size.title" => plain(t.text.title.size)
         "size.heading2" => plain(t.text.heading2.size)
@@ -171,6 +185,8 @@ pub fn Theme.value(t: Theme, name: str) -> str {
         "layout.note_side" => plain(t.space.side)
         "motion.time" => plain(t.motion.gentle)
         "layout.sidebar_side" => if t.layout.sidebar_right { "right" } else { "left" }
+        "layout.language" => t.layout.language.clone()
+        "layout.spelling" => if t.layout.spelling { "on" } else { "off" }
         "layout.hide" => std.text.join(t.layout.hidden, ", ")
         _ => ""
     }
@@ -201,6 +217,12 @@ priv fn Theme.put_color(mut t: Theme, name: str, c: u32) {
         "color.removed_ground" => { t.color.removed_ground = c }
         "color.added_word" => { t.color.added_word = c }
         "color.removed_word" => { t.color.removed_word = c }
+        "color.chart1" => { t.color.series[0] = c }
+        "color.chart2" => { t.color.series[1] = c }
+        "color.chart3" => { t.color.series[2] = c }
+        "color.chart4" => { t.color.series[3] = c }
+        "color.chart5" => { t.color.series[4] = c }
+        "color.chart6" => { t.color.series[5] = c }
         _ => ()
     }
 }
@@ -269,7 +291,7 @@ priv fn Theme.put(mut t: Theme, c: Change) -> Option<str> {
                 if !words.contains(w) { return .Some("${c.name} knows these words: ${std.text.join(words, ", ")}. It does not know $w.") }
                 if !picked.contains(w) { picked.push(w) }
             }
-            if many { t.layout.hidden = move picked } else if picked.len() == 1 { t.layout.sidebar_right = picked[0] == "right" } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
+            if many { t.layout.hidden = move picked } else if picked.len() == 1 { if c.name == "layout.language" { t.layout.language = picked[0].clone() } else if c.name == "layout.spelling" { t.layout.spelling = picked[0] == "on" } else { t.layout.sidebar_right = picked[0] == "right" } } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
         }
     }
     .None
@@ -303,7 +325,7 @@ pub fn Theme.trouble(t: Theme) -> Option<str> {
     pairs.push(("color.blue", c.blue, "color.ground", c.ground, 3.0))
     pairs.push(("color.selection", c.selection, "color.ground", c.ground, 1.3))
     pairs.push(("color.strong_rule", c.strong_rule, "color.ground", c.ground, 1.5))
-    for i in 0..6 { pairs.push(("The colour ${i + 1} of charts", c.series[i], "color.ground", c.ground, 2.6)) }
+    for i in 0..6 { pairs.push(("color.chart${i + 1}", c.series[i], "color.ground", c.ground, 2.6)) }
     for (a, ink, b, ground, least) in pairs {
         let have = contrast(ink, ground)
         if have < least { return .Some("$a on $b would be hard to see: the contrast is ${plain(have)}, and it must be at least ${plain(least)}.") }
@@ -315,11 +337,28 @@ pub fn Theme.trouble(t: Theme) -> Option<str> {
     .None
 }
 
-/// The look with these changes, or what is wrong with them.
-pub fn with_changes(changes: Vec<Change>) -> Result<Theme, str> {
+/// The name in `look.json` that says which theme lies under the changes, and the two that take its place while the app follows
+/// the light and dark of the desktop.
+pub const THEME: str = "theme"
+pub const LIGHT_THEME: str = "theme.light"
+pub const DARK_THEME: str = "theme.dark"
+
+pub fn Change.names_theme(c: Change) -> bool { c.name == THEME || c.name == LIGHT_THEME || c.name == DARK_THEME }
+
+/// Whether letters are dark on this look.
+pub fn Theme.is_light(t: Theme) -> bool { contrast(t.color.ground, 0x000000) > contrast(t.color.ground, 0xffffff) }
+
+/// A size brings its line height along, so line heights come after sizes.
+priv fn Theme.put_all(mut t: Theme, all: Vec<Change>) -> Option<str> {
+    for sizes in [true, false] { for c in all { if !c.names_theme() && c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Some(why) } } }
+    .None
+}
+
+/// The look with these changes on top of a theme, or what is wrong with them.
+pub fn with_changes(changes: Vec<Change>, base: Vec<Change> = []) -> Result<Theme, str> {
     let t = Theme.dark()
-    // A size brings its line height along, so line heights come after sizes.
-    for sizes in [true, false] { for c in changes { if c.name.starts_with("size.") == sizes && t.put(c) is .Some(why) { return .Err(why) } } }
+    if t.put_all(base) is .Some(why) { return .Err(why) }
+    if t.put_all(changes) is .Some(why) { return .Err(why) }
     if t.trouble() is .Some(why) { .Err(why) } else { .Ok(t) }
 }
 
@@ -346,6 +385,14 @@ pub fn read_changes(text: str) -> Result<Vec<Change>, str> {
         if !end.ends_with("}") { return .Err("The look has something after its last }.") }
         .Ok(out)
     } catch { std.json.Bad { at, .. } => .Err("The look is not valid JSON; line ${1 + text[0..std.num.min(at, text.len())].count("\n")} cannot be read.") }
+}
+
+/// Reads the file of a theme. It holds colours, sizes, space and movement. The layout belongs to the person, not to a theme.
+pub fn read_theme(text: str) -> Result<Vec<Change>, str> {
+    let all = match read_changes(text) { .Ok(l) => l, .Err(why) => return .Err(why) }
+    for c in all { if c.names_theme() || c.name.starts_with("layout.") { return .Err("A theme cannot set ${c.name}.") } }
+    let out = [c.clone() for c in all if !c.value.is_empty()]
+    match with_changes(out) { .Ok(_) => .Ok(out), .Err(why) => .Err(why) }
 }
 
 /// Puts new values into a list of changes. An empty value takes the setting out.

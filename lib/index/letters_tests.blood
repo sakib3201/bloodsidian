@@ -1,0 +1,24 @@
+namespace index
+
+test "large and small, and both ways to write a letter, are the same" {
+    for (a, b) in [("ȘANTIER", "șantier"), ("S\u{326}antier", "șantier"), ("ÜBUNG", "u\u{308}bung"), ("\u{995}\u{9cb}", "\u{995}\u{9c7}\u{9be}"),
+        ("Việt", "vie\u{323}\u{302}t"), ("Việt", "viê\u{323}t"), ("한", "\u{1112}\u{1161}\u{11ab}"), ("ΣΑΣ", "σας"), ("が", "か\u{3099}")] {
+        assert fold(a, .Case) == fold(b, .Case)
+        assert fold(a, .Accents) == fold(b, .Accents)
+    }
+    assert fold("ș", .Case) != fold("s", .Case) && fold("한", .Case) != fold("하", .Case)
+}
+
+test "accents may be left out, but no letters" {
+    assert fold("Șantier în Łódź, Đà Nẵng, café", .Accents) == "santier in lodz, da nang, cafe"
+    // The vowel signs of Bengali are letters.
+    assert fold("কি", .Accents) == "কি" && fold("কি", .Accents) != fold("ক", .Accents)
+    assert fold("≠", .Accents) != fold("=", .Accents)
+}
+
+test "a plain text knows where its letters were" {
+    let p = plain("aS\u{326}b", .Case)
+    assert p.low == "așb" && p.at == [0, 1, 1, 4, 5]
+    assert p.end(3) == 4 && p.end(4) == 5 && p.is_start(1) && !p.is_start(2) && p.is_start(3)
+    assert plain("", .Case) == Plain { low: "", at: [0] }
+}

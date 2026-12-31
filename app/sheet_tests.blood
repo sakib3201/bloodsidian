@@ -1,0 +1,90 @@
+/// Canvases and drawings in the window.
+namespace bloodsidian
+
+priv const MAP: str = "{\"nodes\":[{\"id\":\"a\",\"type\":\"file\",\"file\":\"n.md\",\"x\":0,\"y\":0,\"width\":200,\"height\":200},{\"id\":\"b\",\"type\":\"file\",\"file\":\"used.png\",\"x\":400,\"y\":0,\"width\":200,\"height\":200},{\"id\":\"c\",\"type\":\"file\",\"file\":\"../out.md\",\"x\":0,\"y\":400,\"width\":200,\"height\":200}],\"edges\":[]}"
+
+priv fn sheet_vault() -> State needs { std.sys.Fs, vault.Files } {
+    put("/p/n.md", "# N\n\nbeans\n\n![[Map.canvas]]\n\n[[Map.canvas]]\n")
+    put("/p/Map.canvas", MAP)
+    put("/p/Bad.canvas", "{")
+    put("/p/used.png", "x")
+    put("/p/loose.png", "x")
+    put("/out.md", "secret")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/p", vault.list_all("/p"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn sheet_words(s: State) -> str {
+    let out = ""
+    for x in s.sheet.sheet.drawing.shapes { if x.form is .Label { text, .. } { out.push("$text|") } }
+    out
+}
+
+test "a canvas opens over the notes, leads to them, and is never changed" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = sheet_vault()
+        s.open("Map.canvas", "", false)
+        assert s.run_sheet() && !s.run_sheet() && s.pane.tabs.is_empty() && s.has_panel()
+        assert sheet_words(s).contains("beans") && !sheet_words(s).contains("secret") && s.pictures() == ["used.png"]
+        // The first card is under its own middle, whatever the size.
+        let _ = s.act_on_sheet(.Zoom { x: 100.0, y: 100.0, by: 2.0 })
+        let _ = s.act_on_sheet(.Fit)
+        let h = s.sheet.sheet.links[0].at
+        let (x, y) = (600.0 + (h.x + 50.0 - s.sheet.mid.x) * s.sheet.scale, 400.0 + (h.y + 50.0 - s.sheet.mid.y) * s.sheet.scale)
+        // Pulling moves the canvas and opens nothing.
+        for a in [SheetAct.Down { x, y }, SheetAct.Move { x: x + 40.0, y }, SheetAct.Up { x: x + 40.0, y }] { s.act_on_sheet(a) }
+        assert s.sheet.on
+        for a in [SheetAct.Move { x: x + 40.0, y }, SheetAct.Down { x: x + 40.0, y }, SheetAct.Up { x: x + 40.0, y }] { s.act_on_sheet(a) }
+        assert !s.sheet.on && s.path() == "n.md"
+        let r = vault.read_note("/p", "Map.canvas")
+        assert r is .Ok(t) && t == MAP
+        s.open("Bad.canvas", "", false)
+        let _ = s.run_sheet()
+        assert s.sheet.trouble == "This canvas cannot be read."
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    }
+}
+
+test "a canvas follows its file, shows in a note, and keeps its pictures in use" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let s = sheet_vault()
+        s.open("Map.canvas", "", false)
+        let _ = s.run_sheet()
+        put("/p/Map.canvas", MAP.replace("\"type\":\"file\",\"file\":\"n.md\"", "\"type\":\"text\",\"text\":\"later\""))
+        s.refresh(vault.list_all("/p"))
+        assert s.run_sheet() && sheet_words(s).contains("later")
+        s.act_on_sheet(.Close)
+        put("/p/Map.canvas", MAP)
+        s.open("n.md", "", false)
+        send(mut s, .ScrollNote { dy: 0.0 })
+        assert s.pane.reader.rows.any({ r => r.extra.picture is .Some(_) })
+        let _ = update(mut s, .Offer { what: .Loose }, ui.Cmds.new<Msg>())
+        while s.run_quick() {}
+        let names = [e.0.clone() for e in s.loose_ends()]
+        assert names.contains("loose.png") && !names.contains("used.png") && !names.contains("Map.canvas")
+        // Renaming and moving are for notes.
+        assert s.row_commands("Map.canvas").len() == 1 && s.row_commands("n.md").len() == 3
+    }
+}
+
+priv fn shows_map(s: State) -> bool { s.pane.reader.page.note.blocks.any({ b => b.info == SHEET && b.cells[0].plain.contains("used.png") }) }
+
+test "what is shown inside a note is read again only when files changed" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = sheet_vault()
+        s.open("n.md", "", false)
+        beat(mut s)
+        assert shows_map(s)
+        put("/p/Map.canvas", "{\"nodes\":[]}")
+        ask_for(mut s, .Edit { op: .Begin })
+        ask_for(mut s, .Edit { op: .Type { text: "x" } })
+        assert text_of(s, "n.md").contains("x") && shows_map(s)
+        s.refresh(vault.list_all("/p"))
+        beat(mut s)
+        assert !shows_map(s)
+    }
+}

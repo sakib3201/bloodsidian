@@ -36,12 +36,13 @@ build:
 
 # Run all tests, a few packages at a time
 test:
-    @printf '%s\n' app lib/bridge lib/coderef lib/diff_note lib/draw lib/index lib/motion_steps lib/note lib/repo lib/rich lib/runner lib/save lib/script lib/state lib/theme lib/vault \
+    @printf '%s\n' app lib/bridge lib/bus lib/coderef lib/diff_note lib/draw lib/index lib/motion_steps lib/note lib/query lib/repo lib/rich lib/runner lib/save lib/script lib/spell lib/state lib/theme lib/vault lib/web_page \
         | xargs -P 3 -I{} sh -c 'out=$(blood test {} 2>&1) && echo "{}: $(echo "$out" | tail -1)" || { echo "{}: FAILED"; echo "$out"; exit 1; }'
 
 # Type check and lint everything we wrote, and check that only lib/save writes notes
 check:
     tools/write-places.sh
+    python3 tools/words.py
     blood check app/
     blood check mcp/
     blood lint app/ lib/ mcp/
@@ -70,9 +71,22 @@ try-loop: build
 try-agent: build
     python3 tools/try-agent.py
 
+# Ask the app what the search of KDE would ask, on a bus of its own
+try-search: build
+    tools/try-search.sh
+
+# Let a pretended desktop turn light and dark, on a bus of its own, and see whether the look follows
+try-desktop: build
+    python3 tools/try-desktop.py
+
 # Build a graphics library that reserves less memory (needs Rust, takes minutes)
 light-graphics:
     tools/light-wgpu.sh
+
+# Build the archive, the Flatpak and the RPM that people install, and try them. Nothing is sent anywhere
+package:
+    tools/package.sh
+    tools/try-package.sh
 
 # Time scrolling through a 2,000-block note, without a window
 scroll-measure: build _big-note

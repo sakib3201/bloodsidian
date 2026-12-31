@@ -61,7 +61,7 @@ defer watch.Watch.close(move w)
 let _root: Option<u32> = w.attach("/repo")
 let batch: Vec<watch.Event> = []
 let over: Vec<watch.Overflow> = []
-loop {
+while true {
     let n: u64 = w.next_batch(mut batch, 1000)?
     let _ = w.take_overflow(mut over)
     for e in batch {
@@ -83,7 +83,7 @@ loop {
 ```sh
 blood check pkg/watch/ && blood lint pkg/watch/
 BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 blood test pkg/watch/
-sh pkg/watch/refusals/check.sh path/to/blood  # each fixture must be refused, outside the checkout
+blood-dev ci refusals --suite watch --blood path/to/blood  # each fixture must be refused, outside the checkout
 ```
 
 `refusals/` holds code `blood check` must refuse (unloaded here): reaching the PAL's private

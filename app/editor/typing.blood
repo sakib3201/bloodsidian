@@ -38,6 +38,8 @@ pub enum Op {
     KeepValues { start: u64, values: Vec<script.Setting> }
     /// Replaces the inside of the code block that starts at `start` and says `was`.
     Rewrite { start: u64, was: str, text: str }
+    /// Puts a whole text in place of the note's, as one step for undo.
+    Return { text: str }
     /// Adds a block of its own under the cursor, or at the end.
     AddBlock { text: str }
     /// Takes one of the names on offer.
@@ -46,6 +48,8 @@ pub enum Op {
     NoNames
     Begin
     Leave
+    /// Closes the part that starts at `start`, or those under all headings, once the cursor has left.
+    Fold { start: Option<u64> }
     /// Save at once: Ctrl+S, or the note lost the keyboard.
     Save
 }
@@ -53,7 +57,7 @@ pub enum Op {
 /// Whether it changes the text, and needs to know nothing about where letters are on the screen.
 fn Op.is_writing(op: Op) -> bool {
     match op {
-        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .AddProp { .. } | .DropProp { .. } | .Replace { .. } | .Put { .. } | .KeepValues { .. } | .Rewrite { .. } | .AddBlock { .. } => true
+        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .AddProp { .. } | .DropProp { .. } | .Replace { .. } | .Put { .. } | .KeepValues { .. } | .Rewrite { .. } | .AddBlock { .. } | .Return { .. } => true
         _ => false
     }
 }
@@ -82,12 +86,15 @@ pub struct Press { held: bool = false, x: f32 = 0.0, y: f32 = 0.0, moved: bool =
 fn note_input(s: State, p: Pane, e: ui.InputEvent, gap: f32) -> ui.Reply<Msg> {
     // Until the user has chosen a version, nothing more is typed.
     if s.clash_in(p) is .Some(_) { return .Pass }
+    if e.kind is .Down { button: .Left, .. } && p.reader.arrow_under(e.x, e.y, gap, s.look) is .Some(block) { return .Send(.FoldPart { act: .Part { block } }) }
     match e.kind {
         .Wheel { dy, .. } => .Send(.ScrollNote { dy })
         .Down { button: .Left, clicks } => if s.may_edit { .Send(.Edit { op: .Press { x: e.x - gap, y: e.y, clicks, extend: e.mods.shift } }) } else { .Pass }
+        .Down { button: .Right, .. } => if s.may_edit && s.look.layout.spelling { .Send(.Spell { act: .At { x: e.x - gap, y: e.y } }) } else { .Pass }
         .Move => if p.press.held { .Send(.Edit { op: .Drag { x: e.x - gap, y: e.y } }) } else { .Pass }
         .Up { .. } | .Cancel => if p.press.held { .Send(.Edit { op: .Release }) } else { .Pass }
         .Blur => if s.may_edit { .Send(.Edit { op: .Save }) } else { .Pass }
+        .Composing { text, .. } => if p.editing { .Send(.Compose { text: text.clone() }) } else { .Pass }
         .Text { text } => if p.editing { .Send(.Edit { op: .Type { text: text.clone() } }) } else { .Pass }
         .Key { key, .. } => if p.editing { match key_op(s, key, e.mods) { .Some(op) => .Send(.Edit { op }), .None => .Pass } } else { .Pass }
         _ => .Pass
@@ -149,7 +156,7 @@ fn op_for(key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
 
 fn State.add_op(mut s: State, op: Op) {
     let path = s.path()
-    if s.may_edit && !path.is_empty() { s.ops.push(Wish { right: s.right, path, op: op.clone() }) }
+    if s.may_edit && !path.is_empty() && !is_base(path) { s.ops.push(Wish { right: s.right, path, op: op.clone() }) }
 }
 
 fn State.draft_at(s: State, path: str) -> Option<u64> { s.drafts.find_index() { d => d.path == path } }
@@ -185,14 +192,14 @@ fn State.read_draft(mut s: State, path: str, view: f32) needs { vault.Files } {
             let keep = why is .Missing { .. } && known is .Some(i) && s.drafts[i].is_dirty()
             if keep && known is .Some(i) { let _ = s.drafts[i].hear(.None) } else {
                 s.drafts.retain() { d => d.path != path }
-                s.pane.reader = Reader.say(cannot_show(why))
+                s.pane.reader = Reader.say(cannot_show(why, s.look))
                 return
             }
         }
     }
     let i = s.draft_at(path) ?? return
     let page = make_page(s.drafts[i].note, path, s.lib, .None, mut s.inside)
-    s.pane.reader = if page.note.blocks.is_empty() { Reader.say("This note is empty. Click here to write.") } else { Reader.open(move page, view, s.look) }
+    s.pane.reader = if page.note.blocks.is_empty() { Reader.say(tr(s.look, "This note is empty. Click here to write.")) } else { Reader.open(move page, view, s.look, s.shut.get_cloned(path) ?? []) }
     s.pane.reader.set_props(note.read_props(s.drafts[i].doc.to_str(), s.drafts[i].note.front), PropsShown { open: s.props, may_add: s.may_edit }, s.look, view)
     s.pane.shown.rev = .Some(s.drafts[i].doc.rev())
 }
@@ -215,6 +222,7 @@ fn State.hear_disk(mut s: State) -> bool needs { vault.Files } {
             if s.drafts[i].hear(.Some(src.clone())) is .Newer {
                 let spot = s.pane.reader.spot()
                 s.drafts[i].replace_all(src)
+                s.names.on = false
                 s.show_draft(i, true)
                 s.pane.reader.goal = .Some(spot.find_in(s.pane.reader.prints))
                 return true
@@ -244,13 +252,15 @@ fn State.show_draft(mut s: State, i: u64, always: bool) needs { vault.Files } {
     let view = s.note_view()
     if page.note.blocks.is_empty() {
         let path = s.drafts[i].path.clone()
-        s.pane.reader = Reader.say("This note is empty. Click here to write.")
+        s.pane.reader = Reader.say(tr(s.look, "This note is empty. Click here to write."))
         s.pane.reader.page.path = path
         s.pane.reader.set_props(props, PropsShown { open: s.props, may_add: s.may_edit }, s.look, view)
         return
     }
     s.pane.reader.props = move props
+    let closed = s.pane.reader.shut.len()
     s.pane.reader.change(move page, view, s.look)
+    if s.pane.reader.shut.len() != closed { s.keep_folds() }
 }
 
 /// Does everything that was asked since the last frame, in order.
@@ -280,7 +290,7 @@ priv fn State.run_side(mut s: State, move ops: Vec<(str, Op)>) needs { vault.Fil
         let i: Option<u64> = if s.pane.reader.page.path == path { s.open_draft() } else { .None }
         if i is .Some(at) {
             // Saving, copying and letting go leave the view where it is.
-            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. } || op is .SetProp { .. } || op is .AddProp { .. } || op is .DropProp { .. } || op is .Replace { .. } || op is .KeepValues { .. } || op is .Rewrite { .. }) { follow = true }
+            if !(op is .Save || op is .Copy || op is .Release || op is .Tick { .. } || op is .SetProp { .. } || op is .AddProp { .. } || op is .DropProp { .. } || op is .Replace { .. } || op is .KeepValues { .. } || op is .Rewrite { .. } || op is .Return { .. }) { follow = true }
             s.run_op(at, op)
             done = true
         } else if path == here && s.pane.wanted is .Some(_) { s.ops.push(Wish { right: s.right, path, op }) }
@@ -334,6 +344,7 @@ priv fn State.follow_caret(mut s: State, i: u64) needs { Ruler } {
 
 /// Places the cursor and the chosen text for the next frame.
 fn State.mark_draft(mut s: State) needs { Ruler } {
+    s.mark_spelling()
     if !s.pane.editing || s.pane.reader.rows.is_empty() {
         s.pane.reader.caret = .None
         s.pane.reader.glow = []
@@ -400,7 +411,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         .Type { text } => s.drafts[i].type_text(text)
         .Enter => s.drafts[i].enter()
         .Erase { back, word } => s.drafts[i].erase(back, if word { .Word } else { .Letter })
-        .Indent { back } => s.drafts[i].indent(back)
+        .Indent { back } => { if !s.drafts[i].step_cell(back) { s.drafts[i].indent(back) } }
         .Wrap { sign } => s.drafts[i].wrap(sign)
         .All => {
             let end = s.drafts[i].doc.len()
@@ -434,17 +445,18 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
             let src = s.drafts[i].doc.to_str()
             let front = s.drafts[i].note.front
             let same = note.read_props(src, front).get_cloned(at) is .Some(p) && p.name == name
-            if same && note.drop_prop(src, front, at) is .Some(p) { s.drafts[i].swap(p.from, p.to, p.text) } else { s.notice = "The property $name changed in the meantime, so it was left alone." }
+            if same && note.drop_prop(src, front, at) is .Some(p) { s.drafts[i].swap(p.from, p.to, p.text) } else { s.notice = tr(s.look, "The property {} changed in the meantime, so it was left alone.", ["${name}"]) }
         }
         .Undo => s.drafts[i].undo()
         .Redo => s.drafts[i].redo()
         .Tick { start } => {
             let found = s.drafts[i].note.blocks.find_index() { b => b.start == start && b.marker is .Task { .. } }
-            if found is .Some(b) { s.drafts[i].tick(b) }
+            if found is .Some(b) && s.drafts[i].tick(b, s.today) { s.say_odd_rule() }
         }
-        .SetProp { at, name, text } => { if !s.drafts[i].set_prop(at, name, text) { s.notice = "The property $name changed in the meantime, so it was left alone." } }
-        .KeepValues { start, values } => { if !s.drafts[i].keep_values(start, values) { s.notice = "The values cannot be saved here. A script block in a list or a quote keeps its text as it is." } }
-        .Rewrite { start, was, text } => { if !s.drafts[i].rewrite(start, was, text) { s.notice = "This block cannot be changed here. In a list or a quote it keeps its text as it is." } }
+        .SetProp { at, name, text } => { if !s.drafts[i].set_prop(at, name, text) { s.notice = tr(s.look, "The property {} changed in the meantime, so it was left alone.", ["${name}"]) } }
+        .KeepValues { start, values } => { if !s.drafts[i].keep_values(start, values) { s.notice = tr(s.look, "The values cannot be saved here. A script block in a list or a quote keeps its text as it is.") } }
+        .Rewrite { start, was, text } => { if !s.drafts[i].rewrite(start, was, text) { s.notice = tr(s.look, "This block cannot be changed here. In a list or a quote it keeps its text as it is.") } }
+        .Return { text } => s.drafts[i].return_to(text)
         .AddBlock { text } => {
             let end = s.drafts[i].doc.len()
             s.drafts[i].add_block(s.pane.editing, text)
@@ -472,6 +484,13 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
             s.pane.editing = false
             s.drafts[i].due_ns = 1
         }
+        .Fold { start } => {
+            s.lay_draft(i)
+            match start {
+                .Some(b) => { if s.pane.reader.part_at(b) is .Some(k) { s.fold(.Part { block: k }) } }
+                .None => s.fold(.Close)
+            }
+        }
         .Save => { s.drafts[i].due_ns = 1 }
     }
     if s.drafts[i].doc.rev() != rev {
@@ -487,7 +506,36 @@ priv fn State.go(mut s: State, i: u64, way: Way, extend: bool, word: bool) needs
     let at = s.drafts[i].sel.caret
     match way {
         .Left | .Right => {
-            let back = way is .Left
+            // In text from right to left the arrows move the way they point as well.
+            let (from, end) = note.line_around(s.drafts[i].text(), at)
+            let line = s.drafts[i].text()[from..end].clone()
+            // An empty line goes on as the text above it, or the cursor would turn around there.
+            let (above, words) = (from, line.clone())
+            while words.trim_view().is_empty() && above > s.drafts[i].note.front {
+                let (a, z) = note.line_around(s.drafts[i].text(), above - 1)
+                words = s.drafts[i].text()[a..z].clone()
+                above = a
+            }
+            let rtl = rich.is_rtl(words)
+            if rtl {
+                // Code starts on the left, whatever its letters are.
+                s.lay_draft(i)
+                if s.pane.reader.point_of(above, s.drafts[i].text(), s.pics, s.kind, s.look) is .Some(p) { rtl = s.pane.reader.is_rtl_at(p, s.look) }
+            }
+            let back = (way is .Left) != rtl
+            let steps = !word && (extend || !s.drafts[i].has_selection())
+            if steps && rich.runs_left(line) {
+                // Both directions may stand on one line, so the letters are taken in the order in which they are seen.
+                s.lay_draft(i)
+                let here = s.pane.reader.point_of(at, s.drafts[i].text(), s.pics, s.kind, s.look) ?? return
+                let to = match s.pane.reader.byte_seen_beside(here, at, way is .Right, s.drafts[i].text(), s.pics, s.kind, s.look) {
+                    .Ok(b) => b
+                    .Err(on) => s.drafts[i].over_gap(s.drafts[i].beside(if on { end } else { from }, !on, .Letter), !on)
+                }
+                s.drafts[i].go(to, extend)
+                s.drafts[i].wish_x = .None
+                return
+            }
             // An arrow first gives up the choice, at its near side.
             let to = if s.drafts[i].has_selection() && !extend && !word { if back { s.drafts[i].low() } else { s.drafts[i].high() } } else { s.drafts[i].beside(at, back, if word { .Word } else { .Letter }) }
             s.drafts[i].go(s.drafts[i].over_gap(to, back), extend)

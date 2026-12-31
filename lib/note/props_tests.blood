@@ -85,3 +85,43 @@ test "a property goes with all its lines" {
     assert gone(src, 4) == ""
     assert drop_prop("---\na: 1\n---\nText", 13, 0) == .Some(Patch { from: 0, to: 13, text: "" })
 }
+
+priv fn relisted(src: str, text: str) -> str {
+    match read_props(src, src.len())[0].write(src, text) { .Ok(t) => t, .Err(e) => e }
+}
+
+test "changing one item of a list leaves the others as they are written" {
+    let line = "---\ncodes: [\"007\", 'x', y]\n---\n"
+    assert relisted(line, "007, x, z") == "[\"007\", 'x', z]"
+    assert relisted(line, "008, x, y") == "[\"008\", 'x', y]"
+    assert relisted(line, "x, y") == "['x', y]" && relisted(line, "new, 007, x, y") == "[new, \"007\", 'x', y]"
+    assert relisted("---\ncodes:\n  - \"007\"\n  - x\n---\n", "007, y") == "\n  - \"007\"\n  - y"
+}
+
+test "code within a line does not hide the tags below it" {
+    assert tags_of("```ls``` lists files\n\n#real\n\n```\n#no\n```\n#too\n", 0) == ["real", "too"]
+}
+
+test "names of tags and properties are found where they are written" {
+    let src = "---\nstatus: seed\nlist:\n  - a\n---\n#one `#no` x#no #two/three\n```\n#no\n```\n#12 #\u{9ac}\u{9be}"
+    let front = front_end(src)
+    assert [src[p.0..p.1].clone() for p in tag_places(src, front)] == ["one", "two/three", "\u{9ac}\u{9be}"]
+    let props = read_props(src, front)
+    assert props.len() == 2
+    for p in props {
+        let (a, b) = p.name_place(src) ?? (0, 0)
+        assert src[a..b] == p.name && a > 0
+    }
+    assert is_tag("a/b") && !is_tag("a b") && !is_tag("12") && !is_tag("")
+}
+
+test "items are added to a list, and those that are there stay as they are written" {
+    for (line, want) in [
+        ("tags: [\"a, b\", 'c']", "tags: [\"a, b\", 'c', \"Smith, John\", \"007\"]"), ("tags: []", "tags: [\"Smith, John\", \"007\"]")
+        ("tags:\n  - a, b", "tags:\n  - a, b\n  - Smith, John\n  - \"007\"")
+    ] {
+        let src = "---\n$line\n---\n"
+        let e = read_props(src, src.len())[0].add_items(src, ["Smith, John", "007"], ["Smith, John", "\"007\""]) ?? Patch { from: 0, to: 0, text: "none" }
+        assert "${src[0..e.from]}${e.text}${src[e.to..]}" == "---\n$want\n---\n"
+    }
+}

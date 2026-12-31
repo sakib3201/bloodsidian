@@ -96,7 +96,10 @@ test "old versions are let go, the newest stay" {
     provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
         for i in 0..VERSIONS + 5 { put("/b/n.md/20200101-0000${two(i.to_i64())}-0.md", "$i")? }
         assert Notes.keep("n.md", "now") is .Done
-        assert names("/b/n.md")?.len() == VERSIONS
+        // The clock stands in 1970, so this version is the only one of its hour. Of the others the newest stay.
+        let left: Vec<str> = ["19700101-000000-0.md"]
+        for i in 5..VERSIONS + 5 { left.push("20200101-0000${two(i.to_i64())}-0.md") }
+        assert names("/b/n.md")? == left
     }
 }
 
@@ -158,5 +161,57 @@ test "a picture is made once, in a folder of the vault" {
         for bad in ["../p.png", ".git/p.png", "n.md", "p.sh"] { assert Notes.picture(bad, std.bytes.of_str("x").view_of()) is .Failed { .. } }
         for bad in ["..", "a/../../b", ".git"] { assert Notes.folder(bad) is .Failed { .. } }
         assert read("/v/n.md") == "x"
+    }
+}
+
+test "a folder moves with its notes and their versions, and never onto another" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
+        put("/v/a/n.md", "N")?
+        put("/v/a/deep/m.md", "M")?
+        put("/v/a/pic.png", "P")?
+        put("/v/taken/x.md", "X")?
+        put("/out/secret.md", "S")?
+        std.sys.Fs.symlink("/out", "/v/link")?
+        assert Notes.write("a/deep/m.md", "M", "M2", true) is .Done
+        assert Notes.rename_folder("a", "taken") is .Failed { .. } && Notes.rename_folder("a", "a/b") is .Failed { .. }
+        for bad in ["", "..", "../out", "link", ".git", "n.md", "gone"] { assert Notes.rename_folder(bad, "z") is .Failed { .. } && Notes.trash_folder(bad) is .Failed { .. } }
+        for bad in ["../z", "/z", ".z", "link/z", "no/z"] { assert Notes.rename_folder("a", bad) is .Failed { .. } }
+        assert Notes.rename_folder("a", "taken/b") is .Done
+        assert read("/v/taken/b/deep/m.md") == "M2" && read("/v/taken/b/pic.png") == "P" && !std.sys.Fs.exists("/v/a")?
+        assert (Notes.versions("taken/b/deep/m.md") is .Ok(l)) && !l.is_empty()
+        assert read("/out/secret.md") == "S"
+    }
+}
+
+test "notes of a deleted folder come back to their places" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
+        put("/v/a/n.md", "N")?
+        put("/v/a/deep/m.md", "M")?
+        put("/v/.trash/a/old.md", "old")?
+        put("/v/p.jpg", "P")?
+        assert Notes.trash_folder("a") is .Done && !std.sys.Fs.exists("/v/a")?
+        assert read("/v/.trash/a 2/deep/m.md") == "M" && read("/v/.trash/a/old.md") == "old"
+        let gone = match Notes.gone() { .Ok(l) => l, .Err(_) => [] }
+        for (path, text) in [("a/n.md", "N"), ("a/deep/m.md", "M")] {
+            let i = gone.find_index() { g => g.path == path } ?? 99
+            assert i < gone.len() && Notes.bring_back(gone[i]) is .Done && read("/v/$path") == text
+        }
+        assert Notes.trash_file("p.jpg") is .Done && read("/v/.trash/p.jpg") == "P"
+        for bad in ["a/n.md", "a", "../p.jpg", ".trash/p.jpg", "p.jpg"] { assert Notes.trash_file(bad) is .Failed { .. } }
+    }
+}
+
+test "a web page never replaces a file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/a.html", "mine")?
+        for w in 0..2 {
+            let done = if w == 0 { provide { Notes.ReadOnly } { Notes.web_page("/h/a.html", "new") } } else { provide { Notes.Disk("/v", "/b") } { Notes.web_page("/h/a.html", "new") } }
+            assert done == .Ok("/h/a ${w + 2}.html") && read("/h/a ${w + 2}.html") == "new"
+        }
+        assert read("/h/a.html") == "mine"
+        provide { Notes.ReadOnly } {
+            for bad in ["h/x.html", "/h/x.md", "/h/.html", "/none/x.html", ""] { assert Notes.web_page(bad, "x") is .Err(_) }
+        }
+        assert names("/h")? == ["a 2.html", "a 3.html", "a.html"]
     }
 }

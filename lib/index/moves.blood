@@ -5,21 +5,55 @@ namespace index
 @derive(Eq, Show)
 pub struct Edit { from: u64, to: u64, text: str }
 
-/// A note that moves. `old` knows the files as they were, and `new` as they will be; a file has the same place in both.
-pub struct Move { old: Index, new: Index, from: str, to: str }
+/// A note or a whole folder that moves. `old` knows the files as they were, and `new` as they will be; a file has the same place in
+/// both. With `into`, the first file goes away and its links lead to the second one.
+pub struct Move { old: Index, new: Index, from: str, to: str, folder: bool = false, into: Option<(u64, u64)> = .None }
+
+/// A path that no link can name, for a file that goes away.
+const NOWHERE: str = "\n"
 
 pub fn Move.new(paths: Vec<str>, from: str, to: str) -> Move {
     Move { old: Index.new(paths), new: Index.new([if p == from { to.clone() } else { p.clone() } for p in paths]), from: from.clone(), to: to.clone() }
 }
 
+/// The folder `from` gets the path `to`, with everything in it.
+pub fn Move.folder(paths: Vec<str>, from: str, to: str) -> Move {
+    let m = Move { old: Index.new(paths), new: Index {}, from: from.clone(), to: to.clone(), folder: true }
+    m.new = Index.new([m.place_of(p) for p in paths])
+    m
+}
+
+/// The note `from` becomes a part of the note `into`. Nothing when one of them is not there.
+pub fn Move.merge(paths: Vec<str>, from: str, into: str) -> Option<Move> {
+    let a = paths.find_index() { p => p == from } ?? return .None
+    let b = paths.find_index() { p => p == into } ?? return .None
+    if a == b { return .None }
+    let new = Index.new([if p == from { NOWHERE.clone() } else { p.clone() } for p in paths])
+    .Some(Move { old: Index.new(paths), new: move new, from: from.clone(), to: into.clone(), into: .Some((a, b)) })
+}
+
+/// A part of the note `from` goes to the new note `to`, and its links go along. Links to both notes stay as they are.
+pub fn Move.carry(paths: Vec<str>, from: str, to: str) -> Move {
+    let more = paths.clone()
+    more.push(to.clone())
+    Move { old: Index.new(paths), new: Index.new(more), from: from.clone(), to: to.clone() }
+}
+
 /// Where the file at `path` is after the move.
-pub fn Move.place_of(m: Move, path: str) -> str { if path == m.from { m.to.clone() } else { path.clone() } }
+pub fn Move.place_of(m: Move, path: str) -> str {
+    if m.folder { return if path.starts_with("${m.from}/") { "${m.to}${path[m.from.len()..]}" } else { path.clone() } }
+    if path == m.from { m.to.clone() } else { path.clone() }
+}
 
 /// The file that must be named anew in the link `name`, written in the note that was at `home`. Nothing when the link still
 /// leads to the same file, or led nowhere.
 priv fn Move.lost(m: Move, name: str, home: str) -> Option<u64> {
     let was = m.old.find(name, home) ?? return .None
-    if m.new.find(name, m.place_of(home)) is .Some(now) && now == was { .None } else { .Some(was) }
+    if m.into is .Some((gone, stays)) && was == gone { return .Some(stays) }
+    let here = m.place_of(home)
+    // A way through folders that was right must stay right. This app would still find the file by the end of its path, others would not.
+    if name.contains("/") && m.old.is_way(name, home, was) && !m.new.is_way(name, here, was) { return .Some(was) }
+    if m.new.find(name, here) is .Some(now) && now == was { .None } else { .Some(was) }
 }
 
 /// How many of these links, written in the note that was at `home`, must change.

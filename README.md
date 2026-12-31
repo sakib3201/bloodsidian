@@ -24,13 +24,20 @@ and keeping code in notes alive.
 - Opens an existing Obsidian vault in place, with the same files, links, folders and properties Obsidian sees.
 - Tabs, back and forward history, quick open, a resizable sidebar that one click hides, a section list, two side-by-side panes and
   remembered reading positions.
-- Built for long notes: full-width text, quiet dark theme, fast layout and smooth scrolling.
+- `Ctrl+P` runs any command by a few letters of its name. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
+- `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
+- Bookmarks above the tree (`Ctrl+Shift+K`), closed tabs that come back (`Ctrl+Shift+T`), and tabs by number (`Ctrl+1` to `Ctrl+9`).
+- Built for long notes: full-width text, quiet dark and light themes, fast layout and smooth scrolling.
 - The window is native and GPU-drawn. Nothing is rendered in a browser.
 
 ### Obsidian notes, as they are
 
 - Wikilinks with aliases, heading targets and embeds; standard Markdown links; images; callouts; checkboxes; tables;
   block quotes; code blocks with syntax highlighting.
+- Footnotes, `[^name]` and `^[written in place]`: a small number leads to the text at the end, and `↩` leads back.
+- Private remarks, `%% like this %%` and `<!-- like this -->`, stay in the file and are shown only while you edit there.
+- Tasks can be begun `[/]`, dropped `[-]`, or carry `[>]`, `[!]`, `[?]` and `[*]`. Simple HTML such as `<kbd>`, `<sub>`,
+  `<sup>`, `<u>` and `<mark>` looks as it should.
 - Frontmatter properties at the top of notes. Click a property to edit it — only its value changes, so comments, order
   and quoting stay. "Add a property" adds a row.
 - Daily and weekly notes (`Ctrl+D`, `Ctrl+Shift+D`), templates, and the vault's `.obsidian` settings for folders and
@@ -39,10 +46,29 @@ and keeping code in notes alive.
   links back.
 - The vault's files stay plain Markdown. Other tools, git and Obsidian can change them while the app is open.
 
+### Languages
+
+- Notes can be written in any script: Bengali, Hindi, Arabic, Hebrew, Chinese, Japanese, Thai and many more, also mixed in one line.
+  Arabic and Hebrew run from right to left. The fonts come from your computer (Noto fonts cover nearly everything), and the app says when
+  one is missing.
+- The app itself speaks English and Bengali: `Ctrl+P`, then "Use the app in Bengali".
+
 ### Diagrams, charts and math
 
-- Mermaid `flowchart`, `graph`, `xychart-beta`, `pie` and `quadrantChart` blocks are drawn natively. A node like
+- Mermaid `flowchart`, `graph`, `sequenceDiagram`, `stateDiagram`, `gantt`, `xychart-beta`, `pie` and `quadrantChart` blocks are drawn natively. A node like
   `A[Text]:::key` becomes solid blue. Kinds that cannot be drawn stay as code with one clear line explaining why.
+- A `graph` block draws names as dots with lines between them, in up to 8 coloured groups. Agents can make one too, and test it with `check_graph`:
+
+  ````markdown
+  ```graph
+  title: What feeds what
+  [Soil]
+  Compost -> Raised beds: feeds
+  [Plants]
+  Raised beds -> Beans -- Sweet peas
+  ```
+  ````
+
 - A `chart` block draws the table just above it as a `bar`, `line`, `area`, `points` or `pie` chart. Change a cell and
   the chart follows.
 - `$a^2$` in text and `$$ ... $$` display formulas are typeset in TeX. Prices such as `$5` stay text.
@@ -106,9 +132,57 @@ text("In", years, "years")
 - Saves by itself after a short pause, with `Ctrl+S` to save now. A dot on the tab means something is not saved yet.
 - If another program changed the same note, the app shows both versions and asks before replacing anything. Every
   replaced version goes to `~/.local/state/bloodsidian/backup/`; a deleted note goes to `.trash/` in the vault.
-- Writing is opt-in with `--edit`; without it the app cannot change a note. Writing is new, so try it on a copy with
+- `Ctrl+Shift+Y` shows the older versions of the open note and what changed since each. `Enter` goes back to one, and
+  `Ctrl+Z` takes that back. The newest 40 versions stay, then one of every hour for a month, then one of every day, up to
+  300. They follow a note when it is renamed in the app. `Tab` in the same panel lists deleted notes, and `Enter` puts one
+  back in its folder.
+- From the menu of apps, notes open for writing. In a terminal, writing needs `--edit`; without it the app cannot change a note. To try it on a copy, use
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
+
+### Canvases and drawings
+
+- Obsidian's canvases (`.canvas`) and Excalidraw drawings (`.excalidraw` and `.excalidraw.md`) open from the file list, quick open and links.
+  Drag to move, zoom with the wheel or `+` and `-`, press `0` to see all of it, and click a card to go to its note.
+- `![[Map.canvas]]` shows one inside a note.
+- They can be looked at, not changed by hand. When you rename a note or folder in Bloodsidian, the canvases that show it get the new name.
+
+### Tasks, days and boards
+
+- `Ctrl+J` lists the open tasks of all notes. Type to narrow them down, click a box or press `Ctrl+Enter` to tick one, and `Tab` shows those that are done.
+- Tasks can have dates in the way of Obsidian's Tasks plugin: `📅` due, `⏳` planned, `🛫` start, or `[due:: 2027-01-31]`. The list sorts them into overdue, today, the next 7 days and later.
+- Type `/` behind a space in a task to add a date or a rule. Days can be words such as `tomorrow`, `friday` or `in 3 days`, in English, Bengali, German, Spanish and French.
+- A task with `🔁 every week` leaves the next one above it when you tick it. Bloodsidian writes the day it was done as `✅ 2027-01-31`.
+- `Ctrl+Shift+J` shows a month. Days with a note have a dot; a click opens the note of a day or a week, and `Enter` makes one.
+- `Ctrl+Shift+E` shows a note as a board: headings with `##` are columns, and the list items under them are cards. Pull a card with the mouse or move it
+  with `Ctrl` and the arrows, tick it with `Space`, add one with `Ctrl+N`. The file stays plain Markdown and works with the Kanban plugin of Obsidian.
+
+### Queries and bases
+
+- A ```` ```dataview ```` block shows its answer: `LIST`, `TABLE` and `TASK` with `FROM`, `WHERE`, `SORT`, `GROUP BY`, `FLATTEN` and `LIMIT`. Put the cursor in it to see the question again.
+- Obsidian's Bases (`.base` files, `![[X.base#View]]` and ```` ```base ```` blocks) show their views as tables and lists, one below the other. They can be looked at, not changed.
+- A ```` ```chart ```` block right below a query draws its table.
+- What does not work yet is said in the note, such as `CALENDAR` or `file.ctime`. Not read at all: `dataviewjs`, queries inside a line, and `tasks` blocks. Cards and maps show as tables.
+
+### Comfort while writing
+
+- The small arrow beside a heading or list item closes the part under it, and `Ctrl+.` does the same. The file never changes.
+- `Tab` goes to the next cell of a table and adds a row after the last one. `/` at the start of a line lists what can be inserted.
+- Spell check is off until you choose "Check the spelling" in `Ctrl+P`. It marks wrong words on show, in several languages in one note, with the word
+  lists of the program `hunspell` (`hunspell-en`, `hunspell-bn` and so on). `F7` or a right click offers other words, or keeps yours.
+- `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
+- `Ctrl+P`, then "Save this note as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
+  From a terminal: `bloodsidian FOLDER --note "Name.md" --web-page out.html`.
+- Templates fill in `{{date}}` and `{{title}}`, and also the dates and the title written for the Templater plugin, such as `<% tp.date.now("YYYY-MM-DD", 7) %>`.
+  Its programs are not run.
+
+### Keep the vault tidy
+
+- Right click a note or folder in the tree to make, rename, move or delete it. Or pull it onto another folder with the mouse. All links follow,
+  and `Ctrl+Z` takes a move back. The notes of a deleted folder are under Deleted notes.
+- `Ctrl+Shift+H` replaces words in all notes. It first shows how many places change, and some of the lines. Accents count: `u` never matches `ü`.
+- `Ctrl+P` also gives a tag or a property another name everywhere, merges a note into another, gives the chosen text a note of its own,
+  and lists pictures that no note shows and notes that no note links to. Nothing is thrown away before you say so.
 
 ### Agents in your terminal
 
@@ -122,6 +196,12 @@ text("In", years, "years")
 
 - Colours, sizes and layout live in `~/.config/bloodsidian/look.json` as named settings, and apply as soon as the file
   is saved. `lib/theme/settings.blood` lists every setting.
+- **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
+  puts the old look back. A theme of your own is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, charts, sizes and space, and changes
+  apply as soon as it is saved. Your own sizes and layout stay on top of any theme; colours you changed go, and `Ctrl+Alt+Z` brings them back.
+  "Save this look as a theme" makes such a file from what you see, and "Open the folder of themes" is where you copy one to a friend or put theirs.
+- **Light and dark:** with "Follow the desktop's light and dark" the app has one theme for each and changes with the desktop. Choosing a theme then
+  changes the one you see. This needs a desktop with the usual portal, such as KDE Plasma or GNOME.
 - Unreadable looks and damaged files are refused; the last good look stays. `--plain-look` starts without the file.
 - `Ctrl+Shift+L` lists look changes, `Ctrl+Alt+Z` undoes the last one and `Ctrl+Alt+0` restores the default look.
 - Motion is short, interruptible and can be turned off completely with `Ctrl+Shift+M` or `--no-motion`.
@@ -131,6 +211,7 @@ text("In", years, "years")
 | Key | What it does |
 |---|---|
 | `Ctrl+O` | Open a note by part of its name |
+| `Ctrl+Alt+O` | Open another folder of notes |
 | `Alt+Left`, `Alt+Right` | Back and forward |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` | Next tab, previous tab, close tab |
 | `Ctrl+click` | Open a link or note in a new tab |
@@ -146,15 +227,40 @@ text("In", years, "years")
 | `Ctrl+B`, `Ctrl+I` | Bold, italic |
 | `Ctrl+S`, `Ctrl+H` | Save now; find and replace in the open note |
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
+| `Ctrl+J` | All tasks |
+| `Ctrl+Shift+J` | Calendar |
+| `Ctrl+Shift+E` | The note as a board, or as text |
+| `Ctrl+.` | Close or open the part under a heading |
+| `F11` | Only the note, or everything again |
+| `F7` | Other words for a wrong one, once spell check is on |
+| `Ctrl+Shift+U` | Count the words |
+| `Ctrl+Shift+N` | New folder |
+| `Ctrl+Shift+H` | Replace words in all notes |
+| `Ctrl+Shift+Y` | Older versions of the open note; `Tab` shows deleted notes |
 | `Ctrl+Shift+G` | Git panel: commit ticked files or insert a commit (never pushes) |
 | `F5` | Show a note step by step; arrow keys go on and back |
 | `Ctrl+Shift+M` | Turn all movement off or on |
 | `Ctrl+Shift+L`, `Ctrl+Alt+Z`, `Ctrl+Alt+0` | List look changes, undo the last look change, restore the default look |
 
+## Install on Linux
+
+There is no release yet; `just package` makes these files in `dist/` from the source:
+
+- **Archive:** unpack it and run `./install.sh`. It installs for you alone, without `sudo`, and adds the app to the menu.
+  `./install.sh --remove` takes it away again and leaves your notes alone.
+- **KDE search:** after installing the archive or the RPM, `Alt+Space` and the start menu also find notes by name, in the folder that was open last.
+- **Flatpak:** `flatpak install --user bloodsidian-VERSION.flatpak`. It runs in a sandbox that sees your home folder and has no internet.
+- **RPM** for Fedora: `sudo dnf install ./bloodsidian-VERSION-1.fc45.x86_64.rpm`.
+
+`sha256sum -c SHA256SUMS` in the folder with the download says whether a file is exactly the released one. An archive that was installed
+brings itself up to date with `bloodsidian-update`, or every week with `bloodsidian-update --weekly`; it checks each download the same way.
+
+From the menu the app opens the folder that was open last, and you can write in it. Right click the entry and choose "Open for reading only" to change nothing.
+
 ## Development
 
-Bloodsidian is written in Blood 0.0.22 and uses its native `ui` library. It needs Linux x86-64 (Fedora 45 is the
-tested setup), a Vulkan driver, Blood 0.0.22, Clang 19+ and `just`.
+Bloodsidian is written in Blood 0.0.28 and uses its native `ui` library. It needs Linux x86-64 (Fedora 45 is the
+tested setup), a Vulkan driver, Blood 0.0.28, Clang 19+ and `just`.
 
 See **[docs/developing.md](docs/developing.md)** for the full developer guide: installing Blood and Clang, running
 `just setup`, building and running the app from source, the test and check commands, regenerating the screenshots,
@@ -169,4 +275,5 @@ More docs:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The way footnotes and packed drawings are read comes from
+[Bloodstone](https://github.com/TPAteeq/bloodstone) by TPAteeq, also MIT.

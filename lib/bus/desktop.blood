@@ -1,0 +1,49 @@
+/// Whether the desktop is light or dark, as its portal tells (flatpak.github.io/xdg-desktop-portal, Settings).
+namespace bus
+
+/// A message that nobody asked for.
+pub const SIGNAL: u8 = 4
+
+const PORTAL: str = "org.freedesktop.portal.Desktop"
+const PORTAL_PATH: str = "/org/freedesktop/portal/desktop"
+const SETTINGS: str = "org.freedesktop.portal.Settings"
+const GROUP: str = "org.freedesktop.appearance"
+const KEY: str = "color-scheme"
+
+/// `Unknown` is a desktop that does not answer this question.
+@derive(Copy, Eq, Show)
+pub enum Shade { Light, Dark, Unknown }
+
+/// Connects, asks once, and hears of every change from then on. The answer comes with `Line.next`; `Line.asked` tells which one it is.
+pub fn hear_shade(place: str) -> Option<Line> needs { std.os.Libc, std.sys.Unix } {
+    let line = connect(place)?
+    let p = Packer {}
+    p.text("type='signal',sender='$PORTAL',path='$PORTAL_PATH',interface='$SETTINGS',member='SettingChanged',arg0='$GROUP'")
+    if line.ask_bus("AddMatch", "s", move p.out) is .Some(_) {
+        let q = Packer {}
+        q.text(GROUP)
+        q.text(KEY)
+        if line.send(Message { path: PORTAL_PATH, interface: SETTINGS, member: "Read", to: PORTAL, signature: "ss", body: move q.out }) { return .Some(move line) }
+    }
+    line.leave()
+    .None
+}
+
+/// What a message says about it, or nothing when it is about something else. `asked` is the number of the question.
+pub fn Message.shade(m: Message, asked: u32) -> Option<Shade> {
+    if m.answers == asked && m.kind == FAILED { return .Some(.Unknown) }
+    let r = Reader { bytes: m.body.clone() }
+    if m.kind == SIGNAL {
+        if m.member != "SettingChanged" || m.signature != "ssv" || r.text()? != GROUP || r.text()? != KEY { return .None }
+    } else if m.kind != ANSWER || m.answers != asked || m.signature != "v" { return .None }
+    // The value may lie in several wrappings.
+    for _ in 0..4 {
+        match r.kinds()? {
+            "v" => ()
+            // 0 is a desktop without a wish. The app's own look is dark.
+            "u" => return .Some(if r.number()? == 2 { .Light } else { .Dark })
+            _ => return .Some(.Unknown)
+        }
+    }
+    .Some(.Unknown)
+}

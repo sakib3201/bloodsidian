@@ -1,0 +1,111 @@
+/// Notes in the search of the desktop. KDE starts `bloodsidian --answer-search` when something is typed there, and asks it over D-Bus; after
+/// some quiet minutes it ends by itself. It knows only the names of the notes in the folder that was open last, and changes nothing.
+/// The questions are those of `org.kde.krunner1`.
+namespace bloodsidian
+
+const SEARCH_NAME: str = "io.github.sakib3201.Bloodsidian.Search"
+const APP_ICON: str = "io.github.sakib3201.Bloodsidian"
+
+/// How many notes are offered. The search of the desktop shows other things too.
+const OFFERED: u64 = 8
+/// The list of notes is read again after this long, and the program ends after this long without a question.
+const LIST_OLD_NS: u64 = 15_000_000_000
+const QUIET_MS: u64 = 180_000
+
+/// The notes that fit to what was typed, best first.
+fn names_for(text: str, all: Vec<str>) -> Vec<str> {
+    let clean = text.trim()
+    let long: u64 = 0
+    for i in 0..clean.len() { if clean.is_char_boundary(i) { long += 1 } }
+    // One letter fits nearly every name.
+    if long < 2 { return [] }
+    let q = Quick {}
+    q.search(clean, all, [])
+    if q.hits.len() > OFFERED { q.hits.truncate(OFFERED) }
+    q.hits.clone()
+}
+
+/// The answer to `Match`: for each note its path, name, picture, how well it fits, and its folder.
+fn offer_notes(text: str, found: Vec<str>, folder: str) -> bus.Message {
+    let p = bus.Packer {}
+    let list = p.open(8)
+    for i in 0..found.len() {
+        let title = file_title(found[i])
+        p.align(8)
+        p.text(found[i])
+        p.text(title)
+        p.text(APP_ICON)
+        // 100 is for exactly what was typed.
+        p.number(if alike(title, text.trim()) { 100 } else { 30 })
+        p.float(1.0 - 0.08 * i.to_f64())
+        let more = p.open(8)
+        p.align(8)
+        p.text("subtext")
+        p.kinds("s")
+        let up = std.path.parent(found[i]) ?? ""
+        p.text("$folder${if up.is_empty() { "" } else { "/" }}$up")
+        p.close(more)
+    }
+    p.close(list)
+    bus.Message { kind: bus.ANSWER, signature: "a(sssida{sv})", body: move p.out }
+}
+
+/// What the desktop wants, besides a message to send back.
+@derive(Eq, Show)
+enum Errand { Nothing, Open { path: str } }
+
+/// Answers one call.
+fn answer_search(m: bus.Message, all: Vec<str>, folder: str) -> (bus.Message, Errand) {
+    let texts = m.texts()
+    match m.member {
+        "Match" if texts.len() == 1 => (offer_notes(texts[0], names_for(texts[0], all), folder), .Nothing)
+        "Actions" => {
+            let p = bus.Packer {}
+            let list = p.open(8)
+            p.close(list)
+            (bus.Message { kind: bus.ANSWER, signature: "a(sss)", body: move p.out }, .Nothing)
+        }
+        // Only what is in the list can be opened, whatever a program on the bus asks for.
+        "Run" if texts.len() == 2 => (bus.Message { kind: bus.ANSWER }, if all.contains(texts[0]) { .Open { path: texts[0].clone() } } else { .Nothing })
+        "Teardown" | "SetActivationToken" | "Ping" => (bus.Message { kind: bus.ANSWER }, .Nothing)
+        _ => (bus.Message { kind: bus.FAILED, error: "org.freedesktop.DBus.Error.UnknownMethod" }, .Nothing)
+    }
+}
+
+/// Everything that can be opened.
+fn openable(all: vault.Listing) -> Vec<str> { [e.path.clone() for e in all.entries if !(e.kind is .Folder)] }
+
+/// Shows a note in the window that is open, if it has this folder, or in a new one.
+priv fn show_note(root: str, path: str) needs { std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Clock, std.os.Libc, vault.Files } {
+    if bridge.place() is .Some(place) {
+        if bridge.ask(place, "show", "{\"root\":${std.json.encode(root)},\"path\":${std.json.encode(path)}}", 3000) is .Ok(_) { return }
+    }
+    open_window(root, path)
+}
+
+/// Answers the desktop until it is quiet. False when that was not possible.
+fn serve_search() -> bool needs { std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, vault.Files } {
+    let place = bus.place_in(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? return false) ?? return false
+    let line = bus.join(place, SEARCH_NAME) ?? return false
+    let (root, all, since) = ("", Vec.new<str>(), 0u64)
+    loop {
+        let news = line.next(QUIET_MS)
+        let .Some(m) = news.message else { break }
+        if m.kind != bus.CALL { continue }
+        let now = std.sys.Clock.now()
+        if since == 0 || now - since > LIST_OLD_NS {
+            // Another folder may have been opened in the meantime.
+            root = last_folder()
+            all = openable(vault.list_all(root))
+            since = now
+        }
+        let (said, want) = answer_search(m, all, std.path.file_name(root) ?? root)
+        let said = said
+        said.answers = m.serial
+        said.to = m.from.clone()
+        if !m.quiet && !line.send(move said) { break }
+        if want is .Open { path } { show_note(root, path) }
+    }
+    line.leave()
+    true
+}

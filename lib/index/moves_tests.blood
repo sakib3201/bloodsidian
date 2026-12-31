@@ -53,3 +53,48 @@ test "whatever moves, every link leads to the same file as before" {
         }
     }
 }
+
+test "a folder that moves takes its links along" {
+    let m = Move.folder(all(), "a", "z/new")
+    assert m.place_of("a/Plan.md") == "z/new/Plan.md" && m.place_of("ab.md") == "ab.md" && m.place_of("Home.md") == "Home.md"
+    let text = "[[a/Plan]] [[Plan]] [p](a/Plan.md#x) [[b/Notes]]"
+    assert apply(text, m.edits("Home.md", text)) == "[[Plan]] [[Plan]] [p](z/new/Plan.md#x) [[b/Notes]]"
+    // Notes that move together still find each other, and what stayed behind.
+    let inside = "[s](Side.md) ![m](../pics/map.png) [[Home]]"
+    assert apply(inside, m.edits("a/Plan.md", inside)) == "[s](Side.md) ![m](../../pics/map.png) [[Home]]"
+}
+
+test "links to a merged note lead to the one it became a part of" {
+    let m = Move.merge(all(), "a/Plan.md", "Home.md") ?? return
+    let text = "[[Plan#Part|the plan]] [[Side]] [p](Plan.md) ![m](../pics/map.png)"
+    assert apply(text, m.edits("a/Side.md", text)) == "[[Home#Part|the plan]] [[Side]] [p](../Home.md) ![m](../pics/map.png)"
+    // Its own text now stands in the other folder.
+    assert apply(text, m.edits("a/Plan.md", text)) == "[[Home#Part|the plan]] [[Side]] [p](Home.md) ![m](pics/map.png)"
+    assert Move.merge(all(), "a/Plan.md", "a/Plan.md") is .None && Move.merge(all(), "no.md", "Home.md") is .None
+}
+
+test "text that goes to a new note keeps its links" {
+    let text = "![m](../pics/map.png) [[Notes]]"
+    assert apply(text, Move.carry(all(), "a/Plan.md", "b/New.md").edits("a/Plan.md", text)) == "![m](../pics/map.png) [[a/Notes]]"
+}
+
+test "a canvas follows a note to its new name, and nothing else in it changes" {
+    let m = Move.new(all(), "a/Plan.md", "a/New \"big\" কথা.md")
+    let src = "{\n\t\"nodes\":[\n\t\t{\"id\":\"1\",\"type\":\"file\",\"file\":\"a/Plan.md\",\"subpath\":\"#Top\"},\n\t\t{\"id\" : \"2\", \"text\" : \"file: a\\/Plan.md\\n\\u00fc \\ud83d\\ude00 [[Plan|\\\"x\\\"]] [[Side]]\"},\n\t\t{\"file\":\"a\\/Plan.md\",\"label\":\"a/Plan.md\"}, {\"file\":\"b/Plan.md\"}\n\t],\"edges\":[]}"
+    let e = m.canvas_edits("Board.canvas", src)
+    let now = apply(src, e)
+    let name = "a/New \\\"big\\\" কথা.md"
+    assert e.len() == 3
+    assert now == "{\n\t\"nodes\":[\n\t\t{\"id\":\"1\",\"type\":\"file\",\"file\":\"$name\",\"subpath\":\"#Top\"},\n\t\t{\"id\" : \"2\", \"text\" : \"file: a\\/Plan.md\\n\\u00fc \\ud83d\\ude00 [[New \\\"big\\\" কথা|\\\"x\\\"]] [[Side]]\"},\n\t\t{\"file\":\"$name\",\"label\":\"a/Plan.md\"}, {\"file\":\"b/Plan.md\"}\n\t],\"edges\":[]}"
+    assert apply(now, back(src, e)) == src
+}
+
+priv fn moved_canvas(m: Move, src: str) -> str { apply(src, m.canvas_edits("a/B.canvas", src)) }
+
+test "a canvas follows a folder and a merged note, and one that is broken is left alone" {
+    let src = "{\"nodes\":[{\"file\":\"a/Plan.md\"},{\"background\":\"pics/map.png\"}]}"
+    assert moved_canvas(Move.folder(all(), "pics", "img"), src) == "{\"nodes\":[{\"file\":\"a/Plan.md\"},{\"background\":\"img/map.png\"}]}"
+    assert moved_canvas(Move.merge(all(), "a/Plan.md", "Home.md") ?? Move.new(all(), "x", "y"), src) == "{\"nodes\":[{\"file\":\"Home.md\"},{\"background\":\"pics/map.png\"}]}"
+    let m = Move.new(all(), "a/Plan.md", "b.md")
+    for bad in ["{\"file\":\"a/Plan.md\", \"x", "{\"file\":\"a/Plan.md\", \"x\\q\"}", "\"\\ud83d\""] { assert m.canvas_edits("B.canvas", bad).is_empty() }
+}

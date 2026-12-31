@@ -10,12 +10,18 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Quote of the week.md` | nested quote |
 | `Properties.md` | text, a date, yes and no, lists and a nested property with a comment |
 | `Every block.md` | every standard Markdown block |
+| `Small things.md` | footnotes, private remarks, simple HTML and the signs of tasks |
+| `Tasks with dates.md` | tasks with due, planned and start dates, rules for repeating, and fields in brackets |
+| `Queries.md`, `Shelf/` | Dataview blocks, a chart from one, bases in a file and in the note, a question with a mistake; the folder has the notes they ask about |
+| `Garden map.canvas` | a canvas: a group, text with tasks and Bengali, a note, a picture, an address, arrows with words |
+| `Pond.excalidraw`, `Watering.excalidraw.md` | drawings with every kind of shape; the second is packed in a note and has a picture |
+| `Garden board.md` | a board as the Kanban plugin writes it: cards below cards, a column that ticks, an archive |
 | `Callouts.md` | callout types, folding, nesting |
 | `Embeds.md` | embedded notes, sections, images, sizes |
 | `Embeds itself.md` | must stop at one level |
 | `Embed loop A.md` | two notes that embed each other, with B |
 | `Code.md` | Go, PHP, Blood, unknown language, diff, nested and unclosed fences |
-| `Diagrams.md` | flowcharts, pie, bars and lines, a quadrant chart, and two diagrams that cannot be drawn |
+| `Diagrams.md` | flowcharts, pie, bars and lines, a quadrant chart, a sequence, states, a plan, a graph, and two diagrams that cannot be drawn |
 | `Charts.md` | charts from the table above them, a missing value, a column that does not exist |
 | `Math.md` | formulas in text, in a table and on their own, next to prices; two that are not finished |
 | `Frontmatter only.md` | no body |
@@ -33,6 +39,7 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Runnable code.md` | blocks that can run, one without an end, one with an error, one that cannot run |
 | `Steps.md` | shown step by step; a flowchart, a change and a drawing that play |
 | `Emoji 🌱 in name.md` | joined emoji, also in the file name |
+| `Many languages.md` | many scripts, from right to left, mixed lines, breaks without spaces |
 | `Other scripts.md` | must not crash |
 | `Very long line.md` | 3,000 words in one line, then 5,000 letters without a space |
 | `Deep nesting.md` | 30 list levels, 40 quote levels |

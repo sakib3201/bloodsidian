@@ -1,0 +1,59 @@
+/// Choosing the folder with the notes.
+namespace bloodsidian
+
+priv fn at_home() -> State needs { std.sys.Fs, vault.Files } {
+    put("/home/me/Notes/One.md", "One")
+    put("/home/me/Notes/Inner/Two.md", "Two")
+    put("/home/me/Documents/বাগান/Three.md", "Three")
+    put("/home/me/.secret/Four.md", "Four")
+    put("/srv/Shared/Five.md", "Five")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("", vault.list_all(""), move kind, 1200.0, 800.0)
+    s.places.home = "/home/me"
+    s.places.seen = ["/srv/Shared", "/gone"]
+    s
+}
+
+priv fn does(mut s: State, move msg: Msg) needs { vault.Files } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    let _ = s.run_quick()
+}
+
+test "folders that were open come first, and paths can be typed" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        let s = at_home()
+        assert s.lib.notes == 0 && s.pane.reader.props.is_empty()
+        does(mut s, .Offer { what: .Folders })
+        assert s.quick.hits == ["/srv/Shared", "/home/me/Documents", "/home/me/Notes", "/home/me/Documents/বাগান"]
+        does(mut s, .QuickType { text: "বাগ" })
+        assert s.quick.hits == ["/home/me/Documents/বাগান"]
+        does(mut s, .QuickType { text: "~/no" })
+        assert s.quick.hits == ["/home/me/Notes"]
+        does(mut s, .QuickInto)
+        assert s.quick.text == "~/Notes/" && s.quick.hits == ["/home/me/Notes", "/home/me/Notes/Inner"]
+        does(mut s, .QuickType { text: "~/.s" })
+        assert s.quick.hits == ["/home/me/.secret"]
+        does(mut s, .QuickType { text: "/nowhere/at/all" })
+        assert s.quick.hits.is_empty()
+    }
+}
+
+test "a folder opens only when it is on show and all notes are saved" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        let s = at_home()
+        does(mut s, .Offer { what: .Folders })
+        // Typed and entered before the list could be read: nothing may open.
+        let _ = update(mut s, .QuickType { text: "~/Notes" }, ui.Cmds.new<Msg>())
+        let _ = update(mut s, .QuickEnter, ui.Cmds.new<Msg>())
+        assert s.places.next.is_empty() && s.quick.on
+        let _ = s.run_quick()
+        s.drafts.push(Draft { trouble: "the disk is full", ..Draft.new("a.md", "") })
+        does(mut s, .QuickEnter)
+        assert s.places.next.is_empty() && !s.notice.is_empty()
+        s.drafts.clear()
+        does(mut s, .Offer { what: .Folders })
+        does(mut s, .QuickType { text: "~/Notes" })
+        does(mut s, .QuickEnter)
+        assert s.places.next == "/home/me/Notes"
+    }
+}

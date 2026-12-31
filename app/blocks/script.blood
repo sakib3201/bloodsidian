@@ -283,8 +283,8 @@ fn lay_panel(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, loo
                 }
             }
         }
-        out.said = if !l.trouble.is_empty() { l.trouble.clone() } else if !l.ran { "Running…" } else if l.parts.is_empty() { "This script shows nothing yet." } else { "" }
-    } else { out.said = "Running…" }
+        out.said = if !l.trouble.is_empty() { l.trouble.clone() } else if !l.ran { tr(look, "Running…") } else if l.parts.is_empty() { tr(look, "This script shows nothing yet.") } else { "" }
+    } else { out.said = tr(look, "Running…") }
     if !out.said.is_empty() {
         if !out.items.is_empty() { y += look.space.block * 0.7 }
         let q = place(note.Text { plain: out.said.clone() }, why_setting(look), room, kind)
@@ -433,7 +433,7 @@ priv fn draw_push(key: str, label: str, at: ui.Rect, chosen: bool, look: theme.T
     let size = theme.TextSize { size: look.text.control.size, line: at.h }
     v.stack(key, around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
-            let _ = v.paint_text(label, mark_to(4.0, at.w - 8.0, size, rgb(if chosen { c.on_blue } else { c.text }), .Body, .Center))
+            write_line(mut v, label, mark_to(4.0, at.w - 8.0, size, rgb(if chosen { c.on_blue } else { c.text }), .Body, .Center))
             v.on_click(move msg)
         }
     }
@@ -498,12 +498,12 @@ fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pa
         }
         if !name.is_empty() {
             let mark = mark_at(ink.x, from - 10.0, size, rgb(c.text), .Body)
-            let _ = v.paint_text(s.kind.kit.cut(name, size.size, .Body, from - 12.0), ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+            write_line(mut v, s.kind.kit.cut(name, size.size, .Body, from - 12.0), ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
         }
         if !said.is_empty() {
             let track = std.num.min(look.space.track, room - from - 90.0)
             let mark = mark_at(ink.x + from + track + 14.0, room - from - track - 14.0, size, rgb(c.muted), .Body)
-            let _ = v.paint_text(said, ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
+            write_line(mut v, said, ui.PaintText { at: ui.Rect { y: y + mark.at.y, ..mark.at }, ..mark })
         }
     }
     for i in 0..p.items.len() {
@@ -541,7 +541,7 @@ fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pa
             }
             .Toggle { on, .. } => {
                 let w: f32 = 44.0
-                draw_push("t$i", if on { "On" } else { "Off" }, ui.Rect { x, y: y + 3.0, w, h: it.h - 6.0 }, on, look, mut v, .Control { row, item: i, at: 0 })
+                draw_push("t$i", if on { tr(look, "On") } else { tr(look, "Off") }, ui.Rect { x, y: y + 3.0, w, h: it.h - 6.0 }, on, look, mut v, .Control { row, item: i, at: 0 })
             }
             .Button { name, .. } => {
                 let w = std.num.min(s.kind.kit.width(name, size.size, .Body) + 32.0, room)
@@ -557,7 +557,7 @@ fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pa
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
         v.stack("keep", around(spot)) { mut v =>
             v.stack("on", within(spot, style)) { mut v =>
-                let _ = v.paint_text("Save as default", mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: spot.h }, rgb(c.muted), .Body, .Center))
+                write_line(mut v, tr(look, "Save as default"), mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: spot.h }, rgb(c.muted), .Body, .Center))
                 v.on_click(.KeepValues { row })
             }
         }

@@ -2,8 +2,9 @@
 namespace index
 
 /// A note as the search sees it. `low` is its text with small letters, and `caps` tells which letters were large: the
-/// distance from each one to the next, where 255 means 255 further and none there. So a note is kept only once.
-pub struct Doc { path: str, low: str, caps: Vec<u8>, low_path: str, tags: Vec<str>, links: Vec<str> = [] }
+/// distance from each one to the next, where 255 means 255 further and none there. So a note is kept only once. Only when
+/// other letters were changed too, `raw` has the text as it is written, and `caps` is empty. Lines are the same in both.
+pub struct Doc { path: str, low: str, caps: Vec<u8>, raw: str = "", low_path: str, tags: Vec<str>, links: Vec<str> = [], aliases: Vec<str> = [], written: Vec<str> = [], rev: u64 = 0 }
 
 /// `rev` grows whenever something in it changes.
 pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
@@ -12,13 +13,15 @@ pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
 @derive(Eq, Show)
 pub struct Query { words: Vec<str> = [], paths: Vec<str> = [], tags: Vec<str> = [] }
 
-/// A line with a match. `at` is where the first match starts in the file; `marks` are places in `text`.
+/// A line with a match. `at` is where the first match starts in the file; `marks` are places in `text`. Of a task, `at` is the place of its
+/// sign, and `sign` says what stands there; `day` is when it is due.
 @derive(Eq, Show)
-pub struct HitLine { at: u64, line: u64, text: str, marks: Vec<(u64, u64)> }
+pub struct HitLine { at: u64, line: u64, text: str, marks: Vec<(u64, u64)>, sign: u8 = 0, day: Option<i64> = .None }
 
-/// A note that matches. `total` counts its matches, up to `COUNT_MAX`.
+/// A note that matches. `total` counts its matches, up to `COUNT_MAX`. `span` is the time its tasks are due in: 0 is over, 1 today, 2 the next
+/// seven days, 3 later, and 4 has no day.
 @derive(Eq, Show)
-pub struct Hit { path: str, lines: Vec<HitLine>, total: u64, named: bool }
+pub struct Hit { path: str, lines: Vec<HitLine>, total: u64, named: bool, span: u64 = 4 }
 
 pub const COUNT_MAX: u64 = 100
 /// How many lines of one note are shown, and how many notes.
@@ -32,7 +35,7 @@ pub fn Query.is_empty(q: Query) -> bool { q.words.is_empty() && q.paths.is_empty
 /// Reads `two words "exact words" path:folder tag:name`.
 pub fn read_query(text: str) -> Query {
     let q = Query {}
-    let low = std.text.ascii_lower_str(text)
+    let low = fold(text, .Accents)
     let i: u64 = 0
     while i < low.len() {
         if low.byte(i) <= 32 {
@@ -58,7 +61,10 @@ pub fn read_query(text: str) -> Query {
 }
 
 priv fn read_doc(path: str, text: str, tags: Vec<str>) -> Doc {
-    Doc { path: path.clone(), low: std.text.ascii_lower_str(text), caps: caps_of(text), low_path: std.text.ascii_lower_str(path), tags: [std.text.lower(t) for t in tags], links: links_in(text) }
+    let low = fold(text, .Accents)
+    let same = std.text.is_ascii(text) || low == std.text.ascii_lower_str(text)
+    let (caps, raw): (Vec<u8>, str) = if same { (caps_of(text), "") } else { ([], text.clone()) }
+    Doc { path: path.clone(), low, caps, raw, low_path: fold(path, .Accents), tags: [fold(t, .Accents) for t in tags], links: links_in(text), written: tags.clone() }
 }
 
 priv fn caps_of(text: [u8]) -> Vec<u8> {
@@ -93,18 +99,23 @@ fn Doc.part(d: Doc, from: u64, to: u64) -> str {
 }
 
 /// The whole text, as it is written in the note.
-pub fn Doc.text(d: Doc) -> str { d.part(0, d.low.len()) }
+pub fn Doc.text(d: Doc) -> str { if d.raw.is_empty() { d.part(0, d.low.len()) } else { d.raw.clone() } }
 
 /// Puts a note in that is not there yet.
-pub fn Books.add(mut l: Books, path: str, text: str, tags: Vec<str>) {
+pub fn Books.add(mut l: Books, path: str, text: str, tags: Vec<str>, aliases: Vec<str> = []) {
     l.rev += 1
-    l.docs.push(read_doc(path, text, tags))
+    let doc = read_doc(path, text, tags)
+    doc.aliases = aliases.clone()
+    doc.rev = l.rev
+    l.docs.push(move doc)
 }
 
 /// Puts a note in, or replaces it.
-pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
+pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>, aliases: Vec<str> = []) {
     let doc = read_doc(path, text, tags)
+    doc.aliases = aliases.clone()
     l.rev += 1
+    doc.rev = l.rev
     let known = l.docs.find_index() { d => d.path == path }
     if known is .Some(i) { l.docs[i] = move doc } else { l.docs.push(move doc) }
 }
@@ -112,6 +123,7 @@ pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>) {
 /// Whether the note at `path` has this text here. Nothing when the note is not known.
 pub fn Books.has(l: Books, path: str, text: str) -> Option<bool> {
     let i = l.docs.find_index() { d => d.path == path } ?? return .None
+    if !l.docs[i].raw.is_empty() { return .Some(l.docs[i].raw == text) }
     .Some(l.docs[i].low.len() == text.len() && l.docs[i].text() == text)
 }
 
@@ -147,30 +159,45 @@ priv fn has_tag(d: Doc, want: str) -> bool {
     false
 }
 
-/// The part of the line around `at` that is shown, with every word marked in it.
+/// Line `n` as it is written, counted from 0, and where it starts.
+priv fn Doc.line(d: Doc, n: u64) -> (str, u64) {
+    let from: u64 = 0
+    for _ in 0..n { from = (d.raw.find_byte_from(from, |c: u8| c == '\n') ?? d.raw.len() - 1) + 1 }
+    let to = d.raw.find_byte_from(from, |c: u8| c == '\n') ?? d.raw.len()
+    (d.raw[from..to].clone(), from)
+}
+
+/// The part of the line around byte `at` of `low` that is shown, with every word marked in it.
 priv fn line_at(d: Doc, at: u64, q: Query) -> HitLine {
-    let from = at
-    while from > 0 && d.low.byte(from - 1) != '\n' { from -= 1 }
-    let to = at
-    while to < d.low.len() && d.low.byte(to) != '\n' { to += 1 }
-    let number: u64 = 1 + d.low[0..from].count("\n")
-    while from < at && d.low.byte(from) <= 32 { from += 1 }
-    let (cut_front, cut_end) = (at - from > WIDTH / 2, to - from > WIDTH)
+    let start = at
+    while start > 0 && d.low.byte(start - 1) != '\n' { start -= 1 }
+    let stop = at
+    while stop < d.low.len() && d.low.byte(stop) != '\n' { stop += 1 }
+    let above = d.low[0..start].count("\n")
+    let (line, begins) = if d.raw.is_empty() { (d.part(start, stop), start) } else { d.line(above) }
+    // From here on places are those in the line as it is written.
+    let p = plain(line, .Accents)
+    let hit = p.at[at - start]
+    let (from, to) = (0u64, line.len())
+    while from < hit && line.byte(from) <= 32 { from += 1 }
+    let (cut_front, cut_end) = (hit - from > WIDTH / 2, to - from > WIDTH)
     if cut_front {
-        from = at - WIDTH / 3
-        while !d.low.is_char_boundary(from) { from += 1 }
+        from = hit - WIDTH / 3
+        while !line.is_char_boundary(from) { from += 1 }
     }
     if to - from > WIDTH {
         to = from + WIDTH
-        while !d.low.is_char_boundary(to) { to -= 1 }
+        while !line.is_char_boundary(to) { to -= 1 }
     }
     let lead: str = if cut_front { "…" } else { "" }
     let marks: Vec<(u64, u64)> = []
     for w in q.words {
-        let i = from
-        while next_match(d.low, w, i) is .Some(m) && m + w.len() <= to {
-            marks.push((m - from + lead.len(), m - from + w.len() + lead.len()))
+        let i: u64 = 0
+        while next_match(p.low, w, i) is .Some(m) {
             i = m + w.len()
+            let (a, b) = (p.at[m], p.end(i))
+            if b > to { break }
+            if a >= from { marks.push((a - from + lead.len(), b - from + lead.len())) }
         }
     }
     marks.sort()
@@ -180,10 +207,9 @@ priv fn line_at(d: Doc, at: u64, q: Query) -> HitLine {
             clean[clean.len() - 1].1 = std.num.max(clean[clean.len() - 1].1, m.1)
         } else { clean.push(m) }
     }
-    let shown = d.part(from, to)
+    let shown = line[from..to].clone()
     if shown.contains("\t") || shown.contains("\r") { shown = shown.replace("\t", " ").replace("\r", " ") }
-    let more = cut_end && to < d.low.len() && d.low.byte(to) != '\n'
-    HitLine { at, line: number, text: "$lead$shown${if more { "…" } else { "" }}", marks: clean }
+    HitLine { at: begins + hit, line: above + 1, text: "$lead$shown${if cut_end && to < line.len() { "…" } else { "" }}", marks: clean }
 }
 
 /// Whether `q` matches the note: if so, how often, and whether all words are in its name.

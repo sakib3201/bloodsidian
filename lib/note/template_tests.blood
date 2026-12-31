@@ -27,3 +27,21 @@ test "only known places of a template are filled" {
     assert fill_template("{{other}} {{ open {{title}}", f) == "{{other}} {{ open {{title}}" || fill_template("{{other}}", f) == "{{other}}"
     assert fill_template("a {{", f) == "a {{" && fill_template("", f) == ""
 }
+
+test "dates know every sign that names of notes use" {
+    // 2026-12-30 at midnight was a Wednesday.
+    let t = day(2026, 363)
+    assert date_text(t, "MMMM Do, YYYY") == "December 30th, 2026" && date_text(t, "YYYY-[Q]Q") == "2026-Q4"
+    assert date_text(t, "dd d E") == "We 3 3" && date_text(t, "h:mm a") == "12:00 am" && date_text(t, "DDDD DDD") == "364 364"
+    assert date_text(day(2026, 0), "Do Mo Qo DDDD") == "1st 1st 1st 001"
+    for (n, want) in [(1i64, "2nd"), (2, "3rd"), (3, "4th"), (10, "11th"), (12, "13th"), (20, "21st")] { assert date_text(day(2026, n), "Do") == want }
+}
+
+test "dates written for Templater are filled in, and nothing else of it" {
+    // 2026-12-30 was a Wednesday.
+    let f = Filling { title: "Plan", seconds: day(2026, 363) + 3600 }
+    assert fill_template("<% tp.file.title %> <%tp.date.now()%> <% tp.date.now('DD.MM.YYYY', 7) %> <% tp.date.now(\"D, MMM\", -30) %>", f) == "Plan 2026-12-30 06.01.2027 30, Nov"
+    assert fill_template("<% tp.date.tomorrow('DD') %>/<% tp.date.yesterday() %>/<% tp.date.weekday(\"dddd DD\", 1) %>", f) == "31/2026-12-29/Monday 28"
+    assert fill_template("a\n<%- tp.file.cursor() -%>\nb <% tp.file.creation_date() %>", f) == "ab 2026-12-30 01:00"
+    for left in ["<%* let x = 1 %>", "<% tp.system.prompt('Name') %>", "<% tp.date.now('YYYY', 'P1M') %>", "<% tp.date.now(", "<% tp.date.now('a' + 'b') %>"] { assert fill_template(left, f) == left }
+}

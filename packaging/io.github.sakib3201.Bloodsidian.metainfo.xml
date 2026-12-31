@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sakib3201.Bloodsidian</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Bloodsidian</name>
+  <summary>A light app for a folder of Markdown notes</summary>
+  <description>
+    <p>Bloodsidian opens a folder of plain Markdown files, such as an Obsidian vault. Your notes stay ordinary files that every other program can read.</p>
+    <ul>
+      <li>Search, links, tags and a graph of all notes</li>
+      <li>Diagrams, charts, formulas and code changes, drawn in the note</li>
+      <li>Every script, also from right to left</li>
+      <li>Older versions of a note, and deleted notes that come back</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.sakib3201.Bloodsidian.desktop</launchable>
+  <url type="homepage">https://bloodsidian.pages.dev/</url>
+  <url type="vcs-browser">https://github.com/sakib3201/bloodsidian</url>
+  <url type="bugtracker">https://github.com/sakib3201/bloodsidian/issues</url>
+  <developer id="io.github.sakib3201"><name>Sakib</name></developer>
+  <screenshots>
+    <screenshot type="default"><image>https://raw.githubusercontent.com/sakib3201/bloodsidian/main/docs/images/reports.png</image></screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

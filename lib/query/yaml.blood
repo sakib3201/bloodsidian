@@ -1,0 +1,203 @@
+/// Reads the part of YAML that Bases and properties are written in: maps, lists, and plain, quoted and folded texts.
+namespace query
+
+priv struct Line { indent: u64, text: str, number: u64 }
+
+priv struct Yaml { lines: Vec<Line>, at: u64 = 0, plain: bool }
+
+/// The text without a remark at its end.
+priv fn without_remark(t: str) -> str {
+    let quote: u8 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if quote != 0 { if c == quote && !(c == '"' && t.byte(i - 1) == '\\') { quote = 0 }; continue }
+        if (c == '"' || c == '\'') && (i == 0 || t.byte(i - 1) == ' ' || t.byte(i - 1) == '[' || t.byte(i - 1) == ',' || t.byte(i - 1) == '{') { quote = c }
+        if c == '#' && (i == 0 || t.byte(i - 1) == ' ') { return t[0..i].trim_end_view().to_owned() }
+    }
+    t.trim_end_view().to_owned()
+}
+
+/// Reads all of `src`. Values keep their meaning, such as numbers, days and links.
+pub fn read_yaml(src: str) -> Result<Val, Oops> { read_lines(src, false) }
+
+/// The same, but every value stays a text.
+fn read_plain_yaml(src: str) -> Result<Val, Oops> { read_lines(src, true) }
+
+priv fn read_lines(src: str, plain: bool) -> Result<Val, Oops> {
+    let y = Yaml { lines: [], plain }
+    let n: u64 = 0
+    for raw in src.split("\n") {
+        n += 1
+        let line = raw.strip_suffix("\r") ?? raw
+        let trimmed = line.trim()
+        let indent = line.len() - line.trim_start_view().len()
+        if line[0..indent].contains("\t") { return .Err(Oops { line: n, why: "Use spaces and not tabs at the start of a line." }) }
+        y.lines.push(Line { indent, text: trimmed, number: n })
+    }
+    try {
+        y.skip()
+        if y.at >= y.lines.len() { return .Ok(.Null) }
+        let v = y.block(y.lines[y.at].indent, 0)?
+        y.skip()
+        if y.at < y.lines.len() { fail Oops { line: y.lines[y.at].number, why: "This line does not fit to those above it." } }
+        .Ok(v)
+    } catch { Oops { line, why } => .Err(Oops { line, why }) }
+}
+
+priv fn Yaml.skip(mut y: Yaml) { while y.at < y.lines.len() && (y.lines[y.at].text.is_empty() || y.lines[y.at].text.starts_with("#")) { y.at += 1 } }
+
+priv fn is_item(t: str) -> bool { t == "-" || t.starts_with("- ") }
+
+/// Where the `:` after a name stands, or nothing when the line has none.
+priv fn colon_of(t: str) -> Option<u64> {
+    let quote: u8 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if quote != 0 { if c == quote { quote = 0 }; continue }
+        if i == 0 && (c == '"' || c == '\'') { quote = c; continue }
+        if c == ':' && (i + 1 == t.len() || t.byte(i + 1) == ' ') { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Yaml.block(mut y: Yaml, indent: u64, deep: u64) -> Val fails { Oops } {
+    if deep > 40 { fail Oops { line: y.lines[y.at].number, why: "This is nested too deeply." } }
+    let first = y.lines[y.at].text.clone()
+    if is_item(first) {
+        let items: Vec<Val> = []
+        loop {
+            y.skip()
+            if y.at >= y.lines.len() || y.lines[y.at].indent != indent || !is_item(y.lines[y.at].text) { break }
+            let line = y.lines[y.at].text.clone()
+            let rest = line[1..].trim()
+            if rest.is_empty() || rest.starts_with("#") {
+                y.at += 1
+                y.skip()
+                if y.at < y.lines.len() && y.lines[y.at].indent > indent { items.push(y.block(y.lines[y.at].indent, deep + 1)?) } else { items.push(.Null) }
+                continue
+            }
+            if is_item(rest) || (colon_of(rest) is .Some(_) && !rest.starts_with("[") && !rest.starts_with("{")) {
+                // What follows the `-` starts a map or a list of its own.
+                let inner = indent + line.len() - rest.len()
+                y.lines[y.at].indent = inner
+                y.lines[y.at].text = rest
+                items.push(y.block(inner, deep + 1)?)
+                continue
+            }
+            items.push(y.value(rest, indent)?)
+        }
+        return .List { items: move items }
+    }
+    if colon_of(first) is .None {
+        let line = y.lines[y.at].number
+        let v = scalar(without_remark(first), line, y.plain)?
+        y.at += 1
+        return v
+    }
+    let fields: Vec<Field> = []
+    loop {
+        y.skip()
+        if y.at >= y.lines.len() || y.lines[y.at].indent != indent { break }
+        let line = y.lines[y.at].text.clone()
+        let number = y.lines[y.at].number
+        let cut = colon_of(line) ?? fail Oops { line: number, why: "Here a name with a `:` behind it is missing." }
+        let name = scalar(line[0..cut].trim(), number, true)?.word()
+        let rest = line[cut + 1..].trim()
+        if rest.is_empty() || rest.starts_with("#") {
+            y.at += 1
+            y.skip()
+            let below = y.at < y.lines.len() && (y.lines[y.at].indent > indent || (y.lines[y.at].indent == indent && is_item(y.lines[y.at].text)))
+            fields.push(Field { name, val: if below { y.block(y.lines[y.at].indent, deep + 1)? } else { .Null } })
+            continue
+        }
+        fields.push(Field { name, val: y.value(rest, indent)? })
+    }
+    .Row { fields: move fields }
+}
+
+/// A value that starts on this line. Longer texts go on in the lines below that stand further in.
+priv fn Yaml.value(mut y: Yaml, rest: str, indent: u64) -> Val fails { Oops } {
+    let number = y.lines[y.at].number
+    y.at += 1
+    let c = rest.byte(0)
+    if c == '|' || c == '>' {
+        let lines: Vec<str> = []
+        while y.at < y.lines.len() && (y.lines[y.at].indent > indent || y.lines[y.at].text.is_empty()) {
+            lines.push(y.lines[y.at].text.clone())
+            y.at += 1
+        }
+        while !lines.is_empty() && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+        return text(std.text.join(lines, if c == '|' { "\n" } else { " " }))
+    }
+    let all = rest.clone()
+    while y.at < y.lines.len() && !y.lines[y.at].text.is_empty() && y.lines[y.at].indent > indent {
+        all.push(" ")
+        all.push(y.lines[y.at].text)
+        y.at += 1
+    }
+    scalar(without_remark(all), number, y.plain)?
+}
+
+/// Reads a value on one line, with lists such as `[a, b]`.
+priv fn scalar(t: str, line: u64, plain: bool) -> Val fails { Oops } {
+    if t.is_empty() || t == "~" || t == "null" { return .Null }
+    let c = t.byte(0)
+    if c == '"' || c == '\'' {
+        if t.len() < 2 || t.byte(t.len() - 1) != c { fail Oops { line, why: "A closing quote is missing." } }
+        let inside = t[1..t.len() - 1].clone()
+        let words = if c == '\'' { inside.replace("''", "'") } else { unescaped(inside) }
+        // A link in quotes is still a link, but a number in quotes is a text.
+        if !plain && read_link(words) is .Some(l) { return l }
+        return text(words)
+    }
+    if (c == '[' && !t.starts_with("[[")) || c == '{' {
+        if t.byte(t.len() - 1) != (if c == '[' { ']' } else { '}' }) { fail Oops { line, why: "A closing bracket is missing." } }
+        let parts = pieces(t[1..t.len() - 1].clone())
+        if c == '[' {
+            let items: Vec<Val> = []
+            for p in parts { if !p.trim_view().is_empty() { items.push(scalar(p.trim(), line, plain)?) } }
+            return .List { items: move items }
+        }
+        let fields: Vec<Field> = []
+        for p in parts {
+            if p.trim_view().is_empty() { continue }
+            let cut = colon_of(p.trim()) ?? fail Oops { line, why: "Here a name with a `:` behind it is missing." }
+            fields.push(Field { name: scalar(p.trim()[0..cut].trim(), line, true)?.word(), val: scalar(p.trim()[cut + 1..].trim(), line, plain)? })
+        }
+        return .Row { fields: move fields }
+    }
+    if plain { text(t) } else { read_value(t) }
+}
+
+priv fn unescaped(t: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) == '\\' && i + 1 < t.len() && t.byte(i + 1) < 128 {
+            out.push(match t.byte(i + 1) { 'n' => "\n", 't' => "\t", '"' => "\"", '\\' => "\\", '/' => "/", _ => t[i..i + 2].clone() })
+            i += 2
+            continue
+        }
+        let next = i + 1
+        while next < t.len() && !t.is_char_boundary(next) { next += 1 }
+        out.push(t[i..next])
+        i = next
+    }
+    out
+}
+
+/// Cuts at the commas that stand outside of quotes and brackets.
+fn pieces(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (quote, deep, from) = (0u8, 0i64, 0u64)
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if quote != 0 { if c == quote && t.byte(i - 1) != '\\' { quote = 0 }; continue }
+        if c == '"' || (c == '\'' && t[from..i].trim_view().is_empty()) { quote = c } else if c == '[' || c == '{' || c == '(' { deep += 1 } else if c == ']' || c == '}' || c == ')' { deep -= 1 } else if c == ',' && deep == 0 {
+            out.push(t[from..i].clone())
+            from = i + 1
+        }
+    }
+    out.push(t[from..].clone())
+    out
+}

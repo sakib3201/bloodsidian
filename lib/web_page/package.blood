@@ -1,0 +1,7 @@
+/// Writes a note as one web page that needs no other file. It only makes text and never touches a file.
+Package {
+    name: "web_page"
+    version: "0.1.0"
+    deps: [Dep { name: "note" }, Dep { name: "draw" }, Dep { name: "theme" }, Dep { name: "rich" }]
+    caps: []
+}

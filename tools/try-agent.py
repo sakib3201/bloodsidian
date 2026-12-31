@@ -62,6 +62,14 @@ try:
     said, bad = tool("insert_block", text="Again", version=here["version"])
     assert bad and "slider" in said, "an old version was accepted"
     assert tool("read_note", path="../state")[1] and tool("open_note", path="Nothing.md")[1]
+    # A graph: refused with its line, then drawn in the note.
+    said, bad = tool("check_graph", graph="A -- B\nB -- B")
+    assert bad and "Line 2" in said, said
+    graph = "title: Beds\n[Soil]\nCompost -> Beans: feeds\n[Plants]\nBeans -- Peas"
+    said, bad = tool("check_graph", graph=graph)
+    assert not bad and "3 names, 2 lines" in said, said
+    said, bad = tool("insert_block", text=f"```graph\n{graph}\n```", version=json.loads(tool("get_context")[0])["version"])
+    assert not bad, said
     # The look: read it, change it, and be refused what cannot be used.
     said, bad = tool("get_look")
     assert said.startswith("{"), (said[:300], bad)
@@ -89,7 +97,8 @@ try:
     history = json.loads((tmp / "state/bloodsidian/look-history.json").read_text())
     assert history["steps"][0]["who"] == "trial", history
     # The app saves by itself, and nothing else changed.
-    want = f"```psycho\n{script}\n```"
+    want = f"```graph\n{graph}\n```"
+    assert f"```psycho\n{script}\n```" in tool("read_note")[0].replace("\\n", "\n").replace('\\"', '"')
     for _ in range(100):
         if want in (vault / "Garden plan.md").read_text():
             break
@@ -104,7 +113,7 @@ try:
     app.wait(20)
     assert app.returncode == 0 and not sock.exists()
     assert "not open" in tool("get_context")[0]
-    print("ok: an agent found the open note, tested a script and wrote it into the note")
+    print("ok: an agent found the open note, tested a script and a graph and wrote both into the note")
 finally:
     app.poll() is None and app.kill()
     mcp.stdin.close()

@@ -55,7 +55,7 @@ test "notes come and go" {
 
 test "a note is kept once, and still known as it was written" {
     let l = Books {}
-    for text in ["", "A", "aB", "${"x".repeat(254)}A", "${"x".repeat(255)}A", "${"x".repeat(256)}A${"é".repeat(300)}ÉZ", "ABC def GHI\n"] {
+    for text in ["", "A", "aB", "${"x".repeat(254)}A", "${"x".repeat(255)}A", "${"x".repeat(256)}A${"é".repeat(300)}ÉZ", "ABC def GHI\n", "Größe ȘI Übung\n", "S\u{326}i\n"] {
         l.put("a.md", text, [])
         assert l.docs[0].text() == text && l.has("a.md", text) == .Some(true)
         assert l.has("a.md", "${text}a") == .Some(false)
@@ -64,4 +64,26 @@ test "a note is kept once, and still known as it was written" {
     let rev = l.rev
     l.close()
     assert l.docs.is_empty() && l.rev > rev
+}
+
+priv fn hits(text: str, what: str) -> u64 {
+    let l = Books {}
+    l.put("a.md", text, [])
+    hits_of(l, what).len()
+}
+
+test "letters of every language are found, large or small, with or without accents" {
+    for (text, what) in [("ȘANTIER", "șantier"), ("șantier", "santier"), ("s\u{326}antier", "șantier"), ("ÜBUNG", "übung"),
+        ("\u{995}\u{9cb}", "\u{995}\u{9c7}\u{9be}"), ("আমি বাংলায়", "বাংলায়"), ("ПЛАН", "план")] { assert hits(text, what) == 1 }
+    assert hits("কি", "কু") == 0
+}
+
+test "matches among other letters are marked where they are in the file" {
+    let l = Books {}
+    l.put("a.md", "İlk\n  Ein S\u{326}antier und ÜBUNG\n", [])
+    let h = l.search(read_query("santier ubung"))[0].clone()
+    let line = h.lines[0].clone()
+    assert line.line == 2 && line.text == "Ein S\u{326}antier und ÜBUNG"
+    assert line.text[line.marks[0].0..line.marks[0].1] == "S\u{326}antier" && line.text[line.marks[1].0..line.marks[1].1] == "ÜBUNG"
+    assert l.docs[0].text()[line.at..].starts_with("S\u{326}")
 }

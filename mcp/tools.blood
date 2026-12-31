@@ -7,13 +7,14 @@ struct Arg { name: str, kind: str = "string", about: str, must: bool = false }
 /// `writes` is true for tools that change a note.
 struct Tool { name: str, about: str, args: Vec<Arg> = [], writes: bool = false }
 
-const ABOUT: str = "Bloodsidian is a note app that is open on the user's screen. Start with get_context: it tells which note is open and what the user selected. Notes are Markdown. To change one, give the version you last saw; if the note changed since, nothing is written and you get the new text. Every change shows at once, and the user can undo it with one key. When the user wants the app itself to look different, use get_look and change_look. A code block with the language psycho is a small JavaScript program that shows controls, charts and shapes in the note: test it with check_script before you insert it."
+const ABOUT: str = "Bloodsidian is a note app that is open on the user's screen. Start with get_context: it tells which note is open and what the user selected. Notes are Markdown. To change one, give the version you last saw; if the note changed since, nothing is written and you get the new text. Every change shows at once, and the user can undo it with one key. When the user wants the app itself to look different, use get_look and change_look. A code block with the language psycho is a small JavaScript program that shows controls, charts and shapes in the note: test it with check_script before you insert it. A code block with the language graph draws names as dots with lines between them, for how things or notes hang together: test it with check_graph."
 
 fn tools() -> Vec<Tool> {
     [
         Tool { name: "get_context", about: "Which note is open in Bloodsidian, its version, the section on screen, the cursor's line and the text the user selected." }
         Tool { name: "read_note", about: "The whole text of a note as it is now, with what was typed but not saved yet, and its version.", args: [Arg { name: "path", about: "The note's path in the vault, such as Projects/Plan.md. Leave it out for the open note." }] }
         Tool { name: "open_note", about: "Shows a note to the user.", args: [Arg { name: "path", about: "The note's path in the vault.", must: true }, Arg { name: "heading", about: "A heading to go to." }] }
+        Tool { name: "get_backlinks", about: "Which notes link to a note, and which name it without a link, with the lines that do.", args: [Arg { name: "path", about: "The note's path in the vault. Leave it out for the open note." }] }
         Tool {
             name: "replace_selection", writes: true, about: "Replaces what the user selected in the open note, or exactly the text in old_text. Everything else in the note stays as it is."
             args: [Arg { name: "text", about: "The new text, as Markdown.", must: true }, Arg { name: "version", about: "The note's version this change was made for.", must: true }, Arg { name: "old_text", about: "The text to replace, copied exactly. It must occur once in the note. Leave it out to replace the user's selection." }]
@@ -30,6 +31,10 @@ fn tools() -> Vec<Tool> {
         Tool {
             name: "check_script", about: "Runs a script for a psycho block without the app, under the same limits, and tells which controls and results it shows or what is wrong with it."
             args: [Arg { name: "script", about: "The content of the block, without the lines with the backquotes.", must: true }]
+        }
+        Tool {
+            name: "check_graph", about: "Reads the content of a graph block without the app, and tells what it would show or which line is wrong. One line for each thing: \"A\" is a dot, \"A -- B\" a line, \"A -> B: words\" an arrow with words on it, and \"A -> B -> C\" a chain. \"title: words\" names the graph, and \"[Name]\" alone on a line starts a group, which has its own colour; at most 8. Needs spaces around -- and ->. When it is right, put it into a note with insert_block, between a line with ```graph and one with ```."
+            args: [Arg { name: "graph", about: "The content of the block, without the lines with the backquotes.", must: true }]
         }
     ]
 }

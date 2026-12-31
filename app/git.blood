@@ -83,13 +83,15 @@ fn State.act_on_git(mut s: State, act: GitAct) {
     match act {
         .Open => {
             if s.in_page {
-                s.notice = "Git works in the app itself, not in a web page."
+                s.notice = tr(s.look, "Git works in the app itself, not in a web page.")
                 return
             }
             s.quick.on = false
             s.find.on = false
             s.graph.on = false
             s.looks.on = false
+            s.past.on = false
+            s.calendar.on = false
             s.git.on = true
             s.git.part = .Changes
             s.git.ticked = []
@@ -120,10 +122,10 @@ fn State.act_on_git(mut s: State, act: GitAct) {
         }
         .Commit => {
             if s.git.busy { return }
-            if !s.may_edit { s.git.trouble = "Bloodsidian was opened for reading only."; return }
+            if !s.may_edit { s.git.trouble = tr(s.look, "Bloodsidian was opened for reading only."); return }
             let items = [i.clone() for i in s.git.items if s.git.ticked.contains(i.path)]
-            if items.is_empty() { s.git.trouble = "Tick at least one file."; return }
-            if s.git.message.trim().is_empty() { s.git.trouble = "Say what changed."; return }
+            if items.is_empty() { s.git.trouble = tr(s.look, "Tick at least one file."); return }
+            if s.git.message.trim().is_empty() { s.git.trouble = tr(s.look, "Say what changed."); return }
             for i in items {
                 if s.draft_at(i.path) is .Some(d) && (s.drafts[d].is_dirty() || s.drafts[d].needs_care()) {
                     s.save_soon()
@@ -178,7 +180,7 @@ pub fn State.hear_git(mut s: State, move said: GitSaid) {
             s.git.message = ""
             s.git.ticked = []
             s.git.on = false
-            s.notice = "Committed as $id."
+            s.notice = tr(s.look, "Committed as {}.", ["${id}"])
         }
         .Log { list } => { s.git.list = move list }
         .Files { id, list } => {
@@ -190,17 +192,17 @@ pub fn State.hear_git(mut s: State, move said: GitSaid) {
         }
         .Patch { id, file, text } => {
             if text.len() > MOST_PATCH {
-                s.git.trouble = "This change is too large for a note. Choose one file."
+                s.git.trouble = tr(s.look, "This change is too large for a note. Choose one file.")
                 return
             }
             s.git.on = false
             if !s.may_edit || s.path().is_empty() {
-                s.notice = "Open a note for writing first. Then the change can be put into it."
+                s.notice = tr(s.look, "Open a note for writing first. Then the change can be put into it.")
                 return
             }
             s.add_op(.AddBlock { text: patch_block(id, file, text) })
         }
-        .Trouble { why } => { s.git.trouble = "${std.text.upper(why[0..1].clone())}${why[1..]}." }
+        .Trouble { why } => { s.git.trouble = "${capital(why)}." }
     }
 }
 
@@ -262,36 +264,36 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
             let line = look.text.hit.line
             v.stack("head", ui.Box { h: .Fixed(line) }) { mut v =>
                 let changes = g.part is .Changes
-                draw_quiet_on("changes", "Changed files", ui.Rect { x: 4.0, y: 4.0, w: 112.0, h: line - 8.0 }, changes, look, mut v, .Git { act: .Show { part: .Changes } })
-                draw_quiet_on("commits", "Commits", ui.Rect { x: 120.0, y: 4.0, w: 80.0, h: line - 8.0 }, !changes, look, mut v, .Git { act: .Show { part: .Commits } })
+                draw_quiet_on("changes", tr(look, "Changed files"), ui.Rect { x: 4.0, y: 4.0, w: 112.0, h: line - 8.0 }, changes, look, mut v, .Git { act: .Show { part: .Changes } })
+                draw_quiet_on("commits", tr(look, "Commits"), ui.Rect { x: 120.0, y: 4.0, w: 80.0, h: line - 8.0 }, !changes, look, mut v, .Git { act: .Show { part: .Commits } })
                 if !changes && s.folders.len() > 1 {
                     let name = std.path.file_name(s.git_root()) ?? ""
-                    draw_quiet_on("folder", "In $name", ui.Rect { x: inner - 200.0, y: 4.0, w: 196.0, h: line - 8.0 }, false, look, mut v, .Git { act: .Folder })
+                    draw_quiet_on("folder", tr(look, "In {}", ["${name}"]), ui.Rect { x: inner - 200.0, y: 4.0, w: 196.0, h: line - 8.0 }, false, look, mut v, .Git { act: .Folder })
                 }
-                if changes && !g.items.is_empty() { draw_quiet_on("all", if g.ticked.len() == g.items.len() { "None" } else { "All" }, ui.Rect { x: inner - 64.0, y: 4.0, w: 60.0, h: line - 8.0 }, false, look, mut v, .Git { act: .All }) }
+                if changes && !g.items.is_empty() { draw_quiet_on("all", if g.ticked.len() == g.items.len() { tr(look, "None") } else { tr(look, "All") }, ui.Rect { x: inner - 64.0, y: 4.0, w: 60.0, h: line - 8.0 }, false, look, mut v, .Git { act: .All }) }
             }
             for i in g.first..std.num.min(g.first + GIT_ROWS, g.rows()) { draw_git_row(g, i, inner, look, s.kind, mut v) }
             if g.rows() == 0 && !g.busy && g.trouble.is_empty() {
-                v.stack("none", ui.Box { h: .Fixed(line) }) { mut v => say_in_line(if g.part is .Changes { "Nothing changed since the last commit." } else { "There are no commits." }, 12.0, inner, look.text.hit, c.muted, mut v) }
+                v.stack("none", ui.Box { h: .Fixed(line) }) { mut v => say_in_line(if g.part is .Changes { tr(look, "Nothing changed since the last commit.") } else { tr(look, "There are no commits.") }, 12.0, inner, look.text.hit, c.muted, mut v) }
             }
             if g.part is .Changes {
                 let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
                 let size = look.text.field
                 let h = size.size * 1.5
                 v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                    v.field("field", "What changed?", g.message, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(font(.Body, size.size)), style: ink }) { move text => .Git { act: .Say { text } } }
+                    v.field("field", tr(look, "What changed?"), g.message, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(g.message, tr(look, "What changed?"), size.size)), style: ink }) { move text => .Git { act: .Say { text } } }
                     v.on_key(.Enter, ui.Mods {}, .Git { act: .Enter })
                     v.on_key(.Escape, ui.Mods {}, .Git { act: .Close })
                 }
             }
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
-                let hint = if g.busy { "Asking git…" } else { match g.part {
-                    .Changes => if g.ticked.is_empty() { "Click the files that belong to this commit." } else { "Enter commits ${g.ticked.len()} of ${g.items.len()} files. Nothing is pushed." }
-                    .Commits => "Choose a commit to put it into the open note."
-                    .Files => "Choose what to show from ${g.id}."
+                let hint = if g.busy { tr(look, "Asking git…") } else { match g.part {
+                    .Changes => if g.ticked.is_empty() { tr(look, "Click the files that belong to this commit.") } else { tr(look, "Enter commits {} of {} files. Nothing is pushed.", ["${g.ticked.len()}", "${g.items.len()}"]) }
+                    .Commits => tr(look, "Choose a commit to put it into the open note.")
+                    .Files => tr(look, "Choose what to show from {}.", ["${g.id}"])
                 } }
                 say_in_line(if g.trouble.is_empty() { hint } else { g.trouble }, 12.0, inner - 130.0, look.text.small, if g.trouble.is_empty() { c.muted } else { c.removed }, mut v)
-                if g.part is .Changes { draw_quiet_on("commit", "Commit", ui.Rect { x: inner - 94.0, y: 4.0, w: 90.0, h: line - 8.0 }, !g.ticked.is_empty(), look, mut v, .Git { act: .Commit }) }
+                if g.part is .Changes { draw_quiet_on("commit", tr(look, "Commit"), ui.Rect { x: inner - 94.0, y: 4.0, w: 90.0, h: line - 8.0 }, !g.ticked.is_empty(), look, mut v, .Git { act: .Commit }) }
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Git { act: .Wheel { down: dy > 0.0 } }), _ => .Pass } }
@@ -305,14 +307,14 @@ priv fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.T
     let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(if on { c.chosen } else { c.panel })), hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
     v.stack(key, around(at)) { mut v =>
         v.stack("on", within(at, style)) { mut v =>
-            let _ = v.paint_text(label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
+            write_line(mut v, label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
             v.on_click(move msg)
         }
     }
 }
 
 priv fn say_in_line(text: str, x: f32, w: f32, size: theme.TextSize, ink: u32, mut v: ui.View<Msg>) {
-    let _ = v.paint_text(text, mark_at(x, w, theme.TextSize { size: size.size, line: 36.0 }, rgb(ink), .Body))
+    write_line(mut v, text, mark_at(x, w, theme.TextSize { size: size.size, line: 36.0 }, rgb(ink), .Body))
 }
 
 priv fn draw_git_row(g: Git, i: u64, w: f32, look: theme.Theme, kind: Type, mut v: ui.View<Msg>) {
@@ -329,24 +331,31 @@ priv fn draw_git_row(g: Git, i: u64, w: f32, look: theme.Theme, kind: Type, mut 
                 let side: f32 = 15.0
                 let spot = ui.Rect { x: 12.0, y: (size.line - side) / 2.0, w: side, h: side }
                 let _ = v.paint_rect(ui.PaintRect { at: spot, radius: look.space.row_corner, border_w: 1.5, fill: if on { rgb(c.blue) } else { ui.Color.clear() }, border_color: rgb(if on { c.blue } else { c.strong_rule }) })
-                if on { let _ = v.paint_text("✓", ui.PaintText { at: spot, color: rgb(c.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) }) }
-                let _ = v.paint_text(kind.kit.cut(it.path, size.size, .Body, w - 130.0), mark_at(40.0, w - 126.0, size, rgb(c.text), .Body))
+                if on { write_line(mut v, "✓", ui.PaintText { at: spot, color: rgb(c.on_blue), font: ui.Font.aligned(side * 0.85, slot(.Bold), .Center) }) }
+                write_line(mut v, kind.kit.cut(it.path, size.size, .Body, w - 130.0), mark_at(40.0, w - 126.0, size, rgb(c.text), .Body))
                 let what = match it.kind { .New => "new", .Changed => "changed", .Gone => "deleted" }
-                let _ = v.paint_text(what, mark_to(w - 84.0, 72.0, faint, rgb(c.muted), .Body, .Right))
+                write_line(mut v, what, mark_to(w - 84.0, 72.0, faint, rgb(c.muted), .Body, .Right))
                 v.on_click(.Git { act: .Tick { path: it.path.clone() } })
             }
             .Commits => {
                 let it = g.list.get_view(i) ?? return
-                let _ = v.paint_text(it.id.clone(), mark_at(12.0, 84.0, faint, rgb(c.muted), .Code))
-                let _ = v.paint_text(kind.kit.cut(it.title, size.size, .Body, w - 200.0), mark_at(96.0, w - 196.0, size, rgb(c.text), .Body))
-                let _ = v.paint_text(it.date.clone(), mark_to(w - 100.0, 88.0, faint, rgb(c.muted), .Body, .Right))
+                write_line(mut v, it.id.clone(), mark_at(12.0, 84.0, faint, rgb(c.muted), .Code))
+                write_line(mut v, kind.kit.cut(it.title, size.size, .Body, w - 200.0), mark_at(96.0, w - 196.0, size, rgb(c.text), .Body))
+                write_line(mut v, it.date.clone(), mark_to(w - 100.0, 88.0, faint, rgb(c.muted), .Body, .Right))
                 v.on_click(.Git { act: .Pick { row: i } })
             }
             .Files => {
-                let name = if i == 0 { "All ${g.files.len()} files" } else { g.files.get_cloned(i - 1) ?? "" }
-                let _ = v.paint_text(kind.kit.cut(name, size.size, .Body, w - 28.0), mark_at(12.0, w - 24.0, size, rgb(c.text), .Body))
+                let name = if i == 0 { tr(look, "All {} files", ["${g.files.len()}"]) } else { g.files.get_cloned(i - 1) ?? "" }
+                write_line(mut v, kind.kit.cut(name, size.size, .Body, w - 28.0), mark_at(12.0, w - 24.0, size, rgb(c.text), .Body))
                 v.on_click(.Git { act: .Pick { row: i } })
             }
         }
     }
+}
+
+/// Git may speak any language, so the first letter can be longer than one byte.
+fn capital(text: str) -> str {
+    if text.is_empty() { return "Git gave no reason" }
+    let n = std.text.decode_char(text, 0).len
+    "${std.text.upper(text[0..n].clone())}${text[n..text.len()]}"
 }

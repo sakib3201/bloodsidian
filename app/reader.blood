@@ -64,9 +64,18 @@ pub struct Reader {
     /// Which callouts are folded, and where every group is.
     folded: Vec<bool> = []
     spans: Vec<Span> = []
+    /// The names of the closed parts, the blocks they start with, and which blocks they hide.
+    shut: Vec<str> = []
+    closed: Vec<u64> = []
+    away: Vec<bool> = []
     prints: Vec<u32> = []
     /// Where to go once the rows there are laid out.
     goal: Option<state.Spot> = .None
+    /// The writing systems in the rows that were laid out, one bit for each.
+    scripts: u64 = 0
+    /// Whether there is Japanese kana or Korean among them.
+    kana: bool = false
+    hangul: bool = false
     /// Lines of raw text that were laid out before. Typing changes one line, and the others need no new work.
     lines: std.Map<str, rich.Placed> = std.Map.new()
     /// The cursor, and what is chosen: rows, and places in them.
@@ -74,6 +83,8 @@ pub struct Reader {
     glow: Vec<Mark> = []
     /// Places with a fainter ground: what was looked for in this note.
     near: Vec<Mark> = []
+    /// The words that no word list knows.
+    wrong: Vec<Wrong> = []
     /// The properties at the top of the note, and how much room they take above the text beyond the usual space.
     props: Vec<note.Prop> = []
     head: f32 = 0.0
@@ -89,7 +100,7 @@ pub fn Reader.say(message: str) -> Reader { Reader { list: empty_list(), message
 /// How many points beyond the visible part are kept ready.
 const AHEAD: f32 = 300.0
 
-fn is_box(k: note.GroupKind) -> bool { !(k is .Quote) }
+fn is_box(k: note.GroupKind) -> bool { !(k is .Quote | .Feet) }
 
 /// How far a group moves its blocks in, from the left and from the right.
 priv fn insets(k: note.GroupKind, look: theme.Theme) -> (f32, f32) {
@@ -98,6 +109,7 @@ priv fn insets(k: note.GroupKind, look: theme.Theme) -> (f32, f32) {
         .Quote => (s.quote_indent, 0.0)
         .Callout { .. } => (s.box_x + s.icon + s.icon_gap, s.box_x)
         .Embed => (s.box_x, s.box_x)
+        .Feet => (0.0, 0.0)
     }
 }
 
@@ -109,7 +121,7 @@ priv fn space_above(b: note.Block, before: Option<note.Block>, look: theme.Theme
         .Raw { level, .. } => if level == 0 { s.block } else if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
         // A title belongs to what follows it, unless its callout is folded.
         .Title => if b.group == p.group || b.quote > p.quote { s.tight } else { s.block }
-        _ => if (p.tight || b.tight) && b.depth > 0 { s.tight } else { s.block }
+        _ => if b.is_foot() && !p.is_foot() { 2.0 * s.block } else if (p.tight || b.tight) && b.depth > 0 { s.tight } else { s.block }
     }
     let above = match b.kind {
         .Heading { level } => if p.kind is .Title { 0.0 } else if level <= 2 { s.heading2_above } else { s.heading3_above }
@@ -131,11 +143,12 @@ priv fn guess_height(b: note.Block, look: theme.Theme) -> f32 {
     }
 }
 
-pub fn Reader.open(move page: Page, view: f32, look: theme.Theme) -> Reader {
-    if page.note.blocks.is_empty() { return Reader.say("This note is empty.") }
+/// `shut` names the parts that were closed before.
+pub fn Reader.open(move page: Page, view: f32, look: theme.Theme, shut: Vec<str> = []) -> Reader {
+    if page.note.blocks.is_empty() { return Reader.say(tr(look, "This note is empty.")) }
     let folded = [starts_folded(g) for g in page.note.groups]
     let prints = [print_of_block(b) for b in page.note.blocks]
-    let r = Reader { page: move page, list: empty_list(), folded, prints }
+    let r = Reader { page: move page, list: empty_list(), folded, prints, shut: shut.clone() }
     r.build(view, look)
     r
 }
@@ -224,7 +237,7 @@ priv fn Reader.hidden(r: Reader, b: note.Block) -> bool {
 }
 
 /// Makes the rows from the blocks, after opening a note or folding a callout.
-priv fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
+fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
     r.build_rows(look)
     r.build_list(view, look)
 }
@@ -247,12 +260,13 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         spans[g].right = right
     }
     r.head = props_height(r.props.len(), r.shown, look)
+    r.find_away()
     let before: Option<u64> = .None
     let step: u64 = 0
     for i in 0..r.page.note.blocks.len() {
         let b = r.page.note.blocks.get_view(i) ?? break
         if is_step_mark(b) { step += 1 }
-        if r.hidden(b) { continue }
+        if r.is_away(i) || r.hidden(b) { continue }
         let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look) + if before is .None { r.head } else { 0.0 }
         before = .Some(i)
         let lines = if b.kind is .Table { cols } { b.cells.len() / std.num.max(cols, 1) } else { 1 }
@@ -310,14 +324,22 @@ pub fn Reader.fold(mut r: Reader, group: u64, view: f32, look: theme.Theme) {
 
 /// The left and right side of a block's content, measured from the sides of the note.
 fn Reader.sides(r: Reader, b: note.Block, look: theme.Theme) -> (f32, f32) {
-    let .Some(g) = b.group else { return (b.depth.to_f32() * look.space.list_indent, 0.0) }
+    let rtl = b.depth > 0 && starts_right(b)
+    let .Some(g) = b.group else {
+        let deep = b.depth.to_f32() * look.space.list_indent
+        return if rtl { (0.0, deep) } else { (deep, 0.0) }
+    }
     let group = r.page.note.groups.get_view(g) ?? return (0.0, 0.0)
     let (left, right) = insets(group.kind, look)
     let lists = b.depth - std.num.min(group.depth, b.depth)
-    (r.spans[g].left + left + lists.to_f32() * look.space.list_indent, r.spans[g].right + right)
+    let deep = lists.to_f32() * look.space.list_indent
+    (r.spans[g].left + left + (if rtl { 0.0 } else { deep }), r.spans[g].right + right + (if rtl { deep } else { 0.0 }))
 }
 
-priv fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting {
+/// Whether a block's text runs from right to left, so that its list sign stands on the right. Code never does.
+fn starts_right(b: note.Block) -> bool { (b.kind is .Para || b.kind is .Title || b.kind is .Heading { .. }) && rich.is_rtl(b.text.plain) }
+
+fn setting_of(b: note.Block, line: u64, look: theme.Theme) -> rich.Setting {
     let inline_code = look.text.inline_code
     if is_step_mark(b) { return rich.Setting { size: look.text.comment, inline_code } }
     match b.kind {
@@ -346,7 +368,8 @@ fn formulas_in(text: note.Text, set: rich.Setting, kind: Type) -> Vec<Option<dra
 fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type, formulas: Vec<Option<draw.Formula>> = []) -> rich.Placed needs { Ruler } {
     // A little room on both sides, like the space around a word.
     let wide = [match f { .Some(x) => x.drawing.w + 2.0, .None => 0.0 } for f in formulas]
-    let p = rich.place(text, set, width, kind.kit.adv, wide)
+    let stretch = if rich.scripts_in(text.plain) == 0 { 1.0 } else { rich.stretch_of(text.plain, set.size.size, if set.bold { .Bold } else { .Body }, kind.kit.adv) { s, size, face => Ruler.width(s, size, face) } }
+    let p = rich.place(text, set, width, kind.kit.adv, wide, stretch)
     p.settle(text) { s, size, face => Ruler.width(s, size, face) }
     // Lines are broken with rounded letter widths. If one came out too long, break again a little earlier.
     let room = width
@@ -356,9 +379,10 @@ fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type, formulas: V
         if over <= 0.0 { break }
         room -= over + step
         step *= 2.0
-        p = rich.place(text, set, room, kind.kit.adv, wide)
+        p = rich.place(text, set, room, kind.kit.adv, wide, stretch)
         p.settle(text) { s, size, face => Ruler.width(s, size, face) }
     }
+    if p.rtl { p.align(width, .Right) }
     p
 }
 
@@ -406,7 +430,7 @@ priv fn table_columns(b: note.Block, cols: u64, width: f32, kind: Type, look: th
     column_edges(natural, width)
 }
 
-priv fn points_in(s: str) -> f32 {
+fn points_in(s: str) -> f32 {
     let n = try { std.num.parse_u64(s.trim())? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
     std.num.min(n, 10000).to_f32()
 }
@@ -427,10 +451,10 @@ fn picture_size(full: (f32, f32), wish: str, room: f32) -> (f32, f32) {
 priv struct Laid { placed: Vec<rich.Placed> = [], cols: Vec<f32> = [], height: f32 = 0.0, extra: Extra = Extra {} }
 
 /// What stands in for a picture that is not there.
-priv fn picture_note(b: note.Block, pics: Pictures) -> str {
+fn picture_note(b: note.Block, pics: Pictures, look: theme.Theme) -> str {
     match pics.items.get_view(b.target) {
-        .Some(.Bad { why }) => "Cannot show ${b.target}: $why."
-        _ => "Loading ${b.target}…"
+        .Some(.Bad { why }) => tr(look, "Cannot show {}: {}.", [b.target.clone(), why.clone()])
+        _ => tr(look, "Loading {}…", [b.target.clone()])
     }
 }
 
@@ -448,7 +472,7 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
             let formulas = formulas_in(b.cells[line * cols + c], set, kind)
             let p = place(b.cells[line * cols + c], set, inside, kind, formulas)
             out.extra.formulas.push(move formulas)
-            p.align(inside, b.aligns.get_cloned(c) ?? .Left)
+            if !p.rtl { p.align(inside, b.aligns.get_cloned(c) ?? .Left) }
             out.height = std.num.max(out.height, p.height())
             out.placed.push(move p)
         }
@@ -458,7 +482,7 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
             let (_, h) = picture_size(full, b.info, width)
             out.height = h
         } else {
-            let p = place(note.Text { plain: picture_note(b, pics) }, set, width, kind)
+            let p = place(note.Text { plain: picture_note(b, pics, look) }, set, width, kind)
             out.height = p.height()
             out.placed.push(move p)
         }
@@ -529,6 +553,13 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     // A table's first row keeps the columns for all of them.
     let first = at - line
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return
+    r.scripts |= rich.scripts_in(b.text.plain)
+    for c in b.cells { r.scripts |= rich.scripts_in(c.plain) }
+    if r.scripts >> rich.HAN & 1 == 1 {
+        let (kana, hangul) = rich.eastern(b.text.plain)
+        if kana { r.kana = true }
+        if hangul { r.hangul = true }
+    }
     let (left, right) = r.sides(b, look)
     let room = r.width - left - right
     let changed = if is_diff(b) || is_ref(b) { lay_diff(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look) } else { Option<DiffPanel>.None }
@@ -537,7 +568,7 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
         Laid { height: p.h, extra: Extra { panel: .Some(p) } }
     } else if draws_picture(b) { lay_picture(r.page, r.rows[at].block, room, pics, kind, look) }
         else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
-    if can_run(b) && run_output(r.page, r.rows[at].block, pics) is .Some((how, said)) {
+    if can_run(b) && run_output(r.page, r.rows[at].block, pics, look) is .Some((how, said)) {
         let wide = std.num.max(room - 2.0 * look.space.code_pad, 80.0)
         let t = note.Text { plain: how }
         let p = place(t, why_setting(look), wide, kind)
@@ -689,6 +720,7 @@ pub fn Reader.spot(r: Reader) -> state.Spot {
 }
 
 priv fn Reader.go(mut r: Reader, spot: state.Spot, pics: Pictures, kind: Type, look: theme.Theme) needs { Ruler } {
+    r.uncover(spot.block, look)
     // The block may be hidden in a folded callout; then the next one on show will do.
     let i = r.rows.find_index() { row => row.block >= spot.block } ?? r.rows.len() - 1
     let exact = r.rows[i].block == spot.block

@@ -1,0 +1,184 @@
+/// Messages as D-Bus sends them, with the lowest byte first (dbus.freedesktop.org/doc/dbus-specification.html).
+namespace bus
+
+/// What a message is for.
+pub const CALL: u8 = 1
+pub const ANSWER: u8 = 2
+pub const FAILED: u8 = 3
+
+/// No message may be larger. The desktop's are a few hundred bytes long.
+const LARGEST: u64 = 1024 * 1024
+
+@derive(Eq, Show)
+pub struct Message {
+    kind: u8 = CALL
+    /// Whether the sender wants no answer.
+    quiet: bool = false
+    serial: u32 = 0
+    path: str = "", interface: str = "", member: str = "", error: str = ""
+    /// The serial of the call that this answers.
+    answers: u32 = 0
+    to: str = "", from: str = ""
+    /// The kinds of what is in `body`, such as `ss` for two texts.
+    signature: str = ""
+    body: Vec<u8> = []
+}
+
+/// Puts values together. Each begins at a multiple of its own size.
+pub struct Packer { out: Vec<u8> = [] }
+
+pub fn Packer.align(mut p: Packer, n: u64) { while p.out.len() % n != 0 { p.out.push(0) } }
+pub fn Packer.byte(mut p: Packer, x: u8) { p.out.push(x) }
+pub fn Packer.number(mut p: Packer, x: u32) {
+    p.align(4)
+    for i in 0u32..4 { p.out.push(((x >> (8 * i)) & 255).to_u8()) }
+}
+pub fn Packer.float(mut p: Packer, x: f64) {
+    p.align(8)
+    let bits = x.to_bits()
+    for i in 0u32..8 { p.out.push(((bits >> (8 * i)) & 255).to_u8()) }
+}
+pub fn Packer.text(mut p: Packer, s: str) {
+    // Nothing after a zero would be read, and the bus closes on it.
+    let clean = s.replace("\0", "")
+    p.number(clean.len().to_u32())
+    p.out.push_str(clean)
+    p.out.push(0)
+}
+pub fn Packer.kinds(mut p: Packer, s: str) {
+    p.out.push(s.len().to_u8())
+    p.out.push_str(s)
+    p.out.push(0)
+}
+
+/// Begins a list whose items begin at multiples of `n`. `close` needs what this returns.
+pub fn Packer.open(mut p: Packer, n: u64) -> (u64, u64) {
+    p.number(0)
+    let at = p.out.len() - 4
+    p.align(n)
+    (at, p.out.len())
+}
+pub fn Packer.close(mut p: Packer, list: (u64, u64)) {
+    let long = (p.out.len() - list.1).to_u32()
+    for i in 0u64..4 { p.out[list.0 + i] = ((long >> (8 * i).to_u32()) & 255).to_u8() }
+}
+
+priv fn Packer.field(mut p: Packer, code: u8, kind: str, text: str) {
+    if text.is_empty() { return }
+    p.align(8)
+    p.byte(code)
+    p.kinds(kind)
+    if kind == "g" { p.kinds(text) } else { p.text(text) }
+}
+
+pub fn Message.pack(m: Message) -> Vec<u8> {
+    let p = Packer {}
+    p.byte('l')
+    p.byte(m.kind)
+    p.byte(if m.quiet { 1 } else { 0 })
+    p.byte(1)
+    p.number(m.body.len().to_u32())
+    p.number(m.serial)
+    let list = p.open(8)
+    p.field(1, "o", m.path)
+    p.field(2, "s", m.interface)
+    p.field(3, "s", m.member)
+    p.field(4, "s", m.error)
+    if m.answers != 0 {
+        p.align(8)
+        p.byte(5)
+        p.kinds("u")
+        p.number(m.answers)
+    }
+    p.field(6, "s", m.to)
+    p.field(7, "s", m.from)
+    p.field(8, "g", m.signature)
+    p.close(list)
+    p.align(8)
+    for b in m.body { p.out.push(b) }
+    move p.out
+}
+
+/// Takes values out again. After the end, or for damaged text, there is nothing.
+pub struct Reader { bytes: Vec<u8>, at: u64 = 0 }
+
+pub fn Reader.align(mut r: Reader, n: u64) { while r.at % n != 0 { r.at += 1 } }
+pub fn Reader.byte(mut r: Reader) -> Option<u8> {
+    if r.at >= r.bytes.len() { return .None }
+    r.at += 1
+    .Some(r.bytes[r.at - 1])
+}
+pub fn Reader.number(mut r: Reader) -> Option<u32> {
+    r.align(4)
+    let out: u32 = 0
+    for i in 0u32..4 { out = out | r.byte()?.to_u32() << (8 * i) }
+    .Some(out)
+}
+priv fn Reader.letters(mut r: Reader, n: u64) -> Option<str> {
+    if n > LARGEST || r.at + n + 1 > r.bytes.len() { return .None }
+    let own = [r.bytes[i] for i in r.at..r.at + n]
+    r.at += n + 1
+    try { .Some(std.text.from_utf8(own)?) } catch { std.Malformed { .. } => .None }
+}
+pub fn Reader.text(mut r: Reader) -> Option<str> {
+    let n = r.number()?
+    r.letters(n.to_u64())
+}
+pub fn Reader.kinds(mut r: Reader) -> Option<str> {
+    let n = r.byte()?
+    r.letters(n.to_u64())
+}
+
+/// How many bytes a message has, from its first 16, or nothing when it is none that can be read here.
+pub fn length_of(head: Vec<u8>) -> Option<u64> {
+    if head.len() < 16 || head[0] != 'l' || head[3] != 1 { return .None }
+    let r = Reader { bytes: head.clone(), at: 4 }
+    let (body, _, fields) = (r.number()?.to_u64(), r.number()?, r.number()?.to_u64())
+    let all = (16 + fields + 7) / 8 * 8 + body
+    if fields > LARGEST || all > LARGEST { .None } else { .Some(all) }
+}
+
+/// Reads a whole message.
+pub fn unpack(bytes: Vec<u8>) -> Option<Message> {
+    if length_of(bytes)? != bytes.len() { return .None }
+    let m = Message { kind: bytes[1], quiet: bytes[2] & 1 == 1 }
+    let r = Reader { bytes: bytes.clone(), at: 8 }
+    m.serial = r.number()?
+    let end = 16 + r.number()?.to_u64()
+    while r.at < end {
+        r.align(8)
+        let code = r.byte()?
+        match r.kinds()? {
+            "s" | "o" => {
+                let t = r.text()?
+                match code { 1 => m.path = t, 2 => m.interface = t, 3 => m.member = t, 4 => m.error = t, 6 => m.to = t, 7 => m.from = t, _ => () }
+            }
+            "g" => m.signature = r.kinds()?
+            "u" => { let n = r.number()?; if code == 5 { m.answers = n } }
+            _ => return .None
+        }
+    }
+    r.align(8)
+    m.body = [bytes[i] for i in r.at..bytes.len()]
+    .Some(m)
+}
+
+/// The texts that a call brings, or nothing when it brings something else first.
+pub fn Message.texts(m: Message) -> Vec<str> {
+    let out: Vec<str> = []
+    let r = Reader { bytes: m.body.clone() }
+    for i in 0..m.signature.len() {
+        if m.signature.byte(i) != 's' { break }
+        out.push(r.text() ?? break)
+    }
+    out
+}
+
+/// The file of the bus in an address such as `unix:path=/run/user/1000/bus,guid=…`.
+pub fn place_in(address: str) -> Option<str> {
+    for one in address.split(";") {
+        if !one.starts_with("unix:") { continue }
+        for part in one[5..].clone().split(",") { if part.starts_with("path=") { return .Some(part[5..].clone()) } }
+    }
+    .None
+}

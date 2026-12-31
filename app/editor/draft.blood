@@ -58,7 +58,7 @@ const KEEP_NS: u64 = 300_000_000_000
 
 pub fn Draft.new(path: str, src: str) -> Draft {
     let n = note.read(src)
-    Draft { path: path.clone(), sel: ui.doc.Selection { anchor: n.front, caret: n.front }, note: move n, defined: src.contains("]:"), disk: src.clone(), doc: ui.doc.Document.new(src.clone(), UNDO) }
+    Draft { path: path.clone(), sel: ui.doc.Selection { anchor: n.front, caret: n.front }, note: move n, defined: note.reaches_far(src), disk: src.clone(), doc: ui.doc.Document.new(src.clone(), UNDO) }
 }
 
 pub fn Draft.text(d: Draft) -> view str from { d } { d.doc.text() }
@@ -87,7 +87,7 @@ priv fn Draft.follow(mut d: Draft, delta: ui.doc.EditDelta) {
     let c = note.Change { at: delta.at, deleted: delta.deleted_len, inserted: delta.inserted_len }
     let src = d.doc.to_str()
     d.note.reread(src, c, d.defined)
-    d.defined = src.contains("]:")
+    d.defined = note.reaches_far(src)
     d.wish_x = .None
     let kept: Vec<(u64, u64)> = []
     for (from, to) in d.marked {
@@ -318,6 +318,120 @@ pub fn Draft.enter(mut d: Draft) {
     d.put(at, at, "$end${sign.next}")
 }
 
+/// Where the cells of a table's line are, without the blanks around them. A `|` behind a backslash belongs to its cell.
+priv fn cells_in(line: view str) -> Vec<(u64, u64)> {
+    let bars: Vec<u64> = []
+    for i in 0..line.len() { if line.byte(i) == '|' && (i == 0 || line.byte(i - 1) != '\\') { bars.push(i) } }
+    let start: u64 = 0
+    while start < line.len() && (line.byte(start) == ' ' || line.byte(start) == '\t' || line.byte(start) == '>') { start += 1 }
+    let out: Vec<(u64, u64)> = []
+    let from = start
+    for i in 0..=bars.len() {
+        let to = if i < bars.len() { bars[i] } else { line.len() }
+        // What stands before the first and after the last sign is a cell only when it says something.
+        let edge = i == 0 || i == bars.len()
+        let blank = line[from..to].trim_view().is_empty()
+        if !(edge && blank) {
+            let (a, b) = (from, to)
+            while a < b && line.byte(a) == ' ' { a += 1 }
+            while b > a && line.byte(b - 1) == ' ' { b -= 1 }
+            // An empty cell keeps one blank on its left.
+            if blank {
+                a = std.num.min(from + 1, to)
+                b = a
+            }
+            out.push((a, b))
+        }
+        from = std.num.min(to + 1, line.len())
+    }
+    out
+}
+
+/// Whether this is the line under a table's head.
+priv fn is_table_rule(line: view str) -> bool {
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if !(c == '-' || c == '|' || c == ':' || c == ' ' || c == '\t' || c == '>') { return false }
+    }
+    line.contains("-")
+}
+
+/// Tab in a table: chooses the next cell, or with `back` the one before. After the last one it adds a row. False outside of tables.
+pub fn Draft.step_cell(mut d: Draft, back: bool) -> bool {
+    let p = match d.note.piece_at(d.sel.caret) { .Ok(p) => p, .Err(_) => return false }
+    if !(d.kind_of(p, false) is .Some(.Table { .. }) && d.kind_of(p, true) is .Some(.Table { .. })) { return false }
+    let all: Vec<(u64, u64)> = []
+    let at = d.note.pieces[p].start
+    let stop = d.note.pieces[p].end
+    let (lead, count) = ("", 0u64)
+    let lines: u64 = 0
+    while at < stop {
+        let (from, to) = note.line_around(d.doc.text(), at)
+        let line = d.doc.text()[from..to]
+        if !(lines == 1 && is_table_rule(line)) {
+            let cells = cells_in(line)
+            if lines == 0 {
+                count = cells.len()
+                let n: u64 = 0
+                while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t' || line.byte(n) == '>') { n += 1 }
+                lead = line[0..n].clone()
+            }
+            for c in cells { all.push((from + c.0, from + c.1)) }
+        }
+        lines += 1
+        let next = note.next_line(d.doc.text(), at)
+        if next == at { break }
+        at = next
+    }
+    if all.is_empty() { return false }
+    // The cell the cursor is in: the last one that starts before it.
+    let here: Option<u64> = .None
+    for i in 0..all.len() { if all[i].0 <= d.sel.caret { here = .Some(i) } }
+    let next: Option<u64> = match here {
+        .Some(i) => if back { if i == 0 { return true } else { .Some(i - 1) } } else if i + 1 < all.len() { .Some(i + 1) } else { .None }
+        .None => .Some(0)
+    }
+    if next is .Some(i) {
+        d.go(all[i].0, false)
+        d.go(all[i].1, true)
+        return true
+    }
+    let row = "${d.line_break()}$lead|"
+    let first = stop + row.len() + 1
+    for _ in 0..count { row.push("  |") }
+    d.begin(.Nothing)
+    d.put(stop, stop, row)
+    d.go(first, false)
+    true
+}
+
+/// Where the `/` stands that opens the list of things to insert: first on its line, or right behind the sign of a list or quote.
+pub fn Draft.slash_start(d: Draft) -> Option<u64> {
+    if d.has_selection() || d.in_code() { return .None }
+    let at = d.sel.caret
+    let (from, _) = note.line_around(d.text(), at)
+    let line = d.text()[from..at]
+    let sign = sign_of(line).end
+    if at - from <= sign || at - from - sign > 90 || line.byte(sign) != '/' { return .None }
+    .Some(from + sign)
+}
+
+/// The `/` in the words of a task, where dates are offered. It stands behind a space.
+pub fn Draft.plan_start(d: Draft) -> Option<u64> {
+    if d.has_selection() || d.in_code() { return .None }
+    let at = d.sel.caret
+    let (from, _) = note.line_around(d.text(), at)
+    let line = d.text()[from..at]
+    let sign = sign_of(line).end
+    if sign < 4 || line.byte(sign - 1) != ' ' || line.byte(sign - 2) != ']' { return .None }
+    let i = line.len()
+    while i > sign + 1 && line.len() - i < 90 {
+        i -= 1
+        if line.byte(i) == '/' { return if line.byte(i - 1) == ' ' { .Some(from + i) } else { .None } }
+    }
+    .None
+}
+
 /// Tab and Shift+Tab: moves the chosen list items in or out. Elsewhere Tab is spaces.
 pub fn Draft.indent(mut d: Draft, back: bool) {
     let (low, high, was) = (d.low(), d.high(), d.sel)
@@ -398,15 +512,15 @@ priv fn ends_in(src: view str, at: u64, sign: str) -> bool {
 
 priv fn surrounded(src: view str, at: u64, sign: str) -> bool { ends_in(src, at, sign) && src[at..].starts_with(sign) }
 
-/// Ticks a task or takes the tick away. Exactly one letter changes, and the cursor stays.
-pub fn Draft.tick(mut d: Draft, block: u64) {
-    let b = d.note.blocks.get_view(block) ?? return
-    let at = b.task_mark(d.doc.text()) ?? return
-    let was = d.sel
-    let on = d.doc.text().byte(at) != ' '
-    d.begin(.Nothing)
-    d.put(at, at + 1, if on { " " } else { "x" })
-    d.sel = was
+/// Ticks a task or takes the tick away, and the cursor stays. Without dates in the task exactly one letter changes. True when its rule for
+/// repeating was not understood.
+pub fn Draft.tick(mut d: Draft, block: u64, today: i64 = 0) -> bool {
+    let b = d.note.blocks.get_view(block) ?? return false
+    let src = d.doc.to_str()
+    let at = b.task_mark(src) ?? return false
+    let (all, odd) = note.tick_patches(src, at, if src.byte(at) != ' ' { ' ' } else { 'x' }, today)
+    d.change([index.Edit { from: p.from, to: p.to, text: p.text.clone() } for p in all])
+    odd
 }
 
 /// Gives property `at`, which must be called `name`, a new value. Only the bytes of the value change, and the cursor

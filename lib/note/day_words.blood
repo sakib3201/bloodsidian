@@ -1,0 +1,101 @@
+/// Finds the day that is meant by words such as `next Friday`, `3 days` or `5 March`, in English, Bengali, German, Spanish and French.
+namespace note
+
+/// Days from today.
+const NEAR_DAYS: [(str, i64); 23] = [
+    ("today", 0), ("tomorrow", 1), ("day after tomorrow", 2), ("yesterday", -1)
+    ("আজ", 0), ("আজকে", 0), ("কাল", 1), ("আগামীকাল", 1), ("আগামী কাল", 1), ("পরশু", 2), ("গতকাল", -1)
+    ("heute", 0), ("morgen", 1), ("übermorgen", 2), ("gestern", -1)
+    ("hoy", 0), ("mañana", 1), ("pasado mañana", 2), ("ayer", -1)
+    ("aujourd'hui", 0), ("demain", 1), ("après-demain", 2), ("hier", -1),
+]
+
+/// The days of the week from Sunday on, one row for each language.
+const DAY_WORDS: [[str; 7]; 5] = [
+    ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার", "শুক্রবার", "শনিবার"]
+    ["রবি", "সোম", "মঙ্গল", "বুধ", "বৃহস্পতি", "শুক্র", "শনি"]
+    ["sonntag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag"]
+    ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
+    ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"],
+]
+
+const MONTH_WORDS: [[str; 12]; 4] = [
+    ["জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"]
+    ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"]
+    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+]
+
+const DAY_UNITS: [str; 9] = ["day", "days", "দিন", "tag", "tage", "tagen", "día", "días", "jours"]
+const WEEK_UNITS: [str; 9] = ["week", "weeks", "সপ্তাহ", "woche", "wochen", "semana", "semanas", "semaine", "semaines"]
+const MONTH_UNITS: [str; 9] = ["month", "months", "মাস", "monat", "monate", "monaten", "mes", "meses", "mois"]
+
+const NEXT_WORDS: [str; 13] = ["next", "on", "this", "আগামী", "সামনের", "nächsten", "nächste", "nächster", "am", "próximo", "próxima", "prochain", "prochaine"]
+
+/// Words that change nothing.
+const FILL_WORDS: [str; 10] = ["in", "the", "of", "পর", "পরে", "en", "de", "el", "dans", "le"]
+
+/// Bengali and Devanagari digits as those of English, and ড় and its like as one letter each.
+priv fn day_letters(text: str) -> str {
+    let out = std.text.lower(text).trim()
+    for (two, one) in [("\u{9a1}\u{9bc}", "\u{9dc}"), ("\u{9a2}\u{9bc}", "\u{9dd}"), ("\u{9af}\u{9bc}", "\u{9df}")] { out = out.replace(two, one) }
+    for n in 0u32..10 { for zero in [0x9e6u32, 0x966] { out = out.replace(std.text.from_scalar(zero + n), std.text.from_scalar(48 + n)) } }
+    out
+}
+
+priv fn same_word(a: str, b: str) -> bool { a == day_letters(b) }
+
+priv fn any_day_word(w: str) -> Option<i64> {
+    for row in DAY_WORDS { for i in 0u64..7 { if same_word(w, row[i]) { return .Some(i.to_i64()) } } }
+    day_word(w)
+}
+
+priv fn any_month_word(w: str) -> Option<i64> {
+    for row in MONTH_WORDS { for i in 0u64..12 { if same_word(w, row[i]) { return .Some(i.to_i64() + 1) } } }
+    month_word(w)
+}
+
+/// The day that `text` names, seen from `today`. Nothing when it names none.
+pub fn day_named(text: str, today: i64) -> Option<i64> {
+    let low = day_letters(text)
+    if day_of(low) is .Some(d) { return .Some(d) }
+    for (words, by) in NEAR_DAYS { if same_word(low, words) { return .Some(today + by) } }
+    let next = false
+    let (count, year): (Option<i64>, Option<i64>) = (.None, .None)
+    let (month, week_day): (Option<i64>, Option<i64>) = (.None, .None)
+    let unit: Option<i64> = .None
+    for word in low.split(" ") {
+        let w = word.clone()
+        while w.ends_with(",") || w.ends_with(".") { w = w[0..w.len() - 1].clone() }
+        if w.is_empty() || FILL_WORDS.any({ f => same_word(w, f) }) { continue }
+        if NEXT_WORDS.any({ f => same_word(w, f) }) { next = true; continue }
+        if DAY_UNITS.any({ f => same_word(w, f) }) && unit is .None { unit = .Some(1); continue }
+        if WEEK_UNITS.any({ f => same_word(w, f) }) && unit is .None { unit = .Some(7); continue }
+        if MONTH_UNITS.any({ f => same_word(w, f) }) && unit is .None { unit = .Some(30); continue }
+        if any_day_word(w) is .Some(d) && week_day is .None { week_day = .Some(d); continue }
+        if any_month_word(w) is .Some(m) && month is .None { month = .Some(m); continue }
+        if w.len() == 4 && day_of("$w-01-01") is .Some(_) && year is .None { year = .Some(date_of(day_of("$w-01-01") ?? 0).0); continue }
+        let bare = w.clone()
+        for tail in ["st", "nd", "rd", "th"] { if w.len() > 2 && w.ends_with(tail) { bare = w[0..w.len() - 2].clone() } }
+        if small_number(bare) is .Some(n) && count is .None { count = .Some(n); continue }
+        return .None
+    }
+    if month is .Some(m) {
+        let d = count ?? return .None
+        if unit is .Some(_) { return .None }
+        if year is .Some(y) { return day_from(y, m, d) }
+        let (y, _, _) = date_of(today)
+        // A day that is over is meant for the next year.
+        if day_from(y, m, d) is .Some(day) && day >= today { return .Some(day) }
+        return day_from(y + 1, m, d)
+    }
+    if year is .Some(_) { return .None }
+    if unit is .Some(u) {
+        if week_day is .Some(_) || (count is .None && !next) { return .None }
+        let n = count ?? 1
+        return .Some(if u == 30 { months_later(today, n) } else { today + n * u })
+    }
+    let d = week_day ?? return .None
+    if count is .Some(_) { return .None }
+    .Some(today + 1 + (d - weekday(today + 1) + 7) % 7)
+}

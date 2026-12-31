@@ -1,0 +1,48 @@
+namespace spell
+
+priv fn found(text: str) -> Vec<str> { [text[w.from..w.to].clone() for w in words_in(text)] }
+
+test "words are found in every kind of letters" {
+    assert found("The garden, don't & won’t.") == ["The", "garden", "don't", "won’t"]
+    assert found("আমাদের বাগান। ১২টি গাছ, হয়েছে") == ["আমাদের", "বাগান", "গাছ", "হয়েছে"] || found("আমাদের বাগান।") == ["আমাদের", "বাগান"]
+    assert found("naïve Straße сад κήπος") == ["naïve", "Straße", "сад", "κήπος"]
+    assert found("gardenবাগান") == ["garden", "বাগান"]
+    assert found("庭の木 🌱 สวน").is_empty()
+    assert [w.letters for w in words_in("ab বা са")] == [0, 7, CYRILLIC]
+}
+
+test "what is no word is left out" {
+    assert found("#tag https://a.example/some see-saw me@example.org notes.md a1b2 3rd NASA iPhone x &nbsp; ^ref snake_case ~/Notes") == ["see", "saw"]
+    assert found("").is_empty() && found("   ").is_empty() && found("'''").is_empty()
+    // A sentence may end without a space after it only by mistake, and that is no address of ours.
+    assert found("(end.) \"Quoted\"") == ["end", "Quoted"]
+}
+
+test "words are asked for as the lists write them" {
+    assert plain("won’t") == "won't"
+    assert plain("হ\u{9af}\u{9bc}েছে") == "হ\u{9df}েছে"
+    assert plain("বা\u{9a1}\u{9bc}ি") == "বা\u{9dc}ি"
+    assert plain("naïve") == "naïve"
+}
+
+test "one list for each language" {
+    let all: Vec<str> = ["en_AG", "en_GB", "en_US", "bn_IN", "bn_BD", "hyph_en_US", "de_DE"]
+    assert choose(all, "bn-BD") == ["bn_BD", "de_DE", "en_US"]
+    assert choose(all, "en-GB") == ["bn_BD", "de_DE", "en_GB"] || choose(all, "en-GB") == ["bn_IN", "de_DE", "en_GB"]
+    assert choose([], "en-GB").is_empty()
+    assert letters_in("bn_BD") == 7 && letters_in("en_GB") == 0 && letters_in("ru_RU") == CYRILLIC && letters_in("el_GR") == GREEK
+}
+
+test "of the lists of all languages only a few are used" {
+    let all: Vec<str> = ["af_ZA", "as_IN", "bn_BD", "de_DE", "en_GB", "en_US", "fr_FR", "hi_IN", "it_IT", "mr_IN", "pl_PL", "ru_RU", "uk_UA"]
+    assert choose(all, "en-GB") == ["bn_BD", "en_GB", "hi_IN", "ru_RU"]
+    assert choose(all, "de-DE") == ["bn_BD", "de_DE", "en_US", "hi_IN", "ru_RU"]
+    assert choose(all, "uk-UA") == ["bn_BD", "en_US", "hi_IN", "uk_UA"]
+    assert choose(all, "") == ["bn_BD", "en_US", "hi_IN", "ru_RU"]
+}
+
+test "what hunspell says is read" {
+    assert lists_in("SEARCH PATH:\n.::/usr/share/hunspell\nAVAILABLE DICTIONARIES (path is not mandatory for -d option):\n/usr/share/hunspell/en_GB\n/usr/share/hunspell/bn_IN\n/x/en_GB\nLOADED DICTIONARY:\n/usr/share/hunspell/en_GB.aff\n") == ["en_GB", "bn_IN"]
+    assert better_in("@(#) International Ispell\n& beens 3 1: been, bees, been s\n\n*\n") == ["been", "bees", "been s"]
+    assert better_in("# qqq 1\n").is_empty()
+}

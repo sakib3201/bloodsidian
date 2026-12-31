@@ -1,0 +1,68 @@
+namespace note
+
+/// `src` after the box on its first task line was ticked on `today`.
+priv fn ticked(src: str, today: str) -> str {
+    let at = (src.find("[ ]") ?? src.find("[x]") ?? 0) + 1
+    let (all, _) = tick_patches(src, at, if src.byte(at) == ' ' { 'x' } else { ' ' }, day_of(today) ?? 0)
+    let out = ""
+    let from: u64 = 0
+    for p in all {
+        out.push(src[from..p.from])
+        out.push(p.text)
+        from = p.to
+    }
+    out.push(src[from..])
+    out
+}
+
+priv fn next(rule: str, from: str) -> str { match next_day(rule, day_of(from) ?? 0, day_of("2022-02-13") ?? 0) { .Some(d) => day_text(d), .None => "none" } }
+
+test "days are read, and wrong ones are not" {
+    assert day_of("1970-01-01") == .Some(0) && day_of("2024-02-29") is .Some(d) && day_text(d) == "2024-02-29"
+    for bad in ["2023-02-29", "2024-13-01", "2024-1-1", "2024-01-00", "", "২০২৪-০১"] { assert day_of(bad) is .None }
+}
+
+test "the signs of a task are read in both ways of writing" {
+    let p = read_plan("Buy ü [[milk]] 🔁 every 2 weeks on Friday when done 🔼 🛫 2026-12-01 ⏳ 2026-12-02 📅 2026-12-03 #home ^a1")
+    assert p.due == day_of("2026-12-03") && p.scheduled == day_of("2026-12-02") && p.start == day_of("2026-12-01") && p.priority == 1
+    assert p.repeat == "every 2 weeks on Friday when done" && p.text == "Buy ü [[milk]] #home ^a1"
+    let q = read_plan("কাজ  [due:: 2026-12-03]  (repeat:: every day) [priority:: highest] [x:: y] [link](due::)")
+    assert q.due == day_of("2026-12-03") && q.repeat == "every day" && q.priority == 3 && q.text == "কাজ [x:: y] [link](due::)" || q.text == "কাজ [x:: y] [link]"
+    // A sign without a date is only a letter.
+    assert read_plan("📅 soon ✅").text == "📅 soon ✅" && read_plan("🗓️ 2026-12-03").due == day_of("2026-12-03")
+}
+
+test "the next day follows the rules of the Tasks plugin" {
+    assert next("every 3 days", "2021-04-25") == "2021-04-28" && next("every Sunday", "2021-04-25") == "2021-05-02"
+    assert next("every week when done", "2021-02-06") == "2022-02-20" && next("every weekday", "2021-04-23") == "2021-04-26"
+    assert next("every week on Tuesday, Friday", "2021-04-20") == "2021-04-23" && next("every 3 weeks on Friday", "2021-04-23") == "2021-05-14"
+    assert next("every month", "2021-10-31") == "2021-11-30" && next("every 3 months", "2022-01-31") == "2022-04-30"
+    assert next("every month on the last", "2022-01-31") == "2022-02-28" && next("every month on the 31st", "2022-01-31") == "2022-03-31"
+    assert next("every month on the last Friday", "2022-01-28") == "2022-02-25" && next("every month on the 2nd last Friday", "2022-01-21") == "2022-02-18"
+    assert next("every 6 months on the 2nd Wednesday", "2022-01-12") == "2022-07-13" && next("every January on the 15th", "2022-01-15") == "2023-01-15"
+    assert next("every April and December on the 1st and 24th", "2022-04-24") == "2022-12-01" && next("every year", "2024-02-29") == "2025-02-28"
+    assert next("every February on the last", "2023-02-28") == "2024-02-29" && next("every 2 weeks", "2021-10-30") == "2021-11-13"
+    for bad in ["", "every", "every 0 days", "daily", "every blue moon", "every day on Friday", "every month on the", "every week on the 5th", "every month on the 99th", "every month on the পনেরো", "every month on the 3ক"] { assert next(bad, "2022-01-31") == "none" }
+}
+
+test "a tick writes the day, and leaves the next task above one that repeats" {
+    assert ticked("- [ ] plain\n", "2021-04-24") == "- [x] plain\n"
+    assert ticked("- [ ] a 📅 2021-04-25\n", "2021-04-24") == "- [x] a 📅 2021-04-25 ✅ 2021-04-24\n"
+    assert ticked("a\r\n> 1. [ ] take out 🔁 every Sunday 📅 2021-04-25 ^t1\r\nb", "2021-04-24") == "a\r\n> 1. [ ] take out 🔁 every Sunday 📅 2021-05-02\r\n> 1. [x] take out 🔁 every Sunday 📅 2021-04-25 ✅ 2021-04-24 ^t1\r\nb"
+    assert ticked("- [ ] Mow 🔁 every 2 weeks ⏳ 2021-10-28 📅 2021-10-30 🆔 ab1 ⛔ cd2,ef3", "2021-10-30") == "- [ ] Mow 🔁 every 2 weeks ⏳ 2021-11-11 📅 2021-11-13\n- [x] Mow 🔁 every 2 weeks ⏳ 2021-10-28 📅 2021-10-30 🆔 ab1 ⛔ cd2,ef3 ✅ 2021-10-30"
+    assert ticked("- [ ] f  [repeat:: every day]  [due:: 2021-04-25]", "2021-04-24") == "- [ ] f  [repeat:: every day]  [due:: 2021-04-26]\n- [x] f  [repeat:: every day]  [due:: 2021-04-25]  [completion:: 2021-04-24]"
+    // And back: only the day goes, so the next task has to be deleted by hand, or everything undone.
+    assert ticked("- [x] a 📅 2021-04-25 ✅ 2021-04-24 ^b", "2021-05-01") == "- [ ] a 📅 2021-04-25 ^b" && ticked("- [x] ✅ 2021-04-24", "2021-05-01") == "- [ ] "
+    assert ticked("- [ ] a 🔁 every blue moon 📅 2021-04-25", "2021-04-24") == "- [x] a 🔁 every blue moon 📅 2021-04-25 ✅ 2021-04-24"
+}
+
+test "a day is found in words of several languages" {
+    let today = day_of("2026-12-31") ?? 0
+    for (words, want) in [
+        ("today", "2026-12-31"), ("Tomorrow", "2027-01-01"), ("আগামীকাল", "2027-01-01"), ("পরশু", "2027-01-02"), ("morgen", "2027-01-01"), ("mañana", "2027-01-01"), ("demain", "2027-01-01")
+        ("friday", "2027-01-01"), ("next thu", "2027-01-07"), ("শুক্রবার", "2027-01-01"), ("আগামী সোমবার", "2027-01-04"), ("nächsten Montag", "2027-01-04"), ("samedi", "2027-01-02"), ("domingo", "2027-01-03")
+        ("in 3 days", "2027-01-03"), ("৩ দিন পর", "2027-01-03"), ("in 2 Wochen", "2027-01-14"), ("dans 2 semaines", "2027-01-14"), ("next week", "2027-01-07"), ("next month", "2027-01-31")
+        ("5 march", "2027-03-05"), ("March 5th", "2027-03-05"), ("৫ মার্চ", "2027-03-05"), ("5. März 2028", "2028-03-05"), ("5 de mayo", "2027-05-05"), ("2027-02-03", "2027-02-03"), ("31 december", "2026-12-31"),
+    ] { assert day_named(words, today) == day_of(want) }
+    for bad in ["", "heading", "31 february", "5", "march", "in days", "99999999 days", "task", "ü"] { assert day_named(bad, today) is .None }
+}

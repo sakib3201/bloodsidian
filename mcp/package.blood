@@ -5,5 +5,5 @@ Package {
     version: "0.1.0"
     entry: "bloodsidian_mcp.main"
     ffi: .Some { value: Ffi { symbols: [] } }
-    deps: [Dep { name: "bridge", caps: [.Clock, .Env, .Fs, .Net], allow_ffi: true }, Dep { name: "script", caps: [.Clock] }]
+    deps: [Dep { name: "bridge", caps: [.Clock, .Env, .Fs, .Net], allow_ffi: true }, Dep { name: "draw" }, Dep { name: "script", caps: [.Clock] }]
 }

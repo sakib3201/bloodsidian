@@ -301,6 +301,8 @@ pub fn mermaid_picture(src: str, room: f32, k: Kit) -> Result<Drawing, Trouble> 
         "pie" => match read_pie(lines) { .Ok(c) => chart(c, room, k), .Err(t) => .Err(t) }
         "quadrantChart" => match read_quadrants(lines) { .Ok(q) => .Ok(quadrants(q, room, k)), .Err(t) => .Err(t) }
         "flowchart" | "graph" | "flowchart-elk" => flowchart(src, room, k)
+        "sequenceDiagram" | "stateDiagram" | "stateDiagram-v2" => scene_picture(src, room, k)
+        "gantt" => match read_plan(lines) { .Ok(p) => .Ok(gantt(p, room, k)), .Err(t) => .Err(t) }
         _ => .Err(Trouble { line: lines[0].at, why: "Diagrams of the type “$kind” cannot be drawn yet." })
     }
 }

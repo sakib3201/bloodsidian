@@ -40,7 +40,7 @@ fn State.want_run(mut s: State, block: u64) {
     if s.in_page { return }
     let c = s.command_of(block) ?? return
     if s.pics.is_running() {
-        s.notice = "Another block is still running. Stop it first."
+        s.notice = tr(s.look, "Another block is still running. Stop it first.")
         return
     }
     let path = s.pane.reader.page.path.clone()
@@ -147,18 +147,18 @@ priv fn Reader.run_changed(mut r: Reader, path: str) {
 }
 
 /// What stands under a block that ran: how it goes, and its output.
-fn run_output(page: Page, block: u64, pics: Pictures) -> Option<(str, str)> {
+fn run_output(page: Page, block: u64, pics: Pictures, look: theme.Theme) -> Option<(str, str)> {
     let i = pics.ran_at(page.path, nth_code(page.note, block)) ?? return .None
     let r = pics.ran.get_view(i) ?? return .None
     let how = match r.end {
-        .None => "Running…"
-        .Some(.Done { code }) => if code == 0 { "Done" } else { "Ended with error $code" }
-        .Some(.Stopped) => "Stopped"
-        .Some(.TooLong) => "Stopped after one minute"
-        .Some(.TooMuch) => "Stopped, because it printed too much"
-        .Some(.Broken { why }) => "Did not work: $why"
+        .None => tr(look, "Running…")
+        .Some(.Done { code }) => if code == 0 { tr(look, "Done") } else { tr(look, "Ended with error {}", ["$code"]) }
+        .Some(.Stopped) => tr(look, "Stopped")
+        .Some(.TooLong) => tr(look, "Stopped after one minute")
+        .Some(.TooMuch) => tr(look, "Stopped, because it printed too much")
+        .Some(.Broken { why }) => tr(look, "Did not work: {}", ["$why"])
     }
-    .Some((if r.cut { "$how. Only the last lines are shown." } else { how }, r.text.trim_end().clone()))
+    .Some((if r.cut { tr(look, "{}. Only the last lines are shown.", [how]) } else { how }, r.text.trim_end().clone()))
 }
 
 /// The Run or Stop button beside Copy, for the block that row `row` shows.
@@ -167,5 +167,5 @@ fn draw_run(at: ui.Rect, block: u64, s: State, page: Page, mut v: ui.View<Msg>) 
     if !can_run(b) || s.in_page { return }
     let nth = nth_code(page.note, block)
     let running = s.pics.ran_at(page.path, nth) is .Some(i) && s.pics.ran[i].end is .None
-    if running { draw_quiet("run", "Stop", at, true, s.look, mut v, .StopRun) } else { draw_quiet("run", "Run", at, false, s.look, mut v, .Run { block }) }
+    if running { draw_quiet("run", tr(s.look, "Stop"), at, true, s.look, mut v, .StopRun) } else { draw_quiet("run", tr(s.look, "Run"), at, false, s.look, mut v, .Run { block }) }
 }

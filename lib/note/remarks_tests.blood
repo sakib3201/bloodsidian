@@ -1,0 +1,92 @@
+/// Private remarks, footnotes, simple HTML and the signs of tasks.
+namespace note
+
+/// The texts of all blocks, with a bar between them.
+priv fn shown(src: str) -> str { std.text.join([b.text.plain.clone() for b in read(src).blocks], "|") }
+
+test "remarks are not shown, wherever they stand" {
+    for (src, want) in [
+        ("One %%two%% three", "One three"), ("%%two%% three", "three"), ("One %%two%%", "One"), ("One<!-- two --> three", "One three")
+        ("One\n\n%%\ntwo\n\n- three\n\n# four\n%%\n\nfive", "One|five"), ("One\n%%two%%\nthree", "One three"), ("- a\n- b %%c%%\n%%d%%\n- e", "a|b|e")
+        ("> [!note] Title %%a%%\n> <!-- b\n> c -->\n> d", "Title|d"), ("# One %%two%%", "One"), ("One %%`two%%` three", "One ` three"), ("**One%%two%%** ü%%ক%%ș", "One üș")
+        ("One\n\n%%two%%\n---\n\nthree", "One||three"), ("<!--\n```\ntwo\n-->\n\nOne", "One"), ("One\r\n\r\n%%\r\ntwo\r\n%%\r\n\r\nthree", "One|three")
+    ] { assert shown(src) == want }
+    let t = read("| a %%b%c%% | d |\n|---|---|\n| %%e%% | <!-- f --> g |").blocks[0]
+    assert [c.plain.clone() for c in t.cells] == ["a", "d", "", "g"]
+}
+
+test "what only looks like a remark stays" {
+    for (src, want) in [
+        ("`%%a%%` b", "%%a%% b"), ("```\n%%a%%\n```", "%%a%%"), ("- x\n  ```\n  %%a%%\n  ```", "x|%%a%%"), ("> ~~~\n> %%a%%\n> ~~~", "%%a%%"), ("a\n\n    %%b%%", "a|%%b%%")
+        ("\\%%a%% b", "%%a%% b"), ("100%% of it", "100%% of it"), ("a %%b\n\nc%% d", "a %%b|c%% d"), ("a <!-- b", "a <!-- b")
+        ("a\n\n%% step %%\n\nb", "a|%% step %%|b"), ("%%only this%%", "%%only this%%"), ("---\na: \"%%b%%\"\n---\nc", "c")
+    ] { assert shown(src) == want }
+}
+
+test "each letter around hidden signs knows its place" {
+    for (src, word) in [
+        ("One %%two t%% three", "three"), ("a <!-- b zo --> zoo", "zoo"), ("<kbd>k</kbd> x<sub>ub b</sub> end", "end"), ("Long[^name]5 x^[in *it*] tail\n\n[^name]: words", "tail"), ("a[^b][^b]c\n\n[^b]: x", "c\n")
+    ] {
+        let b = read(src).blocks[0].clone()
+        let w = word.trim()
+        let at = b.text.plain.len() - w.len()
+        assert b.text.plain.ends_with(w) && b.trace(src, 0)[at] == (src.find(word) ?? 0)
+    }
+    let src = "A[^x]\n\n[^x]: Tail words"
+    assert read(src).blocks[1].trace(src, 0)[0] == (src.find("Tail") ?? 0)
+}
+
+priv fn call(label: str) -> Link { .Note { target: "#^fn:$label" } }
+
+test "footnotes get numbers in the order they are called" {
+    let n = read("One[^b] two[^a][^b] and `[^a]`, [^no].\n\n[^a]: word\n[^b]: Two *words*\n[^c]: Never called\n")
+    assert [b.text.plain.clone() for b in n.blocks] == ["One1 two2\u{2009}1 and [^a], [^no].", "word ↩", "Two words ↩", "Never called"]
+    assert n.blocks[0].text.marks[0].link == call("b") && n.blocks[0].text.marks[0].style.sup
+    assert [b.marker for b in n.blocks] == [Marker.None, .Number { n: 2 }, .Number { n: 1 }, .Number { n: 3 }]
+    assert n.find_part("^fn:b") == .Some((2, 3)) && n.find_part("^ref:a") == .Some((0, 1)) && n.find_part("^ref:c") is .None
+}
+
+test "a footnote written in place goes to the end" {
+    let n = read("A^[see [[b]] and **more**] and[^x].\n\n[^x]: Text")
+    assert n.blocks[0].text.plain == "A1 and2."
+    assert n.feet.len() == 1 && n.feet[0].text.plain == "see b and more" && n.feet[0].text.marks.len() == 2
+    assert n.feet[0].block(0).text.plain == "see b and more ↩"
+}
+
+test "a definition with more paragraphs, and one in code" {
+    let n = read("A[^x].\n\n[^x]: First\n    line\n\n    Second [web](https://a.org)\n\nAfter.\n\n```\n[^x]: code\n```\n\n    [^x]: indented")
+    assert [b.text.plain.clone() for b in n.blocks] == ["A1.", "First line ↩", "Second web", "After.", "[^x]: code", "[^x]: indented"]
+    assert n.blocks[2].depth == 1 && n.blocks[2].marker is .None && n.blocks[3].depth == 0
+}
+
+priv fn look(t: Text, words: str) -> Inline {
+    for m in t.marks { if t.plain[m.start..m.end] == words { return m.clone() } }
+    Inline { start: 0, end: 0 }
+}
+
+test "simple HTML looks as it should, and unknown tags stay" {
+    let t = one("<kbd>Ctrl</kbd> H<sub>2</sub>O x<sup>2</sup> <u>u **b**</u> <B>big</B> <a href=\"https://a.org?x=1&amp;y=2\">web</a> <mark>m</mark> <foo>f</foo> </b> <span style=\"color:red\">r</span>").text
+    assert t.plain == "Ctrl H2O x2 u b big web m <foo>f</foo> </b> r"
+    assert look(t, "Ctrl").style.key && look(t, "2").style.sub && look(t, "m").style.mark && look(t, "big").style.bold
+    assert look(t, "b").style.bold && look(t, "b").style.under && look(t, "web").link == .Web { url: "https://a.org?x=1&y=2" }
+    // A tag that nobody closes ends with its paragraph.
+    assert one("a <b>b\n\nc").text.plain == "a b" && read("a <b>b\n\nc").blocks[1].text.marks.is_empty()
+    assert one("**a</b>b** <i>c **d</i> e**").text.plain == "a</b>b c d e"
+}
+
+test "reading again after a change gives what reading all gives, also with remarks and footnotes" (seed: u64) {
+    let parts = ["%%", "<!--", "-->", "[^a]", "\n\n[^a]: x\n", "^[in]", "\n\n", "\n", "word ", "- ", "> ", "```\n", "`", "    ", "ক", "<b>", "</b>", "%% step %%"]
+    let rng = std.rand.seeded(seed)
+    let src = "Begin\n\n"
+    let n = read(src)
+    for _ in 0..60 {
+        let at = rng.below(src.len() + 1)
+        while !src.is_char_boundary(at) { at -= 1 }
+        let piece = parts[rng.below(parts.len())].clone()
+        let was = reaches_far(src)
+        src = "${src[0..at]}$piece${src[at..]}"
+        n.reread(src, Change { at, deleted: 0, inserted: piece.len() }, was)
+        assert n == read(src)
+        for b in n.blocks { if b.cells.is_empty() { assert b.trace(src, 0).len() == b.text.plain.len() + 1 } }
+    }
+}

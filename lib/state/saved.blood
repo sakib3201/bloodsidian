@@ -28,6 +28,8 @@ pub struct Saved {
     folders: Vec<str> = []
     /// Notes in the order they were last open, newest first.
     recent: Vec<str> = []
+    /// The bookmarks.
+    marks: Vec<str> = []
     readings: Vec<Reading> = []
 }
 
@@ -50,6 +52,26 @@ pub layer Shelf.Disk(folder: str): Shelf needs { std.sys.Fs } {
 pub layer Shelf.None: Shelf {
     fn load(name: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.io(.NotFound, name) }
     fn save(_name: str, _text: str) fails { std.sys.IoError } {}
+}
+
+/// The words the user added to spell check, for all folders of notes.
+@derive(Eq, Show, std.Json)
+priv struct OwnWords { version: u64 = 1, words: Vec<str> = [] }
+
+const WORDS_NAME: str = "own-words"
+
+pub fn load_words() -> Vec<str> needs { Shelf } {
+    let text = try { Shelf.load(WORDS_NAME)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let l = try { std.json.decode<OwnWords>(text)? } catch { std.json.Bad { .. } => return [] }
+    if l.version == 1 { l.words } else { [] }
+}
+
+/// False when they could not be saved.
+pub fn save_words(words: Vec<str>) -> bool needs { Shelf } {
+    try {
+        Shelf.save(WORDS_NAME, std.json.encode(OwnWords { words: words.clone() }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 priv fn safe(name: str) -> str {
@@ -88,4 +110,30 @@ pub fn save(name: str, s: Saved) -> bool needs { Shelf } {
         Shelf.save(name, std.json.encode(s))?
         true
     } catch { std.sys.IoError { .. } => false }
+}
+
+/// The folders that were open before, newest first.
+@derive(Eq, Show, std.Json)
+struct Vaults { version: u64 = 1, paths: Vec<str> = [] }
+
+const VAULTS_KEPT: u64 = 10
+
+pub fn load_vaults() -> Vec<str> needs { Shelf } {
+    let text = try { Shelf.load("vaults")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let v = try { std.json.decode<Vaults>(text)? } catch { std.json.Bad { .. } => return [] }
+    if v.version == 1 { v.paths } else { [] }
+}
+
+/// Puts `root` first in the list, and returns the list.
+pub fn remember_vault(root: str) -> Vec<str> needs { Shelf } {
+    let paths = load_vaults()
+    if paths.get_view(0) == .Some(root) { return paths }
+    let out: Vec<str> = [root.clone()]
+    for p in paths { if p != root && out.len() < VAULTS_KEPT { out.push(p.clone()) } }
+    // When it cannot be saved, the folder only has to be chosen again.
+    let _saved = try {
+        Shelf.save("vaults", std.json.encode(Vaults { paths: out.clone() }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    out
 }

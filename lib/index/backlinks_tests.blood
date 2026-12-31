@@ -1,0 +1,45 @@
+/// Backlinks, mentions and tags.
+namespace index
+
+priv fn books(notes: Vec<(str, str)>) -> (Books, Index) {
+    let b = Books {}
+    for (path, text) in notes { b.add(path, text, []) }
+    (move b, Index.new([n.0.clone() for n in notes]))
+}
+
+priv fn lines_of(hits: Vec<Hit>) -> str {
+    let out: Vec<str> = []
+    for h in hits { for l in h.lines { out.push("${h.path}:${l.line}:${std.text.join([l.text[m.0..m.1].clone() for m in l.marks], ",")}") } }
+    std.text.join(out, " ")
+}
+
+test "backlinks show the lines that link, however the link is written" {
+    let (b, x) = books([
+            ("Garden.md", "[[Garden]] itself"), ("a.md", "one\nsee [[garden#Beds|the beds]] and [[Garden]]\n`[[Garden]]`"), ("sub/b.md", "[x](../Garden.md)\n\n```\n[[Garden]]\n```")
+            ("c.md", "Garden without a link"), ("sub/Garden.md", ""), ("sub/d.md", "[[sub/Garden]]")
+    ])
+    assert lines_of(b.backlinks(x, "Garden.md")) == "a.md:2:garden,Garden sub/b.md:1:../Garden.md"
+    assert lines_of(b.backlinks(x, "sub/Garden.md")) == "sub/d.md:1:sub/Garden"
+}
+
+test "mentions are whole words outside links and code, in any language" {
+    let (b, _) = books([
+            ("Ștefan.md", ""), ("a.md", "ȘTEFAN and ștefania, Stefan\n[[Ștefan]] `Ștefan` [Ștefan](x.md) then Ștefan's"), ("b.md", "বাগান Steve, বাগানের"), ("c.md", "我在花园里")
+    ])
+    assert lines_of(b.mentions("Ștefan.md", ["Ștefan", "Steve"])) == "a.md:1:ȘTEFAN a.md:2:Ștefan b.md:1:Steve"
+    assert lines_of(b.mentions("x.md", ["বাগান"])) == "b.md:1:বাগান"
+    assert lines_of(b.mentions("x.md", ["花园", "", "a"])) == "c.md:1:花园"
+}
+
+test "a long line is cut around the place without cutting a letter" {
+    let (b, x) = books([("n.md", ""), ("a.md", "${"ক্ষ 🌱 ".repeat(200)}[[n]]${" ș".repeat(300)}")])
+    let l = b.backlinks(x, "n.md")[0].lines[0].clone()
+    assert l.text.starts_with("…") && l.text.ends_with("…") && l.text[l.marks[0].0..l.marks[0].1] == "n"
+}
+
+test "tags count notes, and count for the tag above them" {
+    let b = Books {}
+    b.add("a.md", "", ["work/plan", "work/plan", "Home"])
+    b.add("b.md", "", ["Work"])
+    assert [(t.name.clone(), t.notes) for t in b.all_tags()] == [("Home", 1), ("work", 2), ("work/plan", 1)]
+}

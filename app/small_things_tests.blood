@@ -1,0 +1,56 @@
+/// Footnotes, private remarks and task signs in the window.
+namespace bloodsidian
+
+test "the number of a footnote leads to its text, and the sign behind that leads back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        let filler = std.text.join(["Line $i of many.\n" for i in 0..120], "\n")
+        put("/f/a.md", "Start[^b] and^[in *place*] then[^c].\n\n$filler\n[^b]: First\n[^c]: Third\n")
+        let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+        let s = State.new("/f", vault.list_all("/f"), move kind, 1200.0, 800.0)
+        s.open("a.md", "", false)
+        send(mut s, .ScrollNote { dy: 0.0 })
+        let blocks = s.pane.reader.page.note.blocks.len()
+        // The one that was written in place stands between the others.
+        assert [b.text.plain.clone() for b in s.pane.reader.page.note.blocks[blocks - 3..blocks]] == ["First ↩", "in place ↩", "Third ↩"]
+        for (mark, row) in [(0u64, blocks - 3), (1u64, blocks - 2), (2u64, blocks - 1)] {
+            send(mut s, .Follow { row: 0, cell: 0, mark, tab: false })
+            assert s.path() == "a.md" && s.pane.reader.list.offset() > 0
+            let last = s.pane.reader.page.note.blocks[row].text.marks.len() - 1
+            send(mut s, .Follow { row, cell: 0, mark: last, tab: false })
+            assert s.pane.reader.spot().block == 0
+        }
+    }
+}
+
+/// One message, with the edits that it asks for.
+priv fn ask_edit(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    s.run_ops()
+    let _ = s.load()
+    s.run_ops()
+    s.prepare()
+}
+
+test "words typed beside a remark leave it alone, and a box with a sign can be ticked" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let src = "One %%my secret%% two.\n\n%%\n# all hidden\n%%\n\n- [/] begun\n- [>] later"
+            let s = desk(src)
+            assert !s.pane.reader.page.note.blocks.any({ b => b.text.plain.contains("secret") || b.text.plain.contains("hidden") })
+            ask_edit(mut s, .Noted)
+            ask_edit(mut s, .Begin)
+            ask_edit(mut s, .Edit { op: .Type { text: "Zero " } })
+            // The part with the cursor is shown as it is written, with its remark.
+            assert s.pane.reader.page.note.blocks[0].text.plain.contains("%%my secret%%")
+            assert s.drafts[0].doc.to_str().contains("%%my secret%%") && s.drafts[0].doc.to_str().contains("%%\n# all hidden\n%%")
+            assert s.drafts[0].doc.to_str().replace("Zero ", "") == src
+            for (was, now) in [("[/]", "[ ]"), ("[ ]", "[x]"), ("[>]", "[ ]")] {
+                let text = s.drafts[0].doc.to_str()
+                let at = s.drafts[0].note.blocks.find_index() { b => b.task_mark(text) is .Some(m) && text[m - 1..m + 2] == was } ?? 0
+                let start = s.drafts[0].note.blocks[at].start
+                ask_edit(mut s, .Edit { op: .Tick { start } })
+                assert s.drafts[0].doc.to_str() == "${text[0..text.find(was)?]}$now${text[text.find(was)? + 3..]}"
+            }
+        }
+    }
+}

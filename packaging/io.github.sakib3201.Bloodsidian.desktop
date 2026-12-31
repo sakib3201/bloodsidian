@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Bloodsidian
+GenericName=Notes
+GenericName[bn]=নোট
+Comment=Read and write a folder of Markdown notes
+Comment[bn]=মার্কডাউন নোটের ফোল্ডার পড়ুন ও লিখুন
+Exec=bloodsidian --last --edit
+Icon=io.github.sakib3201.Bloodsidian
+Terminal=false
+Categories=Office;
+Keywords=markdown;notes;obsidian;vault;
+StartupWMClass=bloodsidian
+Actions=read;
+
+[Desktop Action read]
+Name=Open for reading only
+Name[bn]=শুধু পড়ার জন্য খুলুন
+Exec=bloodsidian --last

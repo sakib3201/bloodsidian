@@ -12,10 +12,10 @@ impl math.tex.MathMetrics for Kit {
     fn text_metrics(k: Kit, text: str) -> math.tex.TextMetrics { math.tex.TextMetrics { width: k.width(text, 1.0, .Body), ascent: 0.68, descent: 0.22 } }
     // One size of each letter: larger brackets are drawn with larger text.
     fn min_connector_overlap(_k: Kit) -> f32 { 0.0 }
-    fn vert_variant_count(_k: Kit, _glyph_id: u16) -> u64 { 0 }
-    fn vert_variant(_k: Kit, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphVariantRecord> { .None }
-    fn vert_assembly_info(_k: Kit, _glyph_id: u16) -> Option<math.tex.AssemblyInfo> { .None }
-    fn vert_assembly_part(_k: Kit, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphPartRecord> { .None }
+    fn variant_count(_k: Kit, _axis: math.tex.MathMetrics.Axis, _glyph_id: u16) -> u64 { 0 }
+    fn variant(_k: Kit, _axis: math.tex.MathMetrics.Axis, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphVariantRecord> { .None }
+    fn assembly_info(_k: Kit, _axis: math.tex.MathMetrics.Axis, _glyph_id: u16) -> Option<math.tex.AssemblyInfo> { .None }
+    fn assembly_part(_k: Kit, _axis: math.tex.MathMetrics.Axis, _glyph_id: u16, _index: u64) -> Option<math.tex.GlyphPartRecord> { .None }
 }
 
 /// A formula, and how far below its top the line is that its letters stand on.
@@ -49,6 +49,8 @@ pub fn formula(src: str, size: f32, display: bool, color: Ink, k: Kit) -> Result
         match m.items[i] {
             .Glyph { x, y, size: tall, codepoint, .. } => d.add("letter $i", .Glyph { x, y: m.height - y, text: std.text.from_scalar(codepoint), size: tall, face: .Math, ink: color })
             .Rule { x, y, width, height } => d.fill_box("rule $i", Area { x, y: m.height - y - height, w: width, h: std.f32.max(height, 1.0) }, color, 0.0)
+            // Strokes such as those of \cancel.
+            .Line { x0, y0, x1, y1, thickness } => d.line("line $i", Pt { x: x0, y: m.height - y0 }, Pt { x: x1, y: m.height - y1 }, Pen { ink: color, width: std.f32.max(thickness, 1.0) })
             .Text { x, y, size: tall, byte_off, byte_len } => {
                 if m.text_at(byte_off, byte_len) is .Some(words) { d.add("words $i", .Glyph { x, y: m.height - y, text: words.clone(), size: tall, face: .Body, ink: color }) }
             }

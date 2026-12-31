@@ -1,0 +1,7 @@
+/// Which words of a text can be checked for spelling, and how they are asked about. It starts no program and reads no file.
+Package {
+    name: "spell"
+    version: "0.1.0"
+    deps: [Dep { name: "rich" }]
+    caps: []
+}

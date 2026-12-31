@@ -1,0 +1,75 @@
+/// What both kinds of questions share: the rows, their order, and writing the answer as Markdown.
+namespace query
+
+/// The answer as Markdown, and how many rows it has.
+@derive(Eq, Show)
+pub struct Answer { mark: str, count: u64 = 0 }
+
+/// The app's words in an answer, in the language of the person.
+pub struct Words { file: str = "File", group: str = "Group", none: str = "No results", empty: str = "No value", more: str = "more" }
+
+/// More rows than this are counted and not shown.
+const MOST_ROWS: u64 = 500
+
+/// A row of a result. `own` are fields that the question itself gave it.
+struct Hit { row: Val, own: Vec<Field> = [] }
+
+fn Hit.scope(h: Hit) -> Scope { Scope { row: h.row.clone(), own: h.own.clone() } }
+
+/// Sorts by the keys of each row. Rows with the same keys keep their order.
+fn sort_hits(hits: Vec<Hit>, keys: Vec<Vec<Val>>, down: Vec<bool>) -> Vec<Hit> {
+    let order = [i for i in 0..hits.len()]
+    order.sort_by { a, b =>
+        let out: std.Ordering = std.Ord.cmp(a, b)
+        for k in 0..down.len() {
+            let c = if down[k] { compare(keys[b][k], keys[a][k]) } else { compare(keys[a][k], keys[b][k]) }
+            if !(c is .Equal) { out = c; break }
+        }
+        out
+    }
+    [hits[i].clone() for i in order]
+}
+
+/// Files become links to them, also inside of lists.
+fn World.shown(w: World, v: Val) -> Val {
+    match v {
+        .File { at } | .Page { at } => w.link_to(at)
+        .List { items } => .List { items: [w.shown(i) for i in items] }
+        // A task is shown by its words.
+        .Item { .. } => w.row_field(v, "text", true)
+        .Row { fields } => .Row { fields: [Field { name: f.name.clone(), val: w.shown(f.val) } for f in fields] }
+        _ => v.clone()
+    }
+}
+
+fn World.cell(w: World, v: Val) -> str { w.shown(v).mark(true) }
+
+fn table_head(names: Vec<str>) -> str {
+    let out = "|"
+    for n in names { out.push(" ${n.replace("\n", " ").replace("|", "\\|")} |") }
+    out.push("\n|")
+    for _ in names { out.push(" --- |") }
+    out.push("\n")
+    out
+}
+
+fn table_row(cells: Vec<str>) -> str {
+    let out = "|"
+    for c in cells { out.push(" $c |") }
+    out.push("\n")
+    out
+}
+
+/// `t`, or the words for no value.
+fn Words.named(words: Words, t: str) -> str { if t.is_empty() { words.empty.clone() } else { t.clone() } }
+
+/// Says how many rows are left out.
+fn Words.left_out(words: Words, all: u64) -> str { if all > MOST_ROWS { "\n… ${all - MOST_ROWS} ${words.more}\n" } else { "" } }
+
+/// Words that start a line must not look like a heading or a list of their own.
+fn calm(t: str) -> str {
+    if t.is_empty() { return t.clone() }
+    let c = t.byte(0)
+    if c == '#' || c == '>' || c == '-' || c == '+' || c == '|' || c == '`' || c == '~' { return "\\$t" }
+    t.clone()
+}

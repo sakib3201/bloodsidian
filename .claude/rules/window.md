@@ -1,0 +1,48 @@
+---
+paths:
+  - "app/*.blood"
+  - "lib/theme/**"
+  - "lib/state/**"
+---
+
+# The window, its panels and its look
+
+- **Two sides:** `State.pane` is always the side with the keyboard, `State.other` the second one. To work on the other one,
+  call `s.flip()`, do it, and flip back. Drafts are shared by both sides; what is typed is an `Op` for one side.
+- **Small windows:** below `space.slim` (640) `State.is_slim` lays the sidebar over the note (`State.drawer`, `--show drawer`), makes rows
+  44 high and shows one tab. Look at 390x780 as well after changing how something is laid out.
+- **Keys in panels:** a panel that covers the window holds back all other keys, so call `draw_keys` inside each panel.
+- **The look:** `lib/theme/settings.blood` names every setting that may change and refuses what could not be read or used; add new
+  colours and sizes there as well. `app/look.blood` wears, undoes and lists changes; `lib/state/look_file.blood` alone writes
+  `~/.config/bloodsidian/look.json`. Runs without a window touch it only when `XDG_CONFIG_HOME` is set. `--show look` draws the list.
+- **Themes:** `app/themes.blood`. `look.json` keeps the theme's name (`theme.THEME`), the file in `themes/` its settings, and `Looks.dressed` puts the user's own on
+  top. While the box is open a theme is only tried on: `State.look` is what is seen, `State.worn()` what counts. Whatever closes the box brings the worn one back
+  (`try_theme` after each message). A theme may not set `layout.*`.
+  The app's own are in `lib/theme/built_in.blood`: a new colour setting needs a value for each there, and a picture of charts, diagrams and code changes
+  in each. `just shot out.png --theme NAME_OR_FILE` draws one, `--show themes` the box.
+- **Light and dark:** `theme.light` and `theme.dark` in `look.json` take the place of `theme` while the app follows the desktop. `lib/bus/desktop.blood` asks the
+  portal, `app/desktop.blood` listens in the window loop and only while the look follows, and `Looks.fitted` leaves out own colours that fit only the other theme.
+  Run `just try-desktop` after changing any of these. `LookFile.save_theme` never replaces a file.
+- **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
+  after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
+  a note once, in small letters; `Doc.text()` puts the large ones back.
+- **Words on screen:** every text of the app goes through `tr(look, "English text", [parts])`; its Bengali line is in `lib/words/bn.blood`, and
+  `tools/words.py` (part of `just check`) says what is missing. Never put anything from a note or a file name through it. Agents and the terminal
+  get English. `--language bengali` draws a picture that way.
+- **Every script:** paint text with `write_line`, never `v.paint_text`, or other scripts show as empty squares. A text box takes `field_font`.
+  Whatever may come on screen counts in `State.scripts_on_show`, so that `ready` loads its font.
+- Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.
+- **The folder:** `app/folders.blood` chooses it. The window loop ends when `State.places.next` is set, and `main` opens that folder in a new window, so
+  everything is saved as when closing. With `--last` and nothing to open, the root is empty: no code may read or write then.
+- **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and
+  `State.diary_path` find daily and weekly notes. `app/kanban.blood` draws a board from its own places (`card_rect`, `card_at`), so mouse and picture agree;
+  `lib/note/board.blood` changes its text. `run_kanban` is in both window loops. `--show tasks|calendar|board`.
+- **KDE's search:** `bloodsidian --answer-search` is started by D-Bus (`packaging/`). `lib/bus` speaks D-Bus, `app/finder.blood` answers with the names of notes, and opens one
+  through the bridge method `show` or `open_window` in `app/browser.blood`. Run `just try-search` after changing any of these.
+- **Closed parts:** `app/fold.blood` hides blocks of the page, named by their words, and never the file. The cursor and every jump open what hides them.
+  Keys with Ctrl+Shift need a line for the small and for the capital letter.
+- **Queries:** `lib/query` reads and answers Dataview blocks (`dql.blood`) and Bases (`base.blood`) as Markdown; both use one reader of expressions (`expr.blood`, `eval.blood`,
+  `calls.blood`). `app/queries.blood` puts the answer in place of the block, as a group of the kind `Embed`. `State.learn` reads only notes that changed, 8 ms in each frame.
+  What is not known must say so (`oops`), never give a wrong answer. A `.base` never gets a draft (`is_base`).
+- **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same
+  `Msg`. `app/quick_open.blood` is one box for notes, commands and tags; `app/peek.blood` shows the note behind a link and needs `run_peek` in both window loops.

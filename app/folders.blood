@@ -1,0 +1,92 @@
+/// Choosing the folder with the notes: those that were open before, or any other. The box is the one of quick open.
+namespace bloodsidian
+
+/// `seen` holds the folders that were open before, newest first. `next` is set when another one is to be opened: the window
+/// then closes as always, and `main` opens it.
+pub struct Places { home: str = "", seen: Vec<str> = [], asked: Option<str> = .None, next: str = "" }
+
+/// How many folders the box lists at most.
+const FOLDERS_SHOWN: u64 = 200
+
+/// The folders inside `dir` whose names hold `part`; those that start with it come first. Hidden ones only when asked for.
+priv fn inside_of(dir: str, part: str) -> Vec<str> needs { vault.Files } {
+    let want = index.fold(part, .Accents)
+    let listed = try { vault.Files.list(if dir.is_empty() { "/" } else { dir })? } catch { std.sys.IoError { .. } => return [] }
+    let (first, then): (Vec<str>, Vec<str>) = ([], [])
+    for e in listed {
+        if !(e.kind is .Dir || e.kind is .Symlink) || (e.name.starts_with(".") && !part.starts_with(".")) { continue }
+        let name = index.fold(e.name, .Accents)
+        if !name.contains(want) { continue }
+        let path = "$dir/${e.name}"
+        if e.kind is .Symlink && !is_folder(path) { continue }
+        if name.starts_with(want) { first.push(path) } else { then.push(path) }
+    }
+    first.sort()
+    then.sort()
+    for p in move then { first.push(p) }
+    first
+}
+
+fn is_folder(path: str) -> bool needs { vault.Files } {
+    try {
+        let _ = vault.Files.list(path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// What the box offers for `text`: a path that starts with `/` or `~`, or a part of a name.
+fn Places.find(p: Places, text: str) -> Vec<str> needs { vault.Files } {
+    let typed = text.trim()
+    let out: Vec<str> = []
+    if typed.starts_with("/") || typed.starts_with("~") {
+        let full = if typed.starts_with("~") { "${p.home}${typed[1..]}" } else { typed }
+        let cut = full.rfind("/") ?? 0
+        let dir = full[0..cut].clone()
+        let part = if cut < full.len() { full[cut + 1..].clone() } else { "" }
+        let inside = inside_of(dir, part)
+        if part.is_empty() && !dir.is_empty() && is_folder(dir) { out.push(dir.clone()) }
+        for f in move inside { out.push(f) }
+    } else {
+        let want = index.fold(typed, .Accents)
+        for f in p.seen { if index.fold(f, .Accents).contains(want) && is_folder(f) { out.push(f.clone()) } }
+        if !p.home.is_empty() {
+            for dir in [p.home.clone(), "${p.home}/Documents"] { for f in inside_of(dir, typed) { if !out.contains(f) { out.push(f.clone()) } } }
+        }
+    }
+    out.truncate(std.num.min(out.len(), FOLDERS_SHOWN))
+    out
+}
+
+/// A path as people write it, with `~` for the home folder.
+fn Places.short(p: Places, path: str) -> str {
+    if p.home.is_empty() || !(path == p.home || path.starts_with("${p.home}/")) { return path.clone() }
+    "~${path[p.home.len()..]}"
+}
+
+/// Brings the list up to date with what was typed. True when there is something new to draw.
+fn State.run_folders(mut s: State) -> bool needs { vault.Files } {
+    if s.places.asked == .Some(s.quick.text.clone()) { return false }
+    s.places.asked = .Some(s.quick.text.clone())
+    s.quick.hits = s.places.find(s.quick.text)
+    s.quick.sides = ["" for _ in 0..s.quick.hits.len()]
+    s.quick.chosen = 0
+    true
+}
+
+/// Looks inside the chosen folder.
+fn State.look_inside(mut s: State) {
+    if !(s.quick.what is .Folders) { return }
+    let path = s.quick.hits.get_cloned(s.quick.chosen) ?? return
+    s.search("${s.places.short(path)}/")
+}
+
+/// Leaves this folder for another one. Text that cannot be saved keeps the window here.
+fn State.go_to_folder(mut s: State, path: str) {
+    s.quick.on = false
+    if path == s.lib.root { return }
+    if s.drafts.any({ d => !d.trouble.is_empty() || d.clash is .Some(_) }) {
+        s.notice = tr(s.look, "A note here is not saved yet, so this folder stays open.")
+        return
+    }
+    s.places.next = path.clone()
+}

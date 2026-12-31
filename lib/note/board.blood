@@ -1,0 +1,136 @@
+/// A note as a board: its headings of the second level are columns, and the list items below them are cards. This is how the Kanban
+/// plugin of Obsidian writes them. Every change replaces only the bytes of the cards it is about.
+namespace note
+
+/// `from..to` are its lines, with those below it that are indented and the last line break. `mark` is the place of its sign, if it
+/// is a task. `text` is what it says, without the signs in front.
+@derive(Eq, Show)
+pub struct Card { from: u64, to: u64, mark: Option<u64> = .None, sign: u8 = 0, at: u64, text: str }
+
+/// `add` is where a new card goes. Cards of a column that is `done` are ticked.
+@derive(Eq, Show)
+pub struct Column { name: str, at: u64, add: u64, done: bool = false, cards: Vec<Card> = [] }
+
+/// Whether the note's properties say that it is a board.
+pub fn is_board(src: str) -> bool { read_props(src, front_end(src)).any({ p => p.name == "kanban-plugin" }) }
+
+/// The columns, up to a line of stars, where the plugin keeps its archive.
+pub fn read_board(src: str) -> Vec<Column> {
+    let out: Vec<Column> = []
+    let at = front_end(src)
+    // The sign and the length of an open fence.
+    let fence: Option<str> = .None
+    while at < src.len() {
+        let next = std.num.max(next_line(src, at), at + 1)
+        if next > src.len() { next = src.len() }
+        let line = src[at..next].trim_end()
+        let flat = line.trim()
+        let from = at
+        at = next
+        if fence is .Some(f) {
+            if flat.starts_with(f) { fence = .None }
+            if !out.is_empty() && !line.is_empty() && !out[out.len() - 1].cards.is_empty() { out[out.len() - 1].grow(from, next) }
+            continue
+        }
+        if flat.starts_with("```") || flat.starts_with("~~~") { fence = .Some(flat[0..3].clone()) }
+        if line == "***" || line.starts_with("%%") { break }
+        if line.starts_with("## ") {
+            out.push(Column { name: line[3..].trim(), at: from, add: next })
+            continue
+        }
+        if out.is_empty() || line.is_empty() { continue }
+        let last = out.len() - 1
+        if line == "**Complete**" && out[last].cards.is_empty() {
+            out[last].done = true
+            out[last].add = next
+            continue
+        }
+        if card_at(src, from, line) is .Some(c) {
+            let card = c.clone()
+            card.to = next
+            out[last].cards.push(move card)
+            out[last].add = next
+        } else if line.starts_with(" ") || line.starts_with("\t") { out[last].grow(from, next) }
+    }
+    out
+}
+
+/// An indented line belongs to the card above it, also after an empty line.
+priv fn Column.grow(mut c: Column, _from: u64, to: u64) {
+    if c.cards.is_empty() { return }
+    c.cards[c.cards.len() - 1].to = to
+    c.add = to
+}
+
+priv fn card_at(src: str, from: u64, line: str) -> Option<Card> {
+    if !(line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ")) { return .None }
+    let i: u64 = 2
+    while i < line.len() && line.byte(i) == ' ' { i += 1 }
+    let card = Card { from, to: from, at: from + i, text: line[i..].clone() }
+    if i + 2 < line.len() && line.byte(i) == '[' && line.byte(i + 2) == ']' && (i + 3 == line.len() || line.byte(i + 3) == ' ') && src.byte(from + i + 1) < 128 {
+        card.mark = .Some(from + i + 1)
+        card.sign = line.byte(i + 1)
+        card.at = std.num.min(from + i + 4, from + line.len())
+        card.text = line[i + 3..].trim()
+    }
+    .Some(card)
+}
+
+/// All a card says, without the signs and the indent.
+pub fn Card.body(c: Card, src: str) -> str {
+    let out = c.text.clone()
+    let at = next_line(src, c.from)
+    while at < c.to {
+        let next = std.num.max(next_line(src, at), at + 1)
+        let line = src[at..std.num.min(next, c.to)].trim_end()
+        let i: u64 = 0
+        // One tab or up to four blanks are the card's own indent.
+        if line.starts_with("\t") { i = 1 } else { while i < 4 && i < line.len() && line.byte(i) == ' ' { i += 1 } }
+        out.push("\n")
+        out.push(line[i..])
+        at = next
+    }
+    out
+}
+
+/// Text that is put at `at`, with the empty lines a heading before or after it needs.
+priv fn put_card(src: str, at: u64, text: str, end: str, first: bool) -> Patch {
+    let before = if at > 0 && src.byte(at - 1) != '\n' { end.clone() } else { "" }
+    if first { before.push(end) }
+    let rest = src[at..]
+    let after: str = if rest.is_empty() || rest.starts_with("\n") || rest.starts_with("\r\n") || rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") { "" } else { end }
+    Patch { from: at, to: at, text: "$before$text$after" }
+}
+
+priv fn end_of(src: str) -> str { if src.contains("\r\n") { "\r\n" } else { "\n" } }
+
+/// Moves card `card` of column `from` to column `to`, before its card `place`, or to its end. Both count without the card that
+/// moves. Nothing when it would stay where it is. The changes are in order.
+pub fn move_card(src: str, from: u64, card: u64, to: u64, place: u64) -> Vec<Patch> {
+    let all = read_board(src)
+    if from >= all.len() || to >= all.len() || card >= all[from].cards.len() { return [] }
+    let c = all[from].cards[card].clone()
+    if from == to && place == card { return [] }
+    let end = end_of(src)
+    let text = src[c.from..c.to].clone()
+    if !text.ends_with("\n") { text.push(end) }
+    if c.mark is .Some(m) && all[from].done != all[to].done {
+        let i = m - c.from
+        text = "${text[0..i]}${if all[to].done { "x" } else { " " }}${text[i + 1..]}"
+    }
+    let rest = [k for k in 0..all[to].cards.len() if from != to || k != card]
+    let at = if place < rest.len() { all[to].cards[rest[place]].from } else if rest.is_empty() { all[to].add } else { all[to].cards[rest[rest.len() - 1]].to }
+    if from == to && at >= c.from && at <= c.to { return [] }
+    let put = put_card(src, at, text, end, all[to].cards.is_empty())
+    let cut = Patch { from: c.from, to: c.to, text: "" }
+    // At the very end of the file nothing is left to break the line for.
+    if put.from <= cut.from { [put, cut] } else { [cut, put] }
+}
+
+/// Writes a new card at the end of column `to`.
+pub fn new_card(src: str, to: u64, text: str) -> Vec<Patch> {
+    let all = read_board(src)
+    if to >= all.len() { return [] }
+    let end = end_of(src)
+    [put_card(src, all[to].add, "- [${if all[to].done { "x" } else { " " }}] ${text.trim().replace("\n", " ")}$end", end, all[to].cards.is_empty())]
+}

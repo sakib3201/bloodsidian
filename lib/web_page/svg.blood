@@ -1,0 +1,79 @@
+/// A picture made of shapes as SVG.
+namespace web_page
+
+/// Text as HTML and SVG need it, also inside quotes.
+pub fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+priv fn hex(rgb: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0u32..6 {
+        let n = (rgb >> (20 - 4 * i) & 15).to_u64()
+        out.push(digits[n..n + 1])
+    }
+    out
+}
+
+/// A number with at most two places.
+priv fn num(x: f32) -> str {
+    let n = std.f32.round(std.f32.abs(x) * 100.0).to_u64()
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    let rest = n % 100
+    if rest == 0 { "$sign${n / 100}" } else { "$sign${n / 100}.${if rest < 10 { "0" } else { "" }}$rest" }
+}
+
+priv fn paint(what: str, i: draw.Ink) -> str {
+    if i.alpha <= 0.0 { return "$what=\"none\"" }
+    "$what=\"${hex(i.rgb)}\"${if i.alpha < 1.0 { " $what-opacity=\"${num(i.alpha)}\"" } else { "" }}"
+}
+
+priv fn stroke(p: draw.Pen) -> str {
+    "fill=\"none\" ${paint("stroke", p.ink)} stroke-width=\"${num(p.width)}\"${if p.dash > 0.0 { " stroke-dasharray=\"${num(p.dash)}\"" } else if p.round { " stroke-linecap=\"round\"" } else { "" }}"
+}
+
+priv fn letters(f: rich.Face) -> str {
+    match f {
+        .Body => ""
+        .Bold => " font-weight=\"600\""
+        .Italic => " font-style=\"italic\""
+        .BoldItalic => " font-weight=\"600\" font-style=\"italic\""
+        .Code => " class=\"code\""
+        .CodeItalic => " class=\"code\" font-style=\"italic\""
+        .Math => " class=\"math\""
+    }
+}
+
+priv fn shape(s: draw.Form) -> str {
+    match s {
+        .Box { at, fill, border, corner } => "<rect x=\"${num(at.x)}\" y=\"${num(at.y)}\" width=\"${num(at.w)}\" height=\"${num(at.h)}\" rx=\"${num(corner)}\" ${paint("fill", fill)}${if border.width > 0.0 { " ${paint("stroke", border.ink)} stroke-width=\"${num(border.width)}\"" } else { "" }}/>"
+        .Line { a, b, pen } => "<path d=\"M${num(a.x)} ${num(a.y)}L${num(b.x)} ${num(b.y)}\" ${stroke(pen)}/>"
+        .Curve { a, by, b, pen } => "<path d=\"M${num(a.x)} ${num(a.y)}Q${num(by.x)} ${num(by.y)} ${num(b.x)} ${num(b.y)}\" ${stroke(pen)}/>"
+        .Arc { center, radius, from, to, pen } => {
+            let turn = to - from
+            if std.f32.abs(turn) >= 6.28 { return "<circle cx=\"${num(center.x)}\" cy=\"${num(center.y)}\" r=\"${num(radius)}\" ${stroke(pen)}/>" }
+            let (x0, y0) = (center.x + radius * std.f32.cos(from), center.y + radius * std.f32.sin(from))
+            let (x1, y1) = (center.x + radius * std.f32.cos(to), center.y + radius * std.f32.sin(to))
+            let large = if std.f32.abs(turn) > 3.1416 { "1" } else { "0" }
+            "<path d=\"M${num(x0)} ${num(y0)}A${num(radius)} ${num(radius)} 0 $large ${if turn > 0.0 { "1" } else { "0" }} ${num(x1)} ${num(y1)}\" ${stroke(pen)}/>"
+        }
+        .Fill { tris, ink } => {
+            let d = ""
+            for t in tris { d.push("M${num(t.a.x)} ${num(t.a.y)}L${num(t.b.x)} ${num(t.b.y)}L${num(t.c.x)} ${num(t.c.y)}Z") }
+            // A thin line of the same colour, or seams would show between two pieces.
+            "<path d=\"$d\" ${paint("fill", ink)} ${paint("stroke", ink)} stroke-width=\"0.5\"/>"
+        }
+        .Label { at, text, size, face, side, ink } => {
+            let (x, how) = match side { .Left => (at.x, "start"), .Center => (at.x + at.w / 2.0, "middle"), .Right => (at.x + at.w, "end") }
+            "<text x=\"${num(x)}\" y=\"${num(at.y + at.h / 2.0)}\" dy=\"0.36em\" text-anchor=\"$how\" font-size=\"${num(size)}\" ${paint("fill", ink)}${letters(face)}>${escape(text)}</text>"
+        }
+        .Glyph { x, y, text, size, face, ink } => "<text x=\"${num(x)}\" y=\"${num(y)}\" font-size=\"${num(size)}\" ${paint("fill", ink)}${letters(face)}>${escape(text)}</text>"
+    }
+}
+
+/// `label` says what it is to those who cannot see it.
+pub fn svg(d: draw.Drawing, label: str) -> str {
+    let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"${escape(label)}\" width=\"${num(d.w)}\" height=\"${num(d.h)}\" viewBox=\"0 0 ${num(d.w)} ${num(d.h)}\">"
+    for s in d.shapes { out.push(shape(s.form)) }
+    out.push("</svg>")
+    out
+}

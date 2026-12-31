@@ -33,7 +33,7 @@ test "lists carry a marker, a depth and tasks" {
     assert b[0].marker == .Bullet && b[0].depth == 1
     assert b[1].marker == .Bullet && b[1].depth == 2
     assert b[2].marker == .Number { n: 3 } && b[2].depth == 1
-    assert b[3].marker == .Task { done: true }
+    assert b[3].marker == .Task { done: true, sign: 'x' }
     assert b[4].marker == .None && b[4].depth == 0
 }
 
@@ -146,4 +146,44 @@ test "strings that never end do not run away or crash" {
     assert colours("go", "a := \"x\nvar y") == ["Quoted \"x", "Keyword var"]
     assert colours("php", "\"\\").len() == 1
     assert colours("go", "/*").len() == 1
+}
+
+test "the type of a callout may start with any letter" {
+    for (style, title) in [("übung", "Übung"), ("ștanță", "Ștanță"), ("নোট", "নোট"), ("🌱", "🌱"), ("made-up", "Made up")] {
+        let src = "> [!$style]\n> text\n"
+        let n = read(src)
+        assert n.blocks[0].kind is .Title && n.blocks[0].text.plain == title
+    }
+}
+
+test "a link says exactly what is written in it" {
+    let t = one("[[_Inbox_]] and [[a*b*c|**bold** label]] ==[[N]]==").text
+    assert t.plain == "_Inbox_ and bold label N"
+    assert t.marks[0].link == .Note { target: "_Inbox_" } && t.marks[1].link == .Note { target: "a*b*c" } && t.marks[1].style.bold
+    assert t.marks[3].style.mark && t.marks[3].link == .Note { target: "N" }
+    let no = one("\\[\\[Budget\\]\\] and \\[[Budget]]").text
+    assert no.plain == "[[Budget]] and [[Budget]]" && no.marks.is_empty()
+}
+
+test "one ~ crosses nothing out, two do" {
+    let t = one("H~2~O ~~gone~~ and <https://a.b/~me/~x> [x](https://a.b/~c~)").text
+    assert t.plain == "H~2~O gone and https://a.b/~me/~x x"
+    assert t.marks[0].style.strike && t.plain[t.marks[0].start..t.marks[0].end] == "gone"
+    assert t.marks[1].link == .Web { url: "https://a.b/~me/~x" } && t.marks[t.marks.len() - 1].link == .Web { url: "https://a.b/~c~" }
+}
+
+test "a box with another sign is a task as well, and so is an empty one" {
+    for (src, done, words) in [("- [/] half", true, "half"), ("- [-] dropped", true, "dropped"), ("1. [ ]", false, ""), ("- [ ]", false, ""), ("- [x]", true, "")] {
+        let b = one(src)
+        assert b.marker == .Task { done, sign: src.byte((src.find("[") ?? 0) + 1) } && b.text.plain == words && b.start == one(src.replace("[/] ", "").replace("[-] ", "")).start
+        assert b.task_mark(src) == .Some((src.find("[") ?? 0) + 1)
+    }
+    assert one("- [y] no").marker == .Bullet && one("- [-](a.md)").marker == .Bullet && one("[/] text").marker == .None
+}
+
+test "a picture in a link is one picture" {
+    let src = "see [![alt](p.png)](https://example.org) end"
+    let n = read(src)
+    assert n.blocks.len() == 3 && n.blocks[0].text.plain == "see" && n.blocks[2].text.plain == "end"
+    assert n.blocks[1].kind is .Embed && n.blocks[1].target == "p.png" && src[n.blocks[1].start..n.blocks[1].end].trim() == "[![alt](p.png)](https://example.org)"
 }

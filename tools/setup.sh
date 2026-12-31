@@ -60,4 +60,6 @@ chmod +x "$new/bin/clang"
 
 rm -rf "$new"/{rpms,unpacked,wgpu,wgpu.zip} "$tc"
 mv "$new" "$tc"
+# The guardrails for commits and pushes: see AGENTS.md.
+git config core.hooksPath .githooks
 echo "==> done. Try: just run"

@@ -1,0 +1,56 @@
+/// Follows the light and dark of the desktop. There is a connection only while the look asks for it.
+namespace bloodsidian
+
+struct Desktop { place: str, line: Option<bus.Line> = .None, heard: bool = false, next: u64 = 0 }
+
+/// How long to wait before a desktop that did not answer is asked again.
+const DESKTOP_AGAIN_NS: u64 = 60_000_000_000
+
+/// Hears what the desktop said since the last time. Before the first answer it may wait `ms` for it. True when the look changed.
+fn Desktop.tend(mut d: Desktop, mut s: State, now: u64, ms: u64 = 0) -> bool needs { std.os.Libc, std.sys.Unix } {
+    if !s.looks.follows() {
+        d.leave()
+        d.next = 0
+        return false
+    }
+    if d.line is .None {
+        if now < d.next { return false }
+        d.next = now + DESKTOP_AGAIN_NS
+        d.heard = false
+        d.take_line(bus.hear_shade(d.place))
+    }
+    let (changed, over) = (false, d.line is .None)
+    // A few at a time, so that nobody can hold up the window.
+    for _ in 0..32 {
+        let .Some(line) = d.line else { break }
+        let news = line.next(if d.heard { 0 } else { ms })
+        over = news.over
+        let .Some(m) = news.message else { break }
+        let shade = m.shade(line.asked()) ?? continue
+        d.heard = true
+        match shade {
+            .Unknown => { s.notice = tr(s.look, "The desktop does not say whether it is light or dark.") }
+            _ => { if s.hear_shade(shade is .Light) { changed = true } }
+        }
+    }
+    if over { d.leave() }
+    changed
+}
+
+fn Desktop.leave(mut d: Desktop) needs { std.os.Libc } { d.take_line(.None) }
+
+/// The app ends.
+fn Desktop.close(move d: Desktop) needs { std.os.Libc } {
+    let Desktop { line, .. } = move d
+    if move line is .Some(l) { l.leave() }
+}
+
+/// Puts another connection in, and closes the old one.
+priv fn Desktop.take_line(mut d: Desktop, move line: Option<bus.Line>) needs { std.os.Libc } {
+    let old = move line
+    std.mem.swap(mut old, mut d.line)
+    match move old {
+        .Some(l) => l.leave()
+        .None => ()
+    }
+}

@@ -7,7 +7,9 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     for name in missing { std.sys.Stdio.eprintln("bloodsidian: font not found: $name") }
     let s = State.new(args.root, vault.list_all(args.root), move kind, saved.width, saved.height)
     s.may_edit = args.edit
+    s.places.home = std.sys.Env.var_non_empty("HOME") ?? ""
     s.vault = vault.read_settings(args.root)
+    s.home_lang = home_language(std.sys.Env.var_non_empty("LC_ALL") ?? std.sys.Env.var_non_empty("LC_CTYPE") ?? std.sys.Env.var_non_empty("LANG") ?? "")
     s.folders = coderef.folders(args.root, std.sys.Env.var_non_empty("HOME") ?? "")
     s.restore(saved)
     if !args.note.is_empty() {
@@ -19,8 +21,31 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     s
 }
 
+/// `bn_BD.UTF-8` as `bn-BD`.
+fn home_language(setting: str) -> str {
+    let name = setting.split(".")[0].split("@")[0].replace("_", "-")
+    if name == "C" || name == "POSIX" { "" } else { name }
+}
+
 /// Loads and lays out whatever the next frame needs. True when a note was loaded.
-fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
+fn ready(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
+    let loaded = lay_out(mut s, sh)
+    // A writing system that is new on screen needs its font, and then the lines are set again.
+    let on_show = s.scripts_on_show()
+    if on_show >> rich.HAN & 1 == 1 { s.kind.speak(s.note_lang()) }
+    if s.kind.find_fonts(on_show, mut sh) {
+        s.dress_again()
+        if s.kind.lacks.len() > s.told_lacks {
+            s.told_lacks = s.kind.lacks.len()
+            s.notice = tr(s.look, "No font for {} was found on this computer.", ["${s.kind.lacks[s.told_lacks - 1]}"])
+        }
+        let _ = lay_out(mut s, sh)
+        loaded = true
+    }
+    loaded
+}
+
+priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files } {
     provide { Ruler.Window(sh.host_handle()), Board.Window(sh.host_handle()) } {
         // Typing belongs to the note that was open when it was typed, so it goes first.
         s.run_ops()
@@ -44,7 +69,13 @@ fn ready(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vault.Files
             s.flip()
         }
         if s.run_find() { loaded = true }
+        if s.run_quick() { loaded = true }
+        if s.run_peek() { loaded = true }
         if s.run_graph() { loaded = true }
+        if s.lay_past() { loaded = true }
+        if s.run_kanban() { loaded = true }
+        if s.run_sheet() { loaded = true }
+        if s.run_queries() { loaded = true }
         loaded
     }
 }
@@ -81,7 +112,7 @@ fn sized(args: Args, saved: state.Saved) -> state.Saved {
 }
 
 /// Brings up a box for a picture.
-priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files } {
+priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock, vault.Files } {
     match name {
         "props" => {
             let _ = update(mut s, .Props, ui.Cmds.new<Msg>())
@@ -108,6 +139,11 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
             s.now += 1_000_000_000
             return
         }
+        "spelling" | "spell" => {
+            s.home_lang = "en-GB"
+            let _ = s.act_on_spelling(.Turn)
+            return
+        }
         "look" => {
             let all: Vec<theme.Change> = [theme.Change { name: "color.heading", value: "#ffb38a" }]
             let _ = s.change_look("An agent", all)
@@ -128,6 +164,52 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
                 s.git.message = "Plan the summer beds"
                 if !s.git.items.is_empty() { s.act_on_git(.Tick { path: s.git.items[0].path.clone() }) }
             }
+            return
+        }
+        "board" => {
+            let _ = update(mut s, .Kanban { act: .Open }, ui.Cmds.new<Msg>())
+            s.now += 2_000_000_000
+            return
+        }
+        "tasks" | "calendar" => {
+            let _ = update(mut s, if name == "tasks" { .Tasks } else { .Calendar { act: .Open } }, ui.Cmds.new<Msg>())
+            s.jobs = []
+            s.today = local_seconds() / 86400
+            s.calendar.today = s.today
+            s.calendar.day = s.calendar.today
+            s.now += 2_000_000_000
+            return
+        }
+        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "themes" | "rowmenu" => {
+            if name == "links" {
+                let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "themes" => .Themes, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
+            s.now += 2_000_000_000
+            return
+        }
+        "deleted" => {
+            // Made up as well.
+            s.act_on_past(.Open)
+            s.act_on_past(.Show { deleted: true })
+            s.jobs = []
+            s.past.listing = false
+            s.past.lost = [save.Gone { path: p.clone(), name: "", seconds: 0 } for p in ["Projects/Old shed.md", "Seeds to buy.md", "Notes from the course on pruning.md"]]
+            s.past.text = .Some("# Old shed\n\nTake it down before the winter.\n\n- [x] Ask the neighbours\n- [ ] Rent a van\n")
+            s.now += 1_000_000_000
+            return
+        }
+        "versions" => {
+            // Nothing is read for a picture: the versions are made up from the note.
+            let i = s.open_draft() ?? return
+            let was = s.drafts[i].doc.to_str().replace("the ", "a ").replace("on ", "near ")
+            s.act_on_past(.Open)
+            s.jobs = []
+            let day = local_seconds() / 86400
+            s.past.today = day
+            s.past.listing = false
+            s.past.rows = [save.Version { name: "$n", seconds: (day - n * n) * 86400 + 52000 - n * 4321, bytes: 1 } for n in 0i64..6]
+            s.past.text = .Some(was)
+            s.now += 1_000_000_000
             return
         }
         "run" | "output" => {
@@ -185,6 +267,21 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
         "new" => s.ask(.New)
         "rename" => s.ask(.Rename { path: s.path() })
         "newprop" => s.ask(.NewProperty)
+        "folded" => s.fold(.Close)
+        "focus" => { let _ = update(mut s, .Focus, ui.Cmds.new<Msg>()) }
+        "count" => s.count_words()
+        "slash" => {
+            let end = s.drafts[0].doc.len()
+            s.add_op(.Select { from: end, to: end })
+            s.add_op(.Enter)
+            s.add_op(.Enter)
+            s.add_op(.Type { text: "/" })
+        }
+        "replaceall" => s.ask(.ReplaceAll { find: "the" })
+        "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
+        "savetheme" => s.ask(.SaveTheme)
+        "webpage" => s.ask(.WebPage { path: s.path() })
+        "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
         "delete" => s.ask(.Delete { path: s.path() })
         "property" => s.ask(.Property { at: 0, name: "title" })
         "names" => s.add_op(.Type { text: "[[wa" })
@@ -204,6 +301,37 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, vault.Files }
 }
 
 /// Draws the app once, off screen, and writes a PNG.
+/// `--web-page`: writes the note as a web page and says where it is.
+priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
+    let saved = sized(args, state.Saved {})
+    let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return false }
+    defer sh.close()
+    let s = start(args, saved, mut sh)
+    s.tell_time()
+    // Queries are answered before the page is made.
+    while ready(mut s, mut sh) {}
+    let path = s.path()
+    let text = match vault.read_note(args.root, path) {
+        .Ok(t) => t
+        .Err(_) => {
+            std.sys.Stdio.eprintln("bloodsidian: there is no note called ${args.note}")
+            return false
+        }
+    }
+    let at = if args.web_page.starts_with("/") { args.web_page.clone() } else { "${vault.real_path(".")}/${args.web_page}" }
+    match provide { save.Notes.ReadOnly } { save.Notes.web_page(at, s.web_page(path, text)) } {
+        .Ok(to) => {
+            std.sys.Stdio.eprintln("bloodsidian: saved $to")
+            true
+        }
+        .Err(why) => {
+            std.sys.Stdio.eprintln("bloodsidian: could not save $at: $why")
+            false
+        }
+    }
+}
+
 priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
@@ -211,19 +339,26 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     defer sh.close()
     let s = start(args, saved, mut sh)
     s.sections = args.sections
+    if !args.language.is_empty() && s.change_look("You", [theme.Change { name: "layout.language", value: args.language.clone() }]) is .Err(why) { std.sys.Stdio.eprintln("bloodsidian: $why") }
+    if !args.theme.is_empty() && !s.wear_file(args.theme) {
+        std.sys.Stdio.eprintln("bloodsidian: ${s.notice}")
+        return false
+    }
     // Late enough that everything has finished appearing.
     s.now = 10_000_000_000
+    s.tell_time()
     // A second round, because pictures change the heights.
     for _ in 0..3 {
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
         load_pictures_now(mut s, mut sh)
     }
-    let _ = ready(mut s, sh)
+    // Queries wait until all notes were read.
+    for _ in 0..5000 { if !ready(mut s, mut sh) { break } }
     if args.at is .Some(words) && s.open_draft() is .Some(i) {
         s.pane.editing = true
         s.drafts[i].go(s.drafts[i].text().find(words) ?? 0, false)
         s.add_op(.NoNames)
-        let _ = ready(mut s, sh)
+        let _ = ready(mut s, mut sh)
     }
     let scene = ui.Scene.new<Msg>(saved.width, saved.height)
     scene.prefer(.Instant)
@@ -231,11 +366,19 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     if args.find is .Some(text) {
         s.find.text = text.clone()
         s.find.on = true
-        while ready(mut s, sh) {}
+        while ready(mut s, mut sh) {}
         if args.show == "found" { s.pick_found(s.find.chosen) }
     }
     show_box(mut s, args.show)
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
+    if args.show == "spelling" || args.show == "spell" {
+        provide { Speller.Hunspell } {
+            s.spell_now()
+            let _ = ready(mut s, mut sh)
+            if args.show == "spell" && s.act_on_spelling(.Fix) { s.spell_now() }
+        }
+        let _ = ready(mut s, mut sh)
+    }
     let kind = scene.step_host_with(s, mut sh, draw)
     let _ = sh.present_offscreen(mut scene, kind, false)
     sh.screenshot(args.shot)
@@ -256,15 +399,21 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
     }
 }
 
-priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
+/// How long the first picture may wait for the desktop to say whether it is light.
+const FIRST_SHADE_MS: u64 = 250
+
+/// Runs the app until it is closed, or until another folder was chosen, which it returns.
+priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     let name = state.name_for(args.root)
     let saved = sized(args, state.load(name))
     let from = std.perf.now_ns()
     let mode: ui.SurfaceMode = if args.off_screen > 0 { .Headless { scale: .Scale1x } } else { .Standard { min_w_pt: 480.0, min_h_pt: 320.0 } }
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, mode)
-    if !sh.is_open() { return false }
+    if !sh.is_open() { return (false, "") }
     defer sh.close()
     let s = start(args, saved, mut sh)
+    s.places.seen = if args.off_screen > 0 || args.root.is_empty() { state.load_vaults() } else { state.remember_vault(args.root) }
+    if args.root.is_empty() { s.offer(.Folders) }
     let jobs: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
     let done: std.sync.Channel<Decoded> = std.sync.Channel.unbounded<Decoded>()
     let changes: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
@@ -277,7 +426,7 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     let line = Workers {
         runs: std.sync.Channel.unbounded<runner.Job>(), stops: std.sync.Channel.unbounded<u64>(), news: std.sync.Channel.unbounded<runner.News>()
         webs: std.sync.Channel.unbounded<GraphJob>(), placed: std.sync.Channel.unbounded<GraphDone>()
-        clips: std.sync.Channel.unbounded<ClipAsk>(), clipped: std.sync.Channel.unbounded<ClipSaid>()
+        clips: std.sync.Channel.unbounded<ClipAsk>(), clipped: std.sync.Channel.unbounded<ClipSaid>(), spells: std.sync.Channel.unbounded<SpellJob>(), spelt: std.sync.Channel.unbounded<SpellSaid>()
         gits: std.sync.Channel.unbounded<GitJob>(), said: std.sync.Channel.unbounded<GitSaid>()
     }
     // Checks run without a window, and must not take the socket of an app that is open.
@@ -294,17 +443,20 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
         let mapper = fork { place_graphs(line.webs, line.placed) }
         let clerk = fork { serve_git(line.gits, line.said) }
         let paster = fork { provide { Clip.WlPaste } { serve_clip(line.clips, line.clipped) } }
+        let speller = fork { provide { Speller.Hunspell } { serve_spelling(line.spells, line.spelt) } }
         let ear = fork { hear_agents(socket, calls, replies) }
         run_loop(mut s, mut sh, args, name, from, jobs, done, changes, saves, saved_ones, scripts, shown, calls, replies, line)
         line.stops.close()
         line.runs.close()
         line.gits.close()
         line.clips.close()
+        line.spells.close()
         line.webs.close()
         mapper.join_ok()
         hand.join_ok()
         clerk.join_ok()
         paster.join_ok()
+        speller.join_ok()
         replies.close()
         calls.close()
         ear.join_ok()
@@ -331,12 +483,14 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     line.gits.release()
     line.clips.release()
     line.clipped.release()
+    line.spells.release()
+    line.spelt.release()
     line.webs.release()
     line.placed.release()
     line.said.release()
     calls.release()
     replies.release()
-    true
+    (true, s.places.next.clone())
 }
 
 /// The threads for running code blocks and for git.
@@ -350,10 +504,16 @@ priv struct Workers {
     clipped: std.sync.Channel<ClipSaid>
     gits: std.sync.Channel<GitJob>
     said: std.sync.Channel<GitSaid>
+    spells: std.sync.Channel<SpellJob>
+    spelt: std.sync.Channel<SpellSaid>
 }
 
-priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
+priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u64, jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, changes: std.sync.Channel<str>, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>, scripts: std.sync.Channel<ScriptJob>, script_ends: std.sync.Channel<ScriptDone>, calls: std.sync.Channel<bridge.Call>, replies: std.sync.Channel<bridge.Reply>, line: Workers) needs { ui.WindowHost, std.sys.Stdio, std.sys.Clock, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap, std.os.Libc, std.sys.Unix, std.sys.Env } {
     let _ = s.tend_look(std.sys.Clock.now())
+    // The right one of two themes should be there from the first picture on.
+    let desk = Desktop { place: bus.place_in(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "") ?? "" }
+    let _ = desk.tend(mut s, std.sys.Clock.now(), FIRST_SHADE_MS)
+    s.spelling.own = state.load_words()
     s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { s.pics.still = true }
@@ -361,13 +521,14 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let burst = vault.Burst {}
     let save_at: u64 = 0
     let pointer = false
+    let ime_at: Option<ui.Rect> = .None
     let shown = s.path()
     let open = true
     let typist = Typist {}
     let (frames, refreshes, first) = (0u64, 0u64, 0u64)
     // When something was last drawn, and whether unused memory was given back since.
     let (active, trimmed) = (0u64, false)
-    while open && !w.quit {
+    while open && !w.quit && s.places.next.is_empty() {
         if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
         s.resize(w.slab.v.vw, w.slab.v.vh)
         let now = std.sys.Clock.now()
@@ -408,6 +569,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.hear_clip(move a)
             w.invalidate()
         }
+        while line.spelt.try_recv() is .Ok(a) {
+            s.hear_spelling(a)
+            w.invalidate()
+        }
         while line.said.try_recv() is .Ok(a) {
             s.hear_git(move a)
             w.invalidate()
@@ -423,7 +588,8 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         if s.run_jobs() { w.invalidate() }
         if s.tend_look(now) { w.invalidate() }
-        if ready(mut s, sh) {
+        if desk.tend(mut s, now) { w.invalidate() }
+        if ready(mut s, mut sh) {
             w.invalidate()
             let keep = s.pictures()
             s.pics.keep_only(keep, mut sh)
@@ -451,8 +617,22 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             let _ = line.clips.send(ask.clone())
             s.errands.picture = .None
         }
+        for job in s.spelling.jobs { let _ = line.spells.send(job.clone()) }
+        s.spelling.jobs = []
+        if s.spelling.unsaved {
+            s.spelling.unsaved = false
+            if !state.save_words(s.spelling.own) { s.notice = tr(s.look, "Your own words cannot be saved. They stay until the app closes.") }
+        }
         for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
         run_errands(mut s, mut sh)
+        // An input method shows its list of words beside the cursor.
+        let writes = s.pane.editing && !s.has_panel()
+        let spot = if writes { s.caret_box() } else { Option<ui.Rect>.None }
+        if spot != ime_at {
+            ime_at = spot
+            if spot is .Some(at) { let _ = ui.WindowHost.set_ime_cursor(sh.host_handle(), [ui.ImeCursor.at(ui.Rect { y: at.y + s.look.space.tabs, ..at }, 0, 0)]) }
+        }
+        if !writes { s.composing = "" }
         if s.over != pointer {
             pointer = s.over
             let _ = sh.set_cursor(if pointer { .Pointer } else { .Default })
@@ -486,8 +666,9 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         // The user went to another window: save at once.
         for i in 0..into.len() { if into[i].kind == ui.engine.EV_BLUR { s.save_soon() } }
     }
+    desk.close()
     // Keys that came together with the wish to close.
-    let _ = ready(mut s, sh)
+    let _ = ready(mut s, mut sh)
     if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts, renamed ${typist.renamed} times, pasted ${typist.pasted} pictures") }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
     if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
@@ -511,6 +692,10 @@ priv fn run_errands(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Brow
         Browser.open(s.errands.url)
         s.errands.url = ""
     }
+    if !s.errands.folder.is_empty() {
+        Browser.folder(s.errands.folder)
+        s.errands.folder = ""
+    }
     if s.errands.clip is .Some(text) {
         let _ = sh.clipboard_write(text)
         s.errands.clip = .None
@@ -524,7 +709,7 @@ priv fn state_folder(root: str) -> Option<str> needs { std.sys.Env } {
         .None => "${std.sys.Env.var_non_empty("HOME") ?? return .None}/.local/state"
     }
     let folder = "$base/bloodsidian"
-    if folder == root || folder.starts_with("$root/") || root == "/" { .None } else { .Some(folder) }
+    if !root.is_empty() && (folder == root || folder.starts_with("$root/") || root == "/") { .None } else { .Some(folder) }
 }
 
 /// The folder with the file for the look. Checks run without a window, and must not touch the user's own look.
@@ -535,7 +720,42 @@ priv fn look_folder(args: Args) -> Option<str> needs { std.sys.Env } {
         .None => if args.off_screen > 0 { return .None } else { "${std.sys.Env.var_non_empty("HOME") ?? return .None}/.config" }
     }
     let folder = "$base/bloodsidian"
-    if folder == args.root || folder.starts_with("${args.root}/") || args.root == "/" { .None } else { .Some(folder) }
+    if !args.root.is_empty() && (folder == args.root || folder.starts_with("${args.root}/") || args.root == "/") { .None } else { .Some(folder) }
+}
+
+/// The folder that was open last and is still there, or nothing.
+fn last_folder() -> str needs { std.sys.Env, std.sys.Fs, vault.Files } {
+    let folder = state_folder("") ?? return ""
+    for p in provide { state.Shelf.Disk(folder) } { state.load_vaults() } {
+        if is_folder(p) { return p.clone() }
+    }
+    ""
+}
+
+/// Runs the window on one folder, with what it may write. Returns the next folder, if one was chosen.
+priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } {
+    let a = args.clone()
+    let place = state_folder(args.root)
+    // Without a place for backups, or without a folder of notes, nothing is changed.
+    if place is .None || args.root.is_empty() { a.edit = false }
+    match place {
+        .Some(folder) => provide { state.Shelf.Disk(folder) } {
+            let backup = "$folder/backup/${state.name_for(args.root)}"
+            match look_folder(a) {
+                .Some(looks) => provide { state.LookFile.Disk(looks) } {
+                    if a.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(a) } }
+                    else { provide { save.Notes.ReadOnly } { run_window(a) } }
+                }
+                .None => provide { state.LookFile.None } {
+                    if a.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(a) } }
+                    else { provide { save.Notes.ReadOnly } { run_window(a) } }
+                }
+            }
+        }
+        .None => {
+            provide { state.Shelf.None, state.LookFile.None, save.Notes.ReadOnly } { run_window(a) }
+        }
+    }
 }
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
@@ -549,32 +769,27 @@ pub fn main() -> u8 {
                 return 2
             }
         }
+        if args.version {
+            try { std.sys.Stdio.write_out(std.bytes.of_str("Bloodsidian $VERSION\n"))? } catch { std.sys.IoError { .. } => return 1 }
+            return 0
+        }
+        if args.search { return if provide { vault.Files.Disk } { serve_search() } { 0 } else { 1 } }
         let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
-            args.root = vault.real_path(args.root)
-            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
-                match state_folder(args.root) {
-                    .Some(folder) => provide { state.Shelf.Disk(folder) } {
-                        let backup = "$folder/backup/${state.name_for(args.root)}"
-                        match look_folder(args) {
-                            .Some(looks) => provide { state.LookFile.Disk(looks) } {
-                                if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
-                                else { provide { save.Notes.ReadOnly } { run_window(args) } }
-                            }
-                            .None => provide { state.LookFile.None } {
-                                if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
-                                else { provide { save.Notes.ReadOnly } { run_window(args) } }
-                            }
-                        }
-                    }
-                    .None => {
-                        // Without a place for backups nothing is changed.
-                        args.edit = false
-                        provide { state.Shelf.None, state.LookFile.None, save.Notes.ReadOnly } { run_window(args) }
-                    }
+            if !args.last { args.root = vault.real_path(args.root) }
+            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() { save_web_page(args) } else if !args.shot.is_empty() { take_shot(args) } else {
+                if args.last { args.root = last_folder() }
+                let went = true
+                while true {
+                    let (fine, next) = open_folder(args)
+                    went = fine
+                    if !fine || next.is_empty() { break }
+                    args.root = vault.real_path(next)
+                    args.note = ""
                 }
+                went
             }
         }
-        if !ok { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
+        if !ok && args.web_page.is_empty() { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
         if ok { 0 } else { 1 }
     }
 }

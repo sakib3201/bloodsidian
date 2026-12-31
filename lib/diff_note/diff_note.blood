@@ -128,7 +128,7 @@ priv fn read_steps(src: str) -> Change {
         }
         if l.starts_with("+++ ") && i > from && lines[i - 1].starts_with("--- ") {
             let name = file_name(l[4..].clone())
-            step.lines.push(Line { sort: .File, text: if name == "/dev/null" { was } else { name } })
+            step.lines.push(Line { sort: .File, text: if name == "/dev/null" { was.clone() } else { name } })
             numbered = false
             continue
         }

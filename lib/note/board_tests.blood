@@ -1,0 +1,54 @@
+namespace note
+
+const BOARD: str = "---\nkanban-plugin: board\n---\n\n## To do\n\n- [ ] Dig\n- [ ] Sow **beans**\n\t- [ ] deep\n\n\tin May\n\n## Doing\n\n\n## Done\n\n**Complete**\n- [x] Plan\n\n\n***\n\n## Archive\n\n- [x] Old\n\n%% kanban:settings\n```\n{}\n```\n%%\n"
+
+priv fn with(src: str, all: Vec<Patch>) -> str {
+    let out = src.clone()
+    for i in 0..all.len() {
+        let p = all[all.len() - 1 - i].clone()
+        out = "${out[0..p.from]}${p.text}${out[p.to..]}"
+    }
+    out
+}
+
+priv fn told(src: str) -> str { std.text.join(["${c.name}:${std.text.join([k.text.clone() for k in c.cards], ",")}" for c in read_board(src)], "|") }
+
+test "a board has columns and cards" {
+    let all = read_board(BOARD)
+    assert is_board(BOARD) && !is_board("## A\n- x\n") && told(BOARD) == "To do:Dig,Sow **beans**|Doing:|Done:Plan"
+    assert all[2].done && !all[0].done && all[0].cards[1].body(BOARD) == "Sow **beans**\n- [ ] deep\n\nin May"
+    assert told("text\n## A\nwords\n- x\n```\n- no\n## no\n```\n* [ ] y") == "A:x,y"
+}
+
+test "cards move with all they hold, and are ticked where they are done" {
+    let a = with(BOARD, move_card(BOARD, 0, 1, 2, 0))
+    assert told(a) == "To do:Dig|Doing:|Done:Sow **beans**,Plan" && a.contains("- [x] Sow **beans**\n\t- [ ] deep\n\n\tin May\n")
+    let b = with(BOARD, move_card(BOARD, 2, 0, 1, 0))
+    assert told(b) == "To do:Dig,Sow **beans**|Doing:Plan|Done:" && b.contains("## Doing\n\n- [ ] Plan\n")
+    let c = with(BOARD, move_card(BOARD, 0, 0, 0, 1))
+    assert told(c) == "To do:Sow **beans**,Dig|Doing:|Done:Plan"
+    assert move_card(BOARD, 0, 0, 0, 0).is_empty() && move_card(BOARD, 9, 0, 0, 0).is_empty() && move_card(BOARD, 0, 9, 0, 0).is_empty()
+}
+
+test "a new card stands at the end of its column" {
+    assert told(with(BOARD, new_card(BOARD, 0, " Eat "))) == "To do:Dig,Sow **beans**,Eat|Doing:|Done:Plan"
+    assert told(with(BOARD, new_card(BOARD, 1, "নতুন"))) == "To do:Dig,Sow **beans**|Doing:নতুন|Done:Plan"
+    assert with("## A", new_card("## A", 0, "x")) == "## A\n\n- [ ] x\n" && new_card("", 0, "x").is_empty()
+}
+
+priv fn words(t: str) -> str {
+    let all = [w.clone() for w in t.replace("\r", "").replace("[x]", "[ ]").replace("\n", " ").replace("\t", " ").split(" ") if !w.is_empty()]
+    all.sort()
+    std.text.join(all, " ")
+}
+
+test "whatever moves, no word is lost" (seed: u64) {
+    let n = seed
+    let src = if seed % 2 == 0 { BOARD } else { BOARD.replace("\n", "\r\n") }
+    let was = words(src)
+    for _ in 0..60 {
+        n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        src = with(src, move_card(src, (n >> 33) % 3, (n >> 37) % 4, (n >> 41) % 3, (n >> 45) % 5))
+        assert words(src) == was && read_board(src).len() == 3
+    }
+}

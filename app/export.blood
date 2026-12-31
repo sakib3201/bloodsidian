@@ -1,0 +1,34 @@
+/// A note as one web page: the pictures and diagrams go into the file.
+namespace bloodsidian
+
+/// How wide diagrams and charts are drawn on the page.
+const PAGE_WIDE: f32 = 660.0
+
+/// The largest picture that goes into the page. Others are named instead.
+const PICTURE_MAX: u64 = 12_000_000
+
+fn State.web_page(s: State, path: str, text: str) -> str needs { vault.Files } {
+    let page = read_page(text, path, s.lib)
+    let made: Vec<Option<str>> = [s.picture_html(page, i) for i in 0..page.note.blocks.len()]
+    web_page.write(web_page.Sheet { title: file_title(path), lang: s.kind.lang.clone(), note: page.note.clone(), made }, s.kind.kit)
+}
+
+/// What the page shows for block `i` when that is no text. Nothing for blocks that are written as they are.
+priv fn State.picture_html(s: State, page: Page, i: u64) -> Option<str> needs { vault.Files } {
+    let b = page.note.blocks.get_view(i) ?? return .None
+    if is_step_mark(b) { return .Some("") }
+    if draws_picture(b) { return match picture_of(page.note, i, PAGE_WIDE, s.kind.kit) { .Ok(d) => .Some(web_page.svg(d, b.text.plain)), .Err(_) => .None } }
+    if !(b.kind is .Embed) || b.target.is_empty() { return .None }
+    let name = web_page.escape(std.path.file_name(b.target) ?? b.target)
+    let bytes = match vault.read_picture(s.lib.root, b.target) { .Ok(p) => p, .Err(_) => return .Some("<p>$name</p>") }
+    let low = std.text.lower(b.target)
+    let kind: str = if low.ends_with(".svg") { "svg+xml" } else if low.ends_with(".jpg") || low.ends_with(".jpeg") { "jpeg" } else if low.ends_with(".gif") { "gif" } else if low.ends_with(".webp") { "webp" } else if low.ends_with(".bmp") { "bmp" } else { "png" }
+    if bytes.len() > PICTURE_MAX { return .Some("<p>$name</p>") }
+    // The size that the note asks for, such as `300` or `300x200`.
+    let size = ""
+    let sides = b.info.split("x")
+    if sides.len() < 3 && sides.all({ n => points_in(n) > 0.0 }) {
+        size = " width=\"${points_in(sides[0]).to_u64()}\"${if sides.len() == 2 { " height=\"${points_in(sides[1]).to_u64()}\"" } else { "" }}"
+    }
+    .Some("<img alt=\"$name\"$size src=\"data:image/$kind;base64,${std.enc.base64_str(bytes.view_of(), .Standard)}\">")
+}

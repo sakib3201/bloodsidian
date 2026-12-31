@@ -3,10 +3,14 @@ ansi
 color
 diff
 fuzzy
+git/config
+gpu
+html
 image
 math/tex
 md
 mermaid
+motion
 regex
 svg
 syntax

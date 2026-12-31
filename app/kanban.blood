@@ -1,0 +1,434 @@
+/// A note as a board: columns of cards that can be ticked, moved with the mouse or the arrow keys, and added. `lib/note/board.blood`
+/// reads and changes the text; every change goes through the note's draft, so `Ctrl+Z` takes it back.
+/// The idea is from the Kanban plugin of Obsidian and from Bloodstone by TPAteeq (MIT).
+namespace bloodsidian
+
+/// A piece of a card's text: where it is in the card, and the sign of a task in front of it.
+pub struct CardPart { text: note.Text, set: rich.Setting, placed: rich.Placed, x: f32, y: f32, sign: u8 = 0 }
+
+/// A card as it is drawn.
+pub struct LaidCard { h: f32, parts: Vec<CardPart> }
+
+/// A place on the board: a card of a column.
+@derive(Copy, Eq, Show)
+pub struct CardSpot { col: u64, card: u64 }
+
+pub struct Kanban {
+    on: bool = false
+    path: str = ""
+    /// The text the columns were read from, and the number the draft had then.
+    src: str = ""
+    rev: Option<u64> = .None
+    wide: f32 = 0.0
+    cols: Vec<note.Column> = []
+    laid: Vec<Vec<LaidCard>> = []
+    /// How far the board and each column are scrolled.
+    side: f32 = 0.0
+    tops: Vec<f32> = []
+    chosen: CardSpot = CardSpot { col: 0, card: 0 }
+    /// The card under the pressed button, and where in it the button went down.
+    held: Option<CardSpot> = .None
+    grip: draw.Pt = draw.Pt { x: 0.0, y: 0.0 }
+    began: draw.Pt = draw.Pt { x: 0.0, y: 0.0 }
+    at: draw.Pt = draw.Pt { x: 0.0, y: 0.0 }
+    pulled: bool = false
+    /// The chosen card must be seen in the next frame.
+    follow: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum KanbanAct {
+    Open, Close, Down { x: f32, y: f32, clicks: u32 }, Move { x: f32, y: f32 }, Up, Cancel, Wheel { x: f32, dx: f32, dy: f32 }
+    Step { col: i64, card: i64 }, Shift { col: i64, card: i64 }, Tick, Enter, Add
+}
+
+/// How many pieces of a long card are shown.
+const CARD_PARTS: u64 = 12
+
+fn Kanban.has(k: Kanban, a: CardSpot) -> bool { a.col < k.cols.len() && a.card < k.cols[a.col].cards.len() }
+
+/// Whether the open note says of itself that it is a board.
+fn Reader.is_board(r: Reader) -> bool { r.props.any({ p => p.name == "kanban-plugin" }) }
+
+// Where things are.
+
+priv fn State.board_top(s: State) -> f32 { s.look.text.hit.line + 24.0 }
+fn State.column_wide(s: State) -> f32 { std.num.min(s.look.space.board_column, s.width - 40.0).floor() }
+priv fn State.column_x(s: State, col: u64) -> f32 { s.look.space.sidebar_pad + col.to_f32() * (s.column_wide() + s.look.space.sidebar_pad) - s.kanban.side }
+fn State.cards_top(s: State) -> f32 { s.board_top() + s.look.text.hit.line + 6.0 }
+priv fn State.cards_high(s: State) -> f32 { std.num.max(s.height - s.cards_top() - s.look.space.sidebar_pad, 40.0) }
+
+/// The space between two cards, and inside one.
+const CARD_GAP: f32 = 8.0
+const CARD_PAD: f32 = 10.0
+
+/// Cards are read at a glance, so their lines stand close together.
+fn card_text(look: theme.Theme) -> theme.TextSize { theme.TextSize { size: look.text.hit.size, line: (look.text.hit.size * 1.5).floor() } }
+
+/// How high all cards of a column are, with the line that adds one.
+priv fn State.column_high(s: State, col: u64) -> f32 {
+    let h = s.look.text.hit.line
+    for c in s.kanban.laid[col] { h += c.h + CARD_GAP }
+    h
+}
+
+priv fn State.card_rect(s: State, a: CardSpot) -> ui.Rect {
+    let y = s.cards_top() - s.kanban.tops[a.col]
+    for i in 0..a.card { y += s.kanban.laid[a.col][i].h + CARD_GAP }
+    ui.Rect { x: s.column_x(a.col), y, w: s.column_wide(), h: if a.card < s.kanban.laid[a.col].len() { s.kanban.laid[a.col][a.card].h } else { s.look.text.hit.line } }
+}
+
+priv fn State.column_at(s: State, x: f32) -> Option<u64> {
+    for i in 0..s.kanban.cols.len() { if x >= s.column_x(i) && x < s.column_x(i) + s.column_wide() { return .Some(i) } }
+    .None
+}
+
+/// The card at a point. The place after the last card stands for the line that adds one.
+priv fn State.card_at(s: State, x: f32, y: f32) -> Option<CardSpot> {
+    let col = s.column_at(x) ?? return .None
+    if y < s.cards_top() || y > s.cards_top() + s.cards_high() { return .None }
+    for card in 0..=s.kanban.laid[col].len() {
+        let r = s.card_rect(CardSpot { col, card })
+        if y >= r.y && y < r.y + r.h { return .Some(CardSpot { col, card }) }
+    }
+    .None
+}
+
+/// Where the card that is pulled would go: between which cards, counted without itself.
+fn State.drop_spot(s: State) -> Option<CardSpot> {
+    let k = s.kanban
+    let held = k.held ?? return .None
+    if !k.pulled || !k.has(held) { return .None }
+    let mid = k.at.x - k.grip.x + s.column_wide() / 2.0
+    let col = s.column_at(mid) ?? s.column_at(k.at.x) ?? return .None
+    let y = k.at.y - k.grip.y + k.laid[held.col][held.card].h / 2.0
+    let place: u64 = 0
+    for card in 0..k.cols[col].cards.len() {
+        if held.col == col && held.card == card { continue }
+        let r = s.card_rect(CardSpot { col, card })
+        if y > r.y + r.h / 2.0 { place += 1 }
+    }
+    .Some(CardSpot { col, card: place })
+}
+
+/// Does changes to the text, if it still says what is on the board.
+priv fn State.change_board(mut s: State, all: Vec<note.Patch>) -> bool {
+    if all.is_empty() || !s.may_edit { return false }
+    let rev = s.kanban.rev ?? return false
+    if s.path() != s.kanban.path { return false }
+    s.add_op(.Replace { edits: [index.Edit { from: p.from, to: p.to, text: p.text.clone() } for p in all], rev })
+    true
+}
+
+priv fn State.move_to(mut s: State, a: CardSpot, to: CardSpot) {
+    if !s.kanban.has(a) { return }
+    if s.change_board(note.move_card(s.kanban.src, a.col, a.card, to.col, to.card)) {
+        s.kanban.chosen = to
+        s.kanban.follow = true
+    }
+}
+
+priv fn State.tick_card(mut s: State, a: CardSpot) {
+    if !s.kanban.has(a) { return }
+    let c = s.kanban.cols[a.col].cards[a.card].clone()
+    let at = c.mark ?? return
+    let (all, odd) = note.tick_patches(s.kanban.src, at, if is_closed(c.sign) { ' ' } else { 'x' }, s.today)
+    if odd { s.say_odd_rule() }
+    let _ = s.change_board(all)
+}
+
+/// Closes the board and shows the card in the text.
+priv fn State.open_card(mut s: State, a: CardSpot) {
+    if !s.kanban.has(a) { return }
+    let c = s.kanban.cols[a.col].cards[a.card].clone()
+    s.kanban.on = false
+    s.pane.wanted = .Some(Goal { path: s.kanban.path.clone(), found: .Some((c.at, c.at + std.num.min(c.text.len(), 1))) })
+}
+
+fn State.add_card(mut s: State, col: u64, text: str) {
+    let last = if col < s.kanban.cols.len() { s.kanban.cols[col].cards.len() } else { 0 }
+    if s.change_board(note.new_card(s.kanban.src, col, text)) {
+        s.kanban.chosen = CardSpot { col, card: last }
+        s.kanban.follow = true
+    }
+}
+
+/// True when the box for a new card opens.
+fn State.act_on_kanban(mut s: State, act: KanbanAct) -> bool {
+    let a = s.kanban.chosen
+    match act {
+        .Open => {
+            if s.path().is_empty() { return false }
+            s.close_panels()
+            s.git.on = false
+            s.ask.on = .None
+            s.names.on = false
+            s.add_op(.Leave)
+            let again = s.kanban.path == s.path()
+            let (side, tops) = (s.kanban.side, s.kanban.tops.clone())
+            s.kanban = Kanban { on: true, path: s.path() }
+            if again {
+                s.kanban.side = side
+                s.kanban.tops = tops
+                s.kanban.chosen = a
+            }
+        }
+        .Close => {
+            s.kanban.on = false
+            s.kanban.held = .None
+        }
+        .Down { x, y, clicks } => {
+            let hit = s.card_at(x, y) ?? return false
+            s.kanban.chosen = hit
+            if !s.kanban.has(hit) { return s.act_on_kanban(.Add) }
+            let r = s.card_rect(hit)
+            if x - r.x < CARD_PAD + 22.0 && y - r.y < CARD_PAD + card_text(s.look).line && s.kanban.cols[hit.col].cards[hit.card].mark is .Some(_) {
+                s.tick_card(hit)
+                return false
+            }
+            if clicks == 2 {
+                s.open_card(hit)
+                return false
+            }
+            s.kanban.held = .Some(hit)
+            s.kanban.pulled = false
+            s.kanban.grip = draw.Pt { x: x - r.x, y: y - r.y }
+            s.kanban.began = draw.Pt { x, y }
+            s.kanban.at = draw.Pt { x, y }
+        }
+        .Move { x, y } => {
+            if s.kanban.held is .None { return false }
+            // A hand that shakes a little still clicks.
+            if !s.kanban.pulled && std.f32.abs(x - s.kanban.began.x) + std.f32.abs(y - s.kanban.began.y) < 6.0 { return false }
+            s.kanban.pulled = s.may_edit
+            s.kanban.at = draw.Pt { x, y }
+        }
+        .Up => {
+            let to = s.drop_spot()
+            let from = s.kanban.held
+            s.kanban.held = .None
+            s.kanban.pulled = false
+            if from is .Some(f) && to is .Some(t) { s.move_to(f, t) }
+        }
+        .Cancel => {
+            s.kanban.held = .None
+            s.kanban.pulled = false
+        }
+        .Wheel { x, dx, dy } => {
+            if std.f32.abs(dx) > std.f32.abs(dy) { s.kanban.side += dx } else if s.column_at(x) is .Some(i) && s.column_high(i) > s.cards_high() { s.kanban.tops[i] += dy } else { s.kanban.side += dy }
+            s.hold_board()
+        }
+        .Step { col, card } => {
+            if s.kanban.cols.is_empty() { return false }
+            let to = std.num.clamp(a.col.to_i64() + col, 0, s.kanban.cols.len().to_i64() - 1).to_u64()
+            let last = std.num.max(s.kanban.cols[to].cards.len(), 1) - 1
+            s.kanban.chosen = CardSpot { col: to, card: std.num.min(std.num.max(a.card.to_i64() + card, 0).to_u64(), last) }
+            s.kanban.follow = true
+        }
+        .Shift { col, card } => {
+            if !s.kanban.has(a) { return false }
+            let to = a.col.to_i64() + col
+            let place = a.card.to_i64() + card
+            if to < 0 || to >= s.kanban.cols.len().to_i64() || place < 0 { return false }
+            let most = s.kanban.cols[to.to_u64()].cards.len() - if col == 0 { 1 } else { 0 }
+            s.move_to(a, CardSpot { col: to.to_u64(), card: std.num.min(place.to_u64(), most) })
+        }
+        .Tick => s.tick_card(a)
+        .Enter => { if s.kanban.has(a) { s.open_card(a) } else { return s.act_on_kanban(.Add) } }
+        .Add => {
+            if !s.may_edit || a.col >= s.kanban.cols.len() { return false }
+            s.ask(.NewCard { col: a.col })
+            return true
+        }
+    }
+    false
+}
+
+/// Keeps what is scrolled within its bounds.
+priv fn State.hold_board(mut s: State) {
+    let n = s.kanban.cols.len()
+    let all = n.to_f32() * (s.column_wide() + s.look.space.sidebar_pad) + s.look.space.sidebar_pad
+    s.kanban.side = std.num.clamp(s.kanban.side, 0.0, std.num.max(all - s.width, 0.0))
+    for i in 0..n { s.kanban.tops[i] = std.num.clamp(s.kanban.tops[i], 0.0, std.num.max(s.column_high(i) - s.cards_high(), 0.0)) }
+}
+
+/// Lays one card out.
+priv fn State.lay_card(s: State, c: note.Card, src: str, room: f32) -> LaidCard needs { Ruler } {
+    let set = rich.Setting { size: card_text(s.look), inline_code: s.look.text.inline_code }
+    let n = note.read(c.body(src))
+    let out = LaidCard { h: CARD_PAD, parts: [] }
+    for i in 0..std.num.min(n.blocks.len(), CARD_PARTS) {
+        let b = n.blocks.get_view(i) ?? break
+        let sign: u8 = if out.parts.is_empty() { c.sign } else { match b.marker { .Task { sign, .. } => sign, _ => 0 } }
+        let x = b.depth.to_f32() * 14.0 + if sign != 0 { 22.0 } else { 0.0 }
+        let text = if b.cells.is_empty() { b.text.clone() } else { note.Text { plain: std.text.join([t.plain.clone() for t in b.cells], "  ") } }
+        let own = if b.kind is .Code { rich.Setting { code: true, ..set } } else { set }
+        let placed = place(text, own, std.num.max(room - x, 40.0), s.kind, formulas_in(text, own, s.kind))
+        let h = placed.height()
+        out.parts.push(CardPart { text, set: own, placed, x, y: out.h, sign })
+        out.h += h
+    }
+    // An empty card still has a line.
+    if out.parts.is_empty() { out.h += card_text(s.look).line }
+    out.h += CARD_PAD
+    out
+}
+
+/// Reads and lays the board out before a frame, when the note or the window changed. True when something is new.
+fn State.run_kanban(mut s: State) -> bool needs { vault.Files, Ruler } {
+    if !s.kanban.on { return false }
+    if s.path() != s.kanban.path {
+        s.kanban.on = false
+        return true
+    }
+    let draft = s.open_draft()
+    let rev = match draft { .Some(i) => s.drafts[i].doc.rev(), .None => 0 }
+    let wide = s.column_wide()
+    let old = s.kanban.rev != .Some(rev) || s.kanban.wide != wide
+    if old {
+        // Until its draft is there, a note that may be changed is not shown.
+        if s.may_edit && draft is .None { return false }
+        s.kanban.src = match draft { .Some(i) => s.drafts[i].doc.to_str(), .None => match vault.read_note(s.lib.root, s.kanban.path) { .Ok(t) => t, .Err(_) => "" } }
+        s.kanban.rev = .Some(rev)
+        s.kanban.wide = wide
+        s.kanban.cols = note.read_board(s.kanban.src)
+        s.kanban.held = .None
+        s.kanban.pulled = false
+        let laid: Vec<Vec<LaidCard>> = []
+        for c in s.kanban.cols { laid.push([s.lay_card(k, s.kanban.src, wide - 2.0 * CARD_PAD) for k in c.cards]) }
+        s.kanban.laid = move laid
+        while s.kanban.tops.len() < s.kanban.cols.len() { s.kanban.tops.push(0.0) }
+        s.kanban.chosen.col = std.num.min(s.kanban.chosen.col, std.num.max(s.kanban.cols.len(), 1) - 1)
+        if !s.kanban.cols.is_empty() { s.kanban.chosen.card = std.num.min(s.kanban.chosen.card, std.num.max(s.kanban.cols[s.kanban.chosen.col].cards.len(), 1) - 1) }
+    }
+    if s.kanban.follow && !s.kanban.cols.is_empty() {
+        s.kanban.follow = false
+        let r = s.card_rect(s.kanban.chosen)
+        let pad = s.look.space.sidebar_pad
+        if r.x < pad { s.kanban.side += r.x - pad } else if r.x + r.w > s.width - pad { s.kanban.side += r.x + r.w + pad - s.width }
+        let (top, end) = (s.cards_top(), s.cards_top() + s.cards_high())
+        let col = s.kanban.chosen.col
+        if r.y < top { s.kanban.tops[col] += r.y - top } else if r.y + r.h > end { s.kanban.tops[col] += r.y + r.h - end }
+    }
+    s.hold_board()
+    old
+}
+
+fn draw_kanban_keys(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Escape, plain, .Kanban { act: .Close })
+    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .Kanban { act: .Close })
+    v.key(.Char { ch: 'E' }, ui.Mods { cmd: true, shift: true }, .Kanban { act: .Close })
+    v.key(.Left, plain, .Kanban { act: .Step { col: -1, card: 0 } })
+    v.key(.Right, plain, .Kanban { act: .Step { col: 1, card: 0 } })
+    v.key(.Up, plain, .Kanban { act: .Step { col: 0, card: -1 } })
+    v.key(.Down, plain, .Kanban { act: .Step { col: 0, card: 1 } })
+    v.key(.Left, ctrl, .Kanban { act: .Shift { col: -1, card: 0 } })
+    v.key(.Right, ctrl, .Kanban { act: .Shift { col: 1, card: 0 } })
+    v.key(.Up, ctrl, .Kanban { act: .Shift { col: 0, card: -1 } })
+    v.key(.Down, ctrl, .Kanban { act: .Shift { col: 0, card: 1 } })
+    v.key(.Space, plain, .Kanban { act: .Tick })
+    v.key(.Enter, plain, .Kanban { act: .Enter })
+    v.key(.Char { ch: 'n' }, ctrl, .Kanban { act: .Add })
+    v.key(.Char { ch: 'z' }, ctrl, .Edit { op: .Undo })
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Edit { op: .Redo })
+    v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, .Edit { op: .Redo })
+}
+
+pub fn draw_kanban(s: State, k: Kanban, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let line = look.text.hit.line
+    let ground = v.style(ui.Style { overlay: true, bg: .Some(rgb(c.ground)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true, clip_children: true })
+    v.stack("board", ui.Box { h: .Fill, style: ground }) { mut v =>
+        draw_keys(s, mut v)
+        let wide = s.column_wide()
+        let to = s.drop_spot()
+        for i in 0..k.cols.len() {
+            let x = s.column_x(i)
+            if x + wide < 0.0 || x > s.width { continue }
+            let col = k.cols[i].clone()
+            let count = "${col.cards.len()}"
+            let head = theme.TextSize { size: look.text.hit.size, line }
+            // Texts are drawn in places of their own, which keeps long columns below the head.
+            let title = ui.Rect { x, y: s.board_top(), w: wide, h: line }
+            v.stack("h$i", around(title)) { mut v =>
+                v.stack("on", within(title, ui.StyleId.none())) { mut v =>
+                    write_line(mut v, s.kind.kit.cut(col.name, head.size, .Bold, wide - 60.0), mark_at(CARD_PAD, wide - 56.0, head, rgb(c.heading), .Bold))
+                    write_line(mut v, count, mark_to(wide - 50.0, 40.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Body, .Right))
+                }
+            }
+            let room = ui.Rect { x, y: s.cards_top(), w: wide, h: s.cards_high() }
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("c$i", around(room)) { mut v =>
+                v.stack("in", within(room, clip)) { mut v =>
+                    for n in 0..col.cards.len() {
+                        let a = CardSpot { col: i, card: n }
+                        let r = s.card_rect(a)
+                        if r.y + r.h < room.y || r.y > room.y + room.h { continue }
+                        draw_card(s, k.laid[i][n], ui.Rect { x: 0.0, y: r.y - room.y, ..r }, k.chosen == a, k.pulled && k.held == .Some(a), room.h, mut v)
+                    }
+                    if s.may_edit {
+                        let r = s.card_rect(CardSpot { col: i, card: col.cards.len() })
+                        let h = std.num.min(line, look.text.hit.size * 1.5)
+                        write_line(mut v, "+ ${tr(look, "New card")}", ui.PaintText { at: ui.Rect { x: CARD_PAD, y: r.y - room.y + (line - h) / 2.0, w: wide - 20.0, h }, color: rgb(c.muted), font: ui.Font.aligned(look.text.hit.size, slot(.Body), .Left) })
+                    }
+                    if to is .Some(t) && t.col == i {
+                        // Where the card would go. The one that is pulled does not count.
+                        let n = if k.held is .Some(h) && h.col == i && t.card >= h.card { t.card + 1 } else { t.card }
+                        let y = s.card_rect(CardSpot { col: i, card: n }).y - room.y - CARD_GAP / 2.0 - 1.0
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 2.0, y: std.num.max(y, 0.0), w: wide - 4.0, h: 2.0 }, fill: rgb(c.blue), radius: 1.0 })
+                    }
+                }
+            }
+        }
+        if k.cols.is_empty() && k.rev is .Some(_) {
+            let at = ui.Rect { x: 20.0, y: s.board_top(), w: s.width - 40.0, h: line * 3.0 }
+            v.stack("none", around(at)) { mut v => v.stack("on", within(at, ui.StyleId.none())) { mut v => write_line(mut v, tr(look, "Headings with ## are the columns of a board, and the list items under them its cards. This note has no such heading."), ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: at.w, h: at.h }, color: rgb(c.muted), font: font(.Body, look.text.hit.size) }) } }
+        }
+        if k.pulled && k.held is .Some(a) && k.has(a) {
+            let card = k.laid[a.col][a.card]
+            let at = ui.Rect { x: k.at.x - k.grip.x, y: k.at.y - k.grip.y, w: wide, h: card.h }
+            let spot = ui.Rect { x: std.num.max(at.x, 0.0), y: std.num.max(at.y, 0.0), ..at }
+            v.stack("pulled", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => draw_card(s, card, ui.Rect { x: 0.0, y: 0.0, ..at }, true, false, at.h, mut v) } }
+        }
+        v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0) }) { mut v =>
+            let w = std.num.max(s.width - 24.0 - 90.0 - 10.0, 80.0)
+            v.stack("said", ui.Box { w: .Fixed(w), h: .Fixed(line) }) { mut v =>
+                write_line(mut v, s.kind.kit.cut(file_title(k.path), look.text.hit.size, .Bold, w - 16.0), mark_at(8.0, w - 8.0, look.text.hit, rgb(c.text), .Bold))
+            }
+            draw_tool("close", tr(look, "Show text"), 90.0, false, look, mut v, .Kanban { act: .Close })
+        }
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Down { button: .Left, clicks } => .Send(.Kanban { act: .Down { x: e.x, y: e.y, clicks } })
+            .Move => if s.kanban.held is .Some(_) { .Send(.Kanban { act: .Move { x: e.x, y: e.y } }) } else { .Take }
+            .Up { .. } => .Send(.Kanban { act: .Up })
+            .Cancel => .Send(.Kanban { act: .Cancel })
+            .Wheel { dx, dy, .. } => .Send(.Kanban { act: .Wheel { x: e.x, dx, dy } })
+            .Down { .. } => .Take
+            _ => .Pass
+        }
+    }
+}
+
+/// `faint` is the place that a pulled card came from.
+priv fn draw_card(s: State, card: LaidCard, at: ui.Rect, chosen: bool, faint: bool, bottom: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let _ = v.paint_rect(ui.PaintRect { at, fill: if faint { ui.Color.clear() } else { rgb(c.panel) }, radius: look.space.corner, border_w: if chosen { 1.5 } else { look.space.rule }, border_color: rgb(if chosen { c.blue } else { c.strong_rule }) })
+    if faint { return }
+    for p in card.parts {
+        let y = at.y + p.y
+        let line = card_text(look).line
+        if y > bottom || y + p.placed.height() < 0.0 { continue }
+        if p.sign != 0 {
+            let side: f32 = 14.0
+            let box = ui.Rect { x: at.x + CARD_PAD + p.x - 22.0, y: y + ((line - side) / 2.0).floor(), w: side, h: side }
+            draw_sign(p.sign, box, look, mut v)
+        }
+        paint_runs(p.placed, p.text, Pen { x: at.x + CARD_PAD + p.x, y, top: 0.0, bottom, ink: if is_closed(p.sign) { c.muted } else { c.text } }, p.set, s.kind, look, mut v, formulas_in(p.text, p.set, s.kind))
+    }
+}

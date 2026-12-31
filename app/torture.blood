@@ -50,6 +50,22 @@ pub fn Typist.act(mut t: Typist, mut s: State, now: u64) {
         }
         return
     }
+    if t.roll(40) == 0 {
+        // A whole folder moves, and a word changes in all notes. "Box links" must follow both.
+        t.renamed += 1
+        if t.roll(2) == 0 {
+            let boxes: Vec<str> = ["Box", "Crate", "Projects/Box"]
+            for b in boxes {
+                if s.tree.find(b) is .None { continue }
+                let to = boxes[t.roll(3)].clone()
+                if to != b { s.jobs.push(.MoveFolder { from: b.clone(), to, undo: [] }) }
+                return
+            }
+        }
+        let (find, with): (str, str) = if t.roll(2) == 0 { ("wordone", "wordtwo") } else { ("wordtwo", "wordone") }
+        s.jobs.push(.Bulk { what: .Words { find, with }, undo: [] })
+        return
+    }
     if s.pane.editing && t.roll(60) == 0 {
         t.pasted += 1
         do_op(mut s, .Paste)

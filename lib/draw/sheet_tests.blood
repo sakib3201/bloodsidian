@@ -1,0 +1,56 @@
+namespace draw
+
+priv fn a_kit() -> Kit { Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() } }
+
+priv fn sheet_from(path: str, src: str) -> Sheet {
+    let inside: std.Map<str, str> = std.Map.new()
+    inside.insert("Beds/South.md", "---\na: 1\n---\n# South\n\n- beans\n")
+    match read_sheet(path, src, inside, a_kit()) { .Ok(s) => s, .Err(t) => { assert t.text() == ""; Sheet {} } }
+}
+
+priv fn why_not(path: str, src: str) -> str { match read_sheet(path, src, std.Map.new(), a_kit()) { .Ok(_) => "", .Err(t) => t.text() } }
+
+priv fn said(s: Sheet) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in s.drawing.shapes { if x.form is .Label { text, .. } { out.push(text.clone()) } }
+    out
+}
+
+test "a canvas has its cards, notes, pictures and arrows" {
+    let src = "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":-300,\"y\":-200,\"width\":900,\"height\":500,\"label\":\"Spring\"},{\"id\":\"a\",\"type\":\"text\",\"text\":\"## Plan\\n- dig\\n- [x] sow\",\"x\":-250,\"y\":-100,\"width\":250,\"height\":160,\"color\":\"4\"},{\"id\":\"b\",\"type\":\"file\",\"file\":\"Beds/South.md\",\"x\":200,\"y\":-100,\"width\":250,\"height\":200},{\"id\":\"c\",\"type\":\"file\",\"file\":\"pic.png\",\"x\":200,\"y\":150,\"width\":100,\"height\":100},{\"id\":\"d\",\"type\":\"link\",\"url\":\"https://example.org\",\"x\":-100,\"y\":150,\"width\":250,\"height\":60}],\"edges\":[{\"id\":\"e\",\"fromNode\":\"a\",\"fromSide\":\"right\",\"toNode\":\"b\",\"toSide\":\"left\",\"label\":\"then\"},{\"id\":\"f\",\"fromNode\":\"a\",\"toNode\":\"nobody\"}]}"
+    let s = sheet_from("Board.canvas", src)
+    for w in ["Spring", "Plan", "dig", "South", "beans", "then", "https://example.org"] { if !said(s).contains(w) { assert w == "missing" } }
+    assert [h.to.clone() for h in s.pictures] == ["pic.png"] && [h.to.clone() for h in s.links] == ["Beds/South.md", "pic.png", "https://example.org"]
+    assert s.drawing.shapes.all({ x => let a = x.form.reach(); a.x >= 0.0 && a.y >= 0.0 && a.right() <= s.drawing.w && a.bottom() <= s.drawing.h })
+    assert notes_on(src) == ["Beds/South.md"]
+    assert why_not("a.canvas", "") == "This canvas is empty." && why_not("a.canvas", "{\"nodes\": [").contains("cannot be read") && why_not("a.canvas", "[]") != "" && why_not("a.md", "x") != ""
+}
+
+test "a drawing is read from its file, its note, and packed" {
+    let json = "{\"type\":\"excalidraw\",\"elements\":[{\"id\":\"1\",\"type\":\"rectangle\",\"x\":-50,\"y\":0,\"width\":100,\"height\":60,\"strokeColor\":\"#1e1e1e\",\"backgroundColor\":\"#ffc9c9\",\"fillStyle\":\"solid\",\"roundness\":{\"type\":3}},{\"id\":\"2\",\"type\":\"arrow\",\"x\":60,\"y\":30,\"width\":100,\"height\":0,\"strokeColor\":\"#1e1e1e\",\"points\":[[0,0],[50,10],[100,0]],\"startArrowhead\":null,\"endArrowhead\":\"arrow\",\"roundness\":{\"type\":2}},{\"id\":\"3\",\"type\":\"text\",\"x\":0,\"y\":80,\"width\":60,\"height\":50,\"text\":\"Wächst\\nমাটি\",\"fontSize\":20,\"strokeColor\":\"#e03131\",\"link\":null},{\"id\":\"4\",\"type\":\"ellipse\",\"x\":0,\"y\":200,\"width\":60,\"height\":40,\"angle\":0.5,\"backgroundColor\":\"#eee\",\"strokeColor\":\"#000\"},{\"id\":\"5\",\"type\":\"image\",\"fileId\":\"abc\",\"x\":200,\"y\":0,\"width\":50,\"height\":50},{\"id\":\"6\",\"type\":\"text\",\"isDeleted\":true,\"text\":\"gone\",\"x\":0,\"y\":0}]}"
+    let s = sheet_from("a.excalidraw", json)
+    assert said(s).contains("Wächst") && said(s).contains("মাটি") && !said(s).contains("gone") && s.pictures.is_empty()
+    let n = sheet_from("a.excalidraw.md", "---\nexcalidraw-plugin: parsed\n---\n## Embedded Files\nabc: [[pot.png|100]]\n\n%%\n## Drawing\n```json\n$json\n```\n%%")
+    assert [h.to.clone() for h in n.pictures] == ["pot.png"] && n.drawing.shapes.len() == s.drawing.shapes.len()
+    assert why_not("a.excalidraw.md", "text only") != "" && why_not("a.excalidraw", "{\"elements\":[]}") == "This drawing is empty." && why_not("a.excalidraw", "{") != ""
+}
+
+test "packed text is unpacked as other programs packed it" {
+    // Made with lz-string 1.5: compressToBase64.
+    assert unpack("EYUwhgdgzgBKm3tANDQNZCAHIQOZA0DwbhGfaA==") == .Some("beans beans beans, বীজ 🌱")
+    assert unpack("!!") is .None && unpack("BYUw") is .None && unpack("") is .None
+}
+
+test "a shape with any corners is filled once" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let points: Vec<Pt> = []
+    for i in 0..12 {
+        let (t, far) = (i.to_f32() / 12.0 * 6.2831853, 20.0 + r.below(80).to_f32())
+        points.push(Pt { x: std.f32.cos(t) * far, y: std.f32.sin(t) * far })
+    }
+    let (want, got) = (0.0f32, 0.0f32)
+    for i in 0..12 { want += (points[i].x * points[(i + 1) % 12].y - points[(i + 1) % 12].x * points[i].y) / 2.0 }
+    let all = triangles(points)
+    for t in all { got += std.f32.abs((t.b.x - t.a.x) * (t.c.y - t.a.y) - (t.b.y - t.a.y) * (t.c.x - t.a.x)) / 2.0 }
+    assert all.len() == 10 && std.f32.abs(want - got) < 1.0
+}

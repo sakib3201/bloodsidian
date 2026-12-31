@@ -42,7 +42,8 @@ pub fn Advances.sign(a: Advances, c: u32) -> f32 { if c.to_u64() < TABLE { a.tab
 /// Every letter `per_point` wide. For tests.
 pub fn Advances.fixed(per_point: f32) -> Advances { Advances.new() { _, _ => per_point } }
 
-priv fn Advances.width(a: Advances, text: view str, face: u64) -> f32 {
+/// `stretch` corrects the guesses for letters beyond the table.
+priv fn Advances.width(a: Advances, text: view str, face: u64, stretch: f32 = 1.0) -> f32 {
     let sum: f32 = 0.0
     let at: u64 = 0
     let bytes: [u8] = text
@@ -58,7 +59,7 @@ priv fn Advances.width(a: Advances, text: view str, face: u64) -> f32 {
         if d.len == 0 { break }
         let c = d.c.to_u64()
         // Beyond the table: punctuation such as dashes is about half as wide as Chinese letters and emoji.
-        sum += if c < TABLE { a.tables[face][c] } else if c < 0x2e80 { 0.6 } else { 1.1 }
+        sum += if c < TABLE { a.tables[face][c] } else if c < 0x2e80 { 0.6 * stretch } else { 1.1 * stretch }
         at += d.len
     }
     sum
@@ -70,24 +71,68 @@ pub fn plain_width(text: str, face: Face, a: Advances) -> f32 { a.width(text, fa
 impl ui.tokens.RichMeasurer for Advances {
     fn measure_text(a: Advances, text: view str, style: ui.tokens.TextStyle) -> i64 {
         let face: u64 = if style.font is .App(n) { n.to_u64() } else { 0 }
-        ui.tokens.Pt64.from_f32(a.width(text, face) * style.size.to_f32()).raw
+        // The weight is free, since the face tells how bold the text is. It carries the stretch, in thousandths.
+        ui.tokens.Pt64.from_f32(a.width(text, face, style.weight.to_f32() / 1000.0) * style.size.to_f32()).raw
     }
     fn metrics(_a: Advances, _style: ui.tokens.TextStyle) -> ui.tokens.RichFontMetrics { ui.tokens.RichFontMetrics {} }
 }
 
-/// One stretch of text on one line, in one font. `mark` is its place in `Text.marks`, for clicks and colours.
-@derive(Copy, Eq, Show)
-pub struct Run { x: f32, w: f32, line: u32, start: u32, end: u32, size: f32, face: Face, mark: Option<u32> = .None }
+/// How much wider or narrower the letters of other writing systems really are than guessed.
+pub fn stretch_of(text: str, size: f32, face: Face, a: Advances, width: |str, f32, Face| -> f32 from { width }) -> f32 {
+    let (real, guess): (f32, f32) = (0.0, 0.0)
+    for (from, to, n) in parts_of(text) {
+        if n == 0 { continue }
+        let part = text[from..to].clone()
+        guess += a.width(part, face.index()) * size
+        real += width(part, size, face)
+    }
+    if guess > 0.0 && real > 0.0 { std.num.clamp(real / guess, 0.1, 10.0) } else { 1.0 }
+}
 
-/// Text broken into lines of equal height. `runs` go from top to bottom and left to right.
+/// One stretch of text on one line, in one font. `mark` is its place in `Text.marks`, for clicks and colours.
+/// `script` is the writing system, whose font may be another one. `order` counts from the left of the line.
+@derive(Copy, Eq, Show)
+pub struct Run { x: f32, w: f32, line: u32, start: u32, end: u32, size: f32, face: Face, mark: Option<u32> = .None, script: u8 = 0, rtl: bool = false, order: u32 = 0 }
+
+/// Signs of tasks that no font of the app has, and what is drawn in their place. The text itself keeps them.
+const TASK_SIGNS: [(str, str); 7] = [("✅", "✓"), ("❌", "✗"), ("⏫", "↑"), ("⏬", "↓"), ("⏳", "→"), ("⌛", "→"), ("➕", "+")]
+
+/// Whether `text` has a sign that is drawn as another one.
+pub fn has_task_sign(text: view str) -> bool {
+    for i in 0..text.len() {
+        // All of them start with the byte 0xE2.
+        if text.byte(i) == 0xE2 { for (sign, _) in TASK_SIGNS { if text[i..].starts_with(sign) { return true } } }
+    }
+    false
+}
+
+pub fn drawn_signs(text: str) -> str {
+    let out = text.clone()
+    for (sign, drawn) in TASK_SIGNS { if out.contains(sign) { out = out.replace(sign, drawn) } }
+    out
+}
+
+/// The letters of a run as they are drawn.
+pub fn Run.shown(r: Run, plain: view str) -> str {
+    let text = plain[r.start.to_u64()..r.end.to_u64()].clone()
+    // A font turns its own system around by itself.
+    if has_task_sign(text) { text = drawn_signs(text) }
+    if r.rtl && r.script == 0 { backwards(text) } else { text }
+}
+
+/// Text broken into lines of equal height. `runs` go from top to bottom, and on a line in the order of the text. `mixed` is
+/// set when that is not their order from left to right, `rtl` when the text as a whole starts on the right.
 @derive(Eq, Show)
-pub struct Placed { runs: Vec<Run> = [], lines: u64 = 0, line: f32, width: f32 = 0.0 }
+pub struct Placed { runs: Vec<Run> = [], lines: u64 = 0, line: f32, width: f32 = 0.0, mixed: bool = false, rtl: bool = false }
 
 pub fn Placed.height(p: Placed) -> f32 { p.lines.to_f32() * p.line }
 
 /// How text is set: its size, its normal weight, and how lines break.
 @derive(Copy, Eq, Show)
 pub struct Setting { size: theme.TextSize, bold: bool = false, code: bool = false, inline_code: f32 = 0.86 }
+
+/// How large raised, lowered and key letters are, as a part of the text around them.
+const SMALL: f32 = 0.7
 
 priv fn face_of(set: Setting, s: note.Style, tone: note.Tone) -> Face {
     if set.code || s.code { return if tone is .Comment { .CodeItalic } else { .Code } }
@@ -104,7 +149,7 @@ priv struct Piece {
     gone: u32 = 0
 }
 
-priv struct Doc { rich: ui.tokens.RichDoc = ui.tokens.RichDoc.new(), pieces: Vec<Piece> = [], gone: u32 = 0 }
+priv struct Doc { rich: ui.tokens.RichDoc = ui.tokens.RichDoc.new(), pieces: Vec<Piece> = [], gone: u32 = 0, weight: u16 = 1000 }
 
 /// Keeps a place for a formula that is `w` wide. Lines never break inside it.
 priv fn Doc.add_formula(mut d: Doc, size: f32, w: f32, mark: u32) {
@@ -117,19 +162,25 @@ priv fn Doc.add_formula(mut d: Doc, size: f32, w: f32, mark: u32) {
 priv fn Doc.add(mut d: Doc, set: Setting, text: str, style: note.Style, tone: note.Tone, mark: Option<u32>) {
     if text.is_empty() { return }
     let face = face_of(set, style, tone)
-    let size = if style.code && !set.code { set.size.size * set.inline_code } else { set.size.size }
+    let size = if style.sup || style.sub { set.size.size * SMALL } else if (style.code || style.key) && !set.code { set.size.size * set.inline_code } else { set.size.size }
     let look = ui.tokens.TextStyle {
-        size: ui.tokens.Pt64.from_f32(size), font: .App(face.index().to_u8()), wrap: .Words
+        size: ui.tokens.Pt64.from_f32(size), font: .App(face.index().to_u8()), wrap: .Words, weight: d.weight
     }
     let .Ok(ix) = d.rich.push_style(look) else { return }
-    let pushed = d.rich.push_text(text, ix) is .Ok(_)
-    if pushed { d.pieces.push(Piece { face, size, mark, gone: d.gone }) }
+    let from: u64 = 0
+    // The layout breaks lines at spaces and around things without letters, so such a thing marks a break inside a word.
+    for at in breaks_in(text) {
+        if d.rich.push_text(text[from..at], ix) is .Ok(_) { d.pieces.push(Piece { face, size, mark, gone: d.gone }) }
+        if d.rich.push_atom(ui.tokens.InlineAtom { style_ix: ix }) is .Ok(_) { d.pieces.push(Piece { face, size, mark: .None, gone: d.gone }) }
+        from = at
+    }
+    if d.rich.push_text(text[from..], ix) is .Ok(_) { d.pieces.push(Piece { face, size, mark, gone: d.gone }) }
 }
 
 /// Breaks `text` into lines at most `width` wide. `formulas` holds the width of each mark that is a formula; one that
-/// has none is shown as its source.
-pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances, formulas: Vec<f32> = []) -> Placed {
-    let doc = Doc {}
+/// has none is shown as its source. `stretch` comes from `stretch_of`.
+pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances, formulas: Vec<f32> = [], stretch: f32 = 1.0) -> Placed {
+    let doc = Doc { weight: (stretch * 1000.0).to_u16() }
     let at: u64 = 0
     for i in 0..text.marks.len() {
         let m = text.marks.get_view(i) ?? continue
@@ -149,11 +200,18 @@ pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances, formulas:
     let p = Placed { lines: if ok { std.num.max(out.lines.len(), 1) } else { 1 }, line: set.size.line }
     for r in out.runs {
         let piece = doc.pieces[r.item_ix.to_u64()]
+        if r.is_atom && piece.mark is .None { continue }
         let x = ui.tokens.Pt64.from_raw(r.x).to_f32()
         let w = ui.tokens.Pt64.from_raw(r.width).to_f32()
         // A formula has no letters in the layout, so its place in the text comes from its mark.
         let (start, end) = if r.is_atom && piece.mark is .Some(m) { (text.marks[m.to_u64()].start.to_u32(), text.marks[m.to_u64()].end.to_u32()) } else { (r.byte_start + piece.gone, r.byte_start + r.byte_len + piece.gone) }
-        p.runs.push(Run { x, w, line: r.line, start, end, size: piece.size, face: piece.face, mark: piece.mark })
+        // Parts between two possible breaks belong together again.
+        let last = p.runs.len()
+        let joins = !r.is_atom && last > 0 && p.runs[last - 1].line == r.line && p.runs[last - 1].end == start && p.runs[last - 1].face == piece.face && p.runs[last - 1].size == piece.size && p.runs[last - 1].mark == piece.mark && !(piece.face is .Math)
+        if joins {
+            p.runs[last - 1].end = end
+            p.runs[last - 1].w += w
+        } else { p.runs.push(Run { x, w, line: r.line, start, end, size: piece.size, face: piece.face, mark: piece.mark }) }
         p.width = std.num.max(p.width, x + w)
     }
     p
@@ -161,18 +219,100 @@ pub fn place(text: note.Text, set: Setting, width: f32, adv: Advances, formulas:
 
 /// Puts the runs of each line edge to edge, using the widths they really have.
 pub fn Placed.settle(mut p: Placed, text: note.Text, width: |str, f32, Face| -> f32 from { width }) {
-    let line: u32 = 0
-    let x: f32 = 0.0
+    if scripts_in(text.plain) != 0 { p.cut(text.plain) }
     p.width = 0.0
     for r in mut p.runs {
-        if r.line != line {
-            line = r.line
-            x = 0.0
+        if !(r.face is .Math) { r.w = width(r.shown(text.plain), r.size, r.face) }
+    }
+    let i: u64 = 0
+    while i < p.runs.len() {
+        let end = p.line_end(i)
+        let x: f32 = 0.0
+        for n in i..end {
+            let at = if p.mixed { p.nth_seen(i, end, n - i) } else { n }
+            p.runs[at].x = x
+            x += p.runs[at].w
         }
-        r.x = x
-        if !(r.face is .Math) { r.w = width(text.plain[r.start.to_u64()..r.end.to_u64()].clone(), r.size, r.face) }
-        x += r.w
         p.width = std.num.max(p.width, x)
+        i = end
+    }
+}
+
+/// All of a text on one line, in one font. It still has to be settled.
+pub fn one_line(text: str, size: f32, face: Face) -> Placed {
+    let p = Placed { lines: 1, line: size }
+    if !text.is_empty() { p.runs.push(Run { x: 0.0, w: 0.0, line: 0, start: 0, end: text.len().to_u32(), size, face }) }
+    p
+}
+
+/// The end of the line that starts with run `i`.
+priv fn Placed.line_end(p: Placed, i: u64) -> u64 {
+    let end = i
+    while end < p.runs.len() && p.runs[end].line == p.runs[i].line { end += 1 }
+    end
+}
+
+/// The run that stands `n`th from the left, among those from `from` to `to`.
+priv fn Placed.nth_seen(p: Placed, from: u64, to: u64, n: u64) -> u64 {
+    for i in from..to { if p.runs[i].order.to_u64() == n { return i } }
+    from + n
+}
+
+/// Cuts the runs where the writing system or the direction changes, and finds their order from left to right by the rules of
+/// Unicode (UAX 9).
+priv fn Placed.cut(mut p: Placed, plain: str) {
+    let old: Vec<Run> = []
+    std.mem.swap(mut old, mut p.runs)
+    let code = old.all() { r => r.face is .Code || r.face is .CodeItalic }
+    // Code always starts on the left.
+    p.rtl = !code && is_rtl(plain)
+    p.mixed = scripts_in(plain) & RTL != 0
+    let i: u64 = 0
+    while i < old.len() {
+        let end = i
+        while end < old.len() && old[end].line == old[i].line { end += 1 }
+        // One entry for each letter: its run, its first byte, its system, and what gives its direction.
+        let signs: Vec<(u64, u64, u64)> = []
+        let levels: Vec<u8> = []
+        let now: u64 = 0
+        for n in i..end {
+            let r = old[n]
+            if r.face is .Math {
+                signs.push((n, r.start.to_u64(), 0))
+                levels.push(ui.tokens.bidi_pack_class(ui.tokens.BIDI_L, false))
+                now = 0
+                continue
+            }
+            let at = r.start.to_u64()
+            while at < r.end.to_u64() {
+                let next = std.num.min(std.text.next_grapheme(plain, at), r.end.to_u64())
+                let kind = ui.tokens.BidiCluster.new()
+                let c = at
+                while c < next {
+                    let d = std.text.decode_char(plain, c)
+                    if d.len == 0 { break }
+                    kind.push(d.c)
+                    if c == at { now = script_after(now, d.c) }
+                    c += d.len
+                }
+                signs.push((n, at, now))
+                levels.push(kind.finish())
+                at = next
+            }
+        }
+        if p.mixed { ui.tokens.bidi_resolve_implicit_in_place(mut levels, p.rtl) } else { for l in mut levels { l = 0 } }
+        let seen: Vec<ui.tokens.BidiRun> = []
+        let first = p.runs.len()
+        for k in 0..signs.len() {
+            let (n, at, script) = signs[k]
+            if k > 0 && signs[k - 1].0 == n && signs[k - 1].2 == script && levels[k - 1] == levels[k] { continue }
+            if k > 0 && signs[k - 1].0 == n { p.runs[p.runs.len() - 1].end = at.to_u32() }
+            seen.push(ui.tokens.BidiRun { start: (p.runs.len() - first), len: 1, level: levels[k] })
+            p.runs.push(Run { start: at.to_u32(), end: old[n].end, script: script.to_u8(), rtl: levels[k] % 2 == 1, ..old[n] })
+        }
+        ui.tokens.bidi_reorder_runs_in_place(mut seen)
+        for k in 0..seen.len() { p.runs[first + seen[k].start].order = k.to_u32() }
+        i = end
     }
 }
 
@@ -196,7 +336,7 @@ pub fn Placed.align(mut p: Placed, width: f32, how: note.Align) {
     while i < p.runs.len() {
         let end = i
         while end < p.runs.len() && p.runs[end].line == p.runs[i].line { end += 1 }
-        let last = p.runs[end - 1]
+        let last = p.runs[if p.mixed { p.nth_seen(i, end, end - i - 1) } else { end - 1 }]
         let free = std.num.max(width - last.x - last.w, 0.0)
         for r in i..end { p.runs[r].x += if how is .Right { free } else { free / 2.0 } }
         i = end
@@ -211,6 +351,25 @@ pub fn Placed.line_of(p: Placed, at: u64) -> u64 {
         line = r.line.to_u64()
     }
     line
+}
+
+/// Where the letters from byte `a` to byte `z` stand on one line: left side and width of each part.
+pub fn Placed.spans(p: Placed, text: str, a: u64, z: u64, line: u64, width: |str, f32, Face| -> f32 from { width }) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let (from, to) = p.runs_between(line, line + 1)
+    for i in from..to {
+        let r = p.runs[i]
+        let (start, end) = (r.start.to_u64(), r.end.to_u64())
+        let (low, high) = (std.num.max(a, start), std.num.min(z, end))
+        if low >= high { continue }
+        let near = if low == start { 0.0 } else { width(text[start..low].clone(), r.size, r.face) }
+        let far = if high == end { r.w } else { width(text[start..high].clone(), r.size, r.face) }
+        let x = if r.rtl { r.x + r.w - far } else { r.x + near }
+        // Neighbours become one box, so that no line shows between them.
+        let n = out.len()
+        if n > 0 && std.f32.abs(out[n - 1].0 + out[n - 1].1 - x) < 0.01 { out[n - 1].1 += far - near } else { out.push((x, far - near)) }
+    }
+    out
 }
 
 /// The first byte on a line, or the end of the text before it when the line is empty.
@@ -259,7 +418,28 @@ pub fn Placed.point_of(p: Placed, text: str, at: u64, width: |str, f32, Face| ->
     let r = p.runs[i]
     let to = std.num.min(at, r.end.to_u64())
     let before = text[r.start.to_u64()..to].clone()
-    (r.x + if to == r.end.to_u64() { r.w } else if before.is_empty() { 0.0 } else { width(before, r.size, r.face) }, r.line.to_u64())
+    let along = if to == r.end.to_u64() { r.w } else if before.is_empty() { 0.0 } else { width(before, r.size, r.face) }
+    (if r.rtl { r.x + r.w - along } else { r.x + along }, r.line.to_u64())
+}
+
+/// The bytes of `text` in front of which the cursor can stand on a line, from left to right as they are seen.
+pub fn Placed.stops(p: Placed, text: str, line: u64, width: |str, f32, Face| -> f32 from { width }) -> Vec<u64> {
+    let (from, to) = p.runs_between(line, line + 1)
+    let all: Vec<(f32, u64)> = []
+    for i in from..to {
+        let r = p.runs[i]
+        let (start, end) = (r.start.to_u64(), r.end.to_u64())
+        let at = start
+        while at < end {
+            let along = if at == start { 0.0 } else { width(text[start..at].clone(), r.size, r.face) }
+            all.push((if r.rtl { r.x + r.w - along } else { r.x + along }, at))
+            at = std.num.min(std.text.next_grapheme(text, at), end)
+        }
+        // The end of the text, or the space at which the line was broken: it belongs to no run.
+        if i + 1 == p.runs.len() || (i + 1 == to && p.runs[to].start.to_u64() > end) { all.push((if r.rtl { r.x } else { r.x + r.w }, end)) }
+    }
+    all.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { std.Ord.cmp(a.1, b.1) } }
+    [a.1 for a in all]
 }
 
 /// The byte of `text` that is nearest to `x` on a line.
@@ -267,24 +447,36 @@ pub fn Placed.byte_near(p: Placed, text: str, x: f32, line: u64, width: |str, f3
     let (from, to) = p.runs_between(line, line + 1)
     if from == to { return p.byte_at(line) }
     let i = from
-    while i + 1 < to && x >= p.runs[i].x + p.runs[i].w { i += 1 }
+    if p.mixed {
+        // The run that stands nearest.
+        let best: f32 = 1.0e9
+        for n in from..to {
+            let off = std.num.max(std.num.max(p.runs[n].x - x, x - p.runs[n].x - p.runs[n].w), 0.0)
+            if off < best {
+                best = off
+                i = n
+            }
+        }
+    } else { while i + 1 < to && x >= p.runs[i].x + p.runs[i].w { i += 1 } }
     let r = p.runs[i]
+    // How far into the run the point is, from the side where reading starts.
+    let deep = if r.rtl { r.x + r.w - x } else { x - r.x }
     let start = r.start.to_u64()
     let words = text[start..r.end.to_u64()].clone()
     // Where each letter starts, and the end.
-    let edges: Vec<u64> = []
-    for b in 0..=words.len() { if words.is_char_boundary(b) { edges.push(b) } }
+    let edges: Vec<u64> = [0]
+    while edges[edges.len() - 1] < words.len() { edges.push(std.text.next_grapheme(words, edges[edges.len() - 1])) }
     let lo: u64 = 0
     let hi = edges.len() - 1
     // The last letter that starts left of `x`.
     while lo < hi {
         let mid = (lo + hi + 1) / 2
-        if width(words[0..edges[mid]].clone(), r.size, r.face) <= x - r.x { lo = mid } else { hi = mid - 1 }
+        if width(words[0..edges[mid]].clone(), r.size, r.face) <= deep { lo = mid } else { hi = mid - 1 }
     }
     if lo + 1 < edges.len() {
         let left = if lo == 0 { 0.0 } else { width(words[0..edges[lo]].clone(), r.size, r.face) }
         let right = width(words[0..edges[lo + 1]].clone(), r.size, r.face)
-        if x - r.x > (left + right) / 2.0 { lo += 1 }
+        if deep > (left + right) / 2.0 { lo += 1 }
     }
     let at = start + edges[lo]
     // The end of a line that goes on below is in front of its last space, or the cursor would jump down.

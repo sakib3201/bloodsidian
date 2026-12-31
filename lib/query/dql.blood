@@ -1,0 +1,300 @@
+/// The questions of Dataview: LIST, TABLE and TASK, with FROM, WHERE, SORT, GROUP BY, FLATTEN and LIMIT in the order they are written.
+namespace query
+
+@derive(Copy, Eq)
+priv enum Kind { List, Table, Task }
+
+/// A column or key: what is asked, and its name.
+priv struct Ask { at: u64, name: str }
+
+priv enum Source { All, Tag { tag: str }, Folder { path: str }, To { to: str }, From { to: str }, No { of: u64 }, Both { a: u64, b: u64 }, Either { a: u64, b: u64 } }
+
+priv enum Step { Where { at: u64 }, Sort { by: Vec<u64>, down: Vec<bool> }, Group { by: Ask }, Flatten { by: Ask }, Limit { at: u64 } }
+
+const STEP_WORDS: [str; 6] = ["from", "where", "sort", "group", "flatten", "limit"]
+
+fn Parser.at_step(p: Parser) -> bool { p.toks[p.at].tok is .End || STEP_WORDS.any({ s => p.sees_word(s) }) }
+
+/// Reads a value and the name behind AS. Without one, its own words are the name.
+priv fn Parser.ask(mut p: Parser) -> Ask fails { Oops } {
+    let from = p.toks[p.at].from
+    let at = p.value()?
+    let name = p.src[from..p.toks[p.at - 1].to].clone()
+    if p.take_word("as") {
+        match p.toks[p.at].tok { .Word { word } | .Quote { word } => { name = word.clone() }, _ => fail oops("A name is missing behind AS.") }
+        p.at += 1
+    }
+    Ask { at, name }
+}
+
+priv fn Parser.source(mut p: Parser, mut out: Vec<Source>) -> u64 fails { Oops } {
+    p.deep += 1
+    if p.deep > MOST_DEEP { fail oops("This is nested too deeply.") }
+    let a = p.one_source(mut out)?
+    loop {
+        if p.take_word("and") || p.take("&") || p.take("&&") {
+            let b = p.one_source(mut out)?
+            out.push(.Both { a, b })
+        } else if p.take_word("or") || p.take("|") || p.take("||") {
+            let b = p.one_source(mut out)?
+            out.push(.Either { a, b })
+        } else { break }
+        a = out.len() - 1
+    }
+    p.deep -= 1
+    a
+}
+
+priv fn Parser.one_source(mut p: Parser, mut out: Vec<Source>) -> u64 fails { Oops } {
+    if p.take("(") {
+        let a = p.source(mut out)?
+        p.want(")")?
+        return a
+    }
+    if p.take("-") || p.take("!") {
+        p.deep += 1
+        if p.deep > MOST_DEEP { fail oops("This is nested too deeply.") }
+        let of = p.one_source(mut out)?
+        p.deep -= 1
+        out.push(.No { of })
+        return out.len() - 1
+    }
+    let tok = p.toks[p.at].tok.clone()
+    p.at += 1
+    match tok {
+        .Tag { tag } => out.push(.Tag { tag })
+        .Quote { word } => out.push(.Folder { path: word })
+        .Link { to } => out.push(.To { to })
+        .Word { word } => {
+            if std.text.lower(word) != "outgoing" { fail oops("FROM knows tags, folders in quotes, [[links]] and outgoing([[link]]), but not “$word”.") }
+            p.want("(")?
+            let .Link { to } = p.toks[p.at].tok.clone() else { fail oops("outgoing needs a [[link]].") }
+            p.at += 1
+            p.want(")")?
+            out.push(.From { to })
+        }
+        _ => fail oops("FROM needs a tag, a folder in quotes or a [[link]].")
+    }
+    out.len() - 1
+}
+
+/// A yes or no for each page.
+priv fn World.chosen(w: World, all: Vec<Source>, i: u64) -> Vec<bool> fails { Oops } {
+    match all[i] {
+        .All => [p.is_note() for p in w.pages]
+        .Tag { tag } => [p.is_note() && p.has_tag(tag) for p in w.pages]
+        .Folder { path } => [p.is_note() && (p.in_folder(path) || p.path == path || p.path == "$path.md") for p in w.pages]
+        .To { to } => {
+            let at = w.page_at(link_target(to), w.here) ?? fail oops("There is no note called “${link_target(to)}”.")
+            [w.pages[k].is_note() && k != at && w.leads(k, at) for k in 0..w.pages.len()]
+        }
+        .From { to } => {
+            let at = w.page_at(link_target(to), w.here) ?? fail oops("There is no note called “${link_target(to)}”.")
+            if at >= w.pages.len() { fail oops("This question is not asked from a note.") }
+            [w.pages[k].is_note() && w.leads(at, k) for k in 0..w.pages.len()]
+        }
+        .No { of } => {
+            let a = w.chosen(all, of)?
+            [w.pages[k].is_note() && !a[k] for k in 0..a.len()]
+        }
+        .Both { a, b } => {
+            let (x, y) = (w.chosen(all, a)?, w.chosen(all, b)?)
+            [x[k] && y[k] for k in 0..x.len()]
+        }
+        .Either { a, b } => {
+            let (x, y) = (w.chosen(all, a)?, w.chosen(all, b)?)
+            [x[k] || y[k] for k in 0..x.len()]
+        }
+    }
+}
+
+priv fn link_target(to: str) -> str { to[0..to.find("|") ?? to.len()].trim() }
+
+/// Answers a block of Dataview, or says why it cannot.
+pub fn dataview(src: str, w: World, words: Words) -> Result<Answer, Oops> {
+    let kept: Vec<str> = []
+    // Lines that start with // are remarks.
+    for line in src.split("\n") { kept.push(if line.trim_start_view().starts_with("//") { "" } else { line.clone() }) }
+    let text = std.text.join(kept, "\n")
+    let line: u64 = 0
+    try {
+        let p = Parser.new(text, true)?
+        try { .Ok(answer(mut p, w, words)?) } catch { Oops { why, .. } => .Err(Oops { line: if p.at < p.toks.len() - 1 { p.line() } else { line }, why }) }
+    } catch { Oops { why, .. } => .Err(Oops { line, why }) }
+}
+
+priv fn answer(mut p: Parser, w: World, words: Words) -> Answer fails { Oops } {
+    if p.toks[0].tok is .End { fail oops("This block is empty. Try: LIST FROM #tag") }
+    let kind: Kind = if p.take_word("table") { .Table } else if p.take_word("list") { .List } else if p.take_word("task") { .Task } else if p.sees_word("calendar") { fail oops("Bloodsidian does not show CALENDAR yet. LIST, TABLE and TASK work.") } else { fail oops("A question starts with LIST, TABLE or TASK.") }
+    let bare = false
+    if p.sees_word("without") {
+        p.at += 1
+        if !p.take_word("id") { fail oops("ID is missing behind WITHOUT.") }
+        bare = true
+    }
+    let columns: Vec<Ask> = []
+    if !p.at_step() {
+        if kind == .Task { fail oops("TASK takes no columns${p.near()}.") }
+        columns.push(p.ask()?)
+        while p.take(",") { columns.push(p.ask()?) }
+        if kind == .List && columns.len() > 1 { fail oops("LIST shows one value. Use TABLE for more.") }
+    }
+    let sources: Vec<Source> = []
+    let from: u64 = 0
+    if p.take_word("from") { from = p.source(mut sources)? } else { sources.push(.All) }
+    let steps: Vec<Step> = []
+    while !(p.toks[p.at].tok is .End) {
+        if p.take_word("where") { steps.push(.Where { at: p.value()? }) } else if p.take_word("limit") { steps.push(.Limit { at: p.value()? }) } else if p.take_word("flatten") { steps.push(.Flatten { by: p.ask()? }) } else if p.take_word("group") {
+            if !p.take_word("by") { fail oops("BY is missing behind GROUP.") }
+            steps.push(.Group { by: p.ask()? })
+        } else if p.take_word("sort") {
+            let (by, down): (Vec<u64>, Vec<bool>) = ([], [])
+            loop {
+                by.push(p.value()?)
+                if p.take_word("desc") || p.take_word("descending") { down.push(true) } else {
+                    let _ = p.take_word("asc") || p.take_word("ascending")
+                    down.push(false)
+                }
+                if !p.take(",") { break }
+            }
+            steps.push(.Sort { by, down })
+        } else if p.sees_word("from") { fail oops("FROM stands before all other steps, and only once.") } else { fail oops("This cannot be read${p.near()}.") }
+    }
+    let m = Meter {}
+    let hits: Vec<Hit> = []
+    let pages = w.chosen(sources, from)?
+    for i in 0..pages.len() {
+        if !pages[i] { continue }
+        if kind == .Task { for row in w.items_of(i, true) { hits.push(Hit { row: row.clone() }) } } else { hits.push(Hit { row: .Page { at: i } }) }
+    }
+    let grouped = false
+    for s in steps {
+        match s {
+            .Where { at } => {
+                let next: Vec<Hit> = []
+                for h in hits { if w.eval(p.expr, at, h.scope(), mut m)?.is_true() { next.push(h.clone()) } }
+                hits = move next
+            }
+            .Limit { at } => match w.eval(p.expr, at, Scope { row: .Null }, mut m)? { .Num { n } => if n >= 0.0 && n < hits.len().to_f64() { hits.truncate(n.to_u64()) }, _ => fail oops("LIMIT needs a number.") }
+            .Sort { by, down } => {
+                let keys: Vec<Vec<Val>> = []
+                for h in hits {
+                    let scope = h.scope()
+                    let row: Vec<Val> = []
+                    for b in by { row.push(w.shown(w.eval(p.expr, b, scope, mut m)?)) }
+                    keys.push(move row)
+                }
+                hits = sort_hits(hits, keys, down)
+            }
+            .Flatten { by } => {
+                let next: Vec<Hit> = []
+                for h in hits {
+                    let v = w.eval(p.expr, by.at, h.scope(), mut m)?
+                    let items: Vec<Val> = match v { .List { items } => items.clone(), _ => [v.clone()] }
+                    for i in items {
+                        let one = h.clone()
+                        one.own.push(Field { name: by.name.clone(), val: i.clone() })
+                        next.push(move one)
+                        if next.len() > 200000 { fail oops("FLATTEN gives too many rows.") }
+                    }
+                }
+                hits = move next
+            }
+            .Group { by } => {
+                let keyed: Vec<Vec<Val>> = []
+                for h in hits { keyed.push([w.shown(w.eval(p.expr, by.at, h.scope(), mut m)?)]) }
+                let places = [Hit { row: number(i.to_f64()) } for i in 0..hits.len()]
+                let next: Vec<Hit> = []
+                let last: Val = .Null
+                let rows: Vec<Val> = []
+                for place in sort_hits(places, keyed, [false]) {
+                    let .Num { n } = place.row else { continue }
+                    let i = n.to_u64()
+                    if !rows.is_empty() && !(compare(last, keyed[i][0]) is .Equal) { next.push(group_hit(by.name, last, rows)); rows = [] }
+                    last = keyed[i][0].clone()
+                    rows.push(w.merged(hits[i]))
+                }
+                if !rows.is_empty() { next.push(group_hit(by.name, last, rows)) }
+                hits = move next
+                grouped = true
+            }
+        }
+    }
+    if hits.is_empty() { return Answer { mark: "*${words.none}*\n" } }
+    let out = ""
+    if kind == .Table {
+        let names: Vec<str> = if bare { [] } else { [if grouped { words.group.clone() } else { words.file.clone() }] }
+        for c in columns { names.push(c.name.clone()) }
+        if names.is_empty() { fail oops("TABLE WITHOUT ID needs at least one column.") }
+        out = table_head(names)
+    }
+    let shown: u64 = 0
+    for h in hits {
+        shown += 1
+        if shown > MOST_ROWS { break }
+        let id = if grouped { find_own(h, "key") } else { w.shown(h.row) }
+        let vals: Vec<Val> = []
+        for c in columns { vals.push(w.shown(w.eval(p.expr, c.at, h.scope(), mut m)?)) }
+        match kind {
+            .Table => {
+                let cells: Vec<str> = if bare { [] } else { [id.mark(true)] }
+                for v in vals { cells.push(v.mark(true)) }
+                out.push(table_row(cells))
+            }
+            .List => {
+                let head = if grouped { words.named(id.mark(false)) } else { id.mark(false) }
+                let more: Vec<Val> = if vals.is_empty() { [] } else if vals[0] is .List { items } { items.clone() } else { [] }
+                let v = if vals.is_empty() || !more.is_empty() { "" } else { vals[0].mark(false) }
+                out.push(if bare && !vals.is_empty() { "- ${calm(v)}\n" } else if v.is_empty() { "- ${calm(head)}\n" } else { "- ${calm(head)}: $v\n" })
+                for i in more { out.push("    - ${calm(i.mark(false))}\n") }
+            }
+            .Task => {
+                if grouped {
+                    out.push("\n**${words.named(id.mark(false))}**\n\n")
+                    if find_own(h, "rows") is .List { items } { for i in items { out.push(w.task_line(i)) } }
+                } else { out.push(w.task_line(h.row)) }
+            }
+        }
+    }
+    out.push(words.left_out(hits.len()))
+    Answer { mark: out, count: hits.len() }
+}
+
+priv fn find_own(h: Hit, name: str) -> Val {
+    for f in h.own { if f.name == name { return f.val.clone() } }
+    .Null
+}
+
+priv fn group_hit(name: str, key: Val, rows: Vec<Val>) -> Hit {
+    let row: Val = .Row { fields: [Field { name: name.clone(), val: key.clone() }] }
+    Hit { row, own: [Field { name: "key", val: key.clone() }, Field { name: name.clone(), val: key.clone() }, Field { name: "rows", val: list(rows) }] }
+}
+
+/// A row with the fields the question gave it, as one value for `rows`.
+priv fn World.merged(w: World, h: Hit) -> Val {
+    if h.own.is_empty() { return h.row.clone() }
+    let fields: Vec<Field> = h.own.clone()
+    match h.row {
+        .Page { at } => {
+            fields.push(Field { name: "file", val: .File { at } })
+            for f in w.pages[at].fields { fields.push(f.clone()) }
+        }
+        .Row { fields: more } => { for f in more { fields.push(f.clone()) } }
+        .Item { at, .. } => {
+            for name in ["text", "completed", "checked", "status", "line", "path", "link", "task", "file", "due", "scheduled", "start", "completion"] { fields.push(Field { name: name.clone(), val: w.row_field(h.row, name, true) }) }
+            fields.push(Field { name: "task row", val: h.row.clone() })
+            for f in w.pages[at].fields { fields.push(f.clone()) }
+        }
+        _ => ()
+    }
+    .Row { fields: move fields }
+}
+
+/// A task as a line of a list, with a link to the note it stands in.
+priv fn World.task_line(w: World, v: Val) -> str {
+    // A row that FLATTEN made still knows its task.
+    let task = match v { .Row { fields } => find_field(fields, "task row"), _ => v.clone() }
+    let .Item { at, .. } = task else { return "- ${calm(w.shown(v).mark(false))}\n" }
+    let sign = w.row_field(task, "status", true).word()
+    "- [${if sign.is_empty() { " " } else { sign }}] ${w.shown(task).mark(false)} · ${w.link_to(at).mark(false)}\n"
+}

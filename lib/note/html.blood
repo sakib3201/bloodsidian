@@ -1,0 +1,80 @@
+/// The simple HTML that people write inside Markdown, such as `<kbd>` and `<sub>`.
+namespace note
+
+/// What an open tag does to the words in it.
+@derive(Eq)
+enum Tag { Look { style: Style }, Link { url: str }, Plain }
+
+/// What the HTML tag called `name` means here, or nothing when it is not known.
+priv fn tag_of(name: str) -> Option<Tag> {
+    let look = match name {
+        "b" | "strong" => Style { bold: true }
+        "i" | "em" | "cite" | "var" | "dfn" => Style { italic: true }
+        "s" | "del" | "strike" => Style { strike: true }
+        "u" | "ins" => Style { under: true }
+        "mark" => Style { mark: true }
+        "code" | "samp" | "tt" => Style { code: true }
+        "kbd" => Style { key: true }
+        "sub" => Style { sub: true }
+        "sup" => Style { sup: true }
+        "span" | "small" | "big" | "font" | "abbr" | "center" | "wbr" => return .Some(.Plain)
+        _ => return .None
+    }
+    .Some(.Look { style: look })
+}
+
+/// A tag's name in small letters, and whether it closes.
+priv fn tag_name(tag: view str) -> (str, bool) {
+    let closes = has(tag, 0, "</")
+    let from: u64 = if closes { 2 } else { 1 }
+    let to = from
+    while to < tag.len() && std.text.is_ascii_alnum(tag.byte(to)) { to += 1 }
+    if from >= to { ("", closes) } else { (std.text.lower(tag[from..to].clone()), closes) }
+}
+
+/// The address in `<a href="address">`.
+priv fn address_in(tag: str) -> Option<str> {
+    let at = next_of(std.text.ascii_lower_str(tag), "href=", 0)? + 5
+    if at >= tag.len() { return .None }
+    let quote = tag.byte(at)
+    let quoted = quote == '"' || quote == '\''
+    let from = if quoted { at + 1 } else { at }
+    let to = from
+    while to < tag.len() && (if quoted { tag.byte(to) != quote } else { tag.byte(to) != '>' && !is_space(tag.byte(to)) }) { to += 1 }
+    if to == from { .None } else { .Some(tag[from..to].clone().replace("&amp;", "&")) }
+}
+
+/// Opens or closes a tag. False when it is not known; then it is shown as it is written.
+fn Builder.take_tag(mut b: Builder, tag: str) -> bool {
+    let (name, closes) = tag_name(tag)
+    let what: Tag = if name == "a" { .Link { url: if closes { "" } else { address_in(tag) ?? return false } } } else { tag_of(name) ?? return false }
+    if !closes {
+        if !tag.ends_with("/>") && name != "wbr" { b.tags.push((name, what)) }
+        return true
+    }
+    let i = b.tags.len()
+    while i > 0 && b.tags[i - 1].0 != name { i -= 1 }
+    if i == 0 { return false }
+    try { let _ = b.tags.remove(i - 1)? } catch { std.NotFound { .. } => return false }
+    true
+}
+
+/// The given style with what the open tags add, and the link they make.
+fn Builder.in_tags(b: Builder, style: Style, link: Link) -> (Style, Link) {
+    let (s, l) = (style, link.clone())
+    for (_, t) in b.tags {
+        match t {
+            .Look { style: more } => { s = both(s, more) }
+            .Link { url } => { if l is .None { l = .Web { url: url.clone() } } }
+            .Plain => ()
+        }
+    }
+    (s, move l)
+}
+
+/// Whether an HTML tag that is not shown starts at `at`. The answer is where it ends.
+fn hidden_tag(src: view str, at: u64, to: u64) -> Option<u64> {
+    let end = next_of(src[0..to], ">", at)? + 1
+    let (name, _) = tag_name(src[at..end])
+    if name == "a" || tag_of(name) is .Some(_) { .Some(end) } else { .None }
+}

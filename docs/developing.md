@@ -1,6 +1,6 @@
 # Developing Bloodsidian
 
-Bloodsidian is a native Linux desktop app written in [Blood](https://github.com/anomalyco/blood) 0.0.22 with its
+Bloodsidian is a native Linux desktop app written in [Blood](https://github.com/anomalyco/blood) 0.0.28 with its
 `ui` library. This guide gets the source code building and running on your machine, then covers the commands,
 screenshots and repository layout.
 
@@ -11,12 +11,13 @@ For the product overview and feature tour, see [../README.md](../README.md).
 - **Linux x86-64**, tested on Fedora 45 (KDE Plasma, Wayland). The setup script downloads Fedora RPMs with
   `dnf download`, so another distro needs the same headers and libraries installed another way.
 - **A Vulkan driver**.
-- **Blood 0.0.22** on `PATH` (the workspace pins `toolchain: "0.0.22"` in `workspace.blood`).
+- **Blood 0.0.28** on `PATH` (the workspace pins `toolchain: "0.0.28"` in `workspace.blood`).
 - **Clang 19 or newer** and `lld`.
 - **`just`**, plus `git`, `curl`, `rpm2cpio`, `cpio`, `unzip` and `sha256sum` for setup.
 - The runtime libraries `libwayland-client`, `libxcb`, `libxkbcommon`, `freetype`, `harfbuzz`, `fontconfig` and
   `dbus-libs`. The `*-devel` headers are fetched by `just setup`; the runtime libraries must already be
   installed, because the app links against them.
+- Optional: `hunspell` and its word lists, for spell check. `DICPATH` names another folder with lists.
 - Optional: `wl-paste` (from `wl-clipboard`) for pasting pictures into notes with Ctrl+V.
 
 ### Install Blood
@@ -27,7 +28,7 @@ Install the official installer, or use a Blood you already have:
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
 sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version   # should print blood 0.0.22
+blood --version   # should print blood 0.0.28
 ```
 
 `blood new` and `blood guide` are useful while reading the code. Blood is pre-alpha and changes quickly;
@@ -97,13 +98,18 @@ is applied. `--plain-look` ignores that file.
 ```text
 bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench]
             [--size WxH] [--no-motion] [--plain-look] [--sections]
-            [--quick TEXT] [--find TEXT] [--at TEXT] [--show NAME]
+            [--quick TEXT] [--find TEXT] [--at TEXT] [--show NAME] [--theme NAME_OR_FILE]
 ```
 
 `--show` is mainly for pictures and debugging: `split`, `props`, `graph`, `near`, `look`, `git`, `commits`,
 `run`, `output`, `playing`, `played`, `steps`, `large`, `told`, `here`, `new`, `newprop`, `rename`,
-`delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
+`tasks`, `calendar`, `board`, `folded`, `focus`, `count`, `slash`, `webpage`, `replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `themes`, `savetheme`, `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
 opens a match.
+
+## Branches
+
+Start from `develop` and merge back into it; `main` only takes releases from `develop`. `just setup` turns on the git hooks in
+`.githooks/`, which guard both. [../AGENTS.md](../AGENTS.md) has the rules, for people and for coding agents.
 
 ## Tests and checks
 
@@ -121,6 +127,8 @@ Other tools that run without a window:
 | Command | What it does |
 |---|---|
 | `just shot out.png "Every block.md" [--size 1200x800]` | Draws one note of `testdata/vault` to a PNG. |
+| `just shot out.png "Charts.md" --theme Dusk.json` | Draws a note with the theme in that file, or says what is wrong with it. `--theme Daylight` takes one of the app's own. |
+| `just shot out.png "Home.md" --edit --show spelling` | Draws the marks of the spell check; `spell` also opens its box. |
 | `just shot out.png "Garden plan.md" --edit --at Beans --show names` | Draws the editor cursor and one of the boxes. |
 | `just shot out.png "Home.md" --find beans` | Draws the search panel. |
 | `just screenshots` | Redraws the README pictures from `docs/demo-vault` into `docs/images/` (runs `tools/screenshots.sh`). |
@@ -129,7 +137,18 @@ Other tools that run without a window:
 | `just bench [VAULT] [OTHER_PROGRAM]` | Times operations and shows memory after each; optionally compares an older build. |
 | `just try-loop` | Runs the window loop off screen while files change; checks saving and reopening. |
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
+| `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
+| `just try-desktop` | Lets a pretended desktop turn light and dark on a D-Bus of its own, and sees whether the look follows. Opens no window. |
+| `just try-search` | Asks `bloodsidian --answer-search` what KDE's search would ask, on a D-Bus of its own. Opens no window. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
+
+## Packages
+
+`tools/package.sh` builds for every x86-64 computer (`BLOOD_CPU=generic`) and sends nothing anywhere. The version is in `app/package.blood` and
+`app/args.blood`. The app lies in `lib/bloodsidian/` with its graphics library and fonts, and `bin/` holds links to it. The Flatpak needs only
+`flatpak` and `org.freedesktop.Platform` 26.08; the RPM needs `rpmbuild`. `SIGN_KEY=KEY tools/package.sh` signs the RPM (needs `rpm-sign`) and `SHA256SUMS` and puts the
+public key into the program, whose `bloodsidian-update` then refuses every release that this key did not sign.
+`packaging/` holds the menu entry, the store page, the icon, the RPM recipe and the scripts for installing and updating.
 
 ## Screenshots and demo vault
 
@@ -151,7 +170,7 @@ just screenshots
 | Path | What it is |
 |---|---|
 | `app/` | The window: state, tree, reader, live editor (`app/editor/`), tabs, two panes, search, properties, git panel, graph, look, motion and painting. |
-| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner` and `motion_steps`. The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
+| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps`, `query` (answers of Dataview blocks and Bases), `spell` (which words can be checked) and `words` (the app's texts in Bengali). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
 | `mcp/` | The `bloodsidian-mcp` program that coding agents start. |
 | `pkg/` | Unmodified copies of Blood packages used by the app (`md`, `mermaid`, `diff`, `psychoscript`, `ui`, ...). Never edit them here; use `just vendor NAME` and `just vendor --verify`. |
 | `assets/fonts/` | Inter, JetBrains Mono and STIX Two Math, with their licenses. |

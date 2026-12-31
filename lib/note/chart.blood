@@ -110,14 +110,20 @@ pub fn Note.read_chart(n: Note, at: u64) -> Result<Chart, Problem> {
         }
     }
     if at == 0 { return .Err(Problem { why: "A chart needs a table just above it." }) }
-    let table = n.blocks.get_cloned(at - 1) ?? return .Err(Problem { why: "A chart needs a table just above it." })
+    let above = at - 1
+    // The table may be the answer of a query, which can have words below it.
+    if n.blocks[above].group is .Some(g) && n.groups[g].kind is .Embed && n.groups[g].parent == b.group {
+        while above > 0 && !(n.blocks[above].kind is .Table { .. }) && n.blocks[above - 1].group == .Some(g) { above -= 1 }
+    }
+    let table = n.blocks.get_cloned(above) ?? return .Err(Problem { why: "A chart needs a table just above it." })
     // While the cursor is in the table, it stands there as it is written.
     if table.kind is .Raw { .. } {
         let written = read(table.text.plain)
         for q in written.blocks { if q.kind is .Table { .. } { table.kind = q.kind; table.cells = q.cells.clone() } }
     }
     let .Table { cols } = table.kind else { return .Err(Problem { why: "A chart needs a table just above it." }) }
-    if table.group != b.group { return .Err(Problem { why: "A chart needs a table just above it." }) }
+    let shown = table.group is .Some(g) && n.groups[g].kind is .Embed && n.groups[g].parent == b.group
+    if table.group != b.group && !shown { return .Err(Problem { why: "A chart needs a table just above it." }) }
     let names_at: u64 = 0
     if !x.is_empty() {
         names_at = column(table, cols, x) ?? return .Err(Problem { line: x_line, why: "The table has no column “$x”. It has: ${column_list(table, cols)}." })

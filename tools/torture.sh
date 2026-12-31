@@ -17,6 +17,11 @@ printf 'Short' > "$tmp/vault/Play short.md"
 echo 'The target.' > "$tmp/vault/Target one.md"
 printf 'Links\n\n[[Target one]] and [[Target one|this]] and [t](Target%%20one.md)' > "$tmp/vault/Links.md"
 printf '[[Target one]] and [[Target one#Part|this]] and [t](../Target%%20one.md)' > "$tmp/vault/Projects/Links.md"
+# A folder moves all the time, and one word is replaced in all notes, also in those that the script changes.
+mkdir "$tmp/vault/Box"
+printf 'wordone, back to [b](../Box%%20links.md)' > "$tmp/vault/Box/Inside.md"
+printf '[[Inside]] and [i](Box/Inside.md) wordone' > "$tmp/vault/Box links.md"
+for n in "Play short" "Play garden"; do printf '\n\nwordone' >> "$tmp/vault/$n.md"; done
 # The app asks this program for a copied picture, so that the user's own clipboard is left alone.
 mkdir "$tmp/path"
 printf '#!/bin/sh\nif [ "$1" = --list-types ]; then echo image/png; else sleep 0.1; cat "%s"; fi\n' "$root/testdata/vault/attachments/square.png" > "$tmp/path/wl-paste"
@@ -58,6 +63,14 @@ for name in ("Links.md", "Projects/Links.md"):
     where = (tmp / "vault" / name).parent / address[1].replace("%20", " ") if address else tmp / "none"
     if wiki != 2 or not where.exists():
         bad.append(f"{name}: {text[:200]}")
+inside = [p for p in (tmp / "vault").rglob("Inside.md")]
+if len(inside) != 1:
+    bad.append(f"{len(inside)} notes called Inside")
+for p in [tmp / "vault/Box links.md", *inside]:
+    text = p.read_text()
+    address = re.search(r"\]\((.*?)\)", text)
+    if len(re.findall("wordone|wordtwo", text)) != 1 or not address or not (p.parent / address[1].replace("%20", " ")).exists():
+        bad.append(f"{p.name}: {text[:200]}")
 pictures = list((tmp / "vault/attachments").glob("Pasted image*.png"))
 square = (samples / "attachments/square.png").read_bytes()
 if any(p.read_bytes() != square for p in pictures) or len(pictures) > pasted or len(pictures) < pasted - 2:

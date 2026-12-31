@@ -123,7 +123,7 @@ fn Kit.wrap(k: Kit, text: str, size: f32, room: f32, lines: u64) -> Vec<str> {
     [k.cut(l, size, .Body, room) for l in out]
 }
 
-priv fn Kit.series_ink(k: Kit, i: u64) -> Ink { ink(k.look.color.series[i % MOST_SERIES]) }
+fn Kit.series_ink(k: Kit, i: u64) -> Ink { ink(k.look.color.series[i % MOST_SERIES]) }
 
 fn Drawing.label(mut d: Drawing, name: str, at: Area, text: str, size: f32, side: Side, color: Ink) {
     d.add(name, .Label { at, text: text.clone(), size, face: .Body, side, ink: color })

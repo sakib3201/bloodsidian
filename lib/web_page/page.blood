@@ -1,0 +1,220 @@
+/// The page itself: its blocks in the lists, quotes and boxes they belong to.
+namespace web_page
+
+/// What goes into a page. `made` has the HTML of pictures and diagrams, one entry for each block: an empty text leaves the block out.
+pub struct Sheet { title: str, lang: str = "", note: note.Note, made: Vec<Option<str>> = [] }
+
+/// A list or a group that is open. `ordered` is for lists only.
+@derive(Copy, Eq)
+priv struct Open { list: bool, id: u64 = 0, ordered: bool = false }
+
+/// Addresses that open a page or write a letter, and never run anything.
+priv fn is_safe(url: str) -> bool {
+    let low = std.text.lower(url)
+    low.starts_with("https://") || low.starts_with("http://") || low.starts_with("mailto:")
+}
+
+priv fn link_start(l: note.Link, n: note.Note) -> (str, str) {
+    match l {
+        .Web { url } => if !is_safe(url) { ("<span class=\"away\">", "</span>") } else { ("<a href=\"${escape(url)}\" rel=\"noopener\">", "</a>") }
+        .Note { target } => {
+            // Only places in this note are on the page.
+            if target.starts_with("#") && n.find_part(target[1..].clone()) is .Some((block, _)) { return ("<a href=\"#b$block\">", "</a>") }
+            ("<span class=\"away\">", "</span>")
+        }
+        .Missing => ("<span class=\"away\">", "</span>")
+        .None => ("", "")
+    }
+}
+
+priv fn tone_name(t: note.Tone) -> str {
+    match t { .Plain => "", .Keyword => "keyword", .Quoted => "quoted", .Comment => "comment", .Type => "type", .Added => "added", .Removed => "removed" }
+}
+
+/// Some text with what is special in it. In code a line break is a line break already.
+priv fn words(t: note.Text, code: bool, n: note.Note, kit: draw.Kit) -> str {
+    let out = ""
+    let at: u64 = 0
+    for m in t.marks {
+        if m.start < at || m.end > t.plain.len() { continue }
+        out.push(as_html(t.plain[at..m.start].clone(), code))
+        at = m.end
+        let inside = t.plain[m.start..m.end].clone()
+        if m.style.math {
+            match draw.formula(inside, kit.look.text.body.size, false, draw.ink(kit.look.color.text), kit) {
+                .Ok(f) => out.push("<span class=\"formula\" style=\"margin-bottom:-${num(std.num.max(f.drawing.h - f.base, 0.0))}px\">${svg(f.drawing, inside)}</span>")
+                .Err(_) => out.push("<code>${escape(inside)}</code>")
+            }
+            continue
+        }
+        let (open, close) = link_start(m.link, n)
+        let shown = as_html(inside, code)
+        let tone = tone_name(m.tone)
+        if !tone.is_empty() { shown = "<span class=\"$tone\">$shown</span>" }
+        let s = m.style
+        for (on, tag) in [(s.code && !code, "code"), (s.key, "kbd"), (s.sup, "sup"), (s.sub, "sub"), (s.under, "u"), (s.mark, "mark"), (s.strike, "s"), (s.italic, "em"), (s.bold, "strong")] {
+            if on { shown = "<$tag>$shown</$tag>" }
+        }
+        out.push("$open$shown$close")
+    }
+    out.push(as_html(t.plain[at..].clone(), code))
+    out
+}
+
+priv fn as_html(text: str, code: bool) -> str { if code { escape(text) } else { escape(text).replace("\n", "<br>\n") } }
+
+priv fn table(b: note.Block, cols: u64, n: note.Note, kit: draw.Kit) -> str {
+    let out = "<div class=\"wide\"><table>"
+    for i in 0..b.cells.len() {
+        let tag: str = if i < cols { "th" } else { "td" }
+        if i % cols == 0 { out.push(if i == 0 { "<thead><tr>" } else if i == cols { "</tr></thead><tbody><tr>" } else { "</tr><tr>" }) }
+        let side = match b.aligns.get_cloned(i % cols) { .Some(.Center) => " class=\"center\"", .Some(.Right) => " class=\"right\"", _ => "" }
+        out.push("<$tag$side dir=\"auto\">${words(b.cells[i], false, n, kit)}</$tag>")
+    }
+    out.push(if b.cells.len() > cols { "</tr></tbody></table></div>" } else { "</tr></thead></table></div>" })
+    out
+}
+
+priv fn block(b: note.Block, i: u64, s: Sheet, kit: draw.Kit) -> str {
+    if s.made.get_view(i) is .Some(.Some(html)) { return if html.is_empty() { "" } else { "<div class=\"wide\" id=\"b$i\">$html</div>\n" } }
+    let n = s.note
+    match b.kind {
+        .Heading { level } => "<h$level id=\"b$i\" dir=\"auto\">${words(b.text, false, n, kit)}</h$level>\n"
+        .Code | .Html | .Raw { .. } => "<pre id=\"b$i\"><code>${words(b.text, true, n, kit)}</code></pre>\n"
+        .Rule => "<hr>\n"
+        .Table { cols } => if cols == 0 { "" } else { table(b, cols, n, kit) }
+        .Title => {
+            let folds = b.group is .Some(g) && n.groups[g].kind is .Callout { folds: true, .. }
+            let tag: str = if folds { "summary" } else { "p" }
+            "<$tag class=\"title\" id=\"b$i\" dir=\"auto\">${words(b.text, false, n, kit)}</$tag>\n"
+        }
+        .Para | .Embed => "<p id=\"b$i\" dir=\"auto\">${words(b.text, false, n, kit)}</p>\n"
+    }
+}
+
+/// The lists and groups that block `b` stands in, from the outside in, and which of the lists its sign belongs to.
+priv fn around(b: note.Block, n: note.Note) -> (Vec<Open>, Option<u64>) {
+    let chain: Vec<u64> = []
+    let g = b.group
+    while g is .Some(i) {
+        chain.push(i)
+        g = n.groups[i].parent
+    }
+    let out: Vec<Open> = []
+    let deep: u64 = 0
+    let ordered = b.marker is .Number { .. }
+    let sign: Option<u64> = .None
+    for k in 0..chain.len() {
+        let id = chain[chain.len() - 1 - k]
+        for _ in deep..std.num.max(n.groups[id].depth, deep) { out.push(Open { list: true }) }
+        deep = std.num.max(n.groups[id].depth, deep)
+        // The sign of a box stands before the box.
+        if b.kind is .Title && k + 1 == chain.len() && !out.is_empty() && out[out.len() - 1].list { sign = .Some(out.len() - 1) }
+        out.push(Open { list: false, id })
+    }
+    for _ in deep..std.num.max(b.depth, deep) { out.push(Open { list: true }) }
+    if b.marker is .None { sign = .None } else if !(b.kind is .Title) && !out.is_empty() && out[out.len() - 1].list { sign = .Some(out.len() - 1) }
+    if sign is .Some(k) { out[k].ordered = ordered }
+    (out, sign)
+}
+
+priv fn closing(o: Open, n: note.Note) -> str {
+    if o.list { return if o.ordered { "</li></ol>\n" } else { "</li></ul>\n" } }
+    match n.groups[o.id].kind { .Quote => "</blockquote>\n", .Callout { folds: true, .. } => "</details>\n", _ => "</div>\n" }
+}
+
+priv fn side_of(b: note.Block) -> str { if rich.is_rtl(b.text.plain) { " dir=\"rtl\"" } else { "" } }
+
+/// The sign of an item stands where its text begins, also in a list of both directions.
+priv fn item(b: note.Block, signed: bool) -> str {
+    let side = side_of(b)
+    if signed && b.marker is .Task { sign, .. } {
+        let done = sign == 'x' || sign == 'X'
+        let box = "<input type=\"checkbox\" disabled${if done { " checked" } else { "" }}>"
+        return "<li class=\"task\"$side>${if done || sign == ' ' { box } else { "<span class=\"sign\">${escape(std.text.from_scalar(sign.to_u32()))}</span>" }}"
+    }
+    "<li$side>"
+}
+
+priv fn opening(o: Open, b: note.Block, signed: bool, n: note.Note) -> str {
+    if o.list {
+        let start = if signed && b.marker is .Number { n: first } && first != 1 { " start=\"$first\"" } else { "" }
+        return "${if o.ordered { "<ol$start>" } else { "<ul>" }}${item(b, signed)}"
+    }
+    match n.groups[o.id].kind {
+        .Quote => "<blockquote${side_of(b)}>\n"
+        .Callout { style, folds, open } => if folds { "<details class=\"callout ${class_of(style)}\"${if open { " open" } else { "" }}>\n" } else { "<div class=\"callout ${class_of(style)}\">\n" }
+        .Embed => "<div class=\"embed\">\n"
+        .Feet => "<div class=\"feet\">\n"
+    }
+}
+
+/// Only plain letters go into a class.
+priv fn class_of(style: str) -> str {
+    for i in 0..style.len() { if !std.text.is_ascii_alnum(style.byte(i)) { return "note" } }
+    style.clone()
+}
+
+priv fn body(s: Sheet, kit: draw.Kit) -> str {
+    let out = ""
+    let open: Vec<Open> = []
+    for i in 0..s.note.blocks.len() {
+        let b = s.note.blocks.get_view(i) ?? break
+        let html = block(b, i, s, kit)
+        if html.is_empty() { continue }
+        let (want, sign) = around(b, s.note)
+        let same: u64 = 0
+        while same < open.len() && same < want.len() && open[same].list == want[same].list && open[same].id == want[same].id { same += 1 }
+        let next = false
+        if sign is .Some(k) && k < same {
+            // A new item of a list that is open, unless the list is of the other kind.
+            if open[k].ordered == want[k].ordered {
+                next = true
+                same = k + 1
+            } else { same = k }
+        }
+        while open.len() > same {
+            out.push(closing(open[open.len() - 1], s.note))
+            open.truncate(open.len() - 1)
+        }
+        if next { out.push("</li>${item(b, true)}") }
+        for k in same..want.len() {
+            out.push(opening(want[k], b, sign == .Some(k), s.note))
+            open.push(want[k])
+        }
+        out.push(html)
+    }
+    while !open.is_empty() {
+        out.push(closing(open[open.len() - 1], s.note))
+        open.truncate(open.len() - 1)
+    }
+    out
+}
+
+priv fn style(look: theme.Theme) -> str {
+    let c = look.color
+    let rows: Vec<str> = [
+        ":root{color-scheme:${if c.ground & 0xff < 128 { "dark" } else { "light" }}}"
+        "body{margin:0;background:${hex(c.ground)};color:${hex(c.text)};font:${num(look.text.body.size)}px/1.58 Inter,system-ui,\"Noto Sans\",\"Noto Sans Bengali\",sans-serif}"
+        "main{max-width:44rem;margin:0 auto;padding:3rem 1.25rem 6rem;overflow-wrap:break-word}"
+        "h1,h2,h3,h4,h5,h6{color:${hex(c.heading)};line-height:1.25;margin:2.2rem 0 .8rem}h1{font-size:1.9em}h2{font-size:1.37em}h3,h4,h5,h6{font-size:1.1em}main>:first-child{margin-top:0}"
+        "p{margin:.8rem 0}li>p{margin:.3rem 0}ul,ol{padding:0;margin:.6rem 0}li{margin-inline-start:1.6rem}a{color:${hex(c.link)}}.away{color:${hex(c.muted)}}"
+        "li.task{list-style:none;position:relative}li.task>input,li.task>.sign{position:absolute;inset-inline-start:-1.5rem;top:.35rem;margin:0}li.task>.sign{top:0;color:${hex(c.muted)}}"
+        "code,kbd,pre,svg .code{font-family:\"JetBrains Mono\",ui-monospace,monospace}code,kbd{font-size:.86em;background:${hex(c.panel)};border-radius:3px;padding:.1em .3em}kbd{border:1px solid ${hex(c.strong_rule)}}"
+        "pre{background:${hex(c.code_ground)};border-radius:6px;padding:.9rem 1rem;overflow-x:auto;line-height:1.5}pre code{background:none;padding:0}"
+        "mark{background:${hex(c.blue)};color:${hex(c.on_blue)};border-radius:3px;padding:0 .15em}hr{border:0;border-top:1px solid ${hex(c.rule)};margin:2rem 0}"
+        "blockquote{margin:1rem 0;padding-inline-start:1rem;border-inline-start:3px solid ${hex(c.rule)};color:${hex(c.muted)}}"
+        ".callout,.embed{margin:1rem 0;padding:.4rem 1.1rem;border-radius:6px;background:${hex(c.panel)}}.embed{background:none;border:1px solid ${hex(c.strong_rule)}}.title{font-weight:600}.callout>.title{color:${hex(c.link)}}summary{cursor:pointer;margin:.5rem 0}"
+        ".feet{margin-top:3rem;border-top:1px solid ${hex(c.rule)};font-size:.9em}"
+        ".wide{overflow-x:auto;margin:1rem 0}.wide img,.wide svg{max-width:100%;height:auto}table{border-collapse:collapse}th,td{text-align:start;padding:.4rem .8rem;border-bottom:1px solid ${hex(c.rule)};vertical-align:top}th{color:${hex(c.muted)};border-color:${hex(c.strong_rule)}}.center{text-align:center}.right{text-align:right}"
+        ".formula{display:inline-block;vertical-align:baseline}.formula svg{display:block}svg .math{font-family:\"STIX Two Math\",\"Cambria Math\",\"Latin Modern Math\",math,serif}"
+        ".keyword{color:${hex(c.code_keyword)}}.quoted{color:${hex(c.code_quoted)}}.comment{color:${hex(c.code_comment)}}.type{color:${hex(c.code_type)}}.added{color:${hex(c.added)}}.removed{color:${hex(c.removed)}}"
+    ]
+    std.text.join(rows, "\n")
+}
+
+/// The whole page. It has no scripts, and loads nothing from elsewhere.
+pub fn write(s: Sheet, kit: draw.Kit) -> str {
+    let lang = if s.lang.is_empty() { "" } else { " lang=\"${escape(s.lang)}\"" }
+    "<!DOCTYPE html>\n<html$lang>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">\n<title>${escape(s.title)}</title>\n<style>\n${style(kit.look)}\n</style>\n</head>\n<body>\n<main>\n${body(s, kit)}</main>\n</body>\n</html>\n"
+}

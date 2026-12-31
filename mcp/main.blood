@@ -89,6 +89,10 @@ priv fn call(name: str, args: str, who: str) -> (str, bool) needs { std.sys.Env,
         let src = (try { text_field(args, "script")? } catch { std.json.Bad { .. } => .None }) ?? return ("check_script needs the script.", true)
         return match script.run(src, [], script.Limits {}) { .Ok(parts) => (tell_parts(parts), false), .Err(t) => (t.text(), true) }
     }
+    if name == "check_graph" {
+        let src = (try { text_field(args, "graph")? } catch { std.json.Bad { .. } => .None }) ?? return ("check_graph needs the graph.", true)
+        return match draw.read_graph(src) { .Ok(g) => (draw.tell_graph(g), false), .Err(t) => (t.text(), true) }
+    }
     let place = bridge.place() ?? return ("XDG_RUNTIME_DIR is not set, so Bloodsidian cannot be reached.", true)
     let sent = args.trim()
     if name == "change_look" && sent.starts_with("{") {

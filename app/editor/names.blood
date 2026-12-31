@@ -1,8 +1,62 @@
 /// The names of notes, offered while a link is typed.
 namespace bloodsidian
 
-/// `from` is the byte after `[[`.
-pub struct Names { on: bool = false, from: u64 = 0, list: Quick = Quick {} }
+/// `from` is the byte after `[[`. With `slash`, things to insert are offered instead, and `from` is the byte of the `/`.
+pub struct Names { on: bool = false, from: u64 = 0, list: Quick = Quick {}, slash: bool = false }
+
+/// The dates that are offered in a task, and how far off they are.
+const PLAN_DAYS: [(str, i64); 4] = [("Due today", 0), ("Due tomorrow", 1), ("Due in a week", 7), ("Due in a month", 30)]
+const PLAN_RULES: [(str, str); 4] = [("Repeat every day", "every day"), ("Repeat every week", "every week"), ("Repeat every month", "every month"), ("Repeat every year", "every year")]
+
+/// Something the `/` offers: its name, the sign it is written with, and the text. `¦` is where the cursor goes.
+priv struct Piece { name: str, sign: str, text: str }
+
+priv fn State.pieces(s: State) -> Vec<Piece> {
+    let look = s.look
+    [
+        Piece { name: tr(look, "Heading"), sign: "##", text: "## ¦" }
+        Piece { name: tr(look, "Smaller heading"), sign: "###", text: "### ¦" }
+        Piece { name: tr(look, "Title"), sign: "#", text: "# ¦" }
+        Piece { name: tr(look, "List"), sign: "-", text: "- ¦" }
+        Piece { name: tr(look, "Numbered list"), sign: "1.", text: "1. ¦" }
+        Piece { name: tr(look, "Task"), sign: "- [ ]", text: "- [ ] ¦" }
+        Piece { name: tr(look, "Table"), sign: "| |", text: "| ¦ |  |\n| --- | --- |\n|  |  |" }
+        Piece { name: tr(look, "Callout"), sign: "> [!note]", text: "> [!note] ¦\n> " }
+        Piece { name: tr(look, "Quote"), sign: ">", text: "> ¦" }
+        Piece { name: tr(look, "Code"), sign: "```", text: "```¦\n\n```" }
+        Piece { name: tr(look, "Diagram"), sign: "```mermaid", text: "```mermaid\nflowchart TD\n    A[Start¦] --> B[End]\n```" }
+        Piece { name: tr(look, "Graph"), sign: "```graph", text: "```graph\nFirst¦ -- Second\nSecond -> Third: why\n```" }
+        Piece { name: tr(look, "Formula"), sign: "$$$$", text: "$$$$\n¦\n$$$$" }
+        Piece { name: tr(look, "Line"), sign: "---", text: "---\n\n¦" }
+        Piece { name: tr(look, "Link to a note"), sign: "[[ ]]", text: "[[¦" }
+    ]
+}
+
+/// What `typed` behind a `/` can become. In the words of a task these are only dates and rules for repeating.
+priv fn State.offers(s: State, typed: str, in_task: bool) -> Vec<Piece> {
+    let look = s.look
+    let out: Vec<Piece> = []
+    if s.today > 0 && !typed.is_empty() && note.day_named(typed, s.today) is .Some(day) {
+        let date = note.day_text(day)
+        let due = Piece { name: tr(look, "Due {}", [day_label(look, day)]), sign: date.clone(), text: "📅 $date¦" }
+        let plain = Piece { name: day_label(look, day), sign: date.clone(), text: "$date¦" }
+        if in_task { out = [move due, move plain] } else { out = [move plain, move due] }
+    }
+    if !in_task {
+        for p in s.pieces() { out.push(p.clone()) }
+        return out
+    }
+    if s.today > 0 { for (name, by) in PLAN_DAYS { let day = if by == 30 { note.months_later(s.today, 1) } else { s.today + by }; out.push(Piece { name: tr(look, name), sign: note.day_text(day), text: "📅 ${note.day_text(day)}¦" }) } }
+    for (name, rule) in PLAN_RULES { out.push(Piece { name: tr(look, name), sign: rule.clone(), text: "🔁 $rule ¦" }) }
+    out
+}
+
+/// The `/` before the cursor that opens the list, and whether it stands in the words of a task.
+priv fn slash_of(d: Draft) -> Option<(u64, bool)> {
+    if d.slash_start() is .Some(at) { return .Some((at, false)) }
+    if d.plan_start() is .Some(at) { return .Some((at, true)) }
+    .None
+}
 
 /// How many bytes a name being typed may have.
 const NAME_MAX: u64 = 100
@@ -26,14 +80,27 @@ pub fn Draft.link_start(d: Draft) -> Option<u64> {
 /// Offers names after something was typed.
 fn State.offer_names(mut s: State, i: u64) {
     let .Some(from) = s.drafts[i].link_start() else {
-        s.names.on = false
+        let .Some((slash, in_task)) = slash_of(s.drafts[i]) else {
+            s.names.on = false
+            return
+        }
+        let typed = s.drafts[i].text()[slash + 1..s.drafts[i].sel.caret].clone()
+        s.names.from = slash
+        s.names.slash = true
+        let all = s.offers(typed, in_task)
+        s.names.list.pick_from(typed, [(p.name.clone(), p.sign.clone()) for p in all])
+        // A day found in words comes first, whatever its name looks like.
+        let found: u64 = if s.today > 0 && note.day_named(typed, s.today) is .Some(_) { 2 } else { 0 }
+        if found > 0 { s.names.list.put_first([(p.name.clone(), p.sign.clone()) for p in all.slice(0, found)]) }
+        s.names.on = !s.names.list.hits.is_empty()
         return
     }
+    s.names.slash = false
     let text = s.drafts[i].text()[from..s.drafts[i].sel.caret].clone()
     let here = s.path()
     let notes = [p.clone() for p in s.notes() if p != here]
     s.names.from = from
-    s.names.list.search(text, notes, s.recent)
+    s.names.list.search(text, notes, s.recent, s.aliases)
     s.names.on = !s.names.list.hits.is_empty()
 }
 
@@ -42,16 +109,71 @@ fn State.put_name(mut s: State, i: u64, hit: u64) {
     if !s.names.on { return }
     s.names.on = false
     let from = s.names.from
+    if s.names.slash {
+        s.put_piece(i, from, hit)
+        return
+    }
     let path = s.names.list.hits.get_cloned(hit) ?? return
+    // The names were offered for what stood here then. If the text is another one now, nothing is replaced.
+    if s.drafts[i].link_start() != .Some(from) { return }
     let at = s.drafts[i].sel.caret
-    if from > at { return }
+    if s.drafts[i].text()[from..at] != s.names.list.text { return }
     let title = file_title(path)
     // The short name, unless it leads to another note.
     let name = if s.lib.path_for(title, s.drafts[i].path) is .Some(p) && p == path { title } else { path[0..path.len() - 3].clone() }
+    // Found by another name, the link shows that name.
+    let label = s.names.list.sides.get_cloned(hit) ?? ""
     let closed = s.drafts[i].text()[at..].starts_with("]]")
     s.drafts[i].go(from, false)
     s.drafts[i].go(if closed { at + 2 } else { at }, true)
-    s.drafts[i].paste("$name]]")
+    s.drafts[i].paste(if label.is_empty() || label.contains("|") || label.contains("]") { "$name]]" } else { "$name|$label]]" })
+}
+
+/// Puts what was chosen in place of the `/` and what was typed behind it.
+priv fn State.put_piece(mut s: State, i: u64, from: u64, hit: u64) {
+    let name = s.names.list.hits.get_cloned(hit) ?? return
+    // The offer was made for what stood here then.
+    let .Some((slash, in_task)) = slash_of(s.drafts[i]) else { return }
+    if slash != from || s.drafts[i].text()[from + 1..s.drafts[i].sel.caret] != s.names.list.text { return }
+    let all = s.offers(s.names.list.text, in_task)
+    let p = all[all.find_index() { p => p.name == name } ?? return].clone()
+    let text = p.text.clone()
+    // A line of `-` right under words would make them a heading, and a formula there would be a part of them.
+    if (p.sign == "---" || p.sign == "$$$$") && from > 1 && s.drafts[i].text().byte(from - 1) == '\n' && !note.is_blank_line(s.drafts[i].text(), from - 1) { text = "\n$text" }
+    if s.drafts[i].text().contains("\r\n") { text = text.replace("\n", "\r\n") }
+    let mark = text.find("¦") ?? text.len()
+    let at = s.drafts[i].sel.caret
+    s.drafts[i].swap(from, at, text.replace("¦", ""))
+    s.drafts[i].go(from + mark, false)
+    // A diagram's first name is chosen, so that typing replaces it.
+    if text[0..mark].ends_with("[Start") {
+        s.drafts[i].go(from + mark - 5, false)
+        s.drafts[i].go(from + mark, true)
+    }
+    if p.text.starts_with("[[") { s.offer_names(i) }
+}
+
+/// Letters that an input method has not finished. They stand over the note at the cursor, and are never saved.
+pub fn draw_composing(s: State, mut v: ui.View<Msg>) {
+    let .Some(at) = s.caret_box() else { return }
+    let look = s.look
+    let size = look.text.body
+    v.stack("composing", around(ui.Rect { y: at.y + look.space.tabs, ..at })) { mut v =>
+        let w: f32 = 2.0
+        for (from, to, script) in rich.parts_of(s.composing) { w += v.measure_text(s.composing[from..to].clone(), ui.Font.sized(size.size, slot_for(.Body, script))) }
+        v.stack("on", ui.Box { w: .Fixed(w), h: .Fixed(at.h) }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h: at.h }, fill: rgb(look.color.panel) })
+            write_line(mut v, s.composing, mark_at(0.0, w, theme.TextSize { size: size.size, line: at.h }, rgb(look.color.text), .Body))
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at.h - 3.0, w, h: 1.5 }, fill: rgb(look.color.blue) })
+        }
+    }
+}
+
+/// Where the cursor is, measured from the corner of the note's pane in the window.
+fn State.caret_box(s: State) -> Option<ui.Rect> {
+    let m = s.pane.reader.caret ?? return .None
+    let y = ui.engine.points(s.pane.reader.list.rows.top(m.row) - s.pane.reader.list.offset()) + m.at.y
+    .Some(ui.Rect { x: m.at.x + s.pane_box(s.right).0 + s.note_side(), y, w: m.at.w, h: m.at.h })
 }
 
 /// The names, under the cursor or above it.
@@ -72,9 +194,9 @@ pub fn draw_names(s: State, n: Names, mut v: ui.View<Msg>) {
                 let row = v.style(ui.Style { radius: look.space.row_corner, bg: if i == n.list.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
                 v.stack("n$i", ui.Box { h: .Fixed(line), style: row }) { mut v =>
                     let room = w - 2.0 * look.space.quick_pad
-                    let _ = v.paint_text(file_title(n.list.hits[i]), mark_at(8.0, room * 0.6, look.text.section, rgb(c.text), .Body))
+                    write_line(mut v, if n.slash { n.list.hits[i].clone() } else { file_title(n.list.hits[i]) }, mark_at(8.0, room * 0.6, look.text.section, rgb(c.text), .Body))
                     let size = theme.TextSize { size: look.text.small.size, line }
-                    let _ = v.paint_text(std.path.parent(n.list.hits[i]) ?? "", mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
+                    write_line(mut v, if n.slash { n.list.sides[i].clone() } else if n.list.sides[i].is_empty() { std.path.parent(n.list.hits[i]) ?? "" } else { tr(look, "also {}", ["${n.list.sides[i]}"]) }, mark_to(room * 0.62, room * 0.38 - 8.0, size, rgb(c.muted), .Body, .Right))
                     v.on_click(.Edit { op: .PutName { hit: i } })
                 }
             }

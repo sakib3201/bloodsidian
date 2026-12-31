@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=Plasma/Runner
+Name=Bloodsidian notes
+Name[bn]=Bloodsidian নোট
+Comment=Find notes by their names
+Comment[bn]=নাম দিয়ে নোট খুঁজুন
+Icon=io.github.sakib3201.Bloodsidian
+X-KDE-PluginInfo-Name=bloodsidian
+X-KDE-PluginInfo-Version=1.0
+X-KDE-PluginInfo-License=MIT
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=io.github.sakib3201.Bloodsidian.Search
+X-Plasma-DBusRunner-Path=/find
+X-Plasma-Request-Actions-Once=true
+X-Plasma-Runner-Min-Letter-Count=2
+X-Plasma-Runner-Syntaxes=:q:
+X-Plasma-Runner-Syntax-Descriptions=Finds notes whose name fits :q:

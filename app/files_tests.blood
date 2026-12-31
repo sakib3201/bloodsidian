@@ -214,3 +214,32 @@ test "after a change from outside the cursor stands between letters" {
     d.type_text("x")
     assert d.text().contains("x")
 }
+
+test "a name chosen after another program changed the note replaces nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = desk("")
+            turn(mut s)
+            tell(mut s, .Begin)
+            type_in(mut s, "[[oth")
+            s.save_soon()
+            tell(mut s, .Edit { op: .Release })
+            assert s.names.on
+            put("/e/n.md", "[[Budget approved]] today")
+            s.heard(["n.md"])
+            s.refresh(vault.list_all("/e"))
+            turn(mut s)
+            assert !s.names.on && draft_text(s) == "[[Budget approved]] today"
+            // Even a list that stayed open by mistake may not touch the new text.
+            s.names.on = true
+            tell(mut s, .Edit { op: .PutName { hit: 0 } })
+            s.save_soon()
+            tell(mut s, .Edit { op: .Release })
+            assert draft_text(s) == "[[Budget approved]] today" && (on_disk("/e/n.md") ?? "") == "[[Budget approved]] today"
+        }
+    }
+}
+
+test "a reason that starts with any letter gets a capital" {
+    assert capital("no such folder") == "No such folder" && capital("ünbekannt") == "Ünbekannt" && capital("ত্রুটি") == "ত্রুটি" && !capital("").is_empty()
+}

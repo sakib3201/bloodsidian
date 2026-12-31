@@ -58,12 +58,37 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
             s.open(path, arg(params, "heading") ?? "", false)
             .Ok("{\"opened\":${std.json.encode(path)}}")
         }
+        // For the search of the desktop, which knows the folder and not which window is open. Agents are not told of it.
+        "show" => {
+            let path = arg(params, "path") ?? return refused("show needs a path.")
+            if (arg(params, "root") ?? "") != s.lib.root || s.tree.find(path) is .None { return refused("This window has another folder.") }
+            s.open(path, "", false)
+            .Ok("{}")
+        }
+        "get_backlinks" => {
+            let path = arg(params, "path") ?? s.path()
+            if path.is_empty() { return refused("No note is open.") }
+            if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return refused("There is no note $path in this vault.") }
+            .Ok(s.tell_leads(path))
+        }
         "replace_selection" => s.agent_replaces(params)
         "insert_block" => s.agent_inserts(params)
         "get_look" => .Ok(s.tell_look())
         "change_look" => s.agent_looks(arg(params, "who") ?? "An agent", raw_arg(params, "changes") ?? "")
         _ => .Err(bridge.Trouble { code: bridge.NO_METHOD, message: "Bloodsidian cannot do $method." })
     }
+}
+
+/// Which notes link to `path`, and which only name it, with the lines that do.
+priv fn State.tell_leads(mut s: State, path: str) -> str needs { vault.Files } {
+    s.find.used = s.now
+    while s.read_books() {}
+    s.sync_books()
+    "{\"path\":${std.json.encode(path)},\"links\":${tell_hits(s.books.backlinks(s.lib.index, path))},\"mentions\":${tell_hits(s.books.mentions(path, s.names_of(path)))}}"
+}
+
+priv fn tell_hits(all: Vec<index.Hit>) -> str {
+    "[${std.text.join(["{\"path\":${std.json.encode(h.path)},\"count\":${h.total},\"lines\":[${std.text.join(["{\"line\":${l.line},\"text\":${std.json.encode(l.text)}}" for l in h.lines], ",")}]}" for h in all], ",")}]"
 }
 
 /// A note of this vault as it is now, with what is not saved yet.

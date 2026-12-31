@@ -1,0 +1,125 @@
+/// Spell check, with word lists that are made up here.
+namespace bloodsidian
+
+/// Two lists. A word is wrong when it has an `x` or `খ` in it.
+layer SmallLists: Speller {
+    fn lists() -> Result<Vec<str>, str> { .Ok(["en_GB", "bn_BD"]) }
+    fn wrong(list: str, words: Vec<str>) -> Option<Vec<str>> { .Some([w.clone() for w in words if w.contains(if list == "bn_BD" { "খ" } else { "x" })]) }
+    fn better(_list: str, word: str) -> Vec<str> { [word.replace("x", ""), "other"] }
+}
+
+layer NoLists: Speller {
+    fn lists() -> Result<Vec<str>, str> { .Err("no hunspell") }
+    fn wrong(_list: str, _words: Vec<str>) -> Option<Vec<str>> { .None }
+    fn better(_list: str, _word: str) -> Vec<str> { [] }
+}
+
+const SPELT: str = "# Gardxen\n\nThe wrxong word, `cxode`, [[Nxote]], and বাখা বাগান.\n\n```\ncxode\n```\n\nLaxst one"
+
+priv fn spell_state(text: str) -> State needs { std.sys.Fs, vault.Files } {
+    put("/sp/n.md", text)
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/sp", vault.list_all("/sp"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("n.md", "", false)
+    s
+}
+
+priv fn spell_turn(mut s: State) needs { vault.Files, Ruler, Board, Speller } {
+    for _ in 0..2 {
+        s.run_ops()
+        let _ = s.load()
+        s.run_ops()
+        s.prepare()
+        s.spell_now()
+    }
+    s.prepare()
+}
+
+priv fn wrong_words(s: State) -> Vec<str> { [s.pane.reader.text_of(w.row, w.field).plain[w.from..w.to].clone() for w in s.pane.reader.wrong] }
+
+
+test "nothing is looked up until spell check is turned on, and nothing after it is off again" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard, SmallLists } {
+        let s = spell_state(SPELT)
+        s.run_ops()
+        let _ = s.load()
+        s.prepare()
+        assert !s.look.layout.spelling && s.spelling.jobs.is_empty() && s.pane.reader.wrong.is_empty()
+        send(mut s, .Spell { act: .Fix })
+        assert !s.quick.on && s.notice.contains("off")
+        send(mut s, .Spell { act: .Turn })
+        spell_turn(mut s)
+        assert s.notice.contains("bn_BD, en_GB")
+        assert wrong_words(s) == ["Gardxen", "wrxong", "বাখা", "Laxst"]
+        send(mut s, .Spell { act: .Turn })
+        s.prepare()
+        assert !s.look.layout.spelling && s.spelling.jobs.is_empty() && s.pane.reader.wrong.is_empty()
+    }
+}
+
+test "another word takes the place of the wrong one, and can be taken back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard, SmallLists } {
+        let s = spell_state(SPELT)
+        send(mut s, .Spell { act: .Turn })
+        spell_turn(mut s)
+        // With the pointer on the word.
+        let w = s.pane.reader.wrong.find_index() { m => m.at.x > 0.0 && m.from == 4 } ?? 99
+        assert w != 99
+        let m = s.pane.reader.wrong.get_view(w) ?? return
+        let y = ui.engine.points(s.pane.reader.list.rows.top(m.row) - s.pane.reader.list.offset()) + m.at.y + 2.0
+        let x = m.at.x + 2.0
+        send(mut s, .Spell { act: .At { x, y } })
+        assert s.quick.on && s.quick.hits.is_empty()
+        s.spell_now()
+        assert s.quick.hits[0] == "wrong" && s.quick.hits.len() == 3
+        send(mut s, .QuickEnter)
+        spell_turn(mut s)
+        assert s.drafts[0].doc.to_str() == SPELT.replace("wrxong", "wrong")
+        assert wrong_words(s) == ["Gardxen", "বাখা", "Laxst"]
+        s.drafts[0].undo()
+        assert s.drafts[0].doc.to_str() == SPELT
+    }
+}
+
+test "a word of one's own is right from then on, until it is taken back" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard, SmallLists } {
+        let s = spell_state(SPELT)
+        send(mut s, .Spell { act: .Turn })
+        spell_turn(mut s)
+        send(mut s, .Spell { act: .Fix })
+        s.spell_now()
+        assert s.spelling.spot.word == "Gardxen"
+        send(mut s, .QuickPick { hit: s.quick.hits.len() - 1 })
+        spell_turn(mut s)
+        assert s.spelling.own == ["Gardxen"] && s.spelling.unsaved && !wrong_words(s).contains("Gardxen")
+        assert s.drafts[0].doc.to_str() == SPELT
+        send(mut s, .Offer { what: .OwnWords })
+        send(mut s, .QuickEnter)
+        spell_turn(mut s)
+        assert s.spelling.own.is_empty() && wrong_words(s).contains("Gardxen")
+    }
+}
+
+test "a word is not changed when the note changed in between" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard, SmallLists } {
+        let s = spell_state(SPELT)
+        send(mut s, .Spell { act: .Turn })
+        spell_turn(mut s)
+        send(mut s, .Spell { act: .Fix })
+        s.spell_now()
+        s.drafts[0].swap(0, 0, "New ")
+        send(mut s, .QuickEnter)
+        spell_turn(mut s)
+        assert s.drafts[0].doc.to_str() == "New $SPELT"
+    }
+}
+
+test "without hunspell the app says so once and marks nothing" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard, NoLists } {
+        let s = spell_state(SPELT)
+        send(mut s, .Spell { act: .Turn })
+        spell_turn(mut s)
+        assert s.notice.contains("hunspell") && s.pane.reader.wrong.is_empty() && s.spelling.jobs.is_empty()
+    }
+}
