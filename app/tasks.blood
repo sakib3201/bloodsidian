@@ -1,0 +1,122 @@
+/// The list of all tasks. It uses the box of the search: the tasks stand under the names of their notes, and typing narrows them down.
+/// The idea is from Bloodstone by TPAteeq (MIT).
+namespace bloodsidian
+
+/// The tasks of one note, and the text they were read from.
+priv struct Known { print: u32, hit: index.Hit }
+
+pub struct Tasks {
+    on: bool = false
+    /// Shows those that are done in place of the open ones.
+    done: bool = false
+    known: std.Map<str, Known> = std.Map.new()
+}
+
+/// Done and cancelled tasks are closed. All other signs mean that something is left to do.
+fn is_closed(sign: u8) -> bool { sign == 'x' || sign == 'X' || sign == '-' }
+
+/// All tasks of a note, open and closed.
+fn tasks_of(path: str, src: str) -> index.Hit {
+    let hit = index.Hit { path: path.clone(), lines: [], total: 0, named: false }
+    let n = note.read(src)
+    // The blocks are in the order of the file, so the lines are counted along.
+    let (seen, line) = (0u64, 1u64)
+    for i in 0..n.blocks.len() {
+        let b = n.blocks.get_view(i) ?? break
+        let at = b.task_mark(src) ?? continue
+        if at < seen || b.text.plain.trim_view().is_empty() { continue }
+        line += src[seen..at].count("\n")
+        seen = at
+        hit.lines.push(index.HitLine { at, line, text: b.text.plain.replace("\n", " "), marks: [], sign: src.byte(at) })
+    }
+    hit
+}
+
+/// The tasks to show, from the notes that were read. Only notes that changed are gone through again.
+fn State.find_tasks(mut s: State) {
+    let want = index.fold(s.find.text.trim(), .Accents)
+    let was: std.Map<str, Known> = std.Map.new()
+    std.mem.swap(mut was, mut s.find.tasks.known)
+    s.find.hits = []
+    for d in s.books.docs {
+        if !d.low.contains("] ") { continue }
+        let src = d.text()
+        let print = state.print_of(src)
+        let hit = match was.get_cloned(d.path) { .Some(k) if k.print == print => k.hit, _ => tasks_of(d.path, src) }
+        if hit.lines.is_empty() { continue }
+        let shown = index.Hit { path: d.path.clone(), lines: [], total: 0, named: false }
+        let named = index.fold(d.path, .Accents).contains(want)
+        for l in hit.lines { if is_closed(l.sign) == s.find.tasks.done && (named || index.fold(l.text, .Accents).contains(want)) { shown.lines.push(l.clone()) } }
+        shown.total = shown.lines.len()
+        if shown.total > 0 { s.find.hits.push(move shown) }
+        s.find.tasks.known.insert(d.path.clone(), Known { print, hit: move hit })
+    }
+    s.find.hits.sort_by { a, b => std.Ord.cmp(a.path, b.path) }
+}
+
+/// Ticks the task in this row, or opens it again.
+fn State.tick_found(mut s: State, row: u64) {
+    if !s.may_edit || !s.find.tasks.on || row >= s.find.rows.len() { return }
+    let r = s.find.rows[row]
+    let l = s.find.hits[r.hit].lines[r.line ?? return].clone()
+    let path = s.find.hits[r.hit].path.clone()
+    let src = s.source_of(path) ?? return
+    if l.at >= src.len() || src.byte(l.at) != l.sign { return }
+    let (from, to) = note.line_around(src, l.at)
+    s.jobs.push(.TickTask { path, tick: .Tick { at: l.at, line: src[from..to].clone(), sign: if is_closed(l.sign) { ' ' } else { 'x' } } })
+}
+
+/// The change that ticks a task. The line may have moved since, but then there must be only one like it.
+fn tick_edits(src: str, at: u64, line: str, sign: u8) -> Vec<index.Edit> {
+    let place: Option<u64> = .None
+    if at < src.len() && src.is_char_boundary(at) {
+        let (from, to) = note.line_around(src, at)
+        if src[from..to] == line { place = .Some(from) }
+    }
+    let start = at
+    if place is .None {
+        let i: u64 = 0
+        while i <= src.len() {
+            let (from, to) = note.line_around(src, i)
+            if src[from..to] == line {
+                if place is .Some(_) { return [] }
+                place = .Some(from)
+            }
+            let next = note.next_line(src, i)
+            if next <= i { break }
+            i = next
+        }
+        let mark = line.find("[") ?? return []
+        start = (place ?? return []) + mark + 1
+    }
+    [index.Edit { from: start, to: start + 1, text: std.text.from_scalar(sign.to_u32()) }]
+}
+
+/// Ticks a task in its file, or in its draft when it has one. True when a file changed.
+fn State.tick_task(mut s: State, path: str, tick: Bulk) -> bool needs { save.Notes, vault.Files } {
+    let missed: Vec<str> = []
+    let cause: Cause = .Bulk { what: tick.clone() }
+    let (done, _) = s.follow_all(cause, [path.clone()], [], mut missed)
+    if done.is_empty() {
+        s.notice = tr(s.look, "This task changed in the meantime, so it was left alone.")
+        return false
+    }
+    s.renamed = .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk })
+    true
+}
+
+/// The box in front of a task in the list.
+fn draw_task_box(sign: u8, x: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    let side: f32 = 14.0
+    draw_sign(sign, ui.Rect { x, y: ((line - side) / 2.0).floor(), w: side, h: side }, look, mut v)
+}
+
+fn draw_sign(sign: u8, at: ui.Rect, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let done = sign == 'x' || sign == 'X'
+    let _ = v.paint_rect(ui.PaintRect { at, fill: if done { rgb(c.blue) } else { ui.Color.clear() }, radius: 3.0, border_w: 1.5, border_color: rgb(if done { c.blue } else { c.muted }) })
+    if sign == ' ' { return }
+    let mark = if done { "✓" } else { std.text.from_scalar(sign.to_u32()) }
+    let h: f32 = 11.0 * 1.5
+    write_line(mut v, mark, ui.PaintText { at: ui.Rect { x: at.x, y: at.y + (at.h - h) / 2.0, w: at.w, h }, color: rgb(if done { c.on_blue } else { c.muted }), font: ui.Font.aligned(11.0, slot(.Bold), .Center) })
+}

@@ -110,6 +110,7 @@ fn State.act_on_graph(mut s: State, act: GraphAct) {
             s.find.on = false
             s.git.on = false
             s.past.on = false
+            s.calendar.on = false
             s.looks.on = false
             s.graph.on = true
             s.graph.fit = true

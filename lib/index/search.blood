@@ -13,9 +13,10 @@ pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
 @derive(Eq, Show)
 pub struct Query { words: Vec<str> = [], paths: Vec<str> = [], tags: Vec<str> = [] }
 
-/// A line with a match. `at` is where the first match starts in the file; `marks` are places in `text`.
+/// A line with a match. `at` is where the first match starts in the file; `marks` are places in `text`. Of a task, `at` is the place of its
+/// sign, and `sign` says what stands there.
 @derive(Eq, Show)
-pub struct HitLine { at: u64, line: u64, text: str, marks: Vec<(u64, u64)> }
+pub struct HitLine { at: u64, line: u64, text: str, marks: Vec<(u64, u64)>, sign: u8 = 0 }
 
 /// A note that matches. `total` counts its matches, up to `COUNT_MAX`.
 @derive(Eq, Show)

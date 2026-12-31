@@ -53,6 +53,7 @@ fn State.act_on_past(mut s: State, act: PastAct) {
             s.git.on = false
             s.ask.on = .None
             s.names.on = false
+            s.calendar.on = false
             s.show_past(path.is_empty() || s.open_draft() is .None)
         }
         .Show { deleted } => { if deleted != s.past.deleted && (deleted || s.open_draft() is .Some(_)) { s.show_past(deleted) } }

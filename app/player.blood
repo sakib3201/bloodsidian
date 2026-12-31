@@ -114,7 +114,7 @@ pub fn State.is_moving(s: State) -> bool {
 }
 
 /// Whether a panel is open that lies over the notes.
-fn State.has_panel(s: State) -> bool { s.quick.on || s.find.on || s.git.on || s.past.on || s.looks.on || s.graph.on || s.large is .Some(_) || s.ask.on is .Some(_) }
+fn State.has_panel(s: State) -> bool { s.quick.on || s.find.on || s.git.on || s.past.on || s.calendar.on || s.kanban.on || s.looks.on || s.graph.on || s.large is .Some(_) || s.ask.on is .Some(_) }
 
 /// How clear the open panel is. It never begins at nothing: Blood gives the keyboard only to what can be seen, and
 /// letters typed right after Ctrl+O must arrive.

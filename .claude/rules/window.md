@@ -26,6 +26,9 @@ paths:
 - Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.
 - **The folder:** `app/folders.blood` chooses it. The window loop ends when `State.places.next` is set, and `main` opens that folder in a new window, so
   everything is saved as when closing. With `--last` and nothing to open, the root is empty: no code may read or write then.
+- **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and
+  `State.diary_path` find daily and weekly notes. `app/kanban.blood` draws a board from its own places (`card_rect`, `card_at`), so mouse and picture agree;
+  `lib/note/board.blood` changes its text. `run_kanban` is in both window loops. `--show tasks|calendar|board`.
 - **Closed parts:** `app/fold.blood` hides blocks of the page, named by their words, and never the file. The cursor and every jump open what hides them.
   Keys with Ctrl+Shift need a line for the small and for the capital letter.
 - **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same

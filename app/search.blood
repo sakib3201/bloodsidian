@@ -12,6 +12,7 @@ pub struct Find {
     about: str = ""
     /// How many of the results link to it. The others only name it.
     linked: u64 = 0
+    tasks: Tasks = Tasks {}
     hits: Vec<index.Hit> = []
     rows: Vec<FindRow> = []
     /// The lines on show, laid out. They have the same places as `rows`.
@@ -30,16 +31,28 @@ pub struct Find {
 
 /// Shows the box for all notes, or for those that lead to the note `about`.
 fn Find.show_about(mut f: Find, about: str) {
-    if f.about != about || !about.is_empty() {
+    if f.about != about || !about.is_empty() || f.tasks.on {
         f.text = ""
         f.hits = []
         f.rows = []
         f.placed = []
     }
+    f.tasks.on = false
     f.about = about.clone()
     f.on = true
     f.check = true
     f.stale = true
+}
+
+/// Shows the box with the tasks of all notes.
+fn Find.show_tasks(mut f: Find) {
+    f.show_about("")
+    f.text = ""
+    f.hits = []
+    f.rows = []
+    f.placed = []
+    f.tasks.on = true
+    f.tasks.done = false
 }
 
 /// How much is read from disk between two frames, in bytes.
@@ -117,7 +130,8 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
         s.find.stale = false
         // What was typed and is not saved yet counts as well, and what was undone no longer does.
         s.sync_books()
-        if s.find.about.is_empty() { s.find.hits = s.books.search(index.read_query(s.find.text)) } else { s.find_leads() }
+        let (was, top) = (s.find.chosen, s.find.top)
+        if s.find.tasks.on { s.find_tasks() } else if s.find.about.is_empty() { s.find.hits = s.books.search(index.read_query(s.find.text)) } else { s.find_leads() }
         s.find.rows = []
         s.find.placed = []
         for h in 0..s.find.hits.len() {
@@ -128,6 +142,11 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
         for _ in s.find.rows { s.find.placed.push(.None) }
         s.find.top = 0
         s.find.chosen = 0
+        if s.find.tasks.on && !s.find.rows.is_empty() {
+            // Whoever ticks one after the other stays where they are.
+            s.find.chosen = std.num.min(was, s.find.rows.len() - 1)
+            s.find.top = std.num.min(top, s.find.rows.len() - std.num.min(s.find_rows(), s.find.rows.len()))
+        }
         while s.find.chosen < s.find.rows.len() && !s.find.may_choose(s.find.chosen) { s.find.chosen += 1 }
     }
     let end = std.num.min(s.find.top + s.find_rows(), s.find.rows.len())
@@ -249,12 +268,16 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             let size = look.text.field
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                let empty = if f.about.is_empty() { tr(look, "Search in all notes") } else { tr(look, "What leads to {}", ["${file_title(f.about)}"]) }
+                let empty = if f.tasks.on { if f.tasks.done { tr(look, "Tasks that are done") } else { tr(look, "Open tasks of all notes") } } else if f.about.is_empty() { tr(look, "Search in all notes") } else { tr(look, "What leads to {}", ["${file_title(f.about)}"]) }
                 v.field("field", empty, f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(f.text, empty, size.size)), style: ink }) { move text => .FindType { text } }
                 v.on_key(.Up, ui.Mods {}, .FindStep { down: false })
                 v.on_key(.Down, ui.Mods {}, .FindStep { down: true })
                 v.on_key(.Enter, ui.Mods {}, .FindEnter)
                 v.on_key(.Escape, ui.Mods {}, .FindClose)
+                if f.tasks.on {
+                    v.on_key(.Tab, ui.Mods {}, .TasksDone)
+                    v.on_key(.Enter, ui.Mods { cmd: true }, .TickFound { row: f.chosen })
+                }
             }
             for i in f.top..std.num.min(f.top + s.find_rows(), f.rows.len()) { draw_found(s, f, i, inner, mut v) }
             v.stack("say", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
@@ -268,6 +291,13 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
 
 /// The line under the results.
 priv fn Find.summary(f: Find, look: theme.Theme) -> str {
+    if f.tasks.on {
+        if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
+        let n: u64 = 0
+        for h in f.hits { n += h.total }
+        if n == 0 { return if !f.text.is_empty() { tr(look, "Nothing was found.") } else if f.tasks.done { tr(look, "No task is done yet. Tab shows the open ones.") } else { tr(look, "No task is open. Tab shows those that are done.") } }
+        return if f.tasks.done { tr(look, "{} done. Ctrl+Enter opens one again, and Tab shows the open ones.", ["$n"]) } else { tr(look, "{} open. Ctrl+Enter ticks one, and Tab shows those that are done.", ["$n"]) }
+    }
     if !f.about.is_empty() {
         if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
         if f.hits.is_empty() { return if f.text.is_empty() { tr(look, "No other note links to this one or names it.") } else { tr(look, "Nothing was found.") } }
@@ -304,7 +334,7 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
     v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
         if row.line is .Some(l) {
             let line = hit.lines[l].clone()
-            write_line(mut v, "${line.line}", mark_to(0.0, 52.0, small, rgb(c.muted), .Body, .Right))
+            if f.tasks.on { draw_task_box(line.sign, 34.0, size.line, look, mut v) } else { write_line(mut v, "${line.line}", mark_to(0.0, 52.0, small, rgb(c.muted), .Body, .Right)) }
             if f.placed[i] is .Some(p) {
                 let x: f32 = 66.0
                 let (_, end) = p.runs_between(0, 1)
@@ -321,5 +351,6 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
             write_line(mut v, folder, mark_to(w * 0.62, w * 0.38 - 12.0, small, rgb(c.muted), .Body, .Right))
         }
         v.on_click(.FindPick { row: i })
+        if f.tasks.on && s.may_edit && row.line is .Some(_) { v.stack("box", ui.Box { w: .Fixed(60.0), h: .Fixed(size.line) }) { mut v => v.on_click(.TickFound { row: i }) } }
     }
 }

@@ -1,0 +1,109 @@
+/// The list of tasks, the calendar and the boards.
+namespace bloodsidian
+
+priv fn press(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    for _ in 0..2 {
+        turn(mut s)
+        let _ = s.run_jobs()
+        while s.run_find() {}
+        let _ = s.run_kanban()
+        for job in s.take_saves(true) {
+            let outcome = save.Notes.write(job.path, job.base, job.text, job.keep)
+            s.save_done(job, outcome)
+        }
+    }
+}
+
+priv fn listed(s: State) -> str { std.text.join([std.text.join([l.text.clone() for l in h.lines], ",") for h in s.find.hits], "|") }
+
+priv fn columns(s: State) -> str { std.text.join([std.text.join([k.text.clone() for k in c.cards], ",") for c in s.kanban.cols], "|") }
+
+test "all tasks stand in one list, and a tick goes into the file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            put("/f/a.md", "---\nx: 1\n---\n- [ ] one\n- [x] two\n\n```\n- [ ] code\n```\n%% - [ ] hidden %%\n")
+            put("/f/b.md", "1. [ ] three **big**\n> - [/] four\n- [-] five\n- [ ] \n")
+            let s = note_with("- [ ] open here\n")
+            press(mut s, .Tasks)
+            assert listed(s) == "one|three big,four|open here"
+            assert s.find.rows[s.find.chosen].line == .Some(0)
+            press(mut s, .TickFound { row: 1 })
+            assert std.sys.Fs.read_text("/f/a.md")?.contains("- [x] one\n- [x] two") && listed(s) == "three big,four|open here"
+            // The note that is open gets it through its draft.
+            press(mut s, .TickFound { row: s.find.rows.len() - 1 })
+            assert std.sys.Fs.read_text("/f/n.md")? == "- [x] open here\n"
+            press(mut s, .TasksDone)
+            assert listed(s) == "one,two|five|open here"
+            press(mut s, .FindType { text: "FIVE" })
+            assert listed(s) == "five"
+            press(mut s, .FindClose)
+            press(mut s, .Unrename)
+            assert std.sys.Fs.read_text("/f/n.md")? == "- [ ] open here\n"
+        }
+    }
+}
+
+test "a tick finds a line that moved, and leaves two alike alone" {
+    let line = "- [ ] a"
+    assert tick_edits("new\n- [ ] a\n", 3, line, 'x') == [index.Edit { from: 7, to: 8, text: "x" }]
+    assert tick_edits("ü\n- [ ] a\n- [ ] a\n", 1, line, 'x').is_empty() && tick_edits("- [x] a", 3, line, 'x').is_empty() && tick_edits("", 3, line, 'x').is_empty()
+    assert tick_edits("- [ ] a\n- [ ] a\n", 11, line, 'x') == [index.Edit { from: 11, to: 12, text: "x" }]
+}
+
+test "the calendar goes through months and makes the note of a day" {
+    // The last of January 2024, a leap year.
+    let day: i64 = 19753
+    assert day_parts(day) == (2024, 1, 31) && day_parts(months_on(day, 1)) == (2024, 2, 29) && day_parts(months_on(day, -2)) == (2023, 11, 30)
+    assert day_parts(months_on(day, 12)) == (2025, 1, 31) && day_parts(months_on(0, -1)) == (1970, 1, 1)
+    assert !starts_on_monday("gggg-[W]ww") && starts_on_monday("GGGG-[W]WW")
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = note_with("# T\n")
+            press(mut s, .Calendar { act: .Open })
+            assert s.calendar.on && s.calendar.day == s.calendar.today
+            s.calendar.day = day
+            press(mut s, .Calendar { act: .Pick { day: day - 1 } })
+            // One click only chooses a day without a note.
+            assert s.calendar.on && !std.sys.Fs.exists("/f/2024-01-30.md")?
+            press(mut s, .Calendar { act: .Enter })
+            assert !s.calendar.on && s.path() == "2024-01-30.md" && std.sys.Fs.exists("/f/2024-01-30.md")?
+            press(mut s, .Calendar { act: .Open })
+            press(mut s, .Calendar { act: .Week { day } })
+            assert s.path() == "2024-W05.md"
+        }
+    }
+}
+
+test "cards of a board are moved, ticked and added, and all of it can be undone" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let src = "---\nkanban-plugin: board\n---\n\n## To do\n\n- [ ] one\n- [ ] two\n\n## Done\n\n**Complete**\n- [x] three\n"
+            let s = note_with(src)
+            step(mut s, .Top)
+            assert s.pane.reader.is_board()
+            press(mut s, .Kanban { act: .Open })
+            assert columns(s) == "one,two|three"
+            press(mut s, .Kanban { act: .Shift { col: 0, card: 1 } })
+            assert columns(s) == "two,one|three" && s.kanban.chosen == CardSpot { col: 0, card: 1 }
+            // With the mouse, from the second place of the first column to the top of the other.
+            let to = s.column_wide() + 40.0
+            press(mut s, .Kanban { act: .Down { x: 100.0, y: s.cards_top() + s.kanban.laid[0][0].h + 12.0, clicks: 1 } })
+            press(mut s, .Kanban { act: .Move { x: to + 90.0, y: s.cards_top() } })
+            assert s.drop_spot() == .Some(CardSpot { col: 1, card: 0 })
+            press(mut s, .Kanban { act: .Up })
+            assert columns(s) == "two|one,three" && std.sys.Fs.read_text("/f/n.md")?.contains("**Complete**\n- [x] one\n- [x] three")
+            press(mut s, .Kanban { act: .Tick })
+            assert std.sys.Fs.read_text("/f/n.md")?.contains("- [ ] one")
+            press(mut s, .Kanban { act: .Step { col: -1, card: 0 } })
+            press(mut s, .Kanban { act: .Add })
+            press(mut s, .AskType { text: "নতুন" })
+            press(mut s, .AskEnter)
+            assert columns(s) == "two,নতুন|one,three" && s.kanban.on
+            for _ in 0..4 { press(mut s, .Edit { op: .Undo }) }
+            assert std.sys.Fs.read_text("/f/n.md")? == src && columns(s) == "one,two|three"
+            press(mut s, .Kanban { act: .Enter })
+            assert !s.kanban.on
+        }
+    }
+}

@@ -128,6 +128,13 @@ text("In", years, "years")
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
 
+### Tasks, days and boards
+
+- `Ctrl+J` lists the open tasks of all notes. Type to narrow them down, click a box or press `Ctrl+Enter` to tick one, and `Tab` shows those that are done.
+- `Ctrl+Shift+J` shows a month. Days with a note have a dot; a click opens the note of a day or a week, and `Enter` makes one.
+- `Ctrl+Shift+E` shows a note as a board: headings with `##` are columns, and the list items under them are cards. Pull a card with the mouse or move it
+  with `Ctrl` and the arrows, tick it with `Space`, add one with `Ctrl+N`. The file stays plain Markdown and works with the Kanban plugin of Obsidian.
+
 ### Comfort while writing
 
 - The small arrow beside a heading or list item closes the part under it, and `Ctrl+.` does the same. The file never changes.
@@ -183,6 +190,9 @@ text("In", years, "years")
 | `Ctrl+B`, `Ctrl+I` | Bold, italic |
 | `Ctrl+S`, `Ctrl+H` | Save now; find and replace in the open note |
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
+| `Ctrl+J` | All tasks |
+| `Ctrl+Shift+J` | Calendar |
+| `Ctrl+Shift+E` | The note as a board, or as text |
 | `Ctrl+.` | Close or open the part under a heading |
 | `F11` | Only the note, or everything again |
 | `Ctrl+Shift+U` | Count the words |

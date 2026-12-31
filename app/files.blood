@@ -8,6 +8,8 @@ pub enum Question {
     Delete { path: str }
     /// A property that the open note does not have yet.
     NewProperty
+    /// A card for column `col` of the board.
+    NewCard { col: u64 }
     /// A new value for property `at` of the open note.
     Property { at: u64, name: str }
     /// A number for a script block.
@@ -73,6 +75,12 @@ pub enum FileJob {
     MoveFolder { from: str, to: str, undo: Vec<Followed> }
     TrashFolder { path: str }
     TrashFile { path: str }
+    /// Ticks one task of the list.
+    TickTask { path: str, tick: Bulk }
+    /// Finds out which day it is, for the calendar.
+    Today
+    /// Opens the note of another day, or of its week, and makes it if there is none.
+    DiaryOn { day: i64, week: bool }
     /// Writes the note as a web page to the full path `at`.
     WebPage { path: str, at: str }
     Merge { from: str, into: str }
@@ -104,7 +112,7 @@ fn State.ask(mut s: State, q: Question) {
         text: match q {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => path[0..path.len() - 3].clone()
-            .Delete { .. } | .NewProperty | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } => ""
+            .Delete { .. } | .NewProperty | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
             .RenameFolder { path } => path.clone()
             .WebPage { path } => "~/Downloads/${file_title(path)}.html"
@@ -246,6 +254,14 @@ fn State.answer(mut s: State) -> bool {
         s.add_op(.SetProp { at, name: name.clone(), text: s.ask.text.clone() })
         return true
     }
+    if q is .NewCard { col } {
+        if s.ask.text.trim_view().is_empty() {
+            s.ask.trouble = tr(s.look, "Type the words of the card.")
+            return false
+        }
+        s.add_card(col, s.ask.text)
+        return true
+    }
     if q is .NewProperty {
         let i = s.open_draft() ?? return true
         let typed = s.ask.text.clone()
@@ -294,11 +310,11 @@ priv fn local_seconds() -> i64 needs { std.sys.Clock } {
 }
 
 /// The text of a new note at `path`.
-priv fn State.text_from(mut s: State, template: str, path: str) -> str needs { vault.Files, std.sys.Clock } {
+priv fn State.text_from(mut s: State, template: str, path: str, seconds: i64) -> str needs { vault.Files } {
     if template.is_empty() { return "" }
     let from = if std.text.lower(template).ends_with(".md") { template.clone() } else { "$template.md" }
     match vault.read_note(s.lib.root, from) {
-        .Ok(src) => note.fill_template(src, note.Filling { title: file_title(path), seconds: local_seconds(), date: s.vault.date.clone(), time: s.vault.time.clone() })
+        .Ok(src) => note.fill_template(src, note.Filling { title: file_title(path), seconds, date: s.vault.date.clone(), time: s.vault.time.clone() })
         .Err(_) => {
             s.notice = tr(s.look, "The template {} cannot be read, so the note is empty.", ["${file_title(from)}"])
             ""
@@ -307,10 +323,9 @@ priv fn State.text_from(mut s: State, template: str, path: str) -> str needs { v
 }
 
 /// Opens the note of this day or week. True when it was made.
-priv fn State.open_diary(mut s: State, week: bool) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+priv fn State.open_diary(mut s: State, week: bool, seconds: i64) -> bool needs { save.Notes, vault.Files } {
     let d = if week { s.vault.week.clone() } else { s.vault.day.clone() }
-    let name = "${note.date_text(local_seconds(), d.format)}.md"
-    let path = if d.folder.is_empty() { name } else { "${d.folder}/$name" }
+    let path = s.diary_path(seconds / 86400, week)
     if s.tree.find(path) is .Some(_) {
         s.open(path, "", false)
         return false
@@ -320,7 +335,7 @@ priv fn State.open_diary(mut s: State, week: bool) -> bool needs { save.Notes, v
         return false
     }
     let _ = save.Notes.folder(std.path.parent(path) ?? "")
-    let outcome = save.Notes.create(path, s.text_from(d.template, path))
+    let outcome = save.Notes.create(path, s.text_from(d.template, path, seconds))
     // Another program may have made it just now.
     let there = outcome is .Failed { why } && why.contains("exists")
     if !(outcome is .Done) && !there {
@@ -367,7 +382,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
     for job in move jobs {
         match job {
             .Create { path, template } => {
-                let outcome = save.Notes.create(path, s.text_from(template, path))
+                let outcome = save.Notes.create(path, s.text_from(template, path, local_seconds()))
                 if outcome is .Done {
                     changed = true
                     s.refresh(vault.list_all(s.lib.root))
@@ -376,7 +391,14 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 } else { s.say_failed(tr(s.look, "Cannot make this note"), outcome) }
             }
             .Rename { from, to, undo } => { if s.rename_path(from, to, undo, .Note) { changed = true } }
-            .Diary { week } => { if s.open_diary(week) { changed = true } }
+            .Diary { week } => { if s.open_diary(week, local_seconds()) { changed = true } }
+            // The clock's time, on the day in question.
+            .DiaryOn { day, week } => { if s.open_diary(week, day * 86400 + local_seconds() % 86400) { changed = true } }
+            .Today => {
+                s.calendar.today = local_seconds() / 86400
+                s.calendar.day = s.calendar.today
+            }
+            .TickTask { path, tick } => { if s.tick_task(path, tick) { changed = true } }
             .Picture { path, right, bytes } => { if s.add_picture(path, right, bytes) { changed = true } }
             .Trash { path } => {
                 if s.waits_for(path) {
@@ -672,6 +694,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
     let (title, hint) = match q {
         .New => (tr(look, "New note"), if s.ask.kinds.is_empty() { tr(look, "Enter makes the note. A folder in front, such as Projects/Name, puts it there.") } else { tr(look, "Enter makes the note. The arrow keys choose a template.") })
         .Rename { .. } => (tr(look, "Rename or move"), s.rename_hint())
+        .NewCard { col } => (tr(look, "New card"), tr(look, "Enter puts it at the end of {}.", [if col < s.kanban.cols.len() { s.kanban.cols[col].name.clone() } else { "" }]))
         .NewProperty => (tr(look, "Add a property"), tr(look, "A name, a colon and a value, such as status: seed. Enter adds it."))
         .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
         .Property { at, name } => (tr(look, "Change {}", ["${name}"]), s.prop_hint(at))

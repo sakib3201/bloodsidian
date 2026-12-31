@@ -1,0 +1,180 @@
+/// A month with its daily notes: a click opens the note of a day or a week, and makes it if there is none.
+/// The idea is from Bloodstone by TPAteeq (MIT).
+namespace bloodsidian
+
+/// `today` and `day` count from 1970. `day` is the chosen one, and its month is on show.
+@derive(Copy)
+pub struct Calendar { on: bool = false, today: i64 = 0, day: i64 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum CalAct { Open, Close, Move { days: i64 }, Month { by: i64 }, Today, Pick { day: i64 }, Week { day: i64 }, Enter }
+
+const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const DAY_NAMES: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+/// The last day that is offered: the end of the year 9999.
+const LAST_DAY: i64 = 2932896
+
+priv fn number(day: i64, sign: str) -> i64 { std.num.parse_i64(note.date_text(day * 86400, sign)) ?? 1 }
+
+/// Year, month and day.
+fn day_parts(day: i64) -> (i64, i64, i64) { (number(day, "YYYY"), number(day, "M"), number(day, "D")) }
+
+/// The same day in another month, or its last one if that month is shorter.
+fn months_on(day: i64, by: i64) -> i64 {
+    let (_, _, d) = day_parts(day)
+    let first = day - d + 1
+    for _ in 0..(if by > 0 { by } else { -by }) { first = if by > 0 { next_month(first) } else { if first <= 0 { 0 } else { first - number(first - 1, "D") } } }
+    if first > LAST_DAY { return day }
+    std.num.min(first + d, next_month(first)) - 1
+}
+
+/// The first day of the month after the one that begins at `first`.
+priv fn next_month(first: i64) -> i64 {
+    // From the 28th, at most four days are left.
+    for d in 28i64..32 { if number(first + d, "D") == 1 { return first + d } }
+    first + 31
+}
+
+/// Whether weeks start on Monday. The names of the weekly notes decide it, so that a row is one of them.
+fn starts_on_monday(format: str) -> bool {
+    // The fourth day of 1970 was a Sunday.
+    note.date_text(3 * 86400, format) == note.date_text(2 * 86400, format)
+}
+
+/// The path of the note for a day or a week.
+fn State.diary_path(s: State, day: i64, week: bool) -> str {
+    let d = if week { s.vault.week.clone() } else { s.vault.day.clone() }
+    let name = "${note.date_text(day * 86400, d.format)}.md"
+    if d.folder.is_empty() { name } else { "${d.folder}/$name" }
+}
+
+fn State.act_on_calendar(mut s: State, act: CalAct) {
+    match act {
+        .Open => {
+            s.close_panels()
+            s.git.on = false
+            s.ask.on = .None
+            s.names.on = false
+            s.calendar = Calendar { on: true }
+            // Which day it is, is read before the next frame.
+            s.jobs.push(.Today)
+        }
+        .Close => { s.calendar.on = false }
+        .Move { days } => { s.calendar.day = std.num.clamp(s.calendar.day + days, 0, LAST_DAY) }
+        .Month { by } => { s.calendar.day = months_on(s.calendar.day, by) }
+        .Today => { s.calendar.day = s.calendar.today }
+        .Pick { day } => {
+            // A note is not made by a single click, which may be a slip.
+            let sure = day == s.calendar.day || s.tree.find(s.diary_path(day, false)) is .Some(_)
+            s.calendar.day = day
+            if sure { s.go_to_day(day, false) }
+        }
+        .Week { day } => s.go_to_day(day, true)
+        .Enter => s.go_to_day(s.calendar.day, false)
+    }
+}
+
+priv fn State.go_to_day(mut s: State, day: i64, week: bool) {
+    s.calendar.on = false
+    s.stop_writing()
+    s.jobs.push(.DiaryOn { day, week })
+}
+
+fn draw_calendar_keys(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    v.key(.Escape, plain, .Calendar { act: .Close })
+    v.key(.Left, plain, .Calendar { act: .Move { days: -1 } })
+    v.key(.Right, plain, .Calendar { act: .Move { days: 1 } })
+    v.key(.Up, plain, .Calendar { act: .Move { days: -7 } })
+    v.key(.Down, plain, .Calendar { act: .Move { days: 7 } })
+    v.key(.PageUp, plain, .Calendar { act: .Month { by: -1 } })
+    v.key(.PageDown, plain, .Calendar { act: .Month { by: 1 } })
+    v.key(.Home, plain, .Calendar { act: .Today })
+    v.key(.Enter, plain, .Calendar { act: .Enter })
+}
+
+pub fn draw_calendar(s: State, k: Calendar, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let pad = sp.quick_pad + 8.0
+    let cell = ((std.num.min(s.width * 0.94, sp.calendar) - 2.0 * pad) / 8.0).floor()
+    let inner = cell * 8.0
+    let w = inner + 2.0 * pad
+    let line = look.text.hit.line
+    let small = look.text.small.size
+    let (year, month, d) = day_parts(k.day)
+    let first = k.day - d + 1
+    let monday = starts_on_monday(s.vault.week.format)
+    let shift: i64 = if monday { 1 } else { 0 }
+    let start = first - (first + 4 - shift + 7) % 7
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
+    v.col("calendar", ui.Box { h: .Fill, pad: ui.Insets { left: ((s.width - w) / 2.0).floor(), top: (s.height * 0.08).floor() }, style: veil }) { mut v =>
+        draw_keys(s, mut v)
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            v.stack("head", ui.Box { h: .Fixed(line + 6.0) }) { mut v =>
+                write_line(mut v, "${tr(look, MONTH_NAMES[(month - 1).to_u64()])} $year", mark_at(4.0, inner - 176.0, theme.TextSize { size: look.text.body.size, line }, rgb(c.text), .Bold))
+                draw_quiet_on("today", tr(look, "Today"), ui.Rect { x: inner - 164.0, y: 0.0, w: 76.0, h: line }, false, look, mut v, .Calendar { act: .Today })
+                draw_quiet_on("before", "‹", ui.Rect { x: inner - 84.0, y: 0.0, w: 40.0, h: line }, false, look, mut v, .Calendar { act: .Month { by: -1 } })
+                draw_quiet_on("after", "›", ui.Rect { x: inner - 40.0, y: 0.0, w: 40.0, h: line }, false, look, mut v, .Calendar { act: .Month { by: 1 } })
+            }
+            let names = theme.TextSize { size: small, line: look.text.small.line }
+            v.stack("days", ui.Box { h: .Fixed(names.line) }) { mut v =>
+                write_line(mut v, tr(look, "Week"), mark_to(0.0, cell, names, rgb(c.muted), .Body, .Center))
+                for i in 0i64..7 { write_line(mut v, tr(look, DAY_NAMES[((i + shift) % 7).to_u64()]), mark_to(cell * (i + 1).to_f32(), cell, names, rgb(c.muted), .Body, .Center)) }
+            }
+            let tall = std.num.max(line, 40.0)
+            for row in 0i64..6 {
+                let from = start + row * 7
+                v.row("w$row", ui.Box { h: .Fixed(tall) }) { mut v =>
+                    if from > first && number(from, "M") != month { return }
+                    let known = from >= 0 && s.tree.find(s.diary_path(from, true)) is .Some(_)
+                    let week = std.num.max(from, 0)
+                    draw_day(s, "week", note.date_text(week * 86400, if monday { "W" } else { "w" }), DayLook { w: cell, h: tall, note: known, faint: true }, mut v, .Calendar { act: .Week { day: week } })
+                    for i in 0i64..7 {
+                        let day = from + i
+                        if day < first || number(day, "M") != month {
+                            v.stack("d$i", ui.Box { w: .Fixed(cell), h: .Fixed(tall) }) { _ => () }
+                            continue
+                        }
+                        let has = s.tree.find(s.diary_path(day, false)) is .Some(_)
+                        draw_day(s, "d$i", "${day - first + 1}", DayLook { w: cell, h: tall, note: has, today: day == k.today, chosen: day == k.day }, mut v, .Calendar { act: .Pick { day } })
+                    }
+                }
+            }
+            v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
+                let has = s.tree.find(s.diary_path(k.day, false)) is .Some(_)
+                let name = file_title(s.diary_path(k.day, false))
+                let hint = if has { tr(look, "Enter opens {}.", [name]) } else if s.may_edit { tr(look, "Enter makes {}.", [name]) } else { tr(look, "There is no note for this day.") }
+                write_line(mut v, s.kind.kit.cut(hint, small, .Body, inner - 8.0), mark_at(4.0, inner, theme.TextSize { size: small, line }, rgb(c.muted), .Body))
+            }
+        }
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Calendar { act: .Month { by: if dy > 0.0 { 1 } else { -1 } } }), _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Calendar { act: .Close }), .Wheel { .. } => .Take, _ => .Pass } }
+}
+
+@derive(Copy)
+priv struct DayLook { w: f32, h: f32, note: bool = false, today: bool = false, chosen: bool = false, faint: bool = false }
+
+/// A day or the number of a week. A dot says that it has a note, and a ring that it is today.
+priv fn draw_day(s: State, key: str, label: str, d: DayLook, mut v: ui.View<Msg>, move msg: Msg) {
+    let look = s.look
+    let c = look.color
+    let style = v.style(ui.Style {
+        radius: look.space.row_corner, bg: if d.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen))
+        border_w: if d.today { 1.5 } else { 0.0 }, border: if d.today { .Some(rgb(c.blue)) } else { .None }
+    })
+    let size = theme.TextSize { size: if d.faint { look.text.small.size } else { look.text.hit.size }, line: d.h - 6.0 }
+    v.stack(key, ui.Box { w: .Fixed(d.w), h: .Fixed(d.h), style }) { mut v =>
+        write_line(mut v, label, mark_to(0.0, d.w, size, rgb(if d.faint { c.muted } else { c.text }), if d.note && !d.faint { .Bold } else { .Body }, .Center))
+        let dot = look.space.dot * 0.8
+        if d.note { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: (d.w - dot) / 2.0, y: d.h - dot - 5.0, w: dot, h: dot }, fill: rgb(c.blue), radius: dot / 2.0 }) }
+        v.on_click(move msg)
+    }
+}

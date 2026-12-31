@@ -73,6 +73,7 @@ priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vaul
         if s.run_peek() { loaded = true }
         if s.run_graph() { loaded = true }
         if s.lay_past() { loaded = true }
+        if s.run_kanban() { loaded = true }
         loaded
     }
 }
@@ -156,6 +157,19 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
                 s.git.message = "Plan the summer beds"
                 if !s.git.items.is_empty() { s.act_on_git(.Tick { path: s.git.items[0].path.clone() }) }
             }
+            return
+        }
+        "board" => {
+            let _ = update(mut s, .Kanban { act: .Open }, ui.Cmds.new<Msg>())
+            s.now += 2_000_000_000
+            return
+        }
+        "tasks" | "calendar" => {
+            let _ = update(mut s, if name == "tasks" { .Tasks } else { .Calendar { act: .Open } }, ui.Cmds.new<Msg>())
+            s.jobs = []
+            s.calendar.today = local_seconds() / 86400
+            s.calendar.day = s.calendar.today
+            s.now += 2_000_000_000
             return
         }
         "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "rowmenu" => {

@@ -103,6 +103,12 @@ pub enum Msg {
     FindPick { row: u64 }
     FindEnter
     FindClose
+    /// All tasks in one list. The box shows the open ones or those that are done.
+    Tasks
+    TasksDone
+    TickFound { row: u64 }
+    Calendar { act: CalAct }
+    Kanban { act: KanbanAct }
     /// Shows or hides the properties of notes.
     Props
     /// Something done to the text. It waits until the next frame, because it may need to know where letters are.
@@ -209,6 +215,8 @@ pub struct State {
     names: Names = Names {}
     git: Git = Git {}
     past: Past = Past {}
+    calendar: Calendar = Calendar {}
+    kanban: Kanban = Kanban {}
     looks: Looks = Looks {}
     graph: Graph = Graph {}
     /// The folders whose code notes may show.
@@ -725,6 +733,8 @@ fn State.close_panels(mut s: State) {
     s.graph.on = false
     s.looks.on = false
     s.past.on = false
+    s.calendar.on = false
+    s.kanban.on = false
     s.peek = Peek {}
 }
 
@@ -967,6 +977,26 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.find.show_about("")
             cmds.focus(find_field())
         }
+        .Tasks => {
+            s.close_panels()
+            s.find.show_tasks()
+            cmds.focus(find_field())
+        }
+        .TasksDone => {
+            s.find.tasks.done = !s.find.tasks.done
+            s.find.stale = true
+        }
+        .TickFound { row } => s.tick_found(row)
+        .Kanban { act } => {
+            let was = s.kanban.on
+            if s.act_on_kanban(act) { cmds.focus(ask_field()) } else if s.kanban.on && !was { cmds.focus(ui.Id.none()) }
+        }
+        .Calendar { act } => {
+            let was = s.calendar.on
+            s.act_on_calendar(act)
+            if s.calendar.on && !was { cmds.focus(ui.Id.none()) }
+            if was && !s.calendar.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
         .FindType { text } => {
             s.find.text = text
             s.find.stale = true
@@ -1087,6 +1117,9 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
     v.key(.Char { ch: 'f' }, ctrl_shift, .FindOpen)
     v.key(.Char { ch: 'F' }, ctrl_shift, .FindOpen)
+    v.key(.Char { ch: 'j' }, ctrl, .Tasks)
+    v.key(.Char { ch: 'j' }, ctrl_shift, .Calendar { act: .Open })
+    v.key(.Char { ch: 'J' }, ctrl_shift, .Calendar { act: .Open })
     v.key(.Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
     v.key(.Char { ch: 'Y' }, ctrl_shift, .Past { act: .Open })
     if s.large is .Some(_) {
@@ -1098,6 +1131,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .FindStep { down: false })
         v.key(.Down, plain, .FindStep { down: true })
         v.key(.Enter, plain, .FindEnter)
+        if s.find.tasks.on { v.key(.Tab, plain, .TasksDone) }
         return
     }
     if s.git.on {
@@ -1109,6 +1143,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     }
     if s.past.on {
         draw_past_keys(s.past.deleted, mut v)
+        return
+    }
+    if s.calendar.on {
+        draw_calendar_keys(mut v)
         return
     }
     if s.looks.on {
@@ -1149,6 +1187,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Down, plain, .AskStep { down: true })
         return
     }
+    if s.kanban.on {
+        draw_kanban_keys(mut v)
+        return
+    }
     if s.drawer {
         v.key(.Escape, plain, .Sidebar)
         return
@@ -1184,6 +1226,8 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'g' }, ctrl, .Graph { act: .Open })
     v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
     v.key(.F { n: 11 }, plain, .Focus)
+    v.key(.Char { ch: 'e' }, ctrl_shift, .Kanban { act: .Open })
+    v.key(.Char { ch: 'E' }, ctrl_shift, .Kanban { act: .Open })
     v.key(.Char { ch: '.' }, ctrl, .FoldPart { act: .Here })
     v.key(.Char { ch: 'u' }, ctrl_shift, .Count)
     v.key(.Char { ch: 'U' }, ctrl_shift, .Count)
@@ -1297,6 +1341,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
         if s.peek.pane is .Some(p) && !s.has_panel() { draw_peek(s, p, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
+        if s.kanban.on { draw_kanban(s, s.kanban, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }
         if s.drawer { draw_drawer(s, mut v) }
@@ -1306,6 +1351,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.find.on { draw_find(s, s.find, mut v) }
         if s.git.on { draw_git(s, s.git, mut v) }
         if s.past.on { draw_past(s, s.past, mut v) }
+        if s.calendar.on { draw_calendar(s, s.calendar, mut v) }
         if s.ask.on is .Some(q) { draw_ask(s, q, mut v) }
         if s.large is .Some(d) { draw_large(s, d, mut v) }
     }

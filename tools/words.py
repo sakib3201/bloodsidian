@@ -18,7 +18,9 @@ for path in sorted(glob.glob("app/**/*.blood", recursive=True)):
                 used.setdefault(text, f"{path}:{number}")
 # Texts that are looked up through a value, not written in the call.
 for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} matches", "{} place", "{} places", "There is already a folder with this name.",
-             "A folder cannot go into itself.", "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file", "Type a name.", "This name cannot be used."]:
+             "A folder cannot go into itself.",
+             "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+             "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file", "Type a name.", "This name cannot be used."]:
     used.setdefault(text, "by value")
 if "--list" in sys.argv:
     print("\n".join(used))

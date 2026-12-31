@@ -150,6 +150,9 @@ pub struct Spaces {
     /// The panel with the versions of a note, and the list in it.
     versions: f32 = 1080.0
     versions_list: f32 = 210.0
+    /// The calendar, and a column of a board.
+    calendar: f32 = 440.0
+    board_column: f32 = 290.0
     /// How far left of the text the bar is that marks what an agent wrote.
     agent_gap: f32 = 14.0
     /// In script blocks: the names of controls, how long a slider is, its line, and what is dragged.

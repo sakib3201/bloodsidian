@@ -12,6 +12,8 @@ fn State.commands(s: State) -> Vec<Command> {
         Command { name: tr(s.look, "Find in this note"), keys: "Ctrl+F", msg: .Here { act: .Open { replace: false } } }
         Command { name: tr(s.look, "Show all tags"), keys: "Ctrl+T", msg: .Offer { what: .Tags } }
         Command { name: tr(s.look, "Show the graph"), keys: "Ctrl+G", msg: .Graph { act: .Open } }
+        Command { name: tr(s.look, "Show all tasks"), keys: "Ctrl+J", msg: .Tasks }
+        Command { name: tr(s.look, "Show the calendar"), keys: "Ctrl+Shift+J", msg: .Calendar { act: .Open } }
         Command { name: tr(s.look, "Today's note"), keys: "Ctrl+D", msg: .Diary { week: false } }
         Command { name: tr(s.look, "This week's note"), keys: "Ctrl+Shift+D", msg: .Diary { week: true } }
         Command { name: tr(s.look, "Show or hide the sidebar"), keys: "Ctrl+\\", msg: .Sidebar }
@@ -45,6 +47,7 @@ fn State.commands(s: State) -> Vec<Command> {
     out.push(Command { name: tr(s.look, "Only the note, or everything again"), keys: "F11", msg: .Focus })
     out.push(Command { name: tr(s.look, "Count the words"), keys: "Ctrl+Shift+U", msg: .Count })
     if !s.in_page { out.push(Command { name: tr(s.look, "Save this note as a web page"), keys: "", msg: .Ask { question: .WebPage { path: here.clone() } } }) }
+    out.push(Command { name: tr(s.look, "Show this note as a board"), keys: "Ctrl+Shift+E", msg: .Kanban { act: .Open } })
     out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
     out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
     if s.may_edit {

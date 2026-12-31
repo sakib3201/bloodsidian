@@ -8,6 +8,8 @@ pub enum Bulk {
     Words { find: str, with: str }
     Tag { from: str, to: str }
     Prop { from: str, to: str }
+    /// Puts `sign` at `at` in the task that says `line`.
+    Tick { at: u64, line: str, sign: u8 }
     /// Nothing but what is taken back.
     Back
 }
@@ -81,6 +83,7 @@ fn Bulk.edits(b: Bulk, src: str) -> Vec<index.Edit> {
         .Words { find, with } => [index.Edit { from: p.0, to: p.1, text: with.clone() } for p in word_places(src, find)]
         .Tag { from, to } => tag_edits(src, from, to)
         .Prop { from, to } => prop_edits(src, from, to)
+        .Tick { at, line, sign } => tick_edits(src, at, line, sign)
         .Back => []
     }
 }

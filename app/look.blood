@@ -127,6 +127,7 @@ fn State.act_on_look(mut s: State, act: LookAct) {
             s.find.on = false
             s.git.on = false
             s.past.on = false
+            s.calendar.on = false
             s.graph.on = false
             s.looks.on = true
             s.looks.first = 0
