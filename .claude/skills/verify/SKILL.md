@@ -29,5 +29,7 @@ description: Check a change to Bloodsidian before calling it done. Says which ch
 - `just torture [SECONDS]` lets the app and a script change the same notes, and fails if one word is lost.
 - `just light-graphics` builds a graphics library that uses less memory; `just setup` undoes it.
 - `just vendor NAME` copies a Blood package into `pkg/` (`psychoscript` comes from its own repository); `just vendor --verify` checks that none was changed.
+- `just package` builds what people install and tries it in a pretend home folder (2 to 3 minutes). Run it after changing `packaging/`,
+  `tools/package.sh`, the font folder or the version.
 - `just try-agent` lets a pretended agent work in the off-screen app through `bin/bloodsidian-mcp`. Run it after
   changing `lib/bridge`, `mcp/` or `app/agent.blood`.

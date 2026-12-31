@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 238] = [
+const BN: [(str, str); 244] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -240,4 +240,10 @@ const BN: [(str, str); 238] = [
     ("today, {}", "আজ, {}"),
     ("yesterday, {}", "গতকাল, {}"),
     ("Name", "নাম"),
+    ("Which folder has your notes?", "কোন ফোল্ডারে আপনার নোট আছে?"),
+    ("There is no such folder.", "এমন কোনো ফোল্ডার নেই।"),
+    ("Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.", "Enter ফোল্ডার খোলে। Tab ভেতরে দেখায়। বা পথ লিখুন, যেমন ~/Notes।"),
+    ("Choose the folder with your notes: Ctrl+Alt+O.", "আপনার নোটের ফোল্ডার বাছুন: Ctrl+Alt+O।"),
+    ("Open another folder of notes", "নোটের অন্য ফোল্ডার খুলুন"),
+    ("A note here is not saved yet, so this folder stays open.", "এখানে একটি নোট এখনও সংরক্ষণ হয়নি, তাই এই ফোল্ডারই খোলা থাকছে।"),
 ]

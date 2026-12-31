@@ -134,7 +134,16 @@ Other tools that run without a window:
 | `just bench [VAULT] [OTHER_PROGRAM]` | Times operations and shows memory after each; optionally compares an older build. |
 | `just try-loop` | Runs the window loop off screen while files change; checks saving and reopening. |
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
+| `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
+
+## Packages
+
+`tools/package.sh` builds for every x86-64 computer (`BLOOD_CPU=generic`) and sends nothing anywhere. The version is in `app/package.blood` and
+`app/args.blood`. The app lies in `lib/bloodsidian/` with its graphics library and fonts, and `bin/` holds links to it. The Flatpak needs only
+`flatpak` and `org.freedesktop.Platform` 26.08; the RPM needs `rpmbuild`. `SIGN_KEY=KEY tools/package.sh` signs `SHA256SUMS` and puts the
+public key into the program, whose `bloodsidian-update` then refuses every release that this key did not sign.
+`packaging/` holds the menu entry, the store page, the icon, the RPM recipe and the scripts for installing and updating.
 
 ## Screenshots and demo vault
 

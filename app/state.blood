@@ -79,6 +79,8 @@ pub enum Msg {
     QuickPick { hit: u64 }
     QuickEnter
     QuickClose
+    /// Tab in the list of folders.
+    QuickInto
     /// The search in all notes.
     FindOpen
     FindType { text: str }
@@ -144,6 +146,7 @@ pub struct State {
     recent: Vec<str> = []
     pics: Pictures = Pictures {}
     errands: Errands = Errands {}
+    places: Places = Places {}
     quick: Quick = Quick {}
     find: Find = Find {}
     /// The other names of notes, and the books they were read from.
@@ -215,6 +218,7 @@ pub struct State {
 }
 
 priv fn hint_for(root: str, all: vault.Listing, look: theme.Theme) -> str {
+    if root.is_empty() { return tr(look, "Choose the folder with your notes: Ctrl+Alt+O.") }
     if all.entries.is_empty() { return tr(look, "There are no notes in this folder.") }
     if !all.entries[0].error.is_empty() && all.entries[0].path.is_empty() { return tr(look, "Cannot open {}: {}.", [root.clone(), all.entries[0].error.clone()]) }
     tr(look, "Choose a note on the left, or press Ctrl+O.")
@@ -245,6 +249,7 @@ fn State.scripts_on_show(s: State) -> u64 {
     let seen = s.lib.scripts | (if s.look.layout.language == "bengali" { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
     if s.other is .Some(p) { seen |= p.reader.scripts }
     if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
+    if s.quick.on && s.quick.what is .Folders { seen |= rich.scripts_in(s.places.home) }
     if s.quick.on { for t in s.quick.sides { seen |= rich.scripts_in(t) } }
     if s.quick.on { for t in s.quick.hits { seen |= rich.scripts_in(t) } }
     if s.find.on { for h in s.find.hits { for l in h.lines { seen |= rich.scripts_in(l.text) } } }
@@ -605,6 +610,14 @@ fn State.search(mut s: State, text: str) {
         s.quick.pick_from(typed, [(t.name.clone(), count_of(s.look, t.notes, "note")) for t in s.books.all_tags()])
         return
     }
+    if what is .Folders {
+        // The list is read before the next frame. Until then Enter finds nothing, and so opens nothing by mistake.
+        s.quick.text = text.clone()
+        s.quick.hits = []
+        s.quick.sides = []
+        s.places.asked = .None
+        return
+    }
     let notes = s.notes()
     // The open note is no use as the first suggestion.
     let here = s.path()
@@ -630,6 +643,10 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
     match s.quick.what {
         .Notes => {
             s.pick(hit)
+            cmds
+        }
+        .Folders => {
+            s.go_to_folder(name)
             cmds
         }
         .Tags => {
@@ -857,6 +874,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             let hit = s.quick.chosen
             return s.pick_any(hit, move cmds)
         }
+        .QuickInto => s.look_inside()
         .QuickClose => {
             s.quick.on = false
             if s.pane.editing { cmds.focus(s.note_field()) }
@@ -974,6 +992,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '0' }, ctrl_alt, .Look { act: .Plain })
     v.key(.Char { ch: 'o' }, ctrl, .QuickOpen)
     v.key(.Char { ch: 'p' }, ctrl, .Offer { what: .Commands })
+    if !s.in_page { v.key(.Char { ch: 'o' }, ui.Mods { cmd: true, opt: true }, .Offer { what: .Folders }) }
     v.key(.Char { ch: 't' }, ctrl, .Offer { what: .Tags })
     v.key(.Char { ch: 'b' }, ctrl_shift, .Backlinks)
     v.key(.Char { ch: 'B' }, ctrl_shift, .Backlinks)
@@ -1036,6 +1055,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .QuickStep { down: false })
         v.key(.Down, plain, .QuickStep { down: true })
         v.key(.Enter, plain, .QuickEnter)
+        if s.quick.what is .Folders { v.key(.Tab, plain, .QuickInto) }
         return
     }
     if s.ask.on is .Some(_) {

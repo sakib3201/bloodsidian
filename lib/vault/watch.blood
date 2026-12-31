@@ -31,6 +31,7 @@ pub fn Burst.take(mut b: Burst) -> Vec<str> {
 /// folders are left out. An empty path means that too much changed to name it. `root` must be the vault's real path.
 /// False when watching is not possible. Run it as a task of its own: it waits for changes.
 pub fn watch_vault(root: str, out: std.sync.Channel<str>) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if root.is_empty() { return false }
     let config = watch.Config.new()
     config.ignore.push(".*")
     let w = try { watch.Watch.open(move config)? } catch { std.sys.IoError { .. } => return false }

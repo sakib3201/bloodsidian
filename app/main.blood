@@ -7,6 +7,7 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     for name in missing { std.sys.Stdio.eprintln("bloodsidian: font not found: $name") }
     let s = State.new(args.root, vault.list_all(args.root), move kind, saved.width, saved.height)
     s.may_edit = args.edit
+    s.places.home = std.sys.Env.var_non_empty("HOME") ?? ""
     s.vault = vault.read_settings(args.root)
     s.home_lang = home_language(std.sys.Env.var_non_empty("LC_ALL") ?? std.sys.Env.var_non_empty("LC_CTYPE") ?? std.sys.Env.var_non_empty("LANG") ?? "")
     s.folders = coderef.folders(args.root, std.sys.Env.var_non_empty("HOME") ?? "")
@@ -157,10 +158,10 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             }
             return
         }
-        "palette" | "tags" | "links" | "peek" => {
+        "palette" | "tags" | "links" | "peek" | "folders" => {
             if name == "links" {
                 let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
-            } else if name == "peek" { s.rest_on_first() } else { s.offer(if name == "tags" { .Tags } else { .Commands }) }
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, _ => .Commands }) }
             s.now += 2_000_000_000
             return
         }
@@ -316,15 +317,18 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
     }
 }
 
-priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
+/// Runs the app until it is closed, or until another folder was chosen, which it returns.
+priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     let name = state.name_for(args.root)
     let saved = sized(args, state.load(name))
     let from = std.perf.now_ns()
     let mode: ui.SurfaceMode = if args.off_screen > 0 { .Headless { scale: .Scale1x } } else { .Standard { min_w_pt: 480.0, min_h_pt: 320.0 } }
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, mode)
-    if !sh.is_open() { return false }
+    if !sh.is_open() { return (false, "") }
     defer sh.close()
     let s = start(args, saved, mut sh)
+    s.places.seen = if args.off_screen > 0 || args.root.is_empty() { state.load_vaults() } else { state.remember_vault(args.root) }
+    if args.root.is_empty() { s.offer(.Folders) }
     let jobs: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
     let done: std.sync.Channel<Decoded> = std.sync.Channel.unbounded<Decoded>()
     let changes: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
@@ -396,7 +400,7 @@ priv fn run_window(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, s
     line.said.release()
     calls.release()
     replies.release()
-    true
+    (true, s.places.next.clone())
 }
 
 /// The threads for running code blocks and for git.
@@ -428,7 +432,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let (frames, refreshes, first) = (0u64, 0u64, 0u64)
     // When something was last drawn, and whether unused memory was given back since.
     let (active, trimmed) = (0u64, false)
-    while open && !w.quit {
+    while open && !w.quit && s.places.next.is_empty() {
         if args.off_screen > 0 && std.perf.now_ns() - from > args.off_screen * 1_000_000_000 { break }
         s.resize(w.slab.v.vw, w.slab.v.vh)
         let now = std.sys.Clock.now()
@@ -593,7 +597,7 @@ priv fn state_folder(root: str) -> Option<str> needs { std.sys.Env } {
         .None => "${std.sys.Env.var_non_empty("HOME") ?? return .None}/.local/state"
     }
     let folder = "$base/bloodsidian"
-    if folder == root || folder.starts_with("$root/") || root == "/" { .None } else { .Some(folder) }
+    if !root.is_empty() && (folder == root || folder.starts_with("$root/") || root == "/") { .None } else { .Some(folder) }
 }
 
 /// The folder with the file for the look. Checks run without a window, and must not touch the user's own look.
@@ -604,7 +608,42 @@ priv fn look_folder(args: Args) -> Option<str> needs { std.sys.Env } {
         .None => if args.off_screen > 0 { return .None } else { "${std.sys.Env.var_non_empty("HOME") ?? return .None}/.config" }
     }
     let folder = "$base/bloodsidian"
-    if folder == args.root || folder.starts_with("${args.root}/") || args.root == "/" { .None } else { .Some(folder) }
+    if !args.root.is_empty() && (folder == args.root || folder.starts_with("${args.root}/") || args.root == "/") { .None } else { .Some(folder) }
+}
+
+/// The folder that was open last and is still there, or nothing.
+priv fn last_folder() -> str needs { std.sys.Env, std.sys.Fs, vault.Files } {
+    let folder = state_folder("") ?? return ""
+    for p in provide { state.Shelf.Disk(folder) } { state.load_vaults() } {
+        if is_folder(p) { return p.clone() }
+    }
+    ""
+}
+
+/// Runs the window on one folder, with what it may write. Returns the next folder, if one was chosen.
+priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } {
+    let a = args.clone()
+    let place = state_folder(args.root)
+    // Without a place for backups, or without a folder of notes, nothing is changed.
+    if place is .None || args.root.is_empty() { a.edit = false }
+    match place {
+        .Some(folder) => provide { state.Shelf.Disk(folder) } {
+            let backup = "$folder/backup/${state.name_for(args.root)}"
+            match look_folder(a) {
+                .Some(looks) => provide { state.LookFile.Disk(looks) } {
+                    if a.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(a) } }
+                    else { provide { save.Notes.ReadOnly } { run_window(a) } }
+                }
+                .None => provide { state.LookFile.None } {
+                    if a.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(a) } }
+                    else { provide { save.Notes.ReadOnly } { run_window(a) } }
+                }
+            }
+        }
+        .None => {
+            provide { state.Shelf.None, state.LookFile.None, save.Notes.ReadOnly } { run_window(a) }
+        }
+    }
 }
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
@@ -618,29 +657,23 @@ pub fn main() -> u8 {
                 return 2
             }
         }
+        if args.version {
+            try { std.sys.Stdio.write_out(std.bytes.of_str("Bloodsidian $VERSION\n"))? } catch { std.sys.IoError { .. } => return 1 }
+            return 0
+        }
         let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
-            args.root = vault.real_path(args.root)
+            if !args.last { args.root = vault.real_path(args.root) }
             if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.shot.is_empty() { take_shot(args) } else {
-                match state_folder(args.root) {
-                    .Some(folder) => provide { state.Shelf.Disk(folder) } {
-                        let backup = "$folder/backup/${state.name_for(args.root)}"
-                        match look_folder(args) {
-                            .Some(looks) => provide { state.LookFile.Disk(looks) } {
-                                if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
-                                else { provide { save.Notes.ReadOnly } { run_window(args) } }
-                            }
-                            .None => provide { state.LookFile.None } {
-                                if args.edit { provide { save.Notes.Disk(args.root, backup) } { run_window(args) } }
-                                else { provide { save.Notes.ReadOnly } { run_window(args) } }
-                            }
-                        }
-                    }
-                    .None => {
-                        // Without a place for backups nothing is changed.
-                        args.edit = false
-                        provide { state.Shelf.None, state.LookFile.None, save.Notes.ReadOnly } { run_window(args) }
-                    }
+                if args.last { args.root = last_folder() }
+                let went = true
+                while true {
+                    let (fine, next) = open_folder(args)
+                    went = fine
+                    if !fine || next.is_empty() { break }
+                    args.root = vault.real_path(next)
+                    args.note = ""
                 }
+                went
             }
         }
         if !ok { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }

@@ -149,6 +149,7 @@ text("In", years, "years")
 | Key | What it does |
 |---|---|
 | `Ctrl+O` | Open a note by part of its name |
+| `Ctrl+Alt+O` | Open another folder of notes |
 | `Alt+Left`, `Alt+Right` | Back and forward |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` | Next tab, previous tab, close tab |
 | `Ctrl+click` | Open a link or note in a new tab |
@@ -169,6 +170,20 @@ text("In", years, "years")
 | `F5` | Show a note step by step; arrow keys go on and back |
 | `Ctrl+Shift+M` | Turn all movement off or on |
 | `Ctrl+Shift+L`, `Ctrl+Alt+Z`, `Ctrl+Alt+0` | List look changes, undo the last look change, restore the default look |
+
+## Install on Linux
+
+There is no release yet; `just package` makes these files in `dist/` from the source:
+
+- **Archive:** unpack it and run `./install.sh`. It installs for you alone, without `sudo`, and adds the app to the menu.
+  `./install.sh --remove` takes it away again and leaves your notes alone.
+- **Flatpak:** `flatpak install --user bloodsidian-VERSION.flatpak`. It runs in a sandbox that sees your home folder and has no internet.
+- **RPM** for Fedora: `sudo dnf install ./bloodsidian-VERSION-1.fc45.x86_64.rpm`.
+
+`sha256sum -c SHA256SUMS` in the folder with the download says whether a file is exactly the released one. An archive that was installed
+brings itself up to date with `bloodsidian-update`, or every week with `bloodsidian-update --weekly`; it checks each download the same way.
+
+From the menu the app opens the folder that was open last, for reading. Choose "Open for writing" in the menu to change notes.
 
 ## Development
 

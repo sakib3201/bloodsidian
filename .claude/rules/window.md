@@ -24,5 +24,7 @@ paths:
 - **Every script:** paint text with `write_line`, never `v.paint_text`, or other scripts show as empty squares. A text box takes `field_font`.
   Whatever may come on screen counts in `State.scripts_on_show`, so that `ready` loads its font.
 - Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.
+- **The folder:** `app/folders.blood` chooses it. The window loop ends when `State.places.next` is set, and `main` opens that folder in a new window, so
+  everything is saved as when closing. With `--last` and nothing to open, the root is empty: no code may read or write then.
 - **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same
   `Msg`. `app/quick_open.blood` is one box for notes, commands and tags; `app/peek.blood` shows the note behind a link and needs `run_peek` in both window loops.

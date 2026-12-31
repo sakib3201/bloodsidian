@@ -55,6 +55,7 @@ priv fn diary(w: Vec<str>, usual: str) -> Diary {
 
 pub fn read_settings(root: str) -> Settings needs { Files } {
     let s = Settings {}
+    if root.is_empty() { return s }
     let place = words(root, "app.json", "", ["attachmentFolderPath"])[0].clone()
     // `./` and what follows it start at the note's folder.
     s.beside = place == "." || place.starts_with("./")

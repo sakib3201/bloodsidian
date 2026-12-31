@@ -75,6 +75,11 @@ try-agent: build
 light-graphics:
     tools/light-wgpu.sh
 
+# Build the archive, the Flatpak and the RPM that people install, and try them. Nothing is sent anywhere
+package:
+    tools/package.sh
+    tools/try-package.sh
+
 # Time scrolling through a 2,000-block note, without a window
 scroll-measure: build _big-note
     ./bin/bloodsidian bin/big --check --size 1920x1080

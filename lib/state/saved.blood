@@ -91,3 +91,29 @@ pub fn save(name: str, s: Saved) -> bool needs { Shelf } {
         true
     } catch { std.sys.IoError { .. } => false }
 }
+
+/// The folders that were open before, newest first.
+@derive(Eq, Show, std.Json)
+struct Vaults { version: u64 = 1, paths: Vec<str> = [] }
+
+const VAULTS_KEPT: u64 = 10
+
+pub fn load_vaults() -> Vec<str> needs { Shelf } {
+    let text = try { Shelf.load("vaults")? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let v = try { std.json.decode<Vaults>(text)? } catch { std.json.Bad { .. } => return [] }
+    if v.version == 1 { v.paths } else { [] }
+}
+
+/// Puts `root` first in the list, and returns the list.
+pub fn remember_vault(root: str) -> Vec<str> needs { Shelf } {
+    let paths = load_vaults()
+    if paths.get_view(0) == .Some(root) { return paths }
+    let out: Vec<str> = [root.clone()]
+    for p in paths { if p != root && out.len() < VAULTS_KEPT { out.push(p.clone()) } }
+    // When it cannot be saved, the folder only has to be chosen again.
+    let _saved = try {
+        Shelf.save("vaults", std.json.encode(Vaults { paths: out.clone() }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    out
+}

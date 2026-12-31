@@ -30,10 +30,12 @@ pub struct Call { id: u64, method: str, params: str }
 /// The app's answer to the call with the same `id`: JSON, or why not.
 pub struct Reply { id: u64, answer: Result<str, Trouble> }
 
-/// Where the socket is, or nothing when the system gives this user no folder of their own for it.
+/// Where the socket is, or nothing when the system gives this user no folder of their own for it. In a Flatpak only the folder with
+/// the app's name is the same for the window and for the program that agents start.
 pub fn place() -> Option<str> needs { std.sys.Env } {
     let folder = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? return .None
-    if folder.starts_with("/") { .Some("$folder/bloodsidian.sock") } else { .None }
+    if !folder.starts_with("/") { return .None }
+    match std.sys.Env.var_non_empty("FLATPAK_ID") { .Some(id) => .Some("$folder/app/$id/bloodsidian.sock"), .None => .Some("$folder/bloodsidian.sock") }
 }
 
 fn write_error(id: str, t: Trouble) -> str {

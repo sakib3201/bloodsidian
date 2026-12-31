@@ -22,7 +22,8 @@ fn State.commands(s: State) -> Vec<Command> {
         Command { name: tr(s.look, "Use the app in Bengali"), keys: "", msg: .Language }
         Command { name: tr(s.look, "Turn movement off or on"), keys: "Ctrl+Shift+M", msg: .Motion }
     ]
-    if !s.in_page { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
+    if !s.in_page { out.push(Command { name: tr(s.look, "Open another folder of notes"), keys: "Ctrl+Alt+O", msg: .Offer { what: .Folders } }) }
+    if !s.in_page && !s.lib.root.is_empty() { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
     if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
     if s.may_edit { out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } }) }
     let here = s.path()

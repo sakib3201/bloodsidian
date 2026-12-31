@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Brings a Bloodsidian that install.sh installed up to date. A download that is not exactly the released one is thrown away.
+#   bloodsidian-update            get the newest version now
+#   bloodsidian-update --check    only say whether there is one
+#   bloodsidian-update --weekly   do it every week by itself (a systemd timer of this user); --never stops that
+set -euo pipefail
+home=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+prefix=$(cd "$home/../.." && pwd)
+from=${BLOODSIDIAN_RELEASES:-https://github.com/sakib3201/bloodsidian/releases/latest/download}
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+stop() { echo "bloodsidian-update: $1" >&2; exit 1; }
+case ${1:-} in
+    --weekly)
+        mkdir -p "$units"
+        printf '[Unit]\nDescription=Bring Bloodsidian up to date\n[Service]\nType=oneshot\nExecStart="%s"\n' "$prefix/bin/bloodsidian-update" > "$units/bloodsidian-update.service"
+        printf '[Unit]\nDescription=Bring Bloodsidian up to date every week\n[Timer]\nOnCalendar=weekly\nPersistent=true\nRandomizedDelaySec=1h\n[Install]\nWantedBy=timers.target\n' > "$units/bloodsidian-update.timer"
+        systemctl --user daemon-reload && systemctl --user enable --now bloodsidian-update.timer
+        exit ;;
+    --never)
+        systemctl --user disable --now bloodsidian-update.timer 2>/dev/null || true
+        rm -f "$units/bloodsidian-update.service" "$units/bloodsidian-update.timer"
+        exit ;;
+    --check | "") ;;
+    *) stop "unknown option $1" ;;
+esac
+case $home in "$HOME"/*) ;; *) stop "this Bloodsidian belongs to the system. Its package brings updates" ;; esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+get() { curl -fsSL --proto '=https,file' --max-time 300 -o "$tmp/$1" "$from/$1"; }
+get SHA256SUMS || stop "no release could be reached"
+# With a key in the installed program, only sums that the key signed count.
+if [ -f "$home/release-key.asc" ]; then
+    get SHA256SUMS.asc || stop "this release is not signed"
+    mkdir -m 700 "$tmp/keys"
+    gpg --homedir "$tmp/keys" --quiet --import "$home/release-key.asc" 2>/dev/null
+    gpg --homedir "$tmp/keys" --quiet --verify "$tmp/SHA256SUMS.asc" "$tmp/SHA256SUMS" 2>/dev/null || stop "the signature is wrong, so nothing was changed"
+fi
+file=$(grep -oE 'bloodsidian-[0-9]+\.[0-9]+\.[0-9]+-linux-x86_64\.tar\.gz$' "$tmp/SHA256SUMS" | head -n 1) || stop "this release has no archive"
+new=${file#bloodsidian-}; new=${new%-linux-x86_64.tar.gz}
+old=$("$home/bin/bloodsidian" --version | awk '{print $2}')
+if [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n 1)" = "$old" ]; then echo "Bloodsidian $old is the newest."; exit 0; fi
+if [ "${1:-}" = --check ]; then echo "Bloodsidian $new is there; this one is $old."; exit 0; fi
+get "$file" || stop "the download failed"
+(cd "$tmp" && grep -E "  $file\$" SHA256SUMS | sha256sum -c --quiet --strict) || stop "the download is damaged or was changed, so nothing was installed"
+mkdir "$tmp/new"
+tar -xzf "$tmp/$file" -C "$tmp/new" --strip-components=1 --no-same-owner
+PREFIX=$prefix "$tmp/new/install.sh"
