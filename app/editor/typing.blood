@@ -154,7 +154,7 @@ fn op_for(key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
 
 fn State.add_op(mut s: State, op: Op) {
     let path = s.path()
-    if s.may_edit && !path.is_empty() { s.ops.push(Wish { right: s.right, path, op: op.clone() }) }
+    if s.may_edit && !path.is_empty() && !is_base(path) { s.ops.push(Wish { right: s.right, path, op: op.clone() }) }
 }
 
 fn State.draft_at(s: State, path: str) -> Option<u64> { s.drafts.find_index() { d => d.path == path } }

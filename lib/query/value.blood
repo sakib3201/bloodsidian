@@ -1,0 +1,290 @@
+/// The values that questions work with, how they are compared, and how they are written.
+namespace query
+
+/// Why a question has no answer. `line` counts from 1 in the block, and 0 means all of it.
+@derive(Eq, Show)
+pub struct Oops { line: u64 = 0, why: str }
+
+pub fn Oops.text(o: Oops) -> str { if o.line == 0 { o.why.clone() } else { "Line ${o.line}: ${o.why}" } }
+
+@derive(Eq, Show)
+pub enum Val {
+    Null
+    Yes { on: bool }
+    Num { n: f64 }
+    Text { text: str }
+    /// Seconds since 1970 on the clock in the room. Without `timed` it is a whole day.
+    Day { at: i64, timed: bool }
+    Span { months: i64, seconds: i64 }
+    Link { to: str, label: str }
+    List { items: Vec<Val> }
+    Row { fields: Vec<Field> }
+    /// A note with its properties, and the same as a file. `at` is its place in the vault.
+    Page { at: u64 }
+    File { at: u64 }
+    /// A task or list item of the note at `at`.
+    Item { at: u64, item: u64 }
+}
+
+@derive(Eq, Show)
+pub struct Field { name: str, val: Val }
+
+const MOST_TEXT: u64 = 20000
+
+fn text(t: str) -> Val { .Text { text: t.clone() } }
+fn number(n: f64) -> Val { .Num { n } }
+fn yes(on: bool) -> Val { .Yes { on } }
+fn list(items: Vec<Val>) -> Val { .List { items: items.clone() } }
+
+/// A number as people write it: 9 and not 9.0.
+pub fn number_text(n: f64) -> str {
+    if n != n { return "" }
+    if n == n.floor() && n < 1.0e15 && n > -1.0e15 { return "${n.to_i64()}" }
+    let out = std.text.fmt_f64_fixed(n, 6)
+    while out.ends_with("0") { out = out[0..out.len() - 1].clone() }
+    if out.ends_with(".") { out[0..out.len() - 1].clone() } else { out }
+}
+
+fn read_number(t: str) -> Option<f64> {
+    let s = t.trim()
+    if s.is_empty() { return .None }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(std.text.is_ascii_digit(c) || c == '.' || c == '-' && i == 0) { return .None }
+    }
+    if !std.text.is_ascii_digit(s.byte(s.len() - 1)) { return .None }
+    try { .Some(std.num.parse_f64(s)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// A day such as `2027-01-31`, also with a time such as `T14:30` behind it.
+fn read_day(t: str) -> Option<Val> {
+    let s = t.trim()
+    if s.len() < 10 || !s.is_char_boundary(10) { return .None }
+    let day = note.day_of(s[0..10].clone())?
+    if s.len() == 10 { return .Some(.Day { at: day * 86400, timed: false }) }
+    if s.len() < 16 || (s.byte(10) != 'T' && s.byte(10) != ' ') || s.byte(13) != ':' { return .None }
+    let parts: Vec<i64> = [0, 0, 0]
+    for k in 0u64..3 {
+        let i = 11 + 3 * k
+        if i + 2 > s.len() { break }
+        if !std.text.is_ascii_digit(s.byte(i)) || !std.text.is_ascii_digit(s.byte(i + 1)) { return .None }
+        parts[k] = (s.byte(i) - '0').to_i64() * 10 + (s.byte(i + 1) - '0').to_i64()
+    }
+    if parts[0] > 23 || parts[1] > 59 || parts[2] > 59 { return .None }
+    .Some(.Day { at: day * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2], timed: true })
+}
+
+/// A text such as `3 days, 2 h`. In Bases a capital `M` stands for months.
+fn read_span(t: str) -> Option<Val> {
+    let (months, seconds) = (0i64, 0i64)
+    let i: u64 = 0
+    let any = false
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == ' ' || c == ',' { i += 1; continue }
+        let from = i
+        if c == '-' { i += 1 }
+        while i < t.len() && (std.text.is_ascii_digit(t.byte(i)) || t.byte(i) == '.') { i += 1 }
+        let n = read_number(t[from..i].clone())?
+        while i < t.len() && t.byte(i) == ' ' { i += 1 }
+        let word = i
+        while i < t.len() && t.byte(i) | 32 >= 'a' && t.byte(i) | 32 <= 'z' { i += 1 }
+        let unit = t[word..i].clone()
+        let by: f64 = match if unit == "M" { "month" } else { std.text.lower(unit) } {
+            "y" | "yr" | "yrs" | "year" | "years" => { months += (n * 12.0).to_i64(); 0.0 }
+            "mo" | "month" | "months" => { months += n.to_i64(); 0.0 }
+            "w" | "wk" | "wks" | "week" | "weeks" => 604800.0
+            "d" | "day" | "days" => 86400.0
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0
+            _ => return .None
+        }
+        seconds += (n * by).to_i64()
+        any = true
+    }
+    if any { .Some(.Span { months, seconds }) } else { .None }
+}
+
+/// A link such as `[[Note|words]]`.
+fn read_link(t: str) -> Option<Val> {
+    let s = t.trim()
+    let from: u64 = if s.starts_with("![[") { 3 } else if s.starts_with("[[") { 2 } else { return .None }
+    if !s.ends_with("]]") || s.len() < from + 3 { return .None }
+    let inside = s[from..s.len() - 2].clone()
+    if inside.contains("]]") { return .None }
+    let cut = inside.find("|") ?? inside.len()
+    .Some(.Link { to: inside[0..cut].trim(), label: if cut < inside.len() { inside[cut + 1..].trim() } else { "" } })
+}
+
+/// What a word in a property or a field means.
+pub fn read_value(t: str) -> Val {
+    let s = t.trim()
+    if s.is_empty() { return .Null }
+    if s == "true" || s == "false" { return yes(s == "true") }
+    if read_number(s) is .Some(n) { return number(n) }
+    if read_day(s) is .Some(d) { return d }
+    if read_link(s) is .Some(l) { return l }
+    // Several links in one field are a list.
+    if s.starts_with("[[") && s.contains("]],") {
+        let all: Vec<Val> = []
+        for part in s.split(",") { if read_link(part) is .Some(l) { all.push(l) } }
+        if all.len() == s.split(",").len() { return .List { items: move all } }
+    }
+    text(s)
+}
+
+fn Val.is_true(v: Val) -> bool {
+    match v {
+        .Null => false
+        .Yes { on } => on
+        .Num { n } => n != 0.0
+        .Text { text: t } => !t.is_empty()
+        .List { items } => !items.is_empty()
+        .Span { months, seconds } => months != 0 || seconds != 0
+        _ => true
+    }
+}
+
+fn Val.is_empty(v: Val) -> bool {
+    match v {
+        .Null => true
+        .Text { text: t } => t.trim_view().is_empty()
+        .List { items } => items.is_empty()
+        .Row { fields } => fields.is_empty()
+        _ => false
+    }
+}
+
+fn Val.kind(v: Val) -> str {
+    match v {
+        .Null => "null"
+        .Yes { .. } => "boolean"
+        .Num { .. } => "number"
+        .Text { .. } => "string"
+        .Day { .. } => "date"
+        .Span { .. } => "duration"
+        .Link { .. } => "link"
+        .List { .. } => "array"
+        .Row { .. } | .Page { .. } | .Item { .. } => "object"
+        .File { .. } => "file"
+    }
+}
+
+priv fn rank(v: Val) -> u64 {
+    match v { .Null => 0, .Yes { .. } => 1, .Num { .. } => 2, .Text { .. } => 3, .Link { .. } => 3, .Day { .. } => 4, .Span { .. } => 5, .List { .. } => 6, .Row { .. } => 7, .Page { .. } => 8, .File { .. } => 8, .Item { .. } => 9 }
+}
+
+/// A span in seconds. A month counts thirty days here.
+fn span_seconds(months: i64, seconds: i64) -> i64 { months * 2592000 + seconds }
+
+/// Letters as they are ordered: large and small ones together, and digits as numbers.
+priv fn cmp_text(a: str, b: str) -> std.Ordering {
+    let (x, y) = (index.fold(a, .Accents), index.fold(b, .Accents))
+    let (i, j) = (0u64, 0u64)
+    while i < x.len() && j < y.len() {
+        if std.text.is_ascii_digit(x.byte(i)) && std.text.is_ascii_digit(y.byte(j)) {
+            while i < x.len() && x.byte(i) == '0' { i += 1 }
+            while j < y.len() && y.byte(j) == '0' { j += 1 }
+            let (p, q) = (i, j)
+            while p < x.len() && std.text.is_ascii_digit(x.byte(p)) { p += 1 }
+            while q < y.len() && std.text.is_ascii_digit(y.byte(q)) { q += 1 }
+            if p - i != q - j { return std.Ord.cmp(p - i, q - j) }
+            while i < p {
+                if x.byte(i) != y.byte(j) { return std.Ord.cmp(x.byte(i), y.byte(j)) }
+                i += 1
+                j += 1
+            }
+            continue
+        }
+        if x.byte(i) != y.byte(j) { return std.Ord.cmp(x.byte(i), y.byte(j)) }
+        i += 1
+        j += 1
+    }
+    let rest = std.Ord.cmp(x.len() - i, y.len() - j)
+    if rest is .Equal { std.Ord.cmp(a, b) } else { rest }
+}
+
+/// How a link is called where it is shown.
+fn link_label(to: str, label: str) -> str {
+    if !label.is_empty() { return label.clone() }
+    let cut = to.find("#") ?? to.len()
+    let name = std.path.file_name(to[0..cut].clone()) ?? to.clone()
+    let bare = name.strip_suffix(".md") ?? name.clone()
+    if cut < to.len() { "$bare › ${to[cut + 1..]}" } else { bare }
+}
+
+/// The order of two values. Those of different kinds are ordered by kind, and what is empty comes first.
+fn compare(a: Val, b: Val) -> std.Ordering {
+    match (a, b) {
+        (.Num { n: x }, .Num { n: y }) => if x < y { .Less } else if x > y { .Greater } else { .Equal }
+        (.Day { at: x, .. }, .Day { at: y, .. }) => std.Ord.cmp(x, y)
+        (.Span { months: m, seconds: x }, .Span { months: k, seconds: y }) => std.Ord.cmp(span_seconds(m, x), span_seconds(k, y))
+        (.Yes { on: x }, .Yes { on: y }) => std.Ord.cmp(if x { 1u64 } else { 0 }, if y { 1u64 } else { 0 })
+        (.List { items: x }, .List { items: y }) => {
+            for i in 0..std.num.min(x.len(), y.len()) {
+                let c = compare(x[i], y[i])
+                if !(c is .Equal) { return c }
+            }
+            std.Ord.cmp(x.len(), y.len())
+        }
+        (.Page { at: x }, .Page { at: y }) | (.File { at: x }, .File { at: y }) => std.Ord.cmp(x, y)
+        (.Item { at: x, item: i }, .Item { at: y, item: k }) => if x != y { std.Ord.cmp(x, y) } else { std.Ord.cmp(i, k) }
+        // A text that names a day is compared as one.
+        (.Day { at: x, .. }, .Text { text: t }) => if read_day(t) is .Some(.Day { at: y, .. }) { std.Ord.cmp(x, y) } else { .Greater }
+        (.Text { text: t }, .Day { at: y, .. }) => if read_day(t) is .Some(.Day { at: x, .. }) { std.Ord.cmp(x, y) } else { .Less }
+        _ => if rank(a) != rank(b) { std.Ord.cmp(rank(a), rank(b)) } else { cmp_text(a.word(), b.word()) }
+    }
+}
+
+fn day_words(at: i64, timed: bool) -> str { note.date_text(std.num.max(at, 0), if timed { "YYYY-MM-DD HH:mm" } else { "YYYY-MM-DD" }) }
+
+fn span_words(months: i64, seconds: i64) -> str {
+    let out: Vec<str> = []
+    let minus = months < 0 || seconds < 0
+    let (m, s) = (if months < 0 { -months } else { months }, if seconds < 0 { -seconds } else { seconds })
+    let parts: [(i64, str); 6] = [(m / 12, "year"), (m % 12, "month"), (s / 86400, "day"), (s / 3600 % 24, "hour"), (s / 60 % 60, "minute"), (s % 60, "second")]
+    for (n, word) in parts { if n > 0 { out.push(if n == 1 { "1 $word" } else { "$n ${word}s" }) } }
+    if out.is_empty() { return "0 days" }
+    if minus { "-${std.text.join(out, ", ")}" } else { std.text.join(out, ", ") }
+}
+
+/// The value as plain words, for joining and comparing.
+fn Val.word(v: Val) -> str {
+    match v {
+        .Null => ""
+        .Yes { on } => if on { "true" } else { "false" }
+        .Num { n } => number_text(n)
+        .Text { text: t } => t.clone()
+        .Day { at, timed } => day_words(at, timed)
+        .Span { months, seconds } => span_words(months, seconds)
+        .Link { to, label } => link_label(to, label)
+        .List { items } => std.text.join([i.word() for i in items], ", ")
+        .Row { fields } => std.text.join(["${f.name}: ${f.val.word()}" for f in fields], ", ")
+        .Page { .. } | .File { .. } | .Item { .. } => ""
+    }
+}
+
+fn is_address(t: str) -> bool { t.starts_with("https://") || t.starts_with("http://") }
+
+/// The value as Markdown on one line. In a table a `|` needs a sign before it.
+fn Val.mark(v: Val, in_table: bool) -> str {
+    let out = match v {
+        .Link { to, label } => {
+            if is_address(to) { "[${link_label(to, label).replace("[", "(").replace("]", ")")}](<$to>)" } else {
+                let name = link_label(to, label).replace("[", "(").replace("]", ")").replace("|", "/")
+                "[[$to|$name]]"
+            }
+        }
+        .List { items } => std.text.join([i.mark(false) for i in items], ", ")
+        .Row { fields } => std.text.join(["${f.name}: ${f.val.mark(false)}" for f in fields], ", ")
+        _ => v.word()
+    }
+    if out.len() > MOST_TEXT {
+        let end = MOST_TEXT
+        while !out.is_char_boundary(end) { end -= 1 }
+        out = "${out[0..end]}…"
+    }
+    out = out.replace("\r", "").replace("\n", " ")
+    if in_table { out.replace("|", "\\|") } else { out }
+}

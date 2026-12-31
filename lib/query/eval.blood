@@ -1,0 +1,281 @@
+/// Works out expressions for one row.
+namespace query
+
+/// What an expression sees: the row it is asked about, and names with a value of their own, the last ones first.
+struct Scope { row: Val, own: Vec<Field> = [], deep: u64 = 0 }
+
+/// How many steps one question may take, so that no question can stop the window for long.
+const MOST_STEPS: u64 = 20_000_000
+
+struct Meter { steps: u64 = 0, patterns: std.Map<str, regex.Matcher> = std.Map.new() }
+
+fn Scope.with(s: Scope, name: str, val: Val) -> Scope {
+    let out = Scope { row: s.row.clone(), own: s.own.clone(), deep: s.deep }
+    out.own.push(Field { name: name.clone(), val: val.clone() })
+    out
+}
+
+/// The value of `name` in the row itself.
+fn World.row_field(w: World, row: Val, name: str, dql: bool) -> Val {
+    match row {
+        .Page { at } => if name == "file" { .File { at } } else { find_field(w.pages[at].fields, name) }
+        .File { at } => {
+            let v = w.file_field(at, name, dql)
+            if v is .Null && !dql { find_field(w.pages[at].fields, name) } else { v }
+        }
+        .Item { at, item } => w.item_field(at, item, name)
+        .Row { fields } => find_field(fields, name)
+        _ => .Null
+    }
+}
+
+fn World.name(w: World, e: Expr, s: Scope, name: str) -> Val {
+    for i in 0..s.own.len() { let f = s.own.get_view(s.own.len() - 1 - i) ?? break; if f.name == name { return f.val.clone() } }
+    if name == "this" { return if e.dql { .Page { at: w.here } } else { .File { at: w.here } } }
+    if e.dql {
+        if name == "row" { return s.row.clone() }
+        return w.row_field(s.row, name, true)
+    }
+    if name == "note" { return s.row.clone() }
+    if name == "file" { return if s.row is .Page { at } { .File { at } } else { .Null } }
+    w.row_field(s.row, name, false)
+}
+
+/// `of.name`. On a list, Dataview asks each of its items.
+fn World.get(w: World, of: Val, name: str, dql: bool) -> Val {
+    match of {
+        .List { items } => {
+            if !dql { return if name == "length" { number(items.len().to_f64()) } else { .Null } }
+            let out: Vec<Val> = []
+            for i in items {
+                match w.get(i, name, dql) { .List { items: more } => { for x in more { out.push(x.clone()) } }, .Null => (), v => out.push(v.clone()) }
+            }
+            .List { items: move out }
+        }
+        .Link { to, .. } => match w.page_at(to, w.here) { .Some(at) => if name == "file" { .File { at } } else { w.row_field(.Page { at }, name, dql) }, .None => .Null }
+        .Text { text: t } => if name == "length" { number(count_letters(t).to_f64()) } else { .Null }
+        .Day { at, .. } => {
+            let part = match name { "year" => "YYYY", "month" => "M", "day" => "D", "hour" => "H", "minute" => "m", "second" => "s", "weekday" => "E", "week" | "weekyear" => "W", _ => "" }
+            if part.is_empty() { .Null } else { read_value(note.date_text(std.num.max(at, 0), part)) }
+        }
+        .Span { months, seconds } => {
+            let all = span_seconds(months, seconds)
+            match name { "years" | "year" => number((all / 31536000).to_f64()), "months" | "month" => number((all / 2592000).to_f64()), "weeks" | "week" => number((all / 604800).to_f64()), "days" | "day" => number((all / 86400).to_f64()), "hours" | "hour" => number((all / 3600).to_f64()), "minutes" | "minute" => number((all / 60).to_f64()), "seconds" | "second" => number(all.to_f64()), _ => .Null }
+        }
+        .Null => .Null
+        _ => w.row_field(of, name, dql)
+    }
+}
+
+fn is_null(v: Val) -> bool { v is .Null }
+
+/// Says so when a file is asked for something that nobody knows here, in place of a wrong answer.
+fn known_field(name: str) fails { Oops } {
+    // On Linux a saved note is a new file, so its date of birth would be that of the last change.
+    if name == "ctime" || name == "cday" { fail oops("Bloodsidian does not know when a note was made. Use file.mtime, or a property with the date.") }
+    if name == "embeds" { fail oops("Bloodsidian does not know file.embeds yet. Use file.links.") }
+}
+
+fn add_span(at: i64, timed: bool, months: i64, seconds: i64, sign: i64) -> Val {
+    let day = if months == 0 { at / 86400 } else { note.months_later(at / 86400, sign * months) }
+    .Day { at: day * 86400 + at % 86400 + sign * seconds, timed: timed || seconds % 86400 != 0 }
+}
+
+fn apply_op(op: Op, a: Val, b: Val, dql: bool) -> Val fails { Oops } {
+    match op {
+        .Same => return yes(same(a, b))
+        .Other => return yes(!same(a, b))
+        .Less | .More | .AtMost | .AtLeast => {
+            // In Bases nothing is larger or smaller than what is not there.
+            if !dql && (is_null(a) || is_null(b)) { return yes(false) }
+            let c = compare(a, b)
+            return yes(match op { .Less => c is .Less, .More => c is .Greater, .AtMost => !(c is .Greater), _ => !(c is .Less) })
+        }
+        _ => ()
+    }
+    match (op, a, b) {
+        (.Plus, .Num { n: x }, .Num { n: y }) => return number(x + y)
+        (.Minus, .Num { n: x }, .Num { n: y }) => return number(x - y)
+        (.Times, .Num { n: x }, .Num { n: y }) => return number(x * y)
+        (.Over, .Num { n: x }, .Num { n: y }) => return if y == 0.0 { .Null } else { number(x / y) }
+        (.Rest, .Num { n: x }, .Num { n: y }) => return if y == 0.0 { .Null } else { number(x - y * (x / y).trunc()) }
+        (.Plus, .Day { at, timed }, .Span { months, seconds }) | (.Plus, .Span { months, seconds }, .Day { at, timed }) => return add_span(at, timed, months, seconds, 1)
+        (.Minus, .Day { at, timed }, .Span { months, seconds }) => return add_span(at, timed, months, seconds, -1)
+        (.Minus, .Day { at: x, .. }, .Day { at: y, .. }) => return .Span { months: 0, seconds: x - y }
+        (.Plus, .Span { months: m, seconds: x }, .Span { months: k, seconds: y }) => return .Span { months: m + k, seconds: x + y }
+        (.Minus, .Span { months: m, seconds: x }, .Span { months: k, seconds: y }) => return .Span { months: m - k, seconds: x - y }
+        (.Times, .Span { months, seconds }, .Num { n }) => return .Span { months: (months.to_f64() * n).to_i64(), seconds: (seconds.to_f64() * n).to_i64() }
+        (.Over, .Span { months, seconds }, .Num { n }) => return if n == 0.0 { .Null } else { .Span { months: 0, seconds: (span_seconds(months, seconds).to_f64() / n).to_i64() } }
+        (.Plus, .List { items: x }, .List { items: y }) => {
+            let out = x.clone()
+            for v in y { out.push(v.clone()) }
+            return .List { items: move out }
+        }
+        (.Times, .Text { text: t }, .Num { n }) => return text(repeated(t, n))
+        // Bases writes a span as a text.
+        (.Plus | .Minus, .Day { at, timed }, .Text { text: t }) => if !dql && read_span(t) is .Some(.Span { months, seconds }) { return add_span(at, timed, months, seconds, if op is .Plus { 1 } else { -1 }) }
+        _ => ()
+    }
+    if op is .Plus && (a is .Text { .. } || b is .Text { .. }) { return text("${a.word()}${b.word()}") }
+    if is_null(a) || is_null(b) { return .Null }
+    if op is .Plus { return text("${a.word()}${b.word()}") }
+    if !dql { return .Null }
+    fail oops("A ${a.kind()} and a ${b.kind()} cannot be put together with this sign.")
+}
+
+fn repeated(t: str, n: f64) -> str {
+    let out = ""
+    let k: f64 = 0.0
+    while k < n && out.len() + t.len() <= MOST_TEXT { out.push(t); k += 1.0 }
+    out
+}
+
+/// Whether two values mean the same. Links are the same when they lead to the same note.
+fn same(a: Val, b: Val) -> bool {
+    match (a, b) {
+        (.Link { to: x, .. }, .Link { to: y, .. }) => link_name(x) == link_name(y)
+        (.Null, .Null) => true
+        (.Null, _) | (_, .Null) => false
+        (.Num { n: x }, .Text { text: t }) | (.Text { text: t }, .Num { n: x }) => read_number(t) is .Some(y) && x == y
+        (.Text { text: x }, .Text { text: y }) => x == y
+        (.List { items: x }, .List { items: y }) => {
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !same(x[i], y[i]) { return false } }
+            true
+        }
+        _ => rank_same(a, b) && compare(a, b) is .Equal
+    }
+}
+
+priv fn rank_same(a: Val, b: Val) -> bool { a.kind() == b.kind() || (a is .Day { .. } && b is .Text { .. }) || (a is .Text { .. } && b is .Day { .. }) }
+
+priv fn link_name(to: str) -> str { std.text.lower(to.strip_suffix(".md") ?? to) }
+
+/// The value of the node at `i`.
+fn World.eval(w: World, e: Expr, i: u64, s: Scope, mut m: Meter) -> Val fails { Oops } {
+    m.steps += 1
+    if m.steps > MOST_STEPS { fail oops("This question takes too long. Narrow it down with FROM or a filter.") }
+    match e.nodes[i] {
+        .Lit { val } => match val {
+            // A link in a question means the note it leads to from here.
+            .Link { to, label } if !is_address(to) => match w.page_at(to, w.here) { .Some(at) => .Link { to: w.pages[at].path.clone(), label: label.clone() }, .None => val.clone() }
+            _ => val.clone()
+        }
+        .Name { name } => w.name(e, s, name)
+        .Get { of, name } => {
+            // A formula of a base.
+            if !e.dql && e.nodes[of] is .Name { name: n } && n == "formula" { return w.formula(s, name, mut m)? }
+            let v = w.eval(e, of, s, mut m)?
+            if v is .File { .. } { known_field(name)? }
+            w.get(v, name, e.dql)
+        }
+        .At { of, place } => {
+            let key = w.eval(e, place, s, mut m)?
+            if !e.dql && e.nodes[of] is .Name { name: n } && n == "formula" { return w.formula(s, key.word(), mut m)? }
+            let v = w.eval(e, of, s, mut m)?
+            match (v, key) {
+                (.List { items }, .Num { n }) => { let k = if n < 0.0 { n + items.len().to_f64() } else { n }; if k < 0.0 { .Null } else { items.get_cloned(k.to_u64()) ?? .Null } }
+                (.Text { text: t }, .Num { n }) => if n < 0.0 { .Null } else { text(letters(t, n.to_u64(), n.to_u64() + 1)) }
+                (_, .Text { text: t }) => w.get(v, t, e.dql)
+                _ => .Null
+            }
+        }
+        .Not { of } => yes(!w.eval(e, of, s, mut m)?.is_true())
+        .Neg { of } => match w.eval(e, of, s, mut m)? { .Num { n } => number(0.0 - n), .Span { months, seconds } => .Span { months: -months, seconds: -seconds }, _ => .Null }
+        .Two { op, a, b } => {
+            let x = w.eval(e, a, s, mut m)?
+            if op is .Or { return if x.is_true() { if e.dql { yes(true) } else { x } } else { let y = w.eval(e, b, s, mut m)?; if e.dql { yes(y.is_true()) } else { y } } }
+            if op is .And { return if !x.is_true() { yes(false) } else { let y = w.eval(e, b, s, mut m)?; if e.dql { yes(y.is_true()) } else { y } } }
+            let y = w.eval(e, b, s, mut m)?
+            // A note and a link to it are the same in Bases.
+            if (op is .Same | .Other) && !e.dql { return yes(same(w.as_link(x), w.as_link(y)) == (op is .Same)) }
+            apply_op(op, x, y, e.dql)?
+        }
+        .Items { items } => .List { items: w.all(e, items, s, mut m)? }
+        .Object { names, values } => {
+            let all = w.all(e, values, s, mut m)?
+            .Row { fields: [Field { name: names[k].clone(), val: all[k].clone() } for k in 0..names.len()] }
+        }
+        .Lambda { .. } => fail oops("A function such as (x) => … can only stand inside map, filter and the like.")
+        .Pattern { text: t, .. } => text(t)
+        .Call { name, args } => if e.dql { w.call_dql(e, name, args, s, mut m)? } else { w.call_base(e, name, args, s, mut m)? }
+        .Method { of, name, args } => w.method(e, of, name, args, s, mut m)?
+    }
+}
+
+fn World.all(w: World, e: Expr, items: Vec<u64>, s: Scope, mut m: Meter) -> Vec<Val> fails { Oops } {
+    let out: Vec<Val> = []
+    for i in items { out.push(w.eval(e, i, s, mut m)?) }
+    out
+}
+
+fn World.as_link(w: World, v: Val) -> Val {
+    match v {
+        .File { at } | .Page { at } => w.link_to(at)
+        .Link { to, .. } => match w.page_at(to, w.here) { .Some(at) => w.link_to(at), .None => v.clone() }
+        _ => v.clone()
+    }
+}
+
+fn World.formula(w: World, s: Scope, name: str, mut m: Meter) -> Val fails { Oops } {
+    if s.deep > 20 { fail oops("The formula “$name” asks for itself.") }
+    for (n, e) in w.formulas {
+        if n != name { continue }
+        let inner = Scope { row: s.row.clone(), deep: s.deep + 1 }
+        return w.eval(e, e.root, inner, mut m)?
+    }
+    fail oops("There is no formula called “$name”.")
+}
+
+/// The letters from place `from` up to `to`.
+fn letters(t: str, from: u64, to: u64) -> str {
+    let (n, a, b) = (0u64, t.len(), t.len())
+    for i in 0..t.len() {
+        if !t.is_char_boundary(i) { continue }
+        if n == from { a = i }
+        if n == to { b = i; break }
+        n += 1
+    }
+    if a >= b { "" } else { t[a..b].clone() }
+}
+
+/// Makes a pattern of regular expressions ready, once for each question.
+priv fn Meter.pattern(mut m: Meter, pattern: str, flags: str) -> str fails { Oops } {
+    let key = if flags.contains("i") { "(?i)$pattern" } else { pattern.clone() }
+    if !m.patterns.contains(key) {
+        let r = try { regex.Matcher.compile(key, regex.CompileOptions {})? } catch { _ => fail oops("The pattern “$pattern” cannot be read.") }
+        m.patterns.insert(key.clone(), move r)
+    }
+    key
+}
+
+/// Whether a pattern is found in the text. `whole` wants all of the text to fit.
+fn Meter.fits(mut m: Meter, t: str, pattern: str, flags: str, whole: bool) -> bool fails { Oops } {
+    let key = m.pattern(pattern, flags)?
+    let r = m.patterns.get_view(key) ?? return false
+    if whole { r.matches(t) } else { r.captures(t) is .Some(_) }
+}
+
+/// Replaces what a pattern finds. `$1` in `with` is its first group.
+fn Meter.swap(mut m: Meter, t: str, pattern: str, flags: str, with: str, all: bool) -> str fails { Oops } {
+    let key = m.pattern(pattern, flags)?
+    let r = m.patterns.get_view(key) ?? return t.clone()
+    let out: Vec<u8> = []
+    let bytes = std.bytes.of_str(t)
+    let at: u64 = 0
+    for c in r.captures_all(t) {
+        let span = c.get(0) ?? break
+        for k in at..span.lo { out.push(bytes[k]) }
+        for b in regex.expand_template(with, bytes.view_of(), c).view_of() { out.push(b) }
+        at = span.hi
+        if !all { break }
+    }
+    for k in at..bytes.len() { out.push(bytes[k]) }
+    try { std.text.from_utf8(out)? } catch { std.Malformed { .. } => t.clone() }
+}
+
+fn count_letters(t: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..t.len() { if t.is_char_boundary(i) { n += 1 } }
+    n
+}

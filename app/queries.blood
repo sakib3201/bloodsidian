@@ -1,0 +1,164 @@
+/// Shows the answers of Dataview blocks and Obsidian's Bases in place of the questions. `lib/query` works them out from all notes; the file is
+/// never changed. The page keeps an old answer until the new one is there.
+namespace bloodsidian
+
+@derive(Copy, Eq, Show)
+pub enum AskKind { Dataview, Base }
+
+/// `from` is the note that asks. `only` names one view of a base, and `file` is the base it is in, if that is a file.
+@derive(Eq, Show)
+pub struct Asking { kind: AskKind, from: str, only: str, text: str, file: str = "" }
+
+/// An answer as blocks. The title says how much was found.
+pub struct Answered { ask: Asking, title: str, note: note.Note }
+
+/// What was read for questions so far. `revs` says for each file of `world` which state of the note is in it, and `todo` has the files that
+/// changed since, each with its place in `State.books`. `rev` is the state of the books that `todo` was made from.
+pub struct Asked {
+    world: query.World = query.World.none()
+    paths: Vec<str> = []
+    revs: Vec<u64> = []
+    rev: u64 = 0
+    todo: Vec<(u64, u64)> = []
+    /// Notes that were read before files came or went.
+    kept: std.Map<str, (u64, query.PageData)> = std.Map.new()
+    /// The answers belong to this day and to notes that did not change since.
+    today: i64 = 0
+    fresh: bool = false
+}
+
+/// Reading notes for questions may take this much of a frame.
+const ASK_AT_ONCE_NS: u64 = 8_000_000
+
+pub fn is_base(path: str) -> bool { std.text.lower(path).ends_with(".base") }
+
+fn Asking.key(q: Asking) -> str { "${q.from}\n${if q.kind == .Base { "base" } else { "dataview" }}\n${q.only}\n${q.file}\n${q.text}" }
+
+/// The question that a block of code asks.
+fn question_in(b: note.Block, from: str) -> Option<Asking> {
+    if !(b.kind is .Code) { return .None }
+    let kind: AskKind = match b.info { "dataview" => .Dataview, "base" => .Base, _ => return .None }
+    .Some(Asking { kind, from: from.clone(), only: "", text: b.text.plain.clone(), file: if is_base(from) { from.clone() } else { "" } })
+}
+
+/// A base that is opened by itself: a page with one block.
+fn base_note(src: str, only: str) -> note.Note { note.Note { blocks: [note.Block { kind: .Code, start: 0, end: 0, info: "base", text: note.Text { plain: src.clone() }, cells: [note.Text { plain: only.clone() }] }] } }
+
+/// Puts the answer in place of `host`. False when there is none yet.
+fn Page.put_answer(mut page: Page, host: note.Block, q: Asking, lib: Library) -> bool {
+    page.asks.push(q.clone())
+    let a = lib.answers.get_view(q.key()) ?? return false
+    let group = page.note.groups.len()
+    page.note.groups.push(note.Group { kind: .Embed, parent: host.group, depth: host.depth })
+    page.sources.push(Source { group, path: q.from.clone() })
+    let first_group = page.note.groups.len()
+    for g in a.note.groups {
+        let parent = match g.parent { .Some(p) => p + first_group, .None => group }
+        page.note.groups.push(note.Group { kind: g.kind.clone(), parent: .Some(parent), depth: g.depth + host.depth })
+    }
+    let link: Vec<note.Inline> = if q.file.is_empty() || q.file == q.from { [] } else { [note.Inline { start: 0, end: a.title.len(), link: .Note { target: q.file.clone() } }] }
+    page.note.blocks.push(note.Block {
+        kind: .Title, start: host.start, end: host.end, text: note.Text { plain: a.title.clone(), marks: link }
+        marker: host.marker, depth: host.depth, quote: host.quote + 1, group: .Some(group), id: host.id.clone()
+    })
+    for inner in a.note.blocks {
+        let b = moved(inner, host, first_group, group)
+        check_links(mut b.text, q.from, lib)
+        for c in mut b.cells { check_links(mut c, q.from, lib) }
+        page.note.blocks.push(move b)
+    }
+    true
+}
+
+/// Brings what questions know up to the state of the books, a little in each frame. True when there is more to do.
+priv fn State.learn(mut s: State) -> bool needs { vault.Files } {
+    if s.asked.rev != s.books.rev || s.asked.paths.len() == 0 {
+        s.asked.rev = s.books.rev
+        s.asked.fresh = false
+        if s.asked.paths != s.lib.index.paths {
+            // Links may lead elsewhere now, so they are all looked up again.
+            for i in 0..s.asked.revs.len() { if s.asked.revs[i] != 0 { s.asked.kept.insert(s.asked.paths[i].clone(), (s.asked.revs[i], s.asked.world.page(i))) } }
+            s.asked.paths = s.lib.index.paths.clone()
+            s.asked.world = query.World.of(s.asked.paths)
+            s.asked.revs = [0u64 for _ in 0..s.asked.paths.len()]
+        }
+        let places: std.Map<str, u64> = std.Map.new()
+        for i in 0..s.asked.paths.len() { places.insert(s.asked.paths[i].clone(), i) }
+        s.asked.todo = []
+        for k in 0..s.books.docs.len() { if places.get_cloned(s.books.docs[k].path) is .Some(i) && s.asked.revs[i] != s.books.docs[k].rev { s.asked.todo.push((i, k)) } }
+    }
+    let from = std.perf.now_ns()
+    while !s.asked.todo.is_empty() {
+        let (i, k) = s.asked.todo[s.asked.todo.len() - 1]
+        s.asked.todo.truncate(s.asked.todo.len() - 1)
+        let path = s.asked.paths[i].clone()
+        let rev = s.books.docs[k].rev
+        let page: query.PageData = match s.asked.kept.get_cloned(path) { .Some((r, p)) if r == rev => p, _ => {
+            let p = query.page_of(path, s.books.docs[k].text())
+            // The clock in the room is ahead of the one in the files.
+            let at = vault.changed_at(s.lib.root, path)
+            p.changed = if at == 0 { 0 } else { at + s.zone }
+            p
+        } }
+        s.asked.world.set_page(i, move page)
+        s.asked.revs[i] = rev
+        if std.perf.now_ns() - from > ASK_AT_ONCE_NS { return true }
+    }
+    if s.asked.kept.len() > 0 { s.asked.kept = std.Map.new() }
+    false
+}
+
+/// The questions on both sides of the window.
+priv fn State.questions(s: State) -> Vec<Asking> {
+    let out: Vec<Asking> = []
+    for q in s.pane.reader.page.asks { out.push(q.clone()) }
+    if s.other is .Some(o) { for q in o.reader.page.asks { out.push(q.clone()) } }
+    out
+}
+
+/// Works out the answers for what is on show, when they are missing or notes changed. True when another frame is needed.
+pub fn State.run_queries(mut s: State) -> bool needs { vault.Files, Ruler } {
+    let asks = s.questions()
+    if asks.is_empty() {
+        if s.asked.paths.len() > 0 || s.lib.answers.len() > 0 { s.asked = Asked {}; s.lib.answers = std.Map.new() }
+        return false
+    }
+    s.find.used = s.now
+    if s.read_books() || s.learn() { return true }
+    if s.asked.fresh && s.asked.today == s.today && asks.all({ q => s.lib.answers.contains(q.key()) }) { return false }
+    let words = query.Words { file: tr(s.look, "File"), group: tr(s.look, "Group"), none: tr(s.look, "No results"), empty: tr(s.look, "No value"), more: tr(s.look, "more") }
+    s.asked.world.now = s.clock
+    let answers: std.Map<str, Answered> = std.Map.new()
+    let news = false
+    for q in asks {
+        let key = q.key()
+        if answers.contains(key) { continue }
+        s.asked.world.ask_from(q.from)
+        let made = match q.kind { .Dataview => query.dataview(q.text, s.asked.world, words), .Base => query.base(q.text, q.only, mut s.asked.world, words) }
+        let name = if q.file.is_empty() { tr(s.look, "Query") } else { std.path.file_name(q.file) ?? q.file.clone() }
+        let answer = match made {
+            .Ok(a) => Answered { ask: q.clone(), title: tr(s.look, "{} · results: {}", ["$name", "${a.count}"]), note: note.read(a.mark) }
+            .Err(why) => Answered { ask: q.clone(), title: tr(s.look, "{} cannot be answered", ["$name"]), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: why.text() } }] } }
+        }
+        if !(s.lib.answers.get_view(key) is .Some(old) && old.title == answer.title && old.note == answer.note) { news = true }
+        answers.insert(key, move answer)
+    }
+    s.lib.answers = move answers
+    s.asked.fresh = true
+    s.asked.today = s.today
+    if !news { return false }
+    s.show_answers()
+    if s.other is .Some(_) {
+        s.flip()
+        s.show_answers()
+        s.flip()
+    }
+    true
+}
+
+/// Makes the page of this side again with the answers that are there now.
+priv fn State.show_answers(mut s: State) needs { vault.Files, Ruler } {
+    if s.pane.reader.page.asks.is_empty() { return }
+    if s.open_draft() is .Some(i) { s.show_draft(i, true) } else { s.refresh_side("") }
+    s.prepare()
+}

@@ -1,0 +1,72 @@
+/// Answers of Dataview blocks and Bases in the window.
+namespace bloodsidian
+
+priv const ASKS: str = "Top\n\n```dataview\nTABLE n FROM #t SORT n DESC\n```\n\n```chart\ntype: bar\n```\n\n![[All.base]]\n\nEnd\n"
+priv const ALL: str = "filters: file.hasTag(\"t\")\nviews:\n  - type: list\n    order: [file.name, n]\n"
+
+priv fn asking() -> State needs { std.sys.Fs, vault.Files } {
+    put("/p/ask.md", ASKS)
+    put("/p/a.md", "---\nn: 1\ntags: t\n---\n")
+    put("/p/b.md", "---\nn: 7\ntags: t\n---\n")
+    put("/p/All.base", ALL)
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/p", vault.list_all("/p"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn go_on(mut s: State) needs { vault.Files, Ruler, Board } {
+    s.run_ops()
+    let _ = s.load()
+    s.run_ops()
+    s.prepare()
+    let turns: u64 = 0
+    while s.run_queries() && turns < 20 { turns += 1 }
+    assert turns < 20
+}
+
+/// The words on the page, cells with a comma between them.
+priv fn shown_words(s: State) -> str { std.text.join([if b.cells.is_empty() { b.text.plain.clone() } else { std.text.join([c.plain.clone() for c in b.cells], ",") } for b in s.pane.reader.page.note.blocks], "|") }
+
+test "queries show their answers, follow the notes, and leave the file alone" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = asking()
+        s.open("ask.md", "", false)
+        go_on(mut s)
+        let words = shown_words(s)
+        assert words.contains("|Query · results: 2|File,n,b,7,a,1|") && words.contains("|All.base · results: 2|a · 1|b · 7|End")
+        // The chart takes the table of the answer above it.
+        let n = s.pane.reader.page.note.clone()
+        let at = n.blocks.find_index({ b => b.info == "chart" }) ?? 0
+        assert n.read_chart(at) is .Ok(c) && c.names == ["b", "a"]
+        assert s.drafts.len() == 1 && s.drafts[0].doc.to_str() == ASKS && !s.drafts[0].is_dirty()
+        // Another program changes a note.
+        put("/p/a.md", "---\nn: 9\ntags: t\n---\n")
+        s.heard(["a.md"])
+        s.refresh(vault.list_all("/p"))
+        assert shown_words(s).contains("b,7,a,1")
+        go_on(mut s)
+        assert shown_words(s).contains("File,n,a,9,b,7") && shown_words(s).contains("a · 9")
+        assert !s.run_queries()
+        // Another note without questions forgets them.
+        s.open("a.md", "", false)
+        go_on(mut s)
+        assert s.lib.answers.len() == 0
+    }
+}
+
+test "a base opens as a page that nobody can write in" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = asking()
+        s.open("All.base", "", false)
+        go_on(mut s)
+        assert shown_words(s) == "All.base · results: 2|a · 1|b · 7"
+        for op in [Op.Press { x: 5.0, y: 5.0, clicks: 1, extend: false }, Op.Type { text: "x" }, Op.Save] { s.add_op(op) }
+        go_on(mut s)
+        assert s.drafts.is_empty() && !s.pane.editing && s.open_draft() is .None
+        s.refresh(vault.list_all("/p"))
+        go_on(mut s)
+        assert shown_words(s) == "All.base · results: 2|a · 1|b · 7"
+        assert vault.read_note("/p", "All.base") is .Ok(t) && t == ALL
+    }
+}

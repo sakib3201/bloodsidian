@@ -1,0 +1,245 @@
+/// Obsidian's Bases: a file or block with filters, formulas and views, which are all shown one below the other.
+namespace query
+
+/// The names of the views in a base.
+pub fn views_of(src: str) -> Vec<str> {
+    match read_plain_yaml(src) {
+        .Ok(v) => match find_field(fields_in(v), "views") { .List { items } => [find_field(fields_in(i), "name").word() for i in items], _ => [] }
+        .Err(_) => []
+    }
+}
+
+fn fields_in(v: Val) -> Vec<Field> { match v { .Row { fields } => fields.clone(), _ => [] } }
+
+priv struct Filter { expr: Expr }
+
+priv enum Rule { Test { at: u64 }, All { of: Vec<u64> }, Any { of: Vec<u64> }, No { of: Vec<u64> } }
+
+/// Reads filters into `rules` and returns the place of this one.
+priv fn read_rules(v: Val, mut rules: Vec<Rule>, mut tests: Vec<Filter>) -> u64 fails { Oops } {
+    match v {
+        .Text { text: t } => {
+            tests.push(Filter { expr: with_name("The filter “$t”", t)? })
+            rules.push(.Test { at: tests.len() - 1 })
+        }
+        .Null => rules.push(.All { of: [] })
+        .List { items } => {
+            let of: Vec<u64> = []
+            for i in items { of.push(read_rules(i, mut rules, mut tests)?) }
+            rules.push(.All { of })
+        }
+        .Row { fields } => {
+            let all: Vec<u64> = []
+            for f in fields {
+                let items: Vec<Val> = match f.val { .List { items } => items.clone(), .Null => [], _ => [f.val.clone()] }
+                let of: Vec<u64> = []
+                for i in items { of.push(read_rules(i, mut rules, mut tests)?) }
+                match f.name {
+                    "and" => rules.push(.All { of })
+                    // An `or` with nothing in it holds nothing back.
+                    "or" => rules.push(if of.is_empty() { .All { of } } else { .Any { of } })
+                    "not" => rules.push(.No { of })
+                    _ => fail oops("Filters know and, or and not, but not “${f.name}”.")
+                }
+                all.push(rules.len() - 1)
+            }
+            rules.push(.All { of: all })
+        }
+        _ => fail oops("This filter cannot be read.")
+    }
+    rules.len() - 1
+}
+
+/// Reads an expression, and says whose it is when that fails.
+priv fn with_name(what: str, src: str) -> Expr fails { Oops } {
+    match (try { let r: Result<Expr, Oops> = .Ok(read_expr(src, false)?); r } catch { Oops { line, why } => .Err(Oops { line, why }) }) {
+        .Ok(e) => move e
+        .Err(o) => fail oops("$what: ${o.why}")
+    }
+}
+
+priv fn World.passes(w: World, rules: Vec<Rule>, tests: Vec<Filter>, i: u64, s: Scope, mut m: Meter) -> bool fails { Oops } {
+    match rules[i] {
+        .Test { at } => w.eval(tests[at].expr, tests[at].expr.root, s, mut m)?.is_true()
+        .All { of } => {
+            for k in of { if !w.passes(rules, tests, k, s, mut m)? { return false } }
+            true
+        }
+        .Any { of } => {
+            for k in of { if w.passes(rules, tests, k, s, mut m)? { return true } }
+            false
+        }
+        .No { of } => {
+            for k in of { if w.passes(rules, tests, k, s, mut m)? { return false } }
+            true
+        }
+    }
+}
+
+/// The value of a property by the name it has in a base, such as `file.name`, `note.price` or `formula.cost`.
+priv fn World.prop(w: World, id: str, s: Scope, mut m: Meter) -> Val fails { Oops } {
+    let .Page { at } = s.row else { return .Null }
+    if id.starts_with("formula.") { return w.formula(s, id[8..].clone(), mut m)? }
+    if id.starts_with("file.") { known_field(id[5..].clone())?; return w.file_field(at, id[5..].clone(), false) }
+    find_field(w.pages[at].fields, id.strip_prefix("note.") ?? id)
+}
+
+/// The name of a column.
+priv fn heading(id: str, props: Vec<Field>, words: Words) -> str {
+    for f in props { if f.name == id || f.name == "note.$id" || "note.${f.name}" == id { let n = find_field(fields_in(f.val), "displayName").word(); if !n.is_empty() { return n } } }
+    if id == "file.name" || id == "file.file" { return words.file.clone() }
+    let bare = id.strip_prefix("note.") ?? id.strip_prefix("formula.") ?? id
+    if bare.starts_with("file.") { bare.replace("file.", "file ") } else { bare }
+}
+
+/// Answers a base. `only` is the name of one view, or empty for all of them.
+pub fn base(src: str, only: str, mut w: World, words: Words) -> Result<Answer, Oops> {
+    match read_plain_yaml(src) {
+        .Err(o) => .Err(o)
+        .Ok(v) => try { .Ok(views(v, only, mut w, words)?) } catch { Oops { line, why } => .Err(Oops { line, why }) }
+    }
+}
+
+priv fn views(all: Val, only: str, mut w: World, words: Words) -> Answer fails { Oops } {
+    let top = fields_in(all)
+    if top.is_empty() && !is_null(all) { fail oops("A base starts with names such as filters: and views:.") }
+    w.formulas = []
+    for f in fields_in(find_field(top, "formulas")) { w.formulas.push((f.name.clone(), with_name("The formula “${f.name}”", f.val.word())?)) }
+    let props = fields_in(find_field(top, "properties"))
+    let own_sums = fields_in(find_field(top, "summaries"))
+    let (rules, tests): (Vec<Rule>, Vec<Filter>) = ([], [])
+    let global = read_rules(find_field(top, "filters"), mut rules, mut tests)?
+    let list: Vec<Val> = match find_field(top, "views") { .List { items } => items.clone(), _ => [.Row { fields: [Field { name: "type", val: text("table") }] }] }
+    let m = Meter {}
+    let base_hits: Vec<Hit> = []
+    for i in 0..w.pages.len() {
+        let h = Hit { row: .Page { at: i } }
+        if w.passes(rules, tests, global, h.scope(), mut m)? { base_hits.push(move h) }
+    }
+    let (out, count, any) = ("", 0u64, false)
+    for v in list {
+        let view = fields_in(v)
+        let name = find_field(view, "name").word()
+        if !only.is_empty() && index.fold(name, .Case) != index.fold(only, .Case) { continue }
+        any = true
+        if list.len() > 1 && only.is_empty() { out.push("\n**${if name.is_empty() { "View" } else { name.replace("*", "") }}**\n\n") }
+        let own = read_rules(find_field(view, "filters"), mut rules, mut tests)?
+        let hits: Vec<Hit> = []
+        for h in base_hits { if w.passes(rules, tests, own, h.scope(), mut m)? { hits.push(h.clone()) } }
+        let order: Vec<str> = match find_field(view, "order") { .List { items } => [i.word() for i in items], _ => ["file.name"] }
+        if order.is_empty() { order.push("file.name") }
+        // Rows are in the order of the view, and those with the same key in the order of their names.
+        let (by, down): (Vec<str>, Vec<bool>) = ([], [])
+        let group = fields_in(find_field(view, "groupBy"))
+        let group_id = if group.is_empty() { find_field(view, "groupBy").word() } else { find_field(group, "property").word() }
+        if !group_id.is_empty() { by.push(group_id.clone()); down.push(std.text.lower(find_field(group, "direction").word()) == "desc") }
+        if find_field(view, "sort") is .List { items } {
+            for i in items {
+                let f = fields_in(i)
+                let id = if is_null(find_field(f, "property")) { find_field(f, "column").word() } else { find_field(f, "property").word() }
+                if id.is_empty() { continue }
+                by.push(id)
+                down.push(std.text.lower(find_field(f, "direction").word()) == "desc")
+            }
+        }
+        let keys: Vec<Vec<Val>> = []
+        for h in hits {
+            let s = h.scope()
+            let row: Vec<Val> = []
+            for b in by { row.push(w.shown(w.prop(b, s, mut m)?)) }
+            keys.push(move row)
+        }
+        hits = sort_hits(hits, keys, down)
+        if read_number(find_field(view, "limit").word()) is .Some(n) && n >= 0.0 && n < hits.len().to_f64() { hits.truncate(n.to_u64()) }
+        count += hits.len()
+        if hits.is_empty() { out.push("*${words.none}*\n"); continue }
+        let sums = fields_in(find_field(view, "summaries"))
+        if group_id.is_empty() { out.push(w.view_part(view, hits, order, props, sums, own_sums, words, mut m)?); continue }
+        let parts: Vec<(Val, Vec<Hit>)> = []
+        for h in hits {
+            let key = w.shown(w.prop(group_id, h.scope(), mut m)?)
+            if parts.is_empty() || !(compare(parts[parts.len() - 1].0, key) is .Equal) { parts.push((key, [])) }
+            let last = parts.len() - 1
+            parts[last].1.push(h.clone())
+        }
+        if find_field(view, "groupOrder") is .List { items } {
+            let next: Vec<(Val, Vec<Hit>)> = []
+            for i in items { for (key, rows) in parts { if (is_null(i) && key.is_empty()) || (!is_null(i) && key.word() == i.word()) { next.push((key.clone(), rows.clone())) } } }
+            parts = move next
+        }
+        for (key, rows) in parts {
+            out.push("\n**${heading(group_id, props, words)}: ${words.named(key.mark(false))}**\n\n")
+            out.push(w.view_part(view, rows, order, props, sums, own_sums, words, mut m)?)
+        }
+    }
+    if !any { fail oops(if only.is_empty() { "This base has no views." } else { "This base has no view called “$only”." }) }
+    Answer { mark: out, count }
+}
+
+/// The rows of a view or of one of its groups.
+priv fn World.view_part(w: World, view: Vec<Field>, hits: Vec<Hit>, order: Vec<str>, props: Vec<Field>, sums: Vec<Field>, own_sums: Vec<Field>, words: Words, mut m: Meter) -> str fails { Oops } {
+    let is_list = find_field(view, "type").word() == "list"
+    let out = if is_list { "" } else { table_head([heading(id, props, words) for id in order]) }
+    let shown: u64 = 0
+    for h in hits {
+        shown += 1
+        if shown > MOST_ROWS { break }
+        let s = h.scope()
+        let cells: Vec<str> = []
+        for id in order {
+            // The name of a file leads to it.
+            let v = if (id == "file.name" || id == "file.basename") && s.row is .Page { at } { w.link_to(at) } else { w.shown(w.prop(id, s, mut m)?) }
+            let t = v.mark(!is_list)
+            if !is_list || !t.is_empty() { cells.push(t) }
+        }
+        out.push(if is_list { "- ${calm(std.text.join(cells, " · "))}\n" } else { table_row(cells) })
+    }
+    out.push(words.left_out(hits.len()))
+    let lines: Vec<str> = []
+    for f in sums {
+        let values: Vec<Val> = []
+        for h in hits { values.push(w.prop(f.name, h.scope(), mut m)?) }
+        let kind = f.val.word()
+        let custom = find_field(own_sums, kind)
+        let v = if is_null(custom) { summary(kind, values)? } else {
+            let e = with_name("The summary “$kind”", custom.word())?
+            w.eval(e, e.root, Scope { row: .Null, own: [Field { name: "values", val: .List { items: move values } }] }, mut m)?
+        }
+        lines.push("**${heading(f.name, props, words)}** ($kind): ${w.shown(v).mark(false)}")
+    }
+    if !lines.is_empty() { out.push("\n${std.text.join(lines, " · ")}\n") }
+    out
+}
+
+priv fn summary(kind: str, all: Vec<Val>) -> Val fails { Oops } {
+    let nums = [v.clone() for v in all if v is .Num { .. }]
+    let days = [v.clone() for v in all if v is .Day { .. }]
+    let full = [v.clone() for v in all if !v.is_empty()]
+    let count = nums.len().to_f64()
+    match kind {
+        "Average" => mean(nums)
+        "Sum" => if nums.is_empty() { number(0.0) } else { sum(nums)? }
+        "Min" => best(nums, false)
+        "Max" => best(nums, true)
+        "Earliest" => best(days, false)
+        "Latest" => best(days, true)
+        "Range" => { let of = if nums.is_empty() { days } else { nums }; if of.is_empty() { .Null } else { apply_op(.Minus, best(of, true), best(of, false), false)? } }
+        "Median" => {
+            if nums.is_empty() { return .Null }
+            let s = sorted(nums)
+            if s.len() % 2 == 1 { s[s.len() / 2].clone() } else { mean([s[s.len() / 2 - 1].clone(), s[s.len() / 2].clone()]) }
+        }
+        "Stddev" => {
+            let .Num { n: middle } = mean(nums) else { return .Null }
+            let off: f64 = 0.0
+            for v in nums { if v is .Num { n } { off += (n - middle) * (n - middle) } }
+            number((off / count).sqrt())
+        }
+        "Checked" => number([v.clone() for v in all if v is .Yes { on } && on].len().to_f64())
+        "Unchecked" => number([v.clone() for v in all if v is .Yes { on } && !on].len().to_f64())
+        "Empty" => number((all.len() - full.len()).to_f64())
+        "Filled" => number(full.len().to_f64())
+        "Unique" => number(unique(full).len().to_f64())
+        _ => fail oops("Bloodsidian does not know the summary “$kind”.")
+    }
+}

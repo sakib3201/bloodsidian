@@ -3,7 +3,7 @@ namespace vault
 @derive(Copy, Eq, Show)
 pub enum EntryKind {
     Folder, Note
-    /// A canvas or drawing, which is only looked at.
+    /// A canvas, drawing or base, which is only looked at.
     Sheet
 }
 
@@ -32,7 +32,7 @@ priv fn join(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } el
 /// Canvases and drawings. The drawings that are notes as well end in `.md`.
 priv fn is_sheet(name: str) -> bool {
     let low = std.text.lower(name)
-    low.ends_with(".canvas") || low.ends_with(".excalidraw")
+    low.ends_with(".canvas") || low.ends_with(".excalidraw") || low.ends_with(".base")
 }
 
 priv fn is_note(name: str) -> bool { std.text.lower(name).ends_with(".md") }
@@ -122,6 +122,9 @@ pub fn read_picture(root: str, path: str) -> Result<std.bytes.Bytes, str> needs 
         std.sys.IoError { kind, .. } => .Err(if kind is .NotFound || kind is .Denied || kind is .NotPermitted { say_why(kind) } else { "the file is too large or cannot be read" })
     }
 }
+
+/// When the note was changed, in seconds since 1970. 0 when nobody knows.
+pub fn changed_at(root: str, path: str) -> i64 needs { Files } { try { Files.changed("$root/$path")? } catch { std.sys.IoError { .. } => 0 } }
 
 pub fn read_note(root: str, path: str) -> Result<str, ReadError> needs { Files } {
     let bytes = try { Files.read("$root/$path")? } catch {

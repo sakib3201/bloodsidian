@@ -33,5 +33,8 @@ paths:
   through the bridge method `show` or `open_window` in `app/browser.blood`. Run `just try-search` after changing any of these.
 - **Closed parts:** `app/fold.blood` hides blocks of the page, named by their words, and never the file. The cursor and every jump open what hides them.
   Keys with Ctrl+Shift need a line for the small and for the capital letter.
+- **Queries:** `lib/query` reads and answers Dataview blocks (`dql.blood`) and Bases (`base.blood`) as Markdown; both use one reader of expressions (`expr.blood`, `eval.blood`,
+  `calls.blood`). `app/queries.blood` puts the answer in place of the block, as a group of the kind `Embed`. `State.learn` reads only notes that changed, 8 ms in each frame.
+  What is not known must say so (`oops`), never give a wrong answer. A `.base` never gets a draft (`is_base`).
 - **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same
   `Msg`. `app/quick_open.blood` is one box for notes, commands and tags; `app/peek.blood` shows the note behind a link and needs `run_peek` in both window loops.

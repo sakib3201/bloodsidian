@@ -35,7 +35,7 @@ fn State.open_sheet(mut s: State, path: str) {
 }
 
 /// The canvases and drawings that are no notes.
-fn State.sheets(s: State) -> Vec<str> { [e.path.clone() for e in s.tree.entries if e.kind is .Sheet] }
+fn State.sheets(s: State) -> Vec<str> { [e.path.clone() for e in s.tree.entries if e.kind is .Sheet && draw.is_sheet(e.path)] }
 
 /// Where something on a sheet leads: a file of this vault, or nothing.
 priv fn State.held_path(s: State, to: str, from: str) -> Option<(str, str)> {

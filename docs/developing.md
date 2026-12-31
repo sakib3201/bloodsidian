@@ -168,7 +168,7 @@ just screenshots
 | Path | What it is |
 |---|---|
 | `app/` | The window: state, tree, reader, live editor (`app/editor/`), tabs, two panes, search, properties, git panel, graph, look, motion and painting. |
-| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps`, `spell` (which words can be checked) and `words` (the app's texts in Bengali). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
+| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps`, `query` (answers of Dataview blocks and Bases), `spell` (which words can be checked) and `words` (the app's texts in Bengali). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
 | `mcp/` | The `bloodsidian-mcp` program that coding agents start. |
 | `pkg/` | Unmodified copies of Blood packages used by the app (`md`, `mermaid`, `diff`, `psychoscript`, `ui`, ...). Never edit them here; use `just vendor NAME` and `just vendor --verify`. |
 | `assets/fonts/` | Inter, JetBrains Mono and STIX Two Math, with their licenses. |

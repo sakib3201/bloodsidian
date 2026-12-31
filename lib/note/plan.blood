@@ -6,7 +6,7 @@ namespace note
 pub enum PlanKind { Due, Scheduled, Start, Done, Created, Cancelled, Repeat, Priority { level: i64 }, Other }
 
 /// A sign with its value. `from..to` is all of it in the line, and `at..end` the value.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub struct PlanPart { kind: PlanKind, from: u64, to: u64, at: u64, end: u64, bracket: bool = false }
 
 /// What a line says about a task. Days count from 1970. `text` is the line without the signs, and a higher `priority` is more urgent.

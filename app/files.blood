@@ -311,6 +311,13 @@ priv fn local_seconds() -> i64 needs { std.sys.Clock } {
     t.ns / 1_000_000_000 + shift
 }
 
+/// Looks at the clock in the room.
+fn State.tell_time(mut s: State) needs { std.sys.Clock } {
+    s.clock = local_seconds()
+    s.zone = s.clock - std.sys.Clock.wall().ns / 1_000_000_000
+    s.today = s.clock / 86400
+}
+
 /// The text of a new note at `path`.
 priv fn State.text_from(mut s: State, template: str, path: str, seconds: i64) -> str needs { vault.Files } {
     if template.is_empty() { return "" }
@@ -377,7 +384,7 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
 
 /// Does what waits to be done on disk. True when the vault's files changed.
 pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
-    s.today = local_seconds() / 86400
+    s.tell_time()
     if s.jobs.is_empty() { return false }
     let jobs: Vec<FileJob> = []
     std.mem.swap(mut jobs, mut s.jobs)

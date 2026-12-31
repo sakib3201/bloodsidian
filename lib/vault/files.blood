@@ -8,6 +8,8 @@ pub shareable service Files {
     fn read_small(path: str, most: u64) -> std.bytes.Bytes fails { std.sys.IoError }
     /// The real path, with every link followed.
     fn resolve(path: str) -> str fails { std.sys.IoError }
+    /// When the file was changed, in seconds since 1970.
+    fn changed(path: str) -> i64 fails { std.sys.IoError }
 }
 
 pub layer Files.Disk: Files needs { std.sys.Fs } {
@@ -15,4 +17,5 @@ pub layer Files.Disk: Files needs { std.sys.Fs } {
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read(path)? }
     fn read_small(path: str, most: u64) -> std.bytes.Bytes fails { std.sys.IoError } { std.sys.Fs.read_regular_bounded(path, most)? }
     fn resolve(path: str) -> str fails { std.sys.IoError } { std.sys.Fs.resolve(path)? }
+    fn changed(path: str) -> i64 fails { std.sys.IoError } { std.sys.Fs.stat(path)?.modified.ns / 1_000_000_000 }
 }

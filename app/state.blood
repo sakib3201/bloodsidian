@@ -220,6 +220,11 @@ pub struct State {
     calendar: Calendar = Calendar {}
     /// Counted from 1970, on the clock in the room. 0 until it is known.
     today: i64 = 0
+    /// The same clock in seconds.
+    clock: i64 = 0
+    /// How far that clock is ahead of the one that files are stamped with, in seconds.
+    zone: i64 = 0
+    asked: Asked = Asked {}
     kanban: Kanban = Kanban {}
     sheet: SheetView = SheetView {}
     spelling: Spelling = Spelling {}
@@ -494,11 +499,12 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
 }
 
 priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault.Files } {
-    if s.may_edit { s.read_draft(path, view) } else {
+    // A base is only looked at, so it never gets a draft.
+    if s.may_edit && !is_base(path) { s.read_draft(path, view) } else {
         s.pane.reader = match vault.read_note(s.lib.root, path) {
             .Ok(src) => {
                 let r = Reader.open(read_page(src, path, s.lib), view, s.look, s.shut.get_cloned(path) ?? [])
-                r.set_props(note.read_props(src, note.front_end(src)), PropsShown { open: s.props, may_add: false }, s.look, view)
+                if !is_base(path) { r.set_props(note.read_props(src, note.front_end(src)), PropsShown { open: s.props, may_add: false }, s.look, view) }
                 move r
             }
             .Err(why) => Reader.say(cannot_show(why, s.look))
@@ -520,7 +526,10 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     let top = s.tree.list.offset()
     let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
     let hint = hint_for(s.lib.root, all, s.look)
+    let answers: std.Map<str, Answered> = std.Map.new()
+    std.mem.swap(mut answers, mut s.lib.answers)
     s.lib = Library.new(s.lib.root, all)
+    s.lib.answers = move answers
     s.inside = std.Map.new()
     s.find.check = true
     s.here.stale = true
@@ -541,7 +550,7 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
 }
 
 /// Reads the open note again, if it changed.
-priv fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
+fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
     if s.pane.tabs.is_empty() {
         s.pane.reader = Reader.say(hint)
         return
@@ -680,7 +689,7 @@ fn State.search(mut s: State, text: str) {
         return
     }
     let notes = s.notes()
-    for p in s.sheets() { notes.push(p.clone()) }
+    for e in s.tree.entries { if e.kind is .Sheet { notes.push(e.path.clone()) } }
     // The open note is no use as the first suggestion.
     let here = s.path()
     let recent = [p.clone() for p in s.recent if p != here]

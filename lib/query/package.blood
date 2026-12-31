@@ -1,0 +1,7 @@
+/// Answers the questions of Dataview blocks and Obsidian's Bases from what the notes say. It touches no files.
+Package {
+    name: "query"
+    version: "0.1.0"
+    deps: [Dep { name: "note" }, Dep { name: "index" }, Dep { name: "regex" }]
+    caps: []
+}

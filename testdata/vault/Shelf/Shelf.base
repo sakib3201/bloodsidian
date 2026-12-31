@@ -1,0 +1,27 @@
+filters:
+  and:
+    - file.hasTag("shelf")
+formulas:
+  evenings: (pages / 40).ceil()
+properties:
+  rating:
+    displayName: Stars
+views:
+  - type: table
+    name: All books
+    order:
+      - file.name
+      - rating
+      - pages
+      - formula.evenings
+    sort:
+      - property: rating
+        direction: DESC
+    summaries:
+      pages: Sum
+  - type: list
+    name: Still open
+    filters: status != "read"
+    order:
+      - file.name
+      - status

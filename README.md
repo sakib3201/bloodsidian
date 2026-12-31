@@ -157,6 +157,13 @@ text("In", years, "years")
 - `Ctrl+Shift+E` shows a note as a board: headings with `##` are columns, and the list items under them are cards. Pull a card with the mouse or move it
   with `Ctrl` and the arrows, tick it with `Space`, add one with `Ctrl+N`. The file stays plain Markdown and works with the Kanban plugin of Obsidian.
 
+### Queries and bases
+
+- A ```` ```dataview ```` block shows its answer: `LIST`, `TABLE` and `TASK` with `FROM`, `WHERE`, `SORT`, `GROUP BY`, `FLATTEN` and `LIMIT`. Put the cursor in it to see the question again.
+- Obsidian's Bases (`.base` files, `![[X.base#View]]` and ```` ```base ```` blocks) show their views as tables and lists, one below the other. They can be looked at, not changed.
+- A ```` ```chart ```` block right below a query draws its table.
+- What does not work yet is said in the note, such as `CALENDAR` or `file.ctime`. Not read at all: `dataviewjs`, queries inside a line, and `tasks` blocks. Cards and maps show as tables.
+
 ### Comfort while writing
 
 - The small arrow beside a heading or list item closes the part under it, and `Ctrl+.` does the same. The file never changes.

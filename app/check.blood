@@ -219,6 +219,7 @@ pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
     let from = std.perf.now_ns()
     let s = start(args, saved, mut sh)
     s.may_edit = false
+    s.tell_time()
     say("${s.tree.entries.len()} entries listed after ${ms(std.perf.now_ns() - from)}")
     let w = ui.Scene.new<Msg>(saved.width, saved.height)
     let times: Vec<Timing> = []

@@ -75,6 +75,7 @@ priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vaul
         if s.lay_past() { loaded = true }
         if s.run_kanban() { loaded = true }
         if s.run_sheet() { loaded = true }
+        if s.run_queries() { loaded = true }
         loaded
     }
 }
@@ -300,12 +301,15 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
 
 /// Draws the app once, off screen, and writes a PNG.
 /// `--web-page`: writes the note as a web page and says where it is.
-priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, vault.Files } {
+priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }
     defer sh.close()
     let s = start(args, saved, mut sh)
+    s.tell_time()
+    // Queries are answered before the page is made.
+    while ready(mut s, mut sh) {}
     let path = s.path()
     let text = match vault.read_note(args.root, path) {
         .Ok(t) => t
@@ -337,12 +341,14 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     if !args.language.is_empty() && s.change_look("You", [theme.Change { name: "layout.language", value: args.language.clone() }]) is .Err(why) { std.sys.Stdio.eprintln("bloodsidian: $why") }
     // Late enough that everything has finished appearing.
     s.now = 10_000_000_000
+    s.tell_time()
     // A second round, because pictures change the heights.
     for _ in 0..3 {
         let _ = ready(mut s, mut sh)
         load_pictures_now(mut s, mut sh)
     }
-    let _ = ready(mut s, mut sh)
+    // Queries wait until all notes were read.
+    for _ in 0..5000 { if !ready(mut s, mut sh) { break } }
     if args.at is .Some(words) && s.open_draft() is .Some(i) {
         s.pane.editing = true
         s.drafts[i].go(s.drafts[i].text().find(words) ?? 0, false)

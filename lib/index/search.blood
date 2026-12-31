@@ -4,7 +4,7 @@ namespace index
 /// A note as the search sees it. `low` is its text with small letters, and `caps` tells which letters were large: the
 /// distance from each one to the next, where 255 means 255 further and none there. So a note is kept only once. Only when
 /// other letters were changed too, `raw` has the text as it is written, and `caps` is empty. Lines are the same in both.
-pub struct Doc { path: str, low: str, caps: Vec<u8>, raw: str = "", low_path: str, tags: Vec<str>, links: Vec<str> = [], aliases: Vec<str> = [], written: Vec<str> = [] }
+pub struct Doc { path: str, low: str, caps: Vec<u8>, raw: str = "", low_path: str, tags: Vec<str>, links: Vec<str> = [], aliases: Vec<str> = [], written: Vec<str> = [], rev: u64 = 0 }
 
 /// `rev` grows whenever something in it changes.
 pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
@@ -106,6 +106,7 @@ pub fn Books.add(mut l: Books, path: str, text: str, tags: Vec<str>, aliases: Ve
     l.rev += 1
     let doc = read_doc(path, text, tags)
     doc.aliases = aliases.clone()
+    doc.rev = l.rev
     l.docs.push(move doc)
 }
 
@@ -114,6 +115,7 @@ pub fn Books.put(mut l: Books, path: str, text: str, tags: Vec<str>, aliases: Ve
     let doc = read_doc(path, text, tags)
     doc.aliases = aliases.clone()
     l.rev += 1
+    doc.rev = l.rev
     let known = l.docs.find_index() { d => d.path == path }
     if known is .Some(i) { l.docs[i] = move doc } else { l.docs.push(move doc) }
 }

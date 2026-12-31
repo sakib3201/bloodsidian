@@ -1,0 +1,329 @@
+/// The notes as questions see them.
+namespace query
+
+/// A task or list item of a note. `text` is as it is written, without its box.
+@derive(Eq, Show)
+pub struct Item { text: str, sign: u8, line: u64, task: bool, fields: Vec<Field> = [] }
+
+/// `made` and `changed` count seconds since 1970 on the clock in the room. `links` are as they are written.
+@derive(Eq)
+pub struct PageData {
+    path: str
+    size: u64 = 0
+    changed: i64 = 0
+    tags: Vec<str> = []
+    aliases: Vec<str> = []
+    links: Vec<str> = []
+    fields: Vec<Field> = []
+    items: Vec<Item> = []
+}
+
+/// All files of the vault. `here` is the note that asks, and `now` the time on the clock in the room.
+pub struct World { priv pages: Vec<PageData> = [], priv names: index.Index = index.Index {}, priv here: u64 = 0, now: i64 = 0, priv leads_to: Vec<Vec<u64>> = [], priv led_by: Vec<Vec<u64>> = [], priv formulas: Vec<(str, Expr)> = [] }
+
+/// A world without files.
+pub fn World.none() -> World { World {} }
+
+/// Knows the names of all files, and nothing yet of what is in them.
+pub fn World.of(paths: Vec<str>) -> World {
+    let w = World { names: index.Index.new(paths), pages: [PageData { path: p.clone() } for p in paths] }
+    for _ in 0..paths.len() {
+        w.leads_to.push([])
+        w.led_by.push([])
+    }
+    w
+}
+
+/// What is known of the file at place `i`.
+pub fn World.page(w: World, i: u64) -> PageData { w.pages.get_cloned(i) ?? PageData { path: "" } }
+
+/// Puts in what the note at place `i` says, or replaces it, with the links that go out from it.
+pub fn World.set_page(mut w: World, i: u64, move page: PageData) {
+    for k in w.leads_to[i] { w.led_by[k].retain() { x => x != i } }
+    let to: Vec<u64> = []
+    let seen: std.Map<u64, bool> = std.Map.new()
+    for l in page.links { if w.names.find(l, page.path) is .Some(k) && !seen.contains(k) { seen.insert(k, true); to.push(k) } }
+    for k in to { if k != i { w.led_by[k].push(i) } }
+    w.leads_to[i] = move to
+    w.pages[i] = move page
+}
+
+/// The world of these notes, all at once.
+pub fn World.new(move pages: Vec<PageData>, now: i64) -> World {
+    let w = World.of([p.path.clone() for p in pages])
+    w.now = now
+    for i in 0..pages.len() { w.set_page(i, pages[i].clone()) }
+    w
+}
+
+/// Sets the note that asks the next question.
+pub fn World.ask_from(mut w: World, path: str) { w.here = w.pages.find_index({ p => p.path == path }) ?? w.pages.len() }
+
+fn PageData.is_note(p: PageData) -> bool { p.path.ends_with(".md") }
+
+priv fn plain_value(v: note.Value) -> Val {
+    match v {
+        .Text { text: t } | .Date { text: t } => read_value(t)
+        .YesNo { on } => yes(on)
+        .List { items } => .List { items: [read_value(i) for i in items] }
+        .Raw { text: t } => match read_yaml(t) { .Ok(read) => read, .Err(_) => text(t) }
+    }
+}
+
+/// Takes the marks around a name such as `**Rating**` away. Nothing for what is no name.
+priv fn field_name(t: str) -> Option<str> {
+    let s = t.trim()
+    for sign in ["**", "__", "*", "_"] { if s.len() > 2 * sign.len() && s.starts_with(sign) && s.ends_with(sign) { s = s[sign.len()..s.len() - sign.len()].clone(); break } }
+    if s.is_empty() || s.len() > 120 { return .None }
+    for i in 0..s.len() { let c = s.byte(i); if c == '[' || c == ']' || c == '(' || c == ')' || c == '`' || c == ':' || c == '|' || c == '#' || c == '"' { return .None } }
+    .Some(s.trim())
+}
+
+/// The field in `name:: value`.
+priv fn field_in(t: str) -> Option<Field> {
+    let cut = t.find("::") ?? return .None
+    .Some(Field { name: field_name(t[0..cut].clone())?, val: read_value(t[cut + 2..].clone()) })
+}
+
+/// The fields written as `[name:: value]` or `(name:: value)` in a line.
+priv fn bracket_fields(line: str, mut out: Vec<Field>) {
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        if (c == '[' || c == '(') && line[i..].contains("::") {
+            // The value may hold links, so signs are counted.
+            let deep: u64 = 0
+            let end = i
+            while end < line.len() {
+                let d = line.byte(end)
+                if d == c { deep += 1 } else if d == (if c == '[' { ']' } else { ')' }) {
+                    deep -= 1
+                    if deep == 0 { break }
+                }
+                end += 1
+            }
+            if end < line.len() {
+                let inside = line[i + 1..end].clone()
+                if field_in(inside) is .Some(f) {
+                    out.push(f)
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+/// The words of a list item, and what stands in its box.
+priv fn item_of(line: str) -> Option<(str, u8, bool)> {
+    let s = line.trim_start_view().to_owned()
+    while s.starts_with(">") { s = s[1..].trim_start_view().to_owned() }
+    let i: u64 = 0
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    if i >= s.len() || !(if i == 0 { s.byte(0) == '-' || s.byte(0) == '*' || s.byte(0) == '+' } else { s.byte(i) == '.' || s.byte(i) == ')' }) { return .None }
+    if i + 1 >= s.len() || s.byte(i + 1) != ' ' { return .None }
+    let rest = s[i + 2..].trim_start_view().to_owned()
+    if rest.len() >= 4 && rest.byte(0) == '[' && rest.byte(1) < 128 && rest.byte(2) == ']' && rest.byte(3) == ' ' { return .Some((rest[4..].trim(), rest.byte(1), true)) }
+    .Some((rest.trim(), ' ', false))
+}
+
+/// The dates of a task under the names that Dataview gives them.
+priv fn plan_fields(line: str, mut out: Vec<Field>) {
+    let p = note.read_plan(line)
+    for (name, day) in [("due", p.due), ("scheduled", p.scheduled), ("start", p.start), ("completion", p.done)] {
+        if day is .Some(d) && !out.any({ f => f.name == name }) { out.push(Field { name: name.clone(), val: .Day { at: d * 86400, timed: false } }) }
+    }
+    if !p.repeat.is_empty() && !out.any({ f => f.name == "repeat" }) { out.push(Field { name: "repeat", val: text(p.repeat) }) }
+}
+
+/// Reads what questions can ask about the note that says `src`.
+pub fn page_of(path: str, src: str) -> PageData {
+    let front = note.front_end(src)
+    let page = PageData { path: path.clone(), size: src.len(), aliases: note.aliases_of(src, front), links: index.links_in(src) }
+    for t in note.tags_of(src, front) { if !page.tags.contains(t) { page.tags.push(t.clone()) } }
+    for p in note.read_props(src, front) { if !p.name.is_empty() { page.fields.push(Field { name: p.name.clone(), val: plain_value(p.value) }) } }
+    let known = page.fields.len()
+    let fenced = ""
+    let at = front
+    let line_no = src[0..front].count("\n")
+    while at < src.len() {
+        let (from, to) = note.line_around(src, at)
+        let next = note.next_line(src, at)
+        line_no += 1
+        let line = src[from..to].clone()
+        at = next
+        let low = line.trim()
+        if !fenced.is_empty() {
+            if low.starts_with(fenced) { fenced = "" }
+        } else if low.starts_with("```") { fenced = "```" } else if low.starts_with("~~~") { fenced = "~~~" } else {
+            let item = item_of(line)
+            let own: Vec<Field> = []
+            if line.contains("::") {
+                bracket_fields(line, mut own)
+                let words = match item { .Some(i) => i.0.clone(), .None => line.clone() }
+                if own.is_empty() && field_in(words) is .Some(f) { own.push(f) }
+            }
+            for f in own { page.fields.push(f.clone()) }
+            if item is .Some((words, sign, task)) {
+                if task { plan_fields(words, mut own) }
+                page.items.push(Item { text: words, sign, line: line_no, task, fields: move own })
+            }
+        }
+        if next >= src.len() { break }
+    }
+    // A name that comes more than once below the properties is a list.
+    let all: Vec<Field> = []
+    for i in 0..page.fields.len() {
+        let f = page.fields[i].clone()
+        let was = all.find_index() { a => a.name == f.name }
+        if i < known || was is .None { all.push(move f); continue }
+        let k = was ?? 0
+        let items: Vec<Val> = match all[k].val { .List { items: old } => old.clone(), _ => [all[k].val.clone()] }
+        items.push(f.val.clone())
+        all[k].val = .List { items: move items }
+    }
+    page.fields = move all
+    page
+}
+
+/// A name as Dataview also knows it: small letters, `-` for spaces, and no other signs.
+fn simple_name(name: str) -> str {
+    let low = std.text.lower(name).replace(" ", "-")
+    let out: Vec<u8> = []
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c >= 128 { out.push(c) }
+    }
+    try { std.text.from_utf8(out)? } catch { std.Malformed { .. } => low }
+}
+
+fn find_field(fields: Vec<Field>, name: str) -> Val {
+    for f in fields { if f.name == name { return f.val.clone() } }
+    let low = simple_name(name)
+    for f in fields { if simple_name(f.name) == low { return f.val.clone() } }
+    .Null
+}
+
+/// The place of the note that a link leads to.
+fn World.page_at(w: World, to: str, from: u64) -> Option<u64> {
+    let cut = to.find("#") ?? to.len()
+    let name = to[0..cut].trim()
+    if name.is_empty() { return .Some(from) }
+    let home = if from < w.pages.len() { w.pages[from].path.clone() } else { "" }
+    w.names.find(name, home)
+}
+
+fn World.link_to(w: World, at: u64) -> Val { .Link { to: w.pages[at].path.clone(), label: "" } }
+
+fn title_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    let cut = name.rfind(".") ?? 0
+    if cut == 0 { name } else { name[0..cut].clone() }
+}
+
+fn ext_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    let cut = name.rfind(".") ?? 0
+    if cut == 0 { "" } else { name[cut + 1..].clone() }
+}
+
+fn World.links_from(w: World, at: u64) -> Vec<Val> {
+    let out: Vec<Val> = []
+    for l in w.pages[at].links {
+        let to = match w.names.find(l, w.pages[at].path) { .Some(i) => w.names.paths[i].clone(), .None => l.clone() }
+        let v: Val = .Link { to, label: "" }
+        if !out.contains(v) { out.push(move v) }
+    }
+    out
+}
+
+fn World.leads(w: World, from: u64, to: u64) -> bool {
+    w.leads_to[from].contains(to)
+}
+
+/// The notes that link to the one at `at`.
+fn World.links_to(w: World, at: u64) -> Vec<Val> { [w.link_to(i) for i in w.led_by[at]] }
+
+/// `#a/b/c` with the tags above it.
+fn tags_above(tag: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = tag.split("/")
+    for n in 1..=parts.len() { out.push("#${std.text.join(parts.slice(0, n), "/")}") }
+    out
+}
+
+fn PageData.has_tag(p: PageData, tag: str) -> bool {
+    let want = index.fold(tag.strip_prefix("#") ?? tag, .Case)
+    p.tags.any({ t => index.fold(t, .Case) == want || index.fold(t, .Case).starts_with("$want/") })
+}
+
+fn PageData.in_folder(p: PageData, folder: str) -> bool {
+    let f = folder.strip_suffix("/") ?? folder
+    f.is_empty() || p.path.starts_with("$f/")
+}
+
+priv fn whole_day(at: i64) -> i64 { at - at % 86400 }
+
+/// The items of a note. With `tasks` only those with a box.
+fn World.items_of(w: World, at: u64, tasks: bool) -> Vec<Val> {
+    let items = w.pages.get_view(at) ?? return []
+    [.Item { at, item: k } for k in 0..items.items.len() if items.items[k].task || !tasks]
+}
+
+/// What a task or list item knows, and after that what its note knows.
+fn World.item_field(w: World, at: u64, item: u64, name: str) -> Val {
+    let p = w.pages.get_view(at) ?? return .Null
+    let i = p.items.get_view(item) ?? return .Null
+    match name {
+        "text" => text(i.text)
+        "completed" | "fullyCompleted" => yes(i.sign == 'x' || i.sign == 'X')
+        "checked" => yes(i.sign != ' ')
+        "status" => text(std.text.from_scalar(i.sign.to_u32()))
+        "line" => number(i.line.to_f64())
+        "path" => text(p.path)
+        "link" => w.link_to(at)
+        "task" => yes(i.task)
+        "file" => .File { at }
+        "tags" => .List { items: [.Text { text: "#$t" } for t in note.tags_of(i.text, 0)] }
+        _ => {
+            let v = find_field(i.fields, name)
+            if v is .Null { find_field(p.fields, name) } else { v }
+        }
+    }
+}
+
+/// What a note's file knows about itself, under the names of Dataview and of Bases.
+fn World.file_field(w: World, at: u64, name: str, dql: bool) -> Val {
+    let p = w.pages.get_view(at) ?? return .Null
+    match name {
+        "name" => text(if dql { title_of(p.path) } else { std.path.file_name(p.path) ?? p.path.clone() })
+        "basename" => text(title_of(p.path))
+        "path" => text(p.path)
+        "folder" => text(std.path.parent(p.path) ?? "")
+        "ext" => text(ext_of(p.path))
+        "link" => w.link_to(at)
+        "file" => .File { at }
+        "size" => number(p.size.to_f64())
+        "mtime" => if p.changed == 0 { .Null } else { .Day { at: p.changed, timed: true } }
+        "mday" => if p.changed == 0 { .Null } else { .Day { at: whole_day(p.changed), timed: false } }
+        "tags" => {
+            let out: Vec<Val> = []
+            for t in p.tags { let above: Vec<str> = if dql { tags_above(t) } else { ["#$t"] }; for each in above { if !out.contains(text(each)) { out.push(text(each)) } } }
+            .List { items: move out }
+        }
+        "etags" => .List { items: [text("#$t") for t in p.tags] }
+        "aliases" => .List { items: [.Text { text: a.clone() } for a in p.aliases] }
+        "outlinks" | "links" => .List { items: w.links_from(at) }
+        "inlinks" | "backlinks" => .List { items: w.links_to(at) }
+        "tasks" => .List { items: w.items_of(at, true) }
+        "lists" => .List { items: w.items_of(at, false) }
+        "frontmatter" | "properties" => .Row { fields: p.fields.clone() }
+        "day" => {
+            let t = title_of(p.path)
+            for i in 0..t.len() { if std.text.is_ascii_digit(t.byte(i)) && i + 10 <= t.len() && t.is_char_boundary(i + 10) && read_day(t[i..i + 10].clone()) is .Some(d) { return d } }
+            match find_field(p.fields, "date") { .Day { at: d, .. } => .Day { at: whole_day(d), timed: false }, _ => .Null }
+        }
+        _ => .Null
+    }
+}
