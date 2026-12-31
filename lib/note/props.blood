@@ -203,6 +203,52 @@ priv fn written(text: str, was: view str, in_list: bool) -> str {
     text.clone()
 }
 
+/// The items of a list as they are written, with their quotes, in the order in which `read_props` gives them.
+priv fn raw_items(was: view str) -> Vec<str> {
+    if !was.starts_with("[") { return [l.trim()[1..].trim() for l in was.to_owned().split("\n") if l.trim().starts_with("- ")] }
+    let out: Vec<str> = []
+    let inside = was[1..was.len() - 1]
+    let (quote, from) = (0u8, 0u64)
+    for i in 0..=inside.len() {
+        if i < inside.len() {
+            let c = inside.byte(i)
+            if quote != 0 {
+                if c == quote { quote = 0 }
+                continue
+            }
+            if (c == '"' || c == '\'') && inside[from..i].trim_view().is_empty() { quote = c }
+            if c != ',' { continue }
+        }
+        out.push(inside[from..i].trim())
+        from = i + 1
+    }
+    out
+}
+
+/// Items for a list. One that was there before stays as it is written, and a changed
+/// one keeps its quotes if it would be a number without them.
+priv fn written_items(items: Vec<str>, old: Vec<str>, was: view str, in_line: bool) -> Vec<str> {
+    let raw = raw_items(was)
+    if raw.len() != old.len() { return [written(t, "", in_line) for t in items] }
+    let used = [false for _ in old]
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let found: Option<u64> = .None
+        for k in 0..old.len() { if found is .None && !used[k] && old[k] == items[i] { found = .Some(k) } }
+        match found {
+            .Some(k) => {
+                used[k] = true
+                out.push(raw[k].clone())
+            }
+            .None => {
+                let number = items[i].starts_with("+") || items[i].starts_with(".") || std.text.is_ascii_digit(items[i].byte(0))
+                out.push(written(items[i], if number && items.len() == old.len() { raw[i] } else { "" }, in_line))
+            }
+        }
+    }
+    out
+}
+
 /// The new bytes for `p`'s value, or why it cannot be that. Lists are given as `a, b, c`.
 pub fn Prop.write(p: Prop, src: str, text: str) -> Result<str, str> {
     let clean = text.trim()
@@ -215,9 +261,9 @@ pub fn Prop.write(p: Prop, src: str, text: str) -> Result<str, str> {
         .YesNo { .. } => if clean == "true" || clean == "false" { .Ok(clean) } else { .Err("Only true or false.") }
         .Date { .. } => if is_date(clean) || clean.is_empty() { .Ok(clean) } else { .Err("A date looks like 2026-12-31.") }
         .Text { .. } => .Ok("$gap${written(clean, was, false)}")
-        .List { .. } => {
+        .List { items: old } => {
             let items = [t.trim() for t in clean.split(",") if !t.trim_view().is_empty()]
-            if !was.contains("\n") && !(was.is_empty()) { return .Ok("[${std.text.join([written(t, "", true) for t in items], ", ")}]") }
+            if !was.contains("\n") && !(was.is_empty()) { return .Ok("[${std.text.join(written_items(items, old, was, true), ", ")}]") }
             if items.is_empty() { return .Ok("$gap[]") }
             // One item a line, moved in as far as before.
             let first = was.find_byte_from(0, |c: u8| c == '-') ?? 0
@@ -225,7 +271,7 @@ pub fn Prop.write(p: Prop, src: str, text: str) -> Result<str, str> {
             while from > 0 && was.byte(from - 1) != '\n' { from -= 1 }
             let end: str = if was.contains("\r\n") { "\r\n" } else { "\n" }
             let out: str = ""
-            for t in items { out.push("$end${was[from..first]}- ${written(t, "", false)}") }
+            for t in written_items(items, old, was, false) { out.push("$end${was[from..first]}- $t") }
             .Ok(out)
         }
     }
@@ -293,6 +339,14 @@ pub fn Value.may_change(v: Value) -> bool {
     }
 }
 
+/// Whether a line starts a fence, or ends it when it is `open`. With more backticks behind the first ones it is code within a line.
+priv fn opens_fence(line: view str, open: bool) -> bool {
+    if !line.starts_with("```") { return false }
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == '`' { i += 1 }
+    open || !line[i..].contains("`")
+}
+
 /// All tags of a note: those in its properties and those in its text, without `#`.
 pub fn tags_of(src: str, front: u64) -> Vec<str> {
     let out: Vec<str> = []
@@ -310,7 +364,7 @@ pub fn tags_of(src: str, front: u64) -> Vec<str> {
         let (from, to) = line_around(src, at)
         let next = next_line(src, at)
         let line = src[from..to]
-        if line.trim_start_view().starts_with("```") { fenced = !fenced } else if !fenced && line.contains("#") {
+        if opens_fence(line.trim_start_view(), fenced) { fenced = !fenced } else if !fenced && line.contains("#") {
             let code = false
             let i: u64 = 0
             while i < line.len() {

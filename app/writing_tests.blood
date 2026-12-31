@@ -10,7 +10,7 @@ priv fn linked_desk() -> State needs { std.sys.Fs, vault.Files } {
     put("/e/.obsidian/app.json", "{\"attachmentFolderPath\": \"files/pics\"}")
     put("/e/.obsidian/templates.json", "{\"folder\": \"forms\"}")
     put("/e/.obsidian/daily-notes.json", "{\"folder\": \"diary\", \"template\": \"forms/Day\"}")
-    put("/e/.obsidian/periodic-notes.json", "{\"weekly\": {\"folder\": \"diary/weeks\", \"template\": \"forms/Gone\"}}")
+    put("/e/.obsidian/plugins/periodic-notes/data.json", "{\"weekly\": {\"folder\": \"diary/weeks\", \"template\": \"forms/Gone\"}}")
     put("/e/forms/Note.md", "---\ncreated: {{date}}\n---\n# {{title}}\n")
     put("/e/forms/Day.md", "# {{date}}\n{{other}}")
     put("/e/sub/a.md", "---\nup: \"[[n]]\"\n---\nSee [[n]] and [n](../n.md#x).")

@@ -65,7 +65,7 @@ pub fn read_settings(root: str) -> Settings needs { Files } {
     s.time = or(t[2], s.time)
     let d = words(root, "daily-notes.json", "", ["folder", "format", "template"])
     s.day = diary(d, s.day.format)
-    let w = words(root, "periodic-notes.json", "weekly", ["folder", "format", "template"])
+    let w = words(root, "plugins/periodic-notes/data.json", "weekly", ["folder", "format", "template"])
     s.week = diary(w, s.week.format)
     s
 }

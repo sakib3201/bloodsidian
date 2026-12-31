@@ -34,26 +34,119 @@ priv fn trimmed(text: str, from: u64, to: u64) -> (u64, u64) {
     (a, b)
 }
 
+/// Whether the line that starts at `at` begins a list item, a heading or a fence, so that code cannot reach into it.
+priv fn starts_block(text: str, at: u64) -> bool {
+    let i = at
+    while i < text.len() && (text.byte(i) == ' ' || text.byte(i) == '\t' || text.byte(i) == '>') { i += 1 }
+    if i >= text.len() || text.byte(i) == '\n' || text.byte(i) == '\r' { return true }
+    let c = text.byte(i)
+    if is_item(text, i) { return true }
+    if c == '#' {
+        let n = run_of(text, i, '#')
+        return n <= 6 && i + n < text.len() && text.byte(i + n) == ' '
+    }
+    is_fence(text, i)
+}
+
+/// Whether a list item starts at `at`: `- `, `1. ` and the like.
+priv fn is_item(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    let i = at
+    if text.byte(i) == '-' || text.byte(i) == '*' || text.byte(i) == '+' { i += 1 } else {
+        while i < text.len() && i - at < 9 && std.text.is_ascii_digit(text.byte(i)) { i += 1 }
+        if i == at || i >= text.len() || !(text.byte(i) == '.' || text.byte(i) == ')') { return false }
+        i += 1
+    }
+    i >= text.len() || text.byte(i) == ' ' || text.byte(i) == '\t' || text.byte(i) == '\n'
+}
+
+/// Whether a fence opens at `at`. Behind backticks no other backtick may stand in the line, or it is code within a line.
+priv fn is_fence(text: str, at: u64) -> bool {
+    if at >= text.len() || !(text.byte(at) == '~' || text.byte(at) == '`') { return false }
+    let mark = text.byte(at)
+    let n = run_of(text, at, mark)
+    n >= 3 && (mark == '~' || !text[at + n..line_end(text, at)].contains("`"))
+}
+
+/// The place of the address in `[name]: address "title"`, when the line at `at` is one.
+priv fn definition(text: str, at: u64) -> Option<(u64, u64, LinkKind)> {
+    if at + 1 >= text.len() || text.byte(at) != '[' || text.byte(at + 1) == '^' || text.byte(at + 1) == '[' { return .None }
+    let end = line_end(text, at)
+    let close = at + 1
+    while close < end && text.byte(close) != ']' { close += if text.byte(close) == '\\' { 2 } else { 1 } }
+    if close == at + 1 || close + 1 >= end || text.byte(close + 1) != ':' { return .None }
+    let (from, stop) = trimmed(text, close + 2, end)
+    if from >= stop { return .None }
+    let to = from
+    let how: LinkKind = .Address
+    if text.byte(from) == '<' {
+        how = .Pointed
+        from += 1
+        while to < stop && text.byte(to) != '>' { to += 1 }
+        if to >= stop { return .None }
+    } else { while to < stop && text.byte(to) > 32 { to += 1 } }
+    // Only a title may follow, or it is a sentence.
+    let (title, last) = trimmed(text, to + if how is .Pointed { 1 } else { 0 }, stop)
+    if title < last && !(text.byte(title) == '"' || text.byte(title) == '\'' || text.byte(title) == '(') { return .None }
+    .Some((from, to, how))
+}
+
+/// Adds the link with the address `from..to`, unless it leads out of the vault.
+priv fn add_address(mut out: Vec<LinkAt>, text: str, from: u64, to: u64, how: LinkKind) {
+    if aim_of(text[from..to].clone()) is .File { target } && !target.name.is_empty() {
+        let end = from
+        while end < to && text.byte(end) != '#' { end += 1 }
+        out.push(LinkAt { name: target.name, from, to: trimmed(text, from, end).1, how })
+    }
+}
+
 /// All links of a note, with their places.
 pub fn links_at(text: str) -> Vec<LinkAt> {
     let out: Vec<LinkAt> = []
     let i: u64 = 0
     let fresh = true
+    // Whether the line above was empty or indented code, whether this one may belong to a list, and whether it is in a table.
+    let (gap, listed, table) = (true, false, false)
     while i < text.len() {
         let c = text.byte(i)
         if fresh {
+            let first = i
+            let deep: u64 = 0
+            while first < text.len() && (text.byte(first) == ' ' || text.byte(first) == '\t') {
+                deep += if text.byte(first) == '\t' { 4 } else { 1 }
+                first += 1
+            }
+            if first >= text.len() || text.byte(first) == '\n' || text.byte(first) == '\r' {
+                gap = true
+                i = line_end(text, first) + 1
+                continue
+            }
+            if is_item(text, first) && (deep < 4 || listed) { listed = true } else if gap && deep == 0 { listed = false }
+            if gap && deep >= 4 && !listed {
+                // Indented code.
+                i = line_end(text, first) + 1
+                continue
+            }
+            gap = false
+            table = text.byte(first) == '|'
             // A fence: skip to the line that closes it.
             let at = i
             while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '>') { at += 1 }
-            let mark: u8 = if at < text.len() && text.byte(at) == '~' { '~' } else { '`' }
-            let n = run_of(text, at, mark)
             fresh = false
-            if n >= 3 {
+            if definition(text, at) is .Some((from, to, how)) {
+                add_address(mut out, text, from, to, how)
+                i = line_end(text, at)
+                continue
+            }
+            if is_fence(text, at) {
+                let mark = text.byte(at)
+                let n = run_of(text, at, mark)
                 i = line_end(text, at) + 1
                 while i < text.len() {
                     let from = i
                     while from < text.len() && (text.byte(from) == ' ' || text.byte(from) == '>') { from += 1 }
-                    let closes = run_of(text, from, mark) >= n
+                    let m = run_of(text, from, mark)
+                    let closes = m >= n && text[from + m..line_end(text, from)].trim_view().is_empty()
                     i = line_end(text, from) + 1
                     if closes { break }
                 }
@@ -75,7 +168,7 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
             let n = run_of(text, i, '`')
             let j = i + n
             let end = i + n
-            while j < text.len() && !(text.byte(j) == '\n' && j + 1 < text.len() && text.byte(j + 1) == '\n') {
+            while j < text.len() && !(text.byte(j) == '\n' && (table || starts_block(text, j + 1))) {
                 let m = run_of(text, j, '`')
                 if m == n {
                     end = j + m
@@ -125,11 +218,7 @@ pub fn links_at(text: str) -> Vec<LinkAt> {
                     }
                 }
             }
-            if aim_of(text[from..to].clone()) is .File { target } && !target.name.is_empty() {
-                let end = from
-                while end < to && text.byte(end) != '#' { end += 1 }
-                out.push(LinkAt { name: target.name, from, to: trimmed(text, from, end).1, how })
-            }
+            add_address(mut out, text, from, to, how)
             i = j
             continue
         }

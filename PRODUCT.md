@@ -14,7 +14,9 @@ Blood 0.0.28 with its native GPU `ui` library, on Fedora with KDE Wayland. No we
 
 ## Users
 
-One person: a software developer who keeps an Obsidian vault of plain Markdown notes, many of them long reports and plans written by coding agents. Two situations matter most: reading long notes in the evening in a dim room, and glancing at a note while coding, with the app beside an editor and terminal.
+Made first for one person, and from now on for others too: a software developer who keeps an Obsidian vault of plain Markdown notes, many of them long reports and plans written by coding agents. Two situations matter most: reading long notes in the evening in a dim room, and glancing at a note while coding, with the app beside an editor and terminal.
+
+Linux comes first. macOS and Windows are targets after it, so nothing new should make them harder than needed.
 
 ## Product Purpose
 
@@ -38,7 +40,7 @@ Notes that can explain code: a change can be read, commented, stepped through an
 - Dark comes first. A light version may follow.
 - The `ui` library on Linux has no horizontal scrolling, right-click, input method on Wayland, blur or screen reader support.
 - Notes stay plain Markdown and remain readable in Obsidian.
-- English only at first.
+- The app's own words are English at first. Notes, names and searches may be in any language.
 - Each note reopens at the last reading position, and the app reopens where the user left off.
 
 ## Brand Commitments

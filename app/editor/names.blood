@@ -43,8 +43,10 @@ fn State.put_name(mut s: State, i: u64, hit: u64) {
     s.names.on = false
     let from = s.names.from
     let path = s.names.list.hits.get_cloned(hit) ?? return
+    // The names were offered for what stood here then. If the text is another one now, nothing is replaced.
+    if s.drafts[i].link_start() != .Some(from) { return }
     let at = s.drafts[i].sel.caret
-    if from > at { return }
+    if s.drafts[i].text()[from..at] != s.names.list.text { return }
     let title = file_title(path)
     // The short name, unless it leads to another note.
     let name = if s.lib.path_for(title, s.drafts[i].path) is .Some(p) && p == path { title } else { path[0..path.len() - 3].clone() }

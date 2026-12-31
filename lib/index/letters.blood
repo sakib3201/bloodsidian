@@ -1,0 +1,97 @@
+/// Which letters count as the same. `ș` can be one letter or `s` with a mark behind it, and both look alike.
+namespace index
+
+/// `Case`: large and small letters are the same, for whatever changes text or names a note.
+/// `Accents`: letters with and without accents are the same too, for the search.
+@derive(Copy, Eq, Show)
+pub enum Loose { Case, Accents }
+
+/// A text made plain for comparing. `at` has a place in the text itself for each byte of `low`, and one more for the end.
+@derive(Eq, Show)
+pub struct Plain { low: str = "", at: Vec<u64> = [] }
+
+/// Accents and vowel points that readers leave out. Vowel signs of Bengali and its relatives are letters and stay. The
+/// stroke through `≠` stays as well, because it makes another sign of it.
+priv fn is_accent(c: u32) -> bool {
+    (c >= 0x300 && c <= 0x36f && c != 0x338)
+        || (c >= 0x591 && c <= 0x5c7 && c != 0x5be && c != 0x5c0 && c != 0x5c3 && c != 0x5c6)
+        || (c >= 0x610 && c <= 0x61a) || (c >= 0x64b && c <= 0x65f) || c == 0x670
+}
+
+/// Marks below a letter, which belong before those above it whatever order they were typed in.
+priv fn is_below(c: u32) -> bool { c == 0x31b || (c >= 0x323 && c <= 0x328) || c == 0x32d || c == 0x32e || c == 0x330 || c == 0x331 }
+
+/// Letters with a stroke, which Unicode does not take apart.
+priv fn without_stroke(c: std.text.Char) -> std.text.Char {
+    match c { 0x111 => 'd', 0x142 => 'l', 0xf8 => 'o', 0x131 => 'i', _ => c }
+}
+
+/// A text on its way to being plain. `last` is where the letter starts that a mark may still join, and that letter.
+priv struct Folding { low: std.bytes.Bytes, at: Vec<u64>, loose: Loose, last: Option<(u64, std.text.Char)> = .None }
+
+priv fn joined(a: std.text.Char, mark: std.text.Char) -> Option<std.text.Char> {
+    if std.text.compose(a, mark) is .Some(c) { return .Some(c) }
+    if !is_below(mark) { return .None }
+    let .Some(.Pair(letter, above)) = std.text.decompose(a) else { return .None }
+    let low = std.text.compose(letter, mark) ?? return .None
+    std.text.compose(low, above)
+}
+
+priv fn Folding.put(mut f: Folding, letter: std.text.Char, place: u64) {
+    if f.loose is .Accents && is_accent(letter) { return }
+    let c = if f.loose is .Accents { without_stroke(std.text.fold_char(letter)) } else { std.text.fold_char(letter) }
+    let from = place
+    if f.last is .Some((at, before)) && joined(before, c) is .Some(one) {
+        from = f.at[at]
+        f.low.truncate(at)
+        f.at.truncate(at)
+        c = one
+    }
+    f.last = .Some((f.low.len(), c))
+    let _ = f.low.push_scalar(c)
+    while f.at.len() < f.low.len() { f.at.push(from) }
+}
+
+/// Takes a letter apart into itself and its marks. Korean syllables stay whole.
+priv fn Folding.take(mut f: Folding, c: std.text.Char, from: u64) {
+    if c >= 0xac00 && c <= 0xd7a3 {
+        f.put(c, from)
+        return
+    }
+    match std.text.decompose(c) {
+        .Some(.Single(a)) => f.take(a, from)
+        .Some(.Pair(a, b)) => {
+            f.take(a, from)
+            f.take(b, from)
+        }
+        .None => f.put(c, from)
+    }
+}
+
+/// Makes a text plain, and keeps where each part of it was.
+pub fn plain(text: str, loose: Loose) -> Plain {
+    let f = Folding { low: std.bytes.Bytes.new(), at: Vec.with_capacity<u64>(text.len() + 1), loose }
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        f.take(d.c, i)
+        i += d.len
+    }
+    f.at.push(text.len())
+    Plain { low: std.text.from_utf8_lossy(f.low.view_of()), at: move f.at }
+}
+
+/// Makes a text plain. Quick when it has only English letters.
+pub fn fold(text: str, loose: Loose) -> str {
+    if std.text.is_ascii(text) { std.text.ascii_lower_str(text) } else { plain(text, loose).low.clone() }
+}
+
+/// The place in the text where the part up to byte `to` of `low` ends, with the marks that belong to it.
+pub fn Plain.end(p: Plain, to: u64) -> u64 {
+    let i = to
+    while i > 0 && i < p.low.len() && p.at[i] == p.at[i - 1] { i += 1 }
+    p.at[i]
+}
+
+/// Whether a letter of the text starts at byte `i` of `low`, or the text ends there.
+pub fn Plain.is_start(p: Plain, i: u64) -> bool { i == 0 || i >= p.low.len() || p.at[i] != p.at[i - 1] }

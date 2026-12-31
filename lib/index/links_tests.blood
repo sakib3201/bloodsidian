@@ -51,3 +51,26 @@ test "around a note is only what is near" {
     assert two.paths == ["A.md", "B.md", "C.md"] && two.near[2] == [1]
     assert w.around("D.md", 2).paths == ["D.md"] && w.around("Nothing.md", 2) == Web {}
 }
+
+test "code within a line does not hide the links below it" {
+    assert links_in("```ls``` lists files.\n\nSee [[Budget]].\n") == ["Budget"]
+    assert links_in("- a ` b\n- [[Budget]] ` c\n") == ["Budget"]
+    assert links_in("| a ` b |\n| [[Budget]] ` |\n") == ["Budget"]
+    assert links_in("a `b\n[[no]]` c") == []
+    assert links_in("```\n``` no end\n[[no]]\n```\n[[yes]]") == ["yes"]
+}
+
+test "indented code is left alone, but not what belongs to a list" {
+    assert links_in("text\n\n    [[no]]\n\n    [[no]]\n\n[[yes]]\n") == ["yes"]
+    assert links_in("text\n    [[yes]]\n") == ["yes"]
+    assert links_in("- item\n\n    [[yes]]\n    - [[also]]\n") == ["yes", "also"]
+    assert links_in("- item\n\ntext\n\n\t[[no]]\n").is_empty()
+}
+
+test "definitions are links" {
+    assert links_in("[the plan][b]\n\n[b]: Budget.md \"The title\"\n[c]: <My plan.md>\n") == ["Budget.md", "My plan.md"]
+    assert links_in("[a]: https://example.org\n[^1]: Budget.md\n[b]: a sentence\n").is_empty()
+    let m = Move.new(["Budget.md", "Home.md"], "Budget.md", "New plan.md")
+    let text = "[b][b]\n\n[b]: Budget.md#Top\n"
+    assert apply(text, m.edits("Home.md", text)) == "[b][b]\n\n[b]: New%20plan.md#Top\n"
+}
