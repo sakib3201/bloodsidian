@@ -108,7 +108,8 @@ text("In", years, "years")
   replaced version goes to `~/.local/state/bloodsidian/backup/`; a deleted note goes to `.trash/` in the vault.
 - `Ctrl+Shift+Y` shows the older versions of the open note and what changed since each. `Enter` goes back to one, and
   `Ctrl+Z` takes that back. The newest 40 versions stay, then one of every hour for a month, then one of every day, up to
-  300. They follow a note when it is renamed in the app.
+  300. They follow a note when it is renamed in the app. `Tab` in the same panel lists deleted notes, and `Enter` puts one
+  back in its folder.
 - Writing is opt-in with `--edit`; without it the app cannot change a note. Writing is new, so try it on a copy with
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
@@ -149,7 +150,7 @@ text("In", years, "years")
 | `Ctrl+B`, `Ctrl+I` | Bold, italic |
 | `Ctrl+S`, `Ctrl+H` | Save now; find and replace in the open note |
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
-| `Ctrl+Shift+Y` | Older versions of the open note |
+| `Ctrl+Shift+Y` | Older versions of the open note; `Tab` shows deleted notes |
 | `Ctrl+Shift+G` | Git panel: commit ticked files or insert a commit (never pushes) |
 | `F5` | Show a note step by step; arrow keys go on and back |
 | `Ctrl+Shift+M` | Turn all movement off or on |

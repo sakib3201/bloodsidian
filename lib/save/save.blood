@@ -30,6 +30,11 @@ pub shareable service Notes {
     fn keep(path: str, text: str) -> Outcome
     /// The versions of a note in the backup folder, the newest first.
     fn versions(path: str) -> Result<Vec<Version>, str>
+    /// The deleted notes that have versions or lie in the vault's `.trash`, the last one first.
+    fn gone() -> Result<Vec<Gone>, str>
+    fn gone_text(note: Gone) -> Result<str, str>
+    /// Puts a deleted note back in its folder: its file from the trash, or a new one. A file that is there is left alone.
+    fn bring_back(note: Gone) -> Outcome
     /// What the version called `name` says.
     fn version(path: str, name: str) -> Result<str, str>
 }
@@ -60,7 +65,11 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
         } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn trash(path: str) -> Outcome {
-        try { trash_note(root, path)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+        try {
+            // Its last text becomes a version, which knows the note's folder. The file itself is safe in the trash in any case.
+            let _ = keep_last(root, backup, path)
+            trash_note(root, path)?
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn keep(path: str, text: str) -> Outcome {
         try {
@@ -72,6 +81,11 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
     fn versions(path: str) -> Result<Vec<Version>, str> {
         if !is_plain(path) { return .Err("this is not a note") }
         try { .Ok(versions_in("$backup/$path")?) } catch { std.sys.IoError { kind, .. } => .Err(say_why(kind)) }
+    }
+    fn gone() -> Result<Vec<Gone>, str> { .Ok(gone_from(root, backup)) }
+    fn gone_text(note: Gone) -> Result<str, str> { gone_text_of(root, backup, note) }
+    fn bring_back(note: Gone) -> Outcome {
+        try { put_back(root, backup, note)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn version(path: str, name: str) -> Result<str, str> { if is_plain(path) { version_in("$backup/$path", name) } else { .Err("this is not a note") } }
 }
@@ -86,6 +100,9 @@ pub layer Notes.ReadOnly: Notes {
     fn trash(_path: str) -> Outcome { read_only() }
     fn keep(_path: str, _text: str) -> Outcome { read_only() }
     fn versions(_path: str) -> Result<Vec<Version>, str> { .Err("this vault is open for reading only") }
+    fn gone() -> Result<Vec<Gone>, str> { .Err("this vault is open for reading only") }
+    fn gone_text(_note: Gone) -> Result<str, str> { .Err("this vault is open for reading only") }
+    fn bring_back(_note: Gone) -> Outcome { read_only() }
     fn version(_path: str, _name: str) -> Result<str, str> { .Err("this vault is open for reading only") }
 }
 
@@ -254,6 +271,31 @@ priv fn move_versions(backup: str, from: str, to: str) needs { std.sys.Fs, std.s
         if !(e.kind is .File) { continue }
         if time_of(e.name) is .Some(t) { std.sys.Fs.rename("$old/${e.name}", free_version(new, t.0)?)? } else if e.name == NEWEST { std.sys.Fs.rename("$old/$NEWEST", "$new/$NEWEST")? }
     }
+}
+
+priv fn gone_text_of(root: str, backup: str, note: Gone) -> Result<str, str> needs { std.sys.Fs } {
+    if !is_plain(note.path) || (!note.trash.is_empty() && !is_plain(note.trash)) { return .Err("this is not a note") }
+    if note.trash.is_empty() { version_in("$backup/${note.path}", note.name) } else { read_note_at("$root/.trash/${note.trash}") }
+}
+
+priv fn put_back(root: str, backup: str, note: Gone) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = match gone_text_of(root, backup, note) { .Ok(t) => t, .Err(why) => return .Failed { why } }
+    if !(make_folder(root, std.path.parent(note.path) ?? "")? is .Done) { return .Failed { why: "the folder cannot be made" } }
+    let to = free_place(root, note.path)?
+    if note.trash.is_empty() { return create_file(to, std.bytes.of_str(text).view_of())? }
+    let from = std.sys.Fs.resolve("$root/.trash/${note.trash}")?
+    if !from.starts_with("$root/") { fail std.sys.io(.Denied, note.trash) }
+    give_name(from, to)?
+    .Done
+}
+
+/// Keeps what the note says now as a version. False when that cannot be done.
+priv fn keep_last(root: str, backup: str, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        let text = text_at(real(root, path)?)? ?? return false
+        keep_text(backup, path, text)?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// False when some versions had to stay under the old name. Nothing is lost then.

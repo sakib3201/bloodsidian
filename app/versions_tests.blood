@@ -93,3 +93,45 @@ test "Windows line endings stay, and times are said in words" {
     assert past_time(day * 86400 + 3660, day) == "today, 01:01" && past_time(day * 86400 - 60, day) == "yesterday, 23:59"
     assert past_time(0, day) == "1 Jan 1970, 00:00"
 }
+
+test "a deleted note comes back to its folder with its last text" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            put("/e/sub/shed.md", "# Shed\n\nLast ক words\n")
+            let s = desk("One")
+            turn(mut s)
+            s.open("sub/shed.md", "", true)
+            tell(mut s, .Noted)
+            tell(mut s, .Ask { question: .Delete { path: "sub/shed.md" } })
+            tell(mut s, .AskEnter)
+            assert on_disk("/e/sub/shed.md") is .None && s.notice.contains("brings it back")
+            past(mut s, .Open)
+            assert !s.past.deleted
+            past(mut s, .Show { deleted: true })
+            assert s.past.deleted && s.past.lost.len() == 1 && s.past.text == .Some("# Shed\n\nLast ক words\n")
+            assert s.past.panel is .Some(d) && d.pages[0].items.len() >= 3 && !s.lay_past()
+            past(mut s, .Enter)
+            assert !s.past.on && s.path() == "sub/shed.md" && on_disk("/e/sub/shed.md") == .Some("# Shed\n\nLast ক words\n")
+            // Nothing is left to bring back, and a file that is there is never replaced.
+            past(mut s, .Open)
+            past(mut s, .Show { deleted: true })
+            assert s.past.lost.is_empty() && past_empty(s.past).contains("No deleted note")
+            put("/e/.trash/n.md", "other")
+            s.bring_back(save.Gone { path: "n.md", name: "", trash: "n.md", seconds: 0 })
+            assert s.notice.contains("exists") && on_disk("/e/n.md") == .Some("One") && on_disk("/e/.trash/n.md") == .Some("other")
+        }
+    }
+}
+
+test "without an open note the panel shows the deleted ones" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/e", "/b") } {
+            let s = with_past("One")
+            tell(mut s, .CloseTab)
+            past(mut s, .Open)
+            assert s.past.on && s.past.deleted
+            past(mut s, .Show { deleted: false })
+            assert s.past.deleted
+        }
+    }
+}

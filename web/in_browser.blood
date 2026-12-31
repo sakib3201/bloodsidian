@@ -151,6 +151,9 @@ layer HeldSaves(store: u64): save.Notes {
         .Done
     }
     fn versions(_path: str) -> Result<Vec<save.Version>, str> { .Err("the page keeps no versions") }
+    fn gone() -> Result<Vec<save.Gone>, str> { .Err("the page keeps no versions") }
+    fn gone_text(_note: save.Gone) -> Result<str, str> { .Err("the page keeps no versions") }
+    fn bring_back(_note: save.Gone) -> save.Outcome { .Failed { why: "the page keeps no versions" } }
     fn version(_path: str, _name: str) -> Result<str, str> { .Err("the page keeps no versions") }
 }
 

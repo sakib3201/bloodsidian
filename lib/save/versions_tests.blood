@@ -65,3 +65,43 @@ test "versions go with a note to its new name, and none is lost" {
         assert Notes.rename("m.md", "n.md") is .Done && names("/b/n.md")?.len() == 4
     }
 }
+
+test "a deleted note is listed with its last text, until it is there again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
+        assert Notes.gone() == .Ok([])
+        put("/v/deep/er/n.md", "last words ক")?
+        put("/v/stays.md", "x")?
+        put("/b/stays.md/20200101-100000-0.md", "old")?
+        put("/b/elsewhere.md/20200102-100000-0.md", "taken away by another program")?
+        std.sys.Fs.make_dir_all("/b/renamed.md")?
+        assert Notes.trash("deep/er/n.md") is .Done
+        assert read("/v/.trash/n.md") == "last words ক"
+        let all = match Notes.gone() { .Ok(list) => list, .Err(_) => [] }
+        assert [g.path.clone() for g in all] == ["elsewhere.md", "deep/er/n.md"]
+        assert Notes.version("deep/er/n.md", all[1].name) == .Ok("last words ক")
+        // Its file comes out of the trash again, also when it had to take another name there.
+        assert all[1].trash == "n.md" && Notes.bring_back(all[1]) is .Done
+        assert read("/v/deep/er/n.md") == "last words ক" && names("/v/.trash")?.is_empty()
+        assert Notes.gone() is .Ok(now) && now.len() == 1
+    }
+}
+
+test "a note that another program put in the trash can come back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Notes.Disk("/v", "/b") } {
+        put("/v/n.md", "here")?
+        put("/v/.trash/old/plan.md", "from Obsidian")?
+        put("/v/.trash/n.md", "an earlier one")?
+        put("/v/.trash/picture.png", "x")?
+        let all = match Notes.gone() { .Ok(list) => list, .Err(_) => [] }
+        assert [g.path.clone() for g in all] == ["n.md", "old/plan.md"]
+        assert Notes.gone_text(all[1]) == .Ok("from Obsidian") && Notes.bring_back(all[1]) is .Done
+        assert read("/v/old/plan.md") == "from Obsidian"
+        // The place of the other one is taken, so nothing moves.
+        assert Notes.bring_back(all[0]) is .Failed { why } && why.contains("exists")
+        assert read("/v/n.md") == "here" && read("/v/.trash/n.md") == "an earlier one"
+        for bad in ["../n.md", "../../out.md", ".git/x.md"] {
+            assert Notes.bring_back(Gone { path: "x.md", name: "", trash: bad.clone(), seconds: 0 }) is .Failed { .. }
+            assert Notes.bring_back(Gone { path: bad.clone(), name: "", trash: "n.md", seconds: 0 }) is .Failed { .. }
+        }
+    }
+}

@@ -47,6 +47,8 @@ pub enum FileJob {
     Restore { path: str }
     /// Reads what the panel with the versions needs.
     Versions
+    /// Makes a deleted note again.
+    BringBack { lost: save.Gone }
     /// Puts an older version in place of what the note says, which is kept first.
     Return { path: str, text: str, label: str }
 }
@@ -261,10 +263,15 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     changed = true
                     s.forget(path)
                     s.refresh(vault.list_all(s.lib.root))
+                    s.notice = "${file_title(path)} was deleted. Ctrl+Shift+Y and then Deleted notes brings it back."
                 } else { s.say_failed("Cannot delete this note", outcome) }
             }
             .Versions => {
                 s.read_versions()
+                changed = true
+            }
+            .BringBack { lost } => {
+                s.bring_back(lost)
                 changed = true
             }
             .Return { path, text, label } => {

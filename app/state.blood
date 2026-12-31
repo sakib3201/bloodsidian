@@ -888,7 +888,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         return
     }
     if s.past.on {
-        draw_past_keys(mut v)
+        draw_past_keys(s.past.deleted, mut v)
         return
     }
     if s.looks.on {

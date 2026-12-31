@@ -131,6 +131,17 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             }
             return
         }
+        "deleted" => {
+            // Made up as well.
+            s.act_on_past(.Open)
+            s.act_on_past(.Show { deleted: true })
+            s.jobs = []
+            s.past.listing = false
+            s.past.lost = [save.Gone { path: p.clone(), name: "", seconds: 0 } for p in ["Projects/Old shed.md", "Seeds to buy.md", "Notes from the course on pruning.md"]]
+            s.past.text = .Some("# Old shed\n\nTake it down before the winter.\n\n- [x] Ask the neighbours\n- [ ] Rent a van\n")
+            s.now += 1_000_000_000
+            return
+        }
         "versions" => {
             // Nothing is read for a picture: the versions are made up from the note.
             let i = s.open_draft() ?? return

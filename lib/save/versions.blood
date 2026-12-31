@@ -6,6 +6,14 @@ namespace save
 @derive(Eq, Show)
 pub struct Version { name: str, seconds: i64, bytes: u64 }
 
+/// A deleted note. `name` is its last version, or nothing when it has none, and `trash` its file in the vault's `.trash`, if it is there.
+@derive(Eq, Show)
+pub struct Gone { path: str, name: str, trash: str = "", seconds: i64 }
+
+/// How far the search for deleted notes goes.
+const GONE_DEEP: u64 = 60
+const GONE_FOLDERS: u64 = 50000
+
 /// So many of the newest versions always stay.
 const VERSIONS: u64 = 40
 
@@ -102,10 +110,70 @@ fn versions_in(folder: str) -> Vec<Version> needs { std.sys.Fs, std.sys.Clock } 
     out
 }
 
+/// The notes below `backup` that are no longer in the vault at `root`, the last one first.
+fn gone_from(root: str, backup: str) -> Vec<Gone> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<Gone> = []
+    let todo: Vec<(str, u64)> = [("", 0)]
+    let at: u64 = 0
+    while at < todo.len() && at < GONE_FOLDERS {
+        let (dir, deep) = todo[at].clone()
+        at += 1
+        // A folder that cannot be read hides only what is in it.
+        let entries = try { std.sys.Fs.list("$backup/$dir")? } catch { std.sys.IoError { .. } => continue }
+        if deep < GONE_DEEP { for e in entries { if e.kind is .Dir { todo.push((if dir.is_empty() { e.name.clone() } else { "$dir/${e.name}" }, deep + 1)) } } }
+        if !is_plain(dir) || !entries.any({ e => e.kind is .File }) { continue }
+        // When the disk cannot say, the note counts as there.
+        if try { std.sys.Fs.exists("$root/$dir")? } catch { std.sys.IoError { .. } => true } { continue }
+        let all = try { versions_in("$backup/$dir")? } catch { std.sys.IoError { .. } => [] }
+        if !all.is_empty() { out.push(Gone { path: dir.clone(), name: all[0].name.clone(), seconds: all[0].seconds }) }
+    }
+    add_trash("$root/.trash", backup, mut out)
+    out.sort_by { a, b => if a.seconds != b.seconds { std.Ord.cmp(b.seconds, a.seconds) } else { std.Ord.cmp(a.path, b.path) } }
+    out
+}
+
+/// Adds the notes in the trash. One that says what a deleted note said last is the file of that note.
+priv fn add_trash(trash: str, backup: str, mut out: Vec<Gone>) needs { std.sys.Fs, std.sys.Clock } {
+    let known = out.len()
+    let todo: Vec<(str, u64)> = [("", 0)]
+    let at: u64 = 0
+    while at < todo.len() && at < GONE_FOLDERS {
+        let (dir, deep) = todo[at].clone()
+        at += 1
+        let entries = try { std.sys.Fs.list("$trash/$dir")? } catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            let path = if dir.is_empty() { e.name.clone() } else { "$dir/${e.name}" }
+            if e.kind is .Dir && deep < GONE_DEEP { todo.push((path.clone(), deep + 1)) }
+            if !(e.kind is .File) || !is_plain(path) { continue }
+            let mine: Option<u64> = .None
+            for k in 0..known {
+                if mine is .Some(_) || !out[k].trash.is_empty() || !same_name(out[k].path, e.name) { continue }
+                if version_in("$backup/${out[k].path}", out[k].name) is .Ok(a) && read_note_at("$trash/$path") is .Ok(b) && a == b { mine = .Some(k) }
+            }
+            if mine is .Some(k) {
+                out[k].trash = path
+                continue
+            }
+            let seconds = try { local(std.sys.Fs.lstat("$trash/$path")?.modified) } catch { std.sys.IoError { .. } => 0 }
+            out.push(Gone { path: path.clone(), name: "", trash: path, seconds })
+        }
+    }
+}
+
+/// Whether the note at `path` may be called `name` in the trash, where a number is added to a name that is taken.
+priv fn same_name(path: str, name: str) -> bool {
+    let own = std.path.file_name(path) ?? ""
+    own == name || (own.len() > 3 && name.starts_with("${own[0..own.len() - 3]} "))
+}
+
 /// What a version says.
 fn version_in(folder: str, name: str) -> Result<str, str> needs { std.sys.Fs } {
     if name != NEWEST && time_of(name) is .None { return .Err("this is not a version") }
-    let bytes = try { std.sys.Fs.read_regular_bounded("$folder/$name", VERSION_BYTES)? } catch { std.sys.IoError { .. } => return .Err("the file cannot be read") }
+    read_note_at("$folder/$name")
+}
+
+fn read_note_at(at: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read_regular_bounded(at, VERSION_BYTES)? } catch { std.sys.IoError { .. } => return .Err("the file cannot be read") }
     try { .Ok(std.text.from_utf8_slice(bytes.view_of())?) } catch { std.Malformed { .. } => .Err("it is not valid text") }
 }
 

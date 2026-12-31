@@ -6,6 +6,9 @@ namespace bloodsidian
 pub struct Past {
     on: bool = false
     path: str = ""
+    /// Shows the deleted notes in place of the versions of one.
+    deleted: bool = false
+    lost: Vec<save.Gone> = []
     rows: Vec<save.Version> = []
     chosen: u64 = 0
     /// The first row on show.
@@ -29,7 +32,7 @@ pub struct Past {
 }
 
 @derive(Copy, Eq, Show)
-pub enum PastAct { Open, Close, Step { down: bool }, Pick { row: u64 }, Enter, Copy, Unfold { at: u64 }, Wheel { down: bool }, Scroll { dy: f32 } }
+pub enum PastAct { Open, Close, Show { deleted: bool }, Step { down: bool }, Pick { row: u64 }, Enter, Copy, Unfold { at: u64 }, Wheel { down: bool }, Scroll { dy: f32 } }
 
 /// Longer texts are not compared line by line, and no more changed lines than this are shown.
 const COMPARE_BYTES: u64 = 1024 * 1024
@@ -43,10 +46,6 @@ fn State.act_on_past(mut s: State, act: PastAct) {
                 s.notice = if s.in_page { "The app itself keeps versions of notes, not this web page." } else { "Versions are kept while notes may be changed. Bloodsidian was opened for reading only." }
                 return
             }
-            if path.is_empty() || s.open_draft() is .None {
-                s.notice = "Open a note first. Then its versions can be shown."
-                return
-            }
             s.quick.on = false
             s.find.on = false
             s.graph.on = false
@@ -54,18 +53,24 @@ fn State.act_on_past(mut s: State, act: PastAct) {
             s.git.on = false
             s.ask.on = .None
             s.names.on = false
-            s.past = Past { on: true, path, listing: true }
-            s.jobs.push(.Versions)
+            s.show_past(path.is_empty() || s.open_draft() is .None)
         }
+        .Show { deleted } => { if deleted != s.past.deleted && (deleted || s.open_draft() is .Some(_)) { s.show_past(deleted) } }
         .Close => { s.past = Past {} }
         .Step { down } => {
-            let n = s.past.rows.len()
+            let n = s.past.count()
             if n == 0 { return }
             s.choose_past(if down { std.num.min(s.past.chosen + 1, n - 1) } else { s.past.chosen - std.num.min(s.past.chosen, 1) })
         }
         .Pick { row } => s.choose_past(row)
         .Enter => {
             let .Some(text) = s.past.text.clone() else { return }
+            if s.past.deleted {
+                let g = s.past.lost.get_cloned(s.past.chosen) ?? return
+                s.jobs.push(.BringBack { lost: g })
+                s.past = Past {}
+                return
+            }
             let row = s.past.rows.get_cloned(s.past.chosen) ?? return
             s.jobs.push(.Return { path: s.past.path.clone(), text, label: past_time(row.seconds, s.past.today) })
             s.past = Past {}
@@ -81,7 +86,7 @@ fn State.act_on_past(mut s: State, act: PastAct) {
             s.past.rev = .None
         }
         .Wheel { down } => {
-            if down { if s.past.first + s.past_rows() < s.past.rows.len() { s.past.first += 1 } } else if s.past.first > 0 { s.past.first -= 1 }
+            if down { if s.past.first + s.past_rows() < s.past.count() { s.past.first += 1 } } else if s.past.first > 0 { s.past.first -= 1 }
         }
         .Scroll { dy } => {
             let most = match s.past.panel { .Some(p) => std.num.max(p.h - s.past_view(), 0.0), .None => 0.0 }
@@ -90,8 +95,15 @@ fn State.act_on_past(mut s: State, act: PastAct) {
     }
 }
 
+priv fn State.show_past(mut s: State, deleted: bool) {
+    s.past = Past { on: true, path: if deleted { "" } else { s.path() }, deleted, listing: true }
+    if !s.jobs.contains(.Versions) { s.jobs.push(.Versions) }
+}
+
+priv fn Past.count(p: Past) -> u64 { if p.deleted { p.lost.len() } else { p.rows.len() } }
+
 priv fn State.choose_past(mut s: State, row: u64) {
-    if row >= s.past.rows.len() || row == s.past.chosen { return }
+    if row >= s.past.count() || row == s.past.chosen { return }
     let room = s.past_rows()
     s.past.chosen = row
     if row < s.past.first { s.past.first = row }
@@ -116,10 +128,25 @@ fn State.read_versions(mut s: State) needs { save.Notes, std.sys.Clock } {
     if s.past.listing {
         s.past.listing = false
         s.past.today = local_seconds() / 86400
-        match save.Notes.versions(s.past.path) { .Ok(all) => { s.past.rows = all }, .Err(why) => { s.past.trouble = why } }
+        if s.past.deleted {
+            match save.Notes.gone() { .Ok(all) => { s.past.lost = all }, .Err(why) => { s.past.trouble = why } }
+        } else { match save.Notes.versions(s.past.path) { .Ok(all) => { s.past.rows = all }, .Err(why) => { s.past.trouble = why } } }
     }
-    let row = s.past.rows.get_cloned(s.past.chosen) ?? return
-    match save.Notes.version(s.past.path, row.name) { .Ok(text) => { s.past.text = .Some(text) }, .Err(why) => { s.past.trouble = why } }
+    let said = if s.past.deleted { save.Notes.gone_text(s.past.lost.get_cloned(s.past.chosen) ?? return) } else { save.Notes.version(s.past.path, (s.past.rows.get_cloned(s.past.chosen) ?? return).name) }
+    match said { .Ok(text) => { s.past.text = .Some(text) }, .Err(why) => { s.past.trouble = why } }
+}
+
+/// Makes the file of a deleted note again, in the folder it was in. A file that is there is never replaced.
+fn State.bring_back(mut s: State, lost: save.Gone) needs { save.Notes, vault.Files } {
+    let path = lost.path.clone()
+    let outcome = save.Notes.bring_back(lost)
+    if !(outcome is .Done) {
+        s.say_failed("Cannot bring this note back", outcome)
+        return
+    }
+    s.refresh(vault.list_all(s.lib.root))
+    s.open(path, "", false)
+    s.notice = "${file_title(path)} is back."
 }
 
 /// Goes back to an older text. What the note says now is kept first, also what is not saved yet.
@@ -171,30 +198,32 @@ priv fn as_in(was: str, text: str) -> str { if was.contains("\r\n") && !text.con
 fn State.lay_past(mut s: State) -> bool needs { Ruler } {
     if !s.past.on { return false }
     let .Some(old) = s.past.text.clone() else { return false }
-    let i = s.draft_at(s.past.path) ?? return false
-    let rev = s.drafts[i].doc.rev()
+    let i = if s.past.deleted { 0 } else { s.draft_at(s.past.path) ?? return false }
+    let rev = if s.past.deleted { 0 } else { s.drafts[i].doc.rev() }
     let wide = s.past_text_wide()
     if s.past.rev == .Some(rev) && s.past.wide == wide { return false }
-    let now = s.drafts[i].doc.to_str()
+    // Of a deleted note the whole text is shown.
+    let now = if s.past.deleted { old.clone() } else { s.drafts[i].doc.to_str() }
     s.past.rev = .Some(rev)
     s.past.wide = wide
     s.past.panel = .None
     s.past.cut = false
-    s.past.same = old == now
+    s.past.same = !s.past.deleted && old == now
     if s.past.same || old.len() > COMPARE_BYTES || now.len() > COMPARE_BYTES { return true }
     // Line endings would mark every line.
     let c = diff_note.compare(old.replace("\r\n", "\n"), now.replace("\r\n", "\n"), 1)
     if c.steps.is_empty() { return true }
     let changed: u64 = 0
     for k in 0..c.steps[0].lines.len() {
-        if !(c.steps[0].lines[k].sort is .Same) { changed += 1 }
+        if s.past.deleted || !(c.steps[0].lines[k].sort is .Same) { changed += 1 }
         if changed > COMPARE_LINES {
             c.steps[0].lines.truncate(k)
             s.past.cut = true
             break
         }
     }
-    let p = lay_change(c, Glance { path: "", nth: 0, view: .Some(.Column), open: s.past.open.clone() }, wide, s.kind, s.look)
+    let open = if s.past.deleted { [k for k in 0..c.steps[0].lines.len()] } else { s.past.open.clone() }
+    let p = lay_change(c, Glance { path: "", nth: 0, view: .Some(if s.past.deleted { .One } else { .Column }), open }, wide, s.kind, s.look)
     // The head is drawn by this panel.
     p.h -= s.look.space.diff_head
     s.past.top = std.num.clamp(s.past.top, 0.0, std.num.max(p.h - s.past_view(), 0.0))
@@ -233,11 +262,12 @@ fn State.past_view(s: State) -> f32 { if s.past_is_slim() { std.num.max(s.past_h
 
 fn State.past_text_wide(s: State) -> f32 { if s.past_is_slim() { s.past_inner() } else { s.past_inner() - s.look.space.versions_list - s.look.space.quick_pad } }
 
-fn draw_past_keys(mut v: ui.View<Msg>) {
+fn draw_past_keys(deleted: bool, mut v: ui.View<Msg>) {
     let plain = ui.Mods {}
     v.key(.Escape, plain, .Past { act: .Close })
     v.key(.Up, plain, .Past { act: .Step { down: false } })
     v.key(.Down, plain, .Past { act: .Step { down: true } })
+    v.key(.Tab, plain, .Past { act: .Show { deleted: !deleted } })
     v.key(.Enter, plain, .Past { act: .Enter })
     v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Past { act: .Copy })
     v.key(.PageDown, plain, .Past { act: .Scroll { dy: 400.0 } })
@@ -259,10 +289,19 @@ pub fn draw_past(s: State, p: Past, mut v: ui.View<Msg>) {
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
             v.stack("head", ui.Box { h: .Fixed(line) }) { mut v =>
-                let count = match p.panel { .Some(d) => match d.pages.get_view(0) { .Some(page) => page.count.clone(), .None => "" }, .None => "" }
-                let name = s.kind.kit.cut("Versions of ${file_title(p.path)}", look.text.hit.size, .Bold, inner - 130.0)
-                let _ = v.paint_text(name, mark_at(12.0, inner - 120.0, look.text.hit, rgb(c.text), .Bold))
-                let _ = v.paint_text(count, mark_to(inner - 112.0, 100.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Body, .Right))
+                let count = match p.panel { .Some(d) if !p.deleted => match d.pages.get_view(0) { .Some(page) => page.count.clone(), .None => "" }, _ => "" }
+                let _ = v.paint_text(count, mark_to(inner - 92.0, 80.0, theme.TextSize { size: look.text.small.size, line }, rgb(c.muted), .Body, .Right))
+                let small = look.text.small.size
+                let h = line - 8.0
+                let known = s.open_draft() is .Some(_)
+                let x = 4.0f32
+                if known {
+                    let name = s.kind.kit.cut("Versions of ${file_title(s.path())}", small, .Body, inner - 250.0)
+                    let wide = s.kind.kit.width(name, small, .Body) + 24.0
+                    draw_quiet_on("one", name, ui.Rect { x, y: 4.0, w: wide, h }, !p.deleted, look, mut v, .Past { act: .Show { deleted: false } })
+                    x += wide + 4.0
+                }
+                draw_quiet_on("gone", "Deleted notes", ui.Rect { x, y: 4.0, w: 112.0, h }, p.deleted, look, mut v, .Past { act: .Show { deleted: true } })
             }
             if s.past_is_slim() {
                 draw_past_list(s, p, inner, mut v)
@@ -275,13 +314,13 @@ pub fn draw_past(s: State, p: Past, mut v: ui.View<Msg>) {
             }
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
                 let ready = p.text is .Some(_)
-                let hint = if !ready { "" } else if p.same { "The note says exactly this now." } else if s.past_is_slim() { "Changes since then" } else if p.cut { "What changed since then. Only the first part is shown." } else { "What changed since then. Enter goes back to this version, and Ctrl+Z takes that back." }
+                let hint = if !ready { "" } else if p.deleted { if s.past_is_slim() { "Its last text" } else if p.cut { "Only the first part is shown. Enter brings all of it back." } else { "The note as it was last. Enter puts it back in its folder." } } else if p.same { "The note says exactly this now." } else if s.past_is_slim() { "Changes since then" } else if p.cut { "What changed since then. Only the first part is shown." } else { "What changed since then. Enter goes back to this version, and Ctrl+Z takes that back." }
                 let room = inner - 24.0 - if ready { 180.0 } else { 0.0 }
                 let size = look.text.small.size
                 let _ = v.paint_text(s.kind.kit.cut(hint, size, .Body, room), mark_at(12.0, room + 8.0, theme.TextSize { size, line }, rgb(c.muted), .Body))
                 if ready {
                     draw_quiet_on("copy", "Copy", ui.Rect { x: inner - 176.0, y: 4.0, w: 60.0, h: line - 8.0 }, false, look, mut v, .Past { act: .Copy })
-                    draw_quiet_on("return", "Go back to it", ui.Rect { x: inner - 112.0, y: 4.0, w: 108.0, h: line - 8.0 }, !p.same, look, mut v, .Past { act: .Enter })
+                    draw_quiet_on("return", if p.deleted { "Bring it back" } else { "Go back to it" }, ui.Rect { x: inner - 112.0, y: 4.0, w: 108.0, h: line - 8.0 }, !p.same, look, mut v, .Past { act: .Enter })
                 }
             }
         }
@@ -296,11 +335,14 @@ priv fn draw_past_list(s: State, p: Past, w: f32, mut v: ui.View<Msg>) {
     let size = look.text.hit
     let clip = v.style(ui.Style { clip_children: true })
     v.col("list", ui.Box { w: .Fixed(w), h: .Fixed(s.past_list_high()), style: clip }) { mut v =>
-        for i in p.first..std.num.min(p.first + s.past_rows(), p.rows.len()) {
+        for i in p.first..std.num.min(p.first + s.past_rows(), p.count()) {
             let style = v.style(ui.Style { radius: look.space.row_corner, bg: if i == p.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
             v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
-                let time = past_time(p.rows[i].seconds, p.today)
-                let _ = v.paint_text("${std.text.upper(time[0..1].clone())}${time[1..]}", mark_at(12.0, w - 16.0, size, rgb(c.text), .Body))
+                let title = if p.deleted { file_title(p.lost[i].path) } else {
+                    let time = past_time(p.rows[i].seconds, p.today)
+                    "${std.text.upper(time[0..1].clone())}${time[1..]}"
+                }
+                let _ = v.paint_text(s.kind.kit.cut(title, size.size, .Body, w - 24.0), mark_at(12.0, w - 16.0, size, rgb(c.text), .Body))
                 v.on_click(.Past { act: .Pick { row: i } })
             }
         }
@@ -312,10 +354,11 @@ priv fn draw_past_list(s: State, p: Past, w: f32, mut v: ui.View<Msg>) {
 priv fn past_empty(p: Past) -> str {
     if !p.trouble.is_empty() { return "This cannot be shown: ${p.trouble}." }
     if p.listing { return "" }
-    if p.rows.is_empty() { return "There are no versions yet. The text of a note is kept before it changes, and every five minutes while you write." }
+    if p.deleted && p.lost.is_empty() { return "No deleted note was found. Notes that were changed or deleted in Bloodsidian appear here." }
+    if !p.deleted && p.rows.is_empty() { return "There are no versions yet. The text of a note is kept before it changes, and every five minutes while you write." }
     if p.text is .None { return "" }
     if p.same { return "The note says exactly this now." }
-    if p.panel is .None { return "This version is too long to be compared here. It can still be copied, and you can go back to it." }
+    if p.panel is .None { return "This text is too long to be shown here. It can still be copied or brought back." }
     ""
 }
 
