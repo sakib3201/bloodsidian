@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 410] = [
+const BN: [(str, str); 412] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -82,6 +82,8 @@ const BN: [(str, str); 410] = [
     ("Cannot make this note", "নোটটি তৈরি করা যাচ্ছে না"),
     ("Cannot save this picture", "ছবিটি রাখা যাচ্ছে না"),
     ("This note has changes that are not saved yet, so it was not deleted.", "এই নোটের কিছু পরিবর্তন এখনও সংরক্ষণ হয়নি, তাই এটি মোছা হয়নি।"),
+    ("{} was deleted.", "{} মোছা হয়েছে।"),
+    ("The folder {} was deleted.", "{} ফোল্ডারটি মোছা হয়েছে।"),
     ("{} was deleted. Ctrl+Shift+Y and then Deleted notes brings it back.", "{} মোছা হয়েছে। ফেরত আনতে Ctrl+Shift+Y, তারপর মোছা নোট।"),
     ("Cannot delete this note", "নোটটি মোছা যাচ্ছে না"),
     ("Cannot write this note", "নোটটি লেখা যাচ্ছে না"),

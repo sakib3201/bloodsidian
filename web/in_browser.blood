@@ -24,7 +24,26 @@ struct Store {
     /// The clock on the wall when the page's own clock was at zero, and how far the time zone is from UTC, in seconds.
     wall_ns: i64 = 0
     zone: i64 = 0
+    /// How wide pieces in other writing systems are at one point of text size, by font and words. Only the page can measure them.
+    widths: std.Map<str, f32> = std.Map.new()
+    /// The pieces the page still has to measure.
+    wanted: Vec<HeldPiece> = []
+    /// What is being measured: `take_sizes` answers in this order.
+    asked: Vec<HeldPiece> = []
 }
+
+/// A piece of text in a writing system that the app has no font for. The page writes it with one of the visitor's own.
+@derive(Eq, Show, std.Json)
+struct HeldPiece { bold: bool, text: str }
+
+fn HeldPiece.key(w: HeldPiece) -> str { if w.bold { "b${w.text}" } else { "n${w.text}" } }
+
+/// A block of the open note, for people and programs that cannot see the picture.
+@derive(Eq, Show, std.Json)
+struct HeldBlock { kind: str, text: str, cells: Vec<str> = [], cols: u64 = 0 }
+
+/// When this many pieces were measured, the page starts anew.
+const MOST_WIDTHS: u64 = 20_000
 
 const ROOT: str = "/Bloodsidian demo"
 
@@ -202,9 +221,29 @@ layer HeldSaves(store: u64): save.Notes {
     fn version(_path: str, _name: str) -> Result<str, str> { .Err("the page keeps no versions") }
 }
 
-/// Widths come from the same tables as the line breaks: the browser fills them in before the app opens.
-layer TableRuler(adv: rich.Advances): Ruler {
-    fn width(text: str, size: f32, face: rich.Face) -> f32 { rich.plain_width(text, face, adv) * size }
+/// Widths come from the same tables as the line breaks: the browser fills them in before the app opens. Letters of other writing
+/// systems join and change, so they are measured by the page. Until it answers, a guess stands in.
+layer TableRuler(adv: rich.Advances, store: u64): Ruler {
+    fn width(text: str, size: f32, face: rich.Face) -> f32 {
+        let shown = if rich.has_task_sign(text) { rich.drawn_signs(text) } else { text.clone() }
+        if rich.scripts_in(shown) == 0 { return rich.plain_width(shown, face, adv) * size }
+        let sum: f32 = 0.0
+        for (from, to, script) in rich.parts_of(shown) {
+            let part = shown[from..to].clone()
+            sum += if script == 0 { rich.plain_width(part, face, adv) } else { width_of_part(store, part, face) ?? rich.plain_width(part, face, adv) }
+        }
+        sum * size
+    }
+}
+
+/// How wide a piece is, if the page has measured it. Otherwise the page is asked to.
+fn width_of_part(store: u64, part: str, face: rich.Face) -> Option<f32> {
+    let .Some(st) = std.hot.try_box_take<Store>(store) else { return .None }
+    defer { std.hot.box_put<Store>(store, move st) }
+    let want = HeldPiece { bold: face is .Bold || face is .BoldItalic, text: part.clone() }
+    let known = st.widths.get_cloned(want.key())
+    if known is .None && !st.wanted.contains(want) { st.wanted.push(want) }
+    known
 }
 
 layer PageBoard(store: u64): Board {
@@ -232,7 +271,8 @@ layer PageClock(at: u64, wall_ns: i64, zone: i64): std.sys.Clock {
 /// How many steps a script may take. A page cannot stop one by the clock.
 const SCRIPT_STEPS: u64 = 20_000_000
 
-struct Web { app: State, surface: ui.web.Surface<Msg>, store: u64, said: str = "" }
+/// `fresh` says that something changed between two pictures, so the next one is drawn anew.
+struct Web { app: State, surface: ui.web.Surface<Msg>, store: u64, said: str = "", fresh: bool = false }
 
 /// What the window loop, `ready` and the threads do on Linux, one after another. True when something new is to be drawn.
 fn web_ready(mut s: State, store: u64, now: u64) -> bool {
@@ -245,7 +285,8 @@ fn web_ready(mut s: State, store: u64, now: u64) -> bool {
         }
         .None => (0i64, 0i64)
     }
-    provide { HeldNotes(store), HeldSaves(store), TableRuler(s.kind.kit.adv.clone()), PageBoard(store), PageClock(now, wall_ns, zone) } {
+    provide { HeldNotes(store), HeldSaves(store), TableRuler(s.kind.kit.adv.clone(), store), PageBoard(store), PageClock(now, wall_ns, zone) } {
+        s.tell_time()
         s.run_ops()
         if s.run_jobs() { news = true }
         if s.load() { news = true }
@@ -265,6 +306,7 @@ fn web_ready(mut s: State, store: u64, now: u64) -> bool {
         if s.run_graph() { news = true }
         if s.run_kanban() { news = true }
         if s.run_sheet() { news = true }
+        if s.run_queries() { news = true }
         for job in s.pics.script_jobs() {
             s.script_done(run_script(ScriptJob { path: job.path.clone(), nth: job.nth, src: job.src.clone(), values: job.values.clone(), steps: .Some(SCRIPT_STEPS) }))
             news = true
@@ -321,6 +363,16 @@ pub fn set_width(handle: u64, widths: [f32]) -> bool {
     true
 }
 
+/// Whether a file with this path belongs in the vault: notes, canvases, drawings, bases, settings, and what was thrown away.
+fn may_hold(path: str) -> bool {
+    if path.starts_with(".trash/") { return true }
+    let low = std.text.lower(path)
+    // The settings that the app reads and never writes.
+    if path.starts_with(".obsidian/") { return low.ends_with(".json") && save.is_plain("${path[10..]}.md") }
+    for end in [".md", ".canvas", ".excalidraw", ".base"] { if low.ends_with(end) { return save.is_plain("$path.md") } }
+    false
+}
+
 /// Fills the vault, which must be empty, with a `HeldVault`, and opens the app on it. `wall_ns` is the time of day at the
 /// page's own zero.
 @export("open_vault")
@@ -331,7 +383,7 @@ pub fn open_vault(handle: u64, wall_ns: i64, zone: i64, data: [u8]) -> bool {
     let held = try { std.json.decode<HeldVault>(text)? } catch { std.json.Bad { .. } => return false }
     let st = Store { wall_ns, zone, folders: held.folders.clone() }
     // What the page kept may have been changed by hand.
-    for n in held.notes { if save.is_plain(n.path) || n.path.starts_with(".trash/") { st.notes.insert(n.path.clone(), n.text.clone()) } }
+    for n in held.notes { if may_hold(n.path) { st.notes.insert(n.path.clone(), n.text.clone()) } }
     let _ = std.hot.try_box_drop<Store>(w.store)
     w.store = std.hot.box_new<Store>(move st)
     provide { HeldNotes(w.store) } { w.app.refresh(vault.list_all(ROOT)) }
@@ -358,7 +410,7 @@ pub fn settle(handle: u64) -> bool {
 
 /// What the page has to do: 1 keep the vault, 2 open a link, 4 put text on the clipboard, 8 remember where reading stopped,
 /// 16 show the hand, because the pointer is over a link, 32 let a finger move things instead of scrolling, because the graph is open,
-/// 64 bring the phone's keyboard, because there is something to search for.
+/// 64 bring the phone's keyboard, because there is something to search for, 128 measure pieces of text.
 @export("news")
 pub fn news(handle: u64) -> u32 {
     let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
@@ -373,17 +425,19 @@ pub fn news(handle: u64) -> u32 {
     if w.app.over { out += 16 }
     if w.app.graph.on { out += 32 }
     if w.app.quick.on || w.app.find.on { out += 64 }
+    if !st.wanted.is_empty() { out += 128 }
     out
 }
 
 /// Makes one of the texts ready for `read_said` and returns its length: 0 the vault, 1 the link, 2 the copied text, 3 the title
-/// of the open note. Each is handed over once.
+/// of the open note, 4 its text, block by block, 5 the pieces of text to measure. Each is handed over once.
 @export("tell")
 pub fn tell(handle: u64, what: u32) -> u32 {
     let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
     defer { std.hot.box_put<Web>(handle, move w) }
     let saved = w.app.to_save()
     let title = file_title(w.app.path())
+    let blocks = if what == 4 { told_note(w.app) } else { [] }
     let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return 0u32 }
     defer { std.hot.box_put<Store>(w.store, move st) }
     w.said = match what {
@@ -399,9 +453,53 @@ pub fn tell(handle: u64, what: u32) -> u32 {
             st.copied = false
             st.clip.clone()
         }
+        4 => std.json.encode(blocks)
+        5 => {
+            st.asked = std.mem.replace(mut st.wanted, [])
+            std.json.encode(st.asked)
+        }
         _ => title
     }
     w.said.len().to_u32()
+}
+
+/// The open note as plain blocks.
+fn told_note(s: State) -> Vec<HeldBlock> {
+    let out: Vec<HeldBlock> = []
+    for b in s.pane.reader.page.note.blocks {
+        let kind = match b.kind {
+            .Heading { level } => "h$level"
+            .Code => "code"
+            .Raw { code, .. } if code => "code"
+            .Rule => "rule"
+            .Table { .. } => "table"
+            _ => match b.marker {
+                .None => "p"
+                .Task { done, .. } => if done { "done" } else { "open" }
+                _ => "item"
+            }
+        }
+        let cols = if b.kind is .Table { cols } { cols } else { 0 }
+        if b.text.plain.trim_view().is_empty() && b.cells.is_empty() { continue }
+        out.push(HeldBlock { kind, text: b.text.plain.clone(), cells: [c.plain.clone() for c in b.cells], cols })
+    }
+    out
+}
+
+/// The widths of what `tell(5)` named, in the same order, at one point of text size. Everything is laid out again with them.
+@export("take_sizes")
+pub fn take_sizes(handle: u64, widths: [f32]) -> bool {
+    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return false }
+    defer { std.hot.box_put<Store>(w.store, move st) }
+    if widths.len() != st.asked.len() { return false }
+    if st.widths.len() > MOST_WIDTHS { st.widths = std.Map.new() }
+    for i in 0..widths.len() { st.widths.insert(st.asked[i].key(), widths[i]) }
+    st.asked = []
+    w.app.dress_again()
+    w.fresh = true
+    true
 }
 
 @export("read_said")
@@ -443,7 +541,8 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
     }
     w.app.resize(w.surface.win.slab.v.vw, w.surface.win.slab.v.vh)
     let acts = kind != 0 && kind != ui.engine.EV_MOVE
-    if web_ready(mut w.app, w.store, now_ns) || acts || w.app.is_moving() { w.surface.win.invalidate() }
+    if web_ready(mut w.app, w.store, now_ns) || acts || w.fresh || w.app.is_moving() { w.surface.win.invalidate() }
+    w.fresh = false
     let h = w.surface.step_with(mut w.app, now_ns, 0, 0, 0, 0, draw, update)
     if w.app.is_moving() { h.wakeup = .Now }
     // Blood leaves out the text of the field with the keyboard, for pages that lay an HTML field over it. Ours draws it.
