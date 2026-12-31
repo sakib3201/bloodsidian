@@ -180,10 +180,10 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             s.now += 2_000_000_000
             return
         }
-        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "rowmenu" => {
+        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "themes" | "rowmenu" => {
             if name == "links" {
                 let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
-            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "themes" => .Themes, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
             s.now += 2_000_000_000
             return
         }
@@ -339,6 +339,10 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     let s = start(args, saved, mut sh)
     s.sections = args.sections
     if !args.language.is_empty() && s.change_look("You", [theme.Change { name: "layout.language", value: args.language.clone() }]) is .Err(why) { std.sys.Stdio.eprintln("bloodsidian: $why") }
+    if !args.theme.is_empty() && !s.wear_file(args.theme) {
+        std.sys.Stdio.eprintln("bloodsidian: ${s.notice}")
+        return false
+    }
     // Late enough that everything has finished appearing.
     s.now = 10_000_000_000
     s.tell_time()

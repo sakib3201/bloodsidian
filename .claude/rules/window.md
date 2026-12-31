@@ -15,6 +15,9 @@ paths:
 - **The look:** `lib/theme/settings.blood` names every setting that may change and refuses what could not be read or used; add new
   colours and sizes there as well. `app/look.blood` wears, undoes and lists changes; `lib/state/look_file.blood` alone writes
   `~/.config/bloodsidian/look.json`. Runs without a window touch it only when `XDG_CONFIG_HOME` is set. `--show look` draws the list.
+- **Themes:** `app/themes.blood`. `look.json` keeps the theme's name (`theme.THEME`), the file in `themes/` its settings, and `Looks.dressed` puts the user's own on
+  top. While the box is open a theme is only tried on: `State.look` is what is seen, `State.worn()` what counts. Whatever closes the box brings the worn one back
+  (`try_theme` after each message). A theme may not set `layout.*`. `just shot out.png --theme FILE` draws one, `--show themes` the box.
 - **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
   after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
   a note once, in small letters; `Doc.text()` puts the large ones back.

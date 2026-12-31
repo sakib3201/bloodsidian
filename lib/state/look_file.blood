@@ -6,7 +6,16 @@ pub service LookFile {
     /// The file's text. Empty when there is no file.
     fn read() -> str fails { std.sys.IoError, std.Malformed }
     fn write(text: str) fails { std.sys.IoError }
+    /// The names of the themes in the folder `themes` beside it, and the text of one. Empty when it is not there.
+    fn themes() -> Vec<str> fails { std.sys.IoError }
+    fn theme(name: str) -> str fails { std.sys.IoError, std.Malformed }
 }
+
+/// More themes than anybody looks through.
+const THEMES_MOST: u64 = 200
+
+/// Whether a theme can have this name. It becomes a part of a path.
+priv fn is_theme_name(name: str) -> bool { !name.is_empty() && !name.starts_with(".") && !name.contains("/") && !name.contains("\0") }
 
 pub layer LookFile.Disk(folder: str): LookFile needs { std.sys.Fs } {
     fn read() -> str fails { std.sys.IoError, std.Malformed } {
@@ -17,12 +26,28 @@ pub layer LookFile.Disk(folder: str): LookFile needs { std.sys.Fs } {
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.write_atomic("$folder/look.json", text)?
     }
+    fn themes() -> Vec<str> fails { std.sys.IoError } {
+        if !std.sys.Fs.exists("$folder/themes")? { return [] }
+        let out: Vec<str> = []
+        for e in std.sys.Fs.list("$folder/themes")? {
+            if !e.name.ends_with(".json") || out.len() == THEMES_MOST { continue }
+            let name = e.name[0..e.name.len() - 5].clone()
+            if is_theme_name(name) { out.push(name) }
+        }
+        out
+    }
+    fn theme(name: str) -> str fails { std.sys.IoError, std.Malformed } {
+        if !is_theme_name(name) || !std.sys.Fs.exists("$folder/themes/$name.json")? { return "" }
+        std.sys.Fs.read_text("$folder/themes/$name.json")?
+    }
 }
 
 /// The default look, which nothing changes on disk. For pictures, checks and `--plain-look`.
 pub layer LookFile.None: LookFile {
     fn read() -> str fails { std.sys.IoError, std.Malformed } { "" }
     fn write(_text: str) fails { std.sys.IoError } {}
+    fn themes() -> Vec<str> fails { std.sys.IoError } { [] }
+    fn theme(_name: str) -> str fails { std.sys.IoError, std.Malformed } { "" }
 }
 
 /// One change of the look: who made it, when, in seconds since 1970, and the file's text before and after it.

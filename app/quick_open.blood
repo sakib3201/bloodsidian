@@ -17,6 +17,8 @@ pub enum Offer {
     Loose
     /// Other words for a wrong one, and the user's own words.
     Spelling, OwnWords
+    /// Themes, which are tried on while they are chosen.
+    Themes
 }
 
 
@@ -133,7 +135,7 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
                 let empty = match q.what { .Notes => tr(look, "Open a note"), .Commands => tr(look, "What should happen?"), .Tags => tr(look, "Find a tag"), .Folders => tr(look, "Which folder has your notes?")
                     .Row { path } => tr(look, "What should happen with {}?", [file_title(path)]), .Dirs => tr(look, "Which folder?"), .Merge => tr(look, "Which note should take this one in?")
                     .TagNames => tr(look, "Which tag gets another name?"), .PropNames => tr(look, "Which property gets another name?"), .Loose => tr(look, "Pictures no note shows, and notes no note links to")
-                    .Spelling => tr(look, "Instead of “{}”", ["${s.spelling.spot.word}"]), .OwnWords => tr(look, "Which word is no word of yours any more?") }
+                    .Spelling => tr(look, "Instead of “{}”", ["${s.spelling.spot.word}"]), .OwnWords => tr(look, "Which word is no word of yours any more?"), .Themes => tr(look, "Which theme?") }
                 v.field("field", empty, q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(q.text, empty, size.size)), style: ink }) { move text => .QuickType { text } }
                 // The field would keep these keys, so it is told what they do here.
                 v.on_key(.Up, ui.Mods {}, .QuickStep { down: false })
@@ -146,12 +148,12 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             for i in first..std.num.min(first + ROWS, q.hits.len()) { draw_hit(s, q, i, w - 2.0 * sp.quick_pad, mut v) }
             if q.hits.is_empty() {
                 v.stack("none", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .OwnWords => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
+                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .OwnWords | .Themes => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
                 }
             }
-            if q.what is .Folders {
+            if q.what is .Folders || q.what is .Themes {
                 v.stack("hint", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes."), mark_at(12.0, w - 40.0, theme.TextSize { size: look.text.small.size, line: look.text.hit.line }, rgb(c.muted), .Body))
+                    write_line(mut v, if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }, mark_at(12.0, w - 40.0, theme.TextSize { size: look.text.small.size, line: look.text.hit.line }, rgb(c.muted), .Body))
                 }
             }
         }
@@ -172,7 +174,7 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
         let (name, folder) = match q.what {
             .Notes => (file_title(path), if q.sides[i].is_empty() { std.path.parent(path) ?? "" } else { tr(look, "also {}", ["${q.sides[i]}"]) })
             .Merge => (file_title(path), std.path.parent(path) ?? "")
-            .Commands | .Row { .. } | .Dirs | .PropNames | .Spelling | .OwnWords => (path, q.sides[i].clone())
+            .Commands | .Row { .. } | .Dirs | .PropNames | .Spelling | .OwnWords | .Themes => (path, q.sides[i].clone())
             .Loose => (if vault.is_picture(path) { path } else { file_title(path) }, q.sides[i].clone())
             .Tags | .TagNames => ("#$path", q.sides[i].clone())
             .Folders => (std.path.file_name(path) ?? path.clone(), s.places.short(std.path.parent(path) ?? ""))
@@ -188,6 +190,7 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
 fn State.offer(mut s: State, what: Offer) {
     s.close_panels()
     s.quick.what = what.clone()
+    if what is .Themes { s.looks.want_themes = true }
     s.find.check = true
     s.named = .None
     s.search("")
@@ -196,7 +199,7 @@ fn State.offer(mut s: State, what: Offer) {
 /// Brings the box up to date while notes are read for other names and tags. True when another frame is needed.
 pub fn State.run_quick(mut s: State) -> bool needs { vault.Files } {
     if s.quick.on && s.quick.what is .Folders { return s.run_folders() }
-    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs || s.quick.what is .Spelling || s.quick.what is .OwnWords) { return false }
+    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs || s.quick.what is .Spelling || s.quick.what is .OwnWords || s.quick.what is .Themes) { return false }
     if s.read_books() { return true }
     if s.named == .Some(s.books.rev) { return false }
     s.sync_books()

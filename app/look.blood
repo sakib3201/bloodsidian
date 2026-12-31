@@ -19,6 +19,10 @@ pub struct Looks {
     /// When to look at the file again, and the time of day at the last look, in seconds.
     next: u64 = 0
     wall: u64 = 0
+    /// The files in the folder of themes, whether it is to be read, and the theme that is only tried on.
+    themes: Vec<Themed> = []
+    want_themes: bool = true
+    trying: Option<str> = .None
 }
 
 @derive(Copy, Eq)
@@ -31,12 +35,20 @@ const LOOK_ROWS: u64 = 9
 const LOOK_LARGEST: u64 = 65536
 
 /// Puts on the look with these changes. Everything on screen is laid out again, and what was read stays at its place.
-priv fn State.wear(mut s: State, changes: Vec<theme.Change>, text: str) -> Result<(), str> {
-    let new = match theme.with_changes(changes) { .Ok(t) => t, .Err(why) => return .Err(why) }
+fn State.wear(mut s: State, changes: Vec<theme.Change>, text: str) -> Result<(), str> {
+    let new = match s.looks.dressed(changes) { .Ok(t) => t, .Err(why) => return .Err(why) }
     s.looks.changes = changes.clone()
     s.looks.text = text.clone()
     s.looks.trouble = ""
-    if new == s.look { return .Ok(()) }
+    // An open box of themes shows this look too, until another row is chosen.
+    s.looks.trying = s.row_to_try()
+    s.put_on(new)
+    .Ok(())
+}
+
+/// Shows a look, whether it is worn from now on or only tried on.
+fn State.put_on(mut s: State, move new: theme.Theme) {
+    if new == s.look { return }
     // A width that was asked for counts more than one that was dragged before.
     if new.space.sidebar != s.look.space.sidebar { s.side = .None }
     s.look = new.clone()
@@ -44,7 +56,6 @@ priv fn State.wear(mut s: State, changes: Vec<theme.Change>, text: str) -> Resul
     s.fit_tree()
     s.dress_again()
     s.touched = true
-    .Ok(())
 }
 
 /// Lays out everything on screen again. What was read stays at its place.
@@ -62,10 +73,10 @@ fn State.dress_again(mut s: State) {
 /// Changes the look, and writes down who did it. Nothing happens when the new look would not be usable.
 fn State.change_look(mut s: State, who: str, changes: Vec<theme.Change>) -> Result<str, str> {
     let before = s.looks.text.clone()
-    let old = s.look.clone()
+    let (old, had) = (s.worn(), s.looks.changes.clone())
     let after = theme.write_changes(changes)
     match s.wear(changes, after) { .Ok(_) => (), .Err(why) => return .Err(why) }
-    let what = theme.difference(old, s.look)
+    let what = told_change(old, had, s.look, changes)
     if what.is_empty() { return .Ok("") }
     s.looks.log.add(state.LookStep { who: who.clone(), at: s.looks.wall, what: what.clone(), before, after })
     s.looks.unsaved = true
@@ -84,7 +95,7 @@ fn State.hear_look(mut s: State, text: str) {
         }
     }
     let before = s.looks.text.clone()
-    let old = s.look.clone()
+    let (old, had) = (s.worn(), s.looks.changes.clone())
     match s.wear(changes, text) {
         .Ok(_) => ()
         .Err(why) => {
@@ -92,7 +103,7 @@ fn State.hear_look(mut s: State, text: str) {
             return
         }
     }
-    let what = theme.difference(old, s.look)
+    let what = told_change(old, had, s.look, changes)
     let known = s.looks.log.now > 0 && s.looks.log.steps[s.looks.log.now - 1].after == text
     if what.is_empty() || known { return }
     s.looks.log.add(state.LookStep { who: "The file", at: s.looks.wall, what, before, after: text.clone() })
@@ -174,7 +185,7 @@ fn State.act_on_look(mut s: State, act: LookAct) {
 
 /// Reads the file when it is time, and writes what changed here. True when something changed on screen.
 pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, state.Shelf, std.sys.Clock } {
-    if now < s.looks.next && !s.looks.unsaved { return false }
+    if now < s.looks.next && !s.looks.unsaved && !s.looks.want_themes { return false }
     s.looks.next = now + LOOK_EVERY_NS
     s.looks.wall = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
     if !s.looks.read_log {
@@ -182,6 +193,13 @@ pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, s
         s.looks.log = state.load_log()
     }
     let had = (s.look.clone(), s.notice.clone())
+    let listed = s.looks.want_themes
+    if listed {
+        s.read_themes()
+        // The theme that the file names may be there now.
+        if !s.looks.trouble.is_empty() { s.looks.disk = "" }
+    }
+    s.follow_theme()
     let disk = try { state.LookFile.read()? } catch {
         std.sys.IoError { .. } | std.Malformed { .. } => {
             if s.looks.trouble.is_empty() { s.refuse_look(tr(s.look, "The file cannot be read.")) }
@@ -206,7 +224,12 @@ pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, s
         } catch { std.sys.IoError { .. } => false }
         if !kept { s.notice = tr(s.look, "The look cannot be saved. It stays until the app closes.") }
     }
-    had.0 != s.look || had.1 != s.notice
+    if listed && s.quick.on && s.quick.what is .Themes {
+        let text = s.quick.text.clone()
+        s.search(text)
+    }
+    s.try_theme()
+    listed || had.0 != s.look || had.1 != s.notice
 }
 
 /// What an agent may know about the look.

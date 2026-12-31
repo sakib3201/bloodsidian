@@ -1,0 +1,161 @@
+/// Themes: files with a whole look, which are tried on while they are chosen. `look.json` keeps only the name of the one that is
+/// worn, and the user's own changes lie on top of it.
+namespace bloodsidian
+
+/// The look the app comes with. It needs no file.
+const OWN_THEME: str = "Bloodsidian"
+
+/// A file from the folder of themes. `changes` are the last ones that could be used, and `why` says what is wrong with the file.
+pub struct Themed { name: str, text: str, changes: Vec<theme.Change> = [], why: str = "" }
+
+/// Reads a file again, and keeps what was good when it is damaged now.
+priv fn Themed.read(mut t: Themed, text: str) {
+    t.text = text.clone()
+    let read: Result<Vec<theme.Change>, str> = if text.len() > LOOK_LARGEST { .Err("The file is too large.") } else { theme.read_theme(text) }
+    match read {
+        .Ok(l) => {
+            t.changes = l
+            t.why = ""
+        }
+        .Err(why) => { t.why = why }
+    }
+}
+
+/// The name of the theme in these changes. Empty for the app's own look.
+priv fn theme_in(changes: Vec<theme.Change>) -> str {
+    match changes.find({ c => c.name == theme.THEME }) { .Some(c) => if c.value == OWN_THEME { "" } else { c.value }, .None => "" }
+}
+
+/// The look with these changes on top of the theme they name.
+fn Looks.dressed(l: Looks, changes: Vec<theme.Change>) -> Result<theme.Theme, str> {
+    let name = theme_in(changes)
+    if name.is_empty() { return theme.with_changes(changes) }
+    let t = l.themes.find() { t => t.name == name } ?? return .Err("There is no file $name.json in the folder themes.")
+    if t.changes.is_empty() && !t.why.is_empty() { return .Err("themes/$name.json: ${t.why}") }
+    theme.with_changes(changes, t.changes)
+}
+
+/// The look that is really worn, also while another one is tried on.
+fn State.worn(s: State) -> theme.Theme {
+    if s.looks.trying is .None { return s.look.clone() }
+    match s.looks.dressed(s.looks.changes) { .Ok(t) => t, .Err(_) => s.look.clone() }
+}
+
+/// What changed between two looks, in words. A theme counts as one change.
+fn told_change(old: theme.Theme, had: Vec<theme.Change>, new: theme.Theme, has: Vec<theme.Change>) -> str {
+    let name = theme_in(has)
+    if name == theme_in(had) { return theme.difference(old, new) }
+    "theme: ${if name.is_empty() { OWN_THEME } else { name }}"
+}
+
+/// The changes with another theme. Colours of one's own were made for the old one, so they go. Sizes and the layout stay.
+priv fn Looks.with_theme(l: Looks, name: str) -> Vec<theme.Change> {
+    let out: Vec<theme.Change> = if name == OWN_THEME { [] } else { [theme.Change { name: theme.THEME, value: name.clone() }] }
+    for c in l.changes { if c.name != theme.THEME && !c.name.starts_with("color.") { out.push(c.clone()) } }
+    out
+}
+
+/// The rows of the box: the app's own look, and all files.
+fn State.theme_rows(s: State) -> Vec<(str, str)> {
+    let now = theme_in(s.looks.changes)
+    let out: Vec<(str, str)> = [(OWN_THEME, if now.is_empty() { tr(s.look, "in use") } else { "" })]
+    for t in s.looks.themes { if t.name != OWN_THEME { out.push((t.name.clone(), if !t.why.is_empty() { tr(s.look, "cannot be used") } else if t.name == now { tr(s.look, "in use") } else { "" })) } }
+    out
+}
+
+/// The row of the theme that is worn, so that opening the box changes nothing.
+fn State.theme_row(s: State) -> u64 {
+    let now = theme_in(s.looks.changes)
+    s.quick.hits.find_index({ h => h == now }) ?? 0
+}
+
+/// The theme that the open box has chosen.
+fn State.row_to_try(s: State) -> Option<str> { if s.quick.on && s.quick.what is .Themes { s.quick.hits.get_cloned(s.quick.chosen) } else { .None } }
+
+/// Shows the chosen theme while the box is open, and the worn look again when it is closed, in whatever way.
+fn State.try_theme(mut s: State) {
+    let want = s.row_to_try()
+    if want == s.looks.trying { return }
+    let look = match want {
+        .Some(name) if name != (if theme_in(s.looks.changes).is_empty() { OWN_THEME } else { theme_in(s.looks.changes) }) => match s.looks.dressed(s.looks.with_theme(name)) { .Ok(t) => t, .Err(_) => s.worn() }
+        _ => s.worn()
+    }
+    s.looks.trying = want
+    s.put_on(look)
+}
+
+/// Wears a theme from now on.
+fn State.choose_theme(mut s: State, name: str) {
+    s.quick.on = false
+    if name == (if theme_in(s.looks.changes).is_empty() { OWN_THEME } else { theme_in(s.looks.changes) }) { return }
+    // A file that is damaged now is not chosen anew, even if it was good before.
+    let why = match s.looks.themes.find({ t => t.name == name }) { .Some(t) => t.why.clone(), .None => "" }
+    if !why.is_empty() {
+        s.notice = "themes/$name.json: $why"
+        return
+    }
+    let all = s.looks.with_theme(name)
+    match s.change_look("You", all) {
+        .Ok(_) => { s.notice = tr(s.look, "This is the theme {} now. Ctrl+Alt+Z brings back the look before.", [name.clone()]) }
+        .Err(why) => { s.notice = why }
+    }
+}
+
+/// Reads the folder of themes.
+fn State.read_themes(mut s: State) needs { state.LookFile } {
+    s.looks.want_themes = false
+    let old: Vec<Themed> = []
+    std.mem.swap(mut old, mut s.looks.themes)
+    let names = try { state.LookFile.themes()? } catch { std.sys.IoError { .. } => [] }
+    let now = theme_in(s.looks.changes)
+    for name in names {
+        let t = Themed { name: name.clone(), text: "" }
+        if old.find({ o => o.name == name }) is .Some(o) { t.changes = o.changes.clone() }
+        let text: Option<str> = try { Option.Some(state.LookFile.theme(name)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+        match text {
+            .Some(text) => t.read(text)
+            .None => { t.why = "The file cannot be read." }
+        }
+        // The one that is worn is compared below, so that a change in it is put on.
+        if name == now && old.find({ o => o.name == name }) is .Some(o) { s.looks.themes.push(Themed { name: name.clone(), text: o.text.clone(), changes: o.changes.clone(), why: o.why.clone() }) } else { s.looks.themes.push(move t) }
+    }
+    // A theme that is worn stays known when its file is gone.
+    for o in old { if o.name == now && !s.looks.themes.any({ t => t.name == now }) { s.looks.themes.push(Themed { name: o.name.clone(), text: o.text.clone(), changes: o.changes.clone(), why: o.why.clone() }) } }
+    s.looks.themes.sort_by { a, b => std.Ord.cmp(index.fold(a.name, .Case), index.fold(b.name, .Case)) }
+}
+
+/// Puts on what somebody changed in the file of the theme that is worn. A damaged file changes nothing.
+fn State.follow_theme(mut s: State) needs { state.LookFile } {
+    let name = theme_in(s.looks.changes)
+    if name.is_empty() || !s.looks.trouble.is_empty() { return }
+    let i = s.looks.themes.find_index() { t => t.name == name } ?? return
+    let text = try { state.LookFile.theme(name)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return }
+    if text.is_empty() || text == s.looks.themes[i].text { return }
+    let had = s.looks.themes[i].changes.clone()
+    s.looks.themes[i].read(text)
+    if s.looks.themes[i].why.is_empty() {
+        // Changes of one's own lie on top, and may not fit any more.
+        let (changes, worn) = (s.looks.changes.clone(), s.looks.text.clone())
+        if s.wear(changes, worn) is .Err(why) {
+            s.looks.themes[i].changes = had
+            s.looks.themes[i].why = why
+        }
+    }
+    if !s.looks.themes[i].why.is_empty() { s.notice = tr(s.look, "{}: {} The look stays as it was.", ["themes/$name.json", s.looks.themes[i].why.clone()]) }
+}
+
+/// Wears the theme in a file anywhere on disk, for a picture. False when it cannot be used, and `notice` says why.
+fn State.wear_file(mut s: State, path: str) -> bool needs { std.sys.Fs } {
+    let name = (std.path.file_name(path) ?? path).replace(".json", "")
+    let t = Themed { name: name.clone(), text: "" }
+    match try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None } {
+        .Some(text) => t.read(text)
+        .None => { t.why = "The file cannot be read." }
+    }
+    s.looks.themes = [move t]
+    s.choose_theme(name)
+    let worn = theme_in(s.looks.changes) == name
+    // The picture shows the theme, and no message about it.
+    if worn { s.notice = "" }
+    worn
+}

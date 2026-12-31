@@ -122,3 +122,76 @@ test "the keys that bring back a look work while anything else is open" {
         }
     }
 }
+
+priv const PAPER: str = "{\"color.ground\": \"#101418\", \"color.heading\": \"#ffd9a0\", \"size.body\": 22}"
+
+test "a theme is tried on, kept or put back, and the user's own sizes stay" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        put("$LOOKS/themes/Paper.json", PAPER)
+        put("$LOOKS/themes/Broken.json", "{\"color.text\": \"#111111\"}")
+        put("$LOOKS/themes/Greedy.json", "{\"layout.language\": \"bengali\"}")
+        put("$LOOKS/look.json", "{\"color.heading\": \"#ffb38a\", \"size.title\": 40}")
+        let s = moving_desk()
+        tend(mut s)
+        let mine = s.look.clone()
+        let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
+        tend(mut s)
+        assert s.quick.hits == ["Bloodsidian", "Broken", "Greedy", "Paper"] && s.quick.chosen == 0 && s.look == mine
+        // Broken ones change nothing, and the third is shown at once.
+        for _ in 0..2 { let _ = update(mut s, .QuickStep { down: true }, ui.Cmds.new<Msg>()); assert s.look == mine }
+        let _ = update(mut s, .QuickStep { down: true }, ui.Cmds.new<Msg>())
+        assert s.look.color.heading == 0xffd9a0 && s.look.text.body.size == 22.0 && s.look.text.title.size == 40.0
+        tend(mut s)
+        assert s.look.color.heading == 0xffd9a0 && !std.sys.Fs.read_text("$LOOKS/look.json")?.contains("Paper")
+        // Every way out puts the old look back.
+        for way in 0..3 {
+            let msg: Msg = match way { 0 => .QuickClose, 1 => .FindOpen, _ => .QuickOpen }
+            let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+            assert s.look == mine && s.kind.kit.look == mine
+            let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
+            let _ = update(mut s, .QuickType { text: "pap" }, ui.Cmds.new<Msg>())
+            assert s.look.color.ground == 0x101418
+        }
+        let _ = update(mut s, .QuickEnter, ui.Cmds.new<Msg>())
+        tend(mut s)
+        assert !s.quick.on && s.look.color.ground == 0x101418 && s.look.text.title.size == 40.0
+        assert std.sys.Fs.read_text("$LOOKS/look.json")? == "{\n  \"theme\": \"Paper\",\n  \"size.title\": 40\n}\n"
+        assert s.looks.log.steps[s.looks.log.now - 1].what == "theme: Paper"
+        // The app starts again, and the theme is still worn. A change of its file is seen at once, and a damaged one is not.
+        let later = moving_desk()
+        tend(mut later)
+        assert later.look == s.look
+        put("$LOOKS/themes/Paper.json", PAPER.replace("ffd9a0", "a0ffd9"))
+        tend(mut later)
+        assert later.look.color.heading == 0xa0ffd9
+        put("$LOOKS/themes/Paper.json", "{")
+        tend(mut later)
+        assert later.look.color.heading == 0xa0ffd9 && later.notice.contains("themes/Paper.json")
+        std.sys.Fs.remove("$LOOKS/themes/Paper.json")?
+        let _ = update(mut later, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
+        tend(mut later)
+        assert later.look.color.heading == 0xa0ffd9
+        // One key brings back the look before the theme, with the colour of one's own.
+        let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
+        assert later.look == mine
+    }
+}
+
+test "a theme that is not there leaves the look alone until its file comes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, state.Shelf.Disk("/home/me/.local/state/bloodsidian"), state.LookFile.Disk(LOOKS) } {
+        for name in ["Paper", "../Paper"] {
+            put("$LOOKS/look.json", "{\"theme\": \"$name\"}")
+            put("$LOOKS/Paper.json", PAPER)
+            let s = moving_desk()
+            tend(mut s)
+            assert s.look == theme.Theme.dark() && s.notice.contains("$name.json") && std.sys.Fs.read_text("$LOOKS/look.json")?.contains(name)
+        }
+        put("$LOOKS/look.json", "{\"theme\": \"Paper\"}")
+        let s = moving_desk()
+        tend(mut s)
+        put("$LOOKS/themes/Paper.json", PAPER)
+        let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
+        tend(mut s)
+        assert s.look.color.ground == 0x101418 && s.looks.trouble.is_empty()
+    }
+}

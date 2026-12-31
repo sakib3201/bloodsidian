@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 412] = [
+const BN: [(str, str); 419] = [
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),
@@ -45,6 +45,13 @@ const BN: [(str, str); 412] = [
     ("Show or hide the properties", "বৈশিষ্ট্য দেখান বা লুকান"),
     ("Two notes side by side, or one", "পাশাপাশি দুটি নোট, বা একটি"),
     ("Change the look", "চেহারা বদলান"),
+    ("Choose a theme", "একটি থিম বেছে নিন"),
+    ("Which theme?", "কোন থিম?"),
+    ("in use", "এখন চলছে"),
+    ("cannot be used", "ব্যবহার করা যাবে না"),
+    ("Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.", "Enter চাপলে থাকবে, Escape চাপলে নয়। নিজের থিম look.json-এর পাশে themes ফোল্ডারে রাখুন।"),
+    ("This is the theme {} now. Ctrl+Alt+Z brings back the look before.", "এখন {} থিম চলছে। আগের চেহারা ফেরাতে Ctrl+Alt+Z।"),
+    ("{}: {} The look stays as it was.", "{}: {} চেহারা আগের মতোই থাকল।"),
     ("Turn movement off or on", "নড়াচড়া বন্ধ বা চালু করুন"),
     ("Use the app in Bengali", "Use the app in English"),
     ("Git changes", "গিটের পরিবর্তন"),
