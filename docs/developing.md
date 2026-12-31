@@ -98,7 +98,7 @@ is applied. `--plain-look` ignores that file.
 ```text
 bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench]
             [--size WxH] [--no-motion] [--plain-look] [--sections]
-            [--quick TEXT] [--find TEXT] [--at TEXT] [--show NAME] [--theme FILE]
+            [--quick TEXT] [--find TEXT] [--at TEXT] [--show NAME] [--theme NAME_OR_FILE]
 ```
 
 `--show` is mainly for pictures and debugging: `split`, `props`, `graph`, `near`, `look`, `git`, `commits`,
@@ -127,7 +127,7 @@ Other tools that run without a window:
 | Command | What it does |
 |---|---|
 | `just shot out.png "Every block.md" [--size 1200x800]` | Draws one note of `testdata/vault` to a PNG. |
-| `just shot out.png "Charts.md" --theme Dusk.json` | Draws a note with the theme in that file, or says what is wrong with it. |
+| `just shot out.png "Charts.md" --theme Dusk.json` | Draws a note with the theme in that file, or says what is wrong with it. `--theme Daylight` takes one of the app's own. |
 | `just shot out.png "Home.md" --edit --show spelling` | Draws the marks of the spell check; `spell` also opens its box. |
 | `just shot out.png "Garden plan.md" --edit --at Beans --show names` | Draws the editor cursor and one of the boxes. |
 | `just shot out.png "Home.md" --find beans` | Draws the search panel. |
