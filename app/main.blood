@@ -760,7 +760,7 @@ priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pr
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, Heap, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, Heap, FontList, std.tasks.Tasks = std.tasks.PoolTasks } {
         keep_small()
         let args = match read_args(std.os.args()) {
             .Ok(a) => a
@@ -774,6 +774,7 @@ pub fn main() -> u8 {
             return 0
         }
         if args.search { return if provide { vault.Files.Disk } { serve_search() } { 0 } else { 1 } }
+        skip_empty_emoji()
         let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
             if !args.last { args.root = vault.real_path(args.root) }
             if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() { save_web_page(args) } else if !args.shot.is_empty() { take_shot(args) } else {

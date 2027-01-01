@@ -10,7 +10,7 @@ web
 
 ## Stack
 
-Blood 0.0.28 with its native GPU `ui` library, on Fedora with KDE Wayland. No web view.
+Blood 0.0.30 with its native GPU `ui` library, on Fedora with KDE Wayland. No web view.
 
 ## Users
 
