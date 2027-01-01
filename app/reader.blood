@@ -113,9 +113,9 @@ priv fn insets(k: note.GroupKind, look: theme.Theme) -> (f32, f32) {
     }
 }
 
-priv fn space_above(b: note.Block, before: Option<note.Block>, look: theme.Theme) -> f32 {
+/// The space between the block `p` and the block `b` under it.
+priv fn space_between(p: note.Block, b: note.Block, look: theme.Theme) -> f32 {
     let s = look.space
-    let .Some(p) = before else { return s.note_top }
     let below = match p.kind {
         .Heading { level } => if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
         .Raw { level, .. } => if level == 0 { s.block } else if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
@@ -243,7 +243,7 @@ fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
 }
 
 priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
-    let rows: Vec<Row> = []
+    let rows: Vec<Row> = Vec.with_capacity(r.page.note.blocks.len())
     let groups = r.page.note.groups.len()
     let spans: Vec<Span> = [Span {} for _ in 0..groups]
     for g in 0..groups {
@@ -267,7 +267,7 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         let b = r.page.note.blocks.get_view(i) ?? break
         if is_step_mark(b) { step += 1 }
         if r.is_away(i) || r.hidden(b) { continue }
-        let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look) + if before is .None { r.head } else { 0.0 }
+        let above = match before { .Some(p) => space_between(r.page.note.blocks[p], b, look), .None => look.space.note_top + r.head }
         before = .Some(i)
         let lines = if b.kind is .Table { cols } { b.cells.len() / std.num.max(cols, 1) } else { 1 }
         for line in 0..lines {

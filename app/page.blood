@@ -40,18 +40,33 @@ pub fn Page.path_of(p: Page, block: u64) -> str {
     p.path.clone()
 }
 
+/// Whether a link to `name` in the note `from` leads somewhere.
+priv fn Inside.leads(mut i: Inside, name: str, from: str, lib: Library) -> bool {
+    if name.is_empty() { return true }
+    // The same words mean something else in another folder.
+    if i.from != from {
+        i.from = from.clone()
+        i.links.clear()
+    }
+    if i.links.get_cloned(name) is .Some(known) { return known }
+    let there = lib.index.find(name, from) is .Some(_)
+    i.links.insert(name.clone(), there)
+    there
+}
+
 /// Gives every link its final meaning: a web address, a note that exists, or nothing.
-fn check_links(mut t: note.Text, from: str, lib: Library) {
+fn check_links(mut t: note.Text, from: str, lib: Library, mut inside: Inside) {
     for m in mut t.marks {
+        if m.link is .None | .Missing { continue }
         m.link = match m.link {
             .Web { url } => match index.aim_of(url) {
                 .Web { url: safe } => .Web { url: safe }
-                .File { target } => if lib.path_for(target.name, from) is .Some(_) { note_link(target) } else { .Missing }
+                .File { target } => if inside.leads(target.name, from, lib) { note_link(target) } else { .Missing }
                 .Refused { .. } => .Missing
             }
             .Note { target } => {
                 let to = index.split_target(target)
-                if lib.path_for(to.name, from) is .Some(_) { note_link(to) } else { .Missing }
+                if inside.leads(to.name, from, lib) { note_link(to) } else { .Missing }
             }
             .Missing => .Missing
             .None => .None
@@ -96,8 +111,8 @@ fn moved(b: note.Block, host: note.Block, first_group: u64, group: u64) -> note.
 }
 
 /// What is shown inside other notes, so that it is not read again after every key: notes, and the text of canvases, drawings and
-/// bases. `State.refresh` empties it when a file changed.
-pub struct Inside { notes: std.Map<str, note.Note> = std.Map.new(), files: std.Map<str, str> = std.Map.new() }
+/// bases. `links` remembers which links of the note `from` lead somewhere. `State.refresh` empties it when a file changed.
+pub struct Inside { notes: std.Map<str, note.Note> = std.Map.new(), files: std.Map<str, str> = std.Map.new(), priv links: std.Map<str, bool> = std.Map.new(), priv from: str = "" }
 
 priv fn Inside.text_of(mut i: Inside, path: str, lib: Library) -> Option<str> needs { vault.Files } {
     if i.files.get_cloned(path) is .Some(t) { return .Some(t) }
@@ -152,9 +167,9 @@ priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Li
     })
     for i in from..end {
         let b = moved(inner.blocks[i], host, first_group, group)
-        check_links(mut b.text, path, lib)
-        for c in mut b.cells { check_links(mut c, path, lib) }
-        if question_in(b, path) is .Some(q) && page.put_answer(b, q, lib) { continue }
+        check_links(mut b.text, path, lib, mut inside)
+        for c in mut b.cells { check_links(mut c, path, lib, mut inside) }
+        if question_in(b, path) is .Some(q) && page.put_answer(b, q, lib, mut inside) { continue }
         if b.kind is .Embed {
             match find_embed(b.target, path, lib) {
                 .Picture { path: p } => { b.target = p }
@@ -240,9 +255,9 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
         if i == n.blocks.len() { break }
         if raw is .Some(_) && i >= from && i < to { continue }
         let b = n.blocks[i].clone()
-        check_links(mut b.text, path, lib)
-        for c in mut b.cells { check_links(mut c, path, lib) }
-        if question_in(b, path) is .Some(q) && page.put_answer(b, q, lib) { continue }
+        check_links(mut b.text, path, lib, mut inside)
+        for c in mut b.cells { check_links(mut c, path, lib, mut inside) }
+        if question_in(b, path) is .Some(q) && page.put_answer(b, q, lib, mut inside) { continue }
         if !(b.kind is .Embed) {
             page.note.blocks.push(move b)
             continue
@@ -265,7 +280,7 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
                     b.info = "base"
                     b.text = note.Text { plain: t }
                     b.cells = [note.Text { plain: part.clone() }]
-                    if !page.put_answer(b, Asking { kind: .Base, from: path.clone(), only: part, text: b.text.plain.clone(), file: p }, lib) { page.note.blocks.push(move b) }
+                    if !page.put_answer(b, Asking { kind: .Base, from: path.clone(), only: part, text: b.text.plain.clone(), file: p }, lib, mut inside) { page.note.blocks.push(move b) }
                 }
                 .None => {
                     say_instead(mut b, "Cannot show $p here.")
@@ -282,7 +297,7 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
     for f in n.feet {
         let b = f.block(page.note.groups.len())
         page.note.groups.push(note.Group { kind: .Feet })
-        check_links(mut b.text, path, lib)
+        check_links(mut b.text, path, lib, mut inside)
         page.put_foot(move b, f.number)
     }
     page

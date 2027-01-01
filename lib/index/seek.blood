@@ -1,0 +1,36 @@
+/// Finds a word in a long text, sixteen letters at a time.
+namespace index
+
+/// Where `what` next stands in `text`, from byte `from` on. Blood's own search needs instructions that the program for every
+/// computer may not use, and took nearly three times as long there. This one looks for places where both the first and the
+/// last byte of the word are right, and compares only those.
+fn seek(text: [u8], what: [u8], from: u64) -> Option<u64> {
+    let n = what.len
+    if n == 0 { return if from <= text.len { .Some(from) } else { .None } }
+    if from >= text.len || text.len - from < n { return .None }
+    // The last place where the word could begin.
+    let last = text.len - n
+    let at = from
+    let first = std.simd.u8x16.splat(what[0])
+    let end = std.simd.u8x16.splat(what[n - 1])
+    while at + 15 <= last {
+        let hits = ((std.simd.u8x16.load_slice(text, at) == first) & (std.simd.u8x16.load_slice(text, at + n - 1) == end)).bitmask()
+        while hits != 0 {
+            let place = at + hits.trailing_zeros().to_u64()
+            if is_here(text, what, place) { return .Some(place) }
+            hits = hits & (hits - 1)
+        }
+        at += 16
+    }
+    while at <= last {
+        if text[at] == what[0] && is_here(text, what, at) { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+@inline
+priv fn is_here(text: [u8], what: [u8], at: u64) -> bool {
+    for i in 1..what.len { if text[at + i] != what[i] { return false } }
+    true
+}

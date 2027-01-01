@@ -151,7 +151,7 @@ pub fn Books.close(mut l: Books) {
     l.docs = []
 }
 
-priv fn next_match(low: str, what: str, from: u64) -> Option<u64> { try { .Some(low.find_from(what, from)?) } catch { std.NotFound { .. } => .None } }
+priv fn next_match(low: str, what: str, from: u64) -> Option<u64> { seek(low, what, from) }
 
 /// A tag also stands for those below it: `work` finds `work/plan`.
 priv fn has_tag(d: Doc, want: str) -> bool {
@@ -221,7 +221,7 @@ priv fn Doc.count(d: Doc, q: Query) -> Option<(u64, bool)> {
     for w in q.words {
         let in_name = name.contains(w)
         if !in_name { named = false }
-        if !in_name && !d.low.contains(w) { return .None }
+        if !in_name && seek(d.low, w, 0) is .None { return .None }
     }
     let total: u64 = 0
     for w in q.words {

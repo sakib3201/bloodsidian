@@ -90,3 +90,21 @@ test "reading again after a change gives what reading all gives, also with remar
         for b in n.blocks { if b.cells.is_empty() { assert b.trace(src, 0).len() == b.text.plain.len() + 1 } }
     }
 }
+
+test "the quick look for signs that reach far finds what a plain search finds" (seed: u64) {
+    let r = seed
+    let signs = ["]", ":", "^", "[", "%", "<", "!", "-", "<!-", "ü"]
+    for _ in 0..400 {
+        let text = ""
+        for _ in 0..40 {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            // Mostly plain letters, so that many texts have none of the signs.
+            let k = (r >> 33) % 60
+            text = if k < 10 { "$text${signs[k]}" } else { "${text}a" }
+        }
+        assert reaches_far(text) == (text.contains("]:") || text.contains("^[") || text.contains("%%") || text.contains("<!--"))
+    }
+    for text in ["", "]", "]:", "<!-", "<!--", "0123456789abcde]:", "0123456789abcdef]:", "0123456789abcd<!--"] {
+        assert reaches_far(text) == (text.contains("]:") || text.contains("<!--"))
+    }
+}

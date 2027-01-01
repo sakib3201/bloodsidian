@@ -123,8 +123,10 @@ priv fn hide(src: str) -> (str, Vec<Hidden>) {
     let found: Vec<Hidden> = []
     let out = std.bytes.Bytes.new()
     let (at, i) = (0u64, 0u64)
-    while i < src.len() && found.len() < MOST_HIDDEN {
-        let c = src.byte(i)
+    let bytes: [u8] = src
+    while i < bytes.len && found.len() < MOST_HIDDEN {
+        let c = bytes[i]
+        if c != '\\' && c != '`' && c != '$' && c != '[' && c != '~' { i += 1; continue }
         if c == '\\' { i += 2; continue }
         if c == '`' {
             let n: u64 = 1
@@ -140,7 +142,7 @@ priv fn hide(src: str) -> (str, Vec<Hidden>) {
         if c == '[' && i + 1 < src.len() && src.byte(i + 1) == '[' && note_link_at(src, i) is .Some((target, label, stop)) {
             // An embed that cannot be shown in place, such as in a table, becomes a link.
             let from = if i > at && src.byte(i - 1) == '!' { i - 1 } else { i }
-            out.push_str(src[at..from].clone())
+            out.push_str_range(src, at, from - at)
             at = i
             found.push(.Note { target, label, src: src[from..stop].clone() })
             end = stop
@@ -156,12 +158,12 @@ priv fn hide(src: str) -> (str, Vec<Hidden>) {
             end = i + 1
         }
         if end == i { i += 1; continue }
-        out.push_str(src[at..i].clone())
+        out.push_str_range(src, at, i - at)
         let _ = out.push_scalar(STAND_IN + found.len().to_u32() - 1)
         at = end
         i = end
     }
-    out.push_str(src[at..src.len()].clone())
+    out.push_str_range(src, at, src.len() - at)
     (std.text.from_utf8_lossy(out.view_of()), found)
 }
 
@@ -188,7 +190,10 @@ priv fn unhide(move t: Text, found: Vec<Hidden>, mut inl: md.Inlines, cell: bool
     for m in mut t.marks { if m.link is .Web { url } && url.find_byte_from(0, |c: u8| c == STAND_BYTE) is .Some(_) { m.link = .Web { url: whole_address(url, found) } } }
     let b = Builder {}
     let (at, i) = (0u64, 0u64)
-    while i < t.plain.len() {
+    let bytes: [u8] = t.plain
+    while i < bytes.len {
+        // Only what stands in for something begins with this byte.
+        if bytes[i] != STAND_BYTE { i += 1; continue }
         let d = std.text.decode_char(t.plain, i)
         if d.len == 0 { break }
         if d.c >= STAND_IN && (d.c - STAND_IN).to_u64() < found.len() {
