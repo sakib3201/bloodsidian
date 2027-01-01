@@ -1,0 +1,180 @@
+/// Changing a canvas with the mouse and the keys.
+namespace bloodsidian
+
+priv const PLAN: str = "{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"label\":\"G\",\"x\":-50,\"y\":-50,\"width\":400,\"height\":300},{\"id\":\"a\",\"type\":\"text\",\"text\":\"one\",\"x\":0,\"y\":0,\"width\":200,\"height\":100,\"mine\":7},{\"id\":\"b\",\"type\":\"text\",\"text\":\"two\",\"x\":600,\"y\":0,\"width\":200,\"height\":100}],\"edges\":[]}"
+
+priv fn plan_open() -> State needs { std.sys.Fs, vault.Files, Ruler } {
+    put("/p/n.md", "# N\n\nbeans\n")
+    put("/p/Plan.canvas", PLAN)
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/p", vault.list_all("/p"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("Plan.canvas", "", false)
+    let _ = s.run_sheet()
+    send(mut s, .SheetTool { tool: .Change })
+    s
+}
+
+priv fn settle(mut s: State) needs { save.Notes, vault.Files, std.sys.Clock } {
+    let _ = s.run_jobs()
+    for _ in 0..3 { let _ = s.run_sheet() }
+    let _ = s.run_jobs()
+    let _ = s.run_sheet()
+}
+
+priv fn plan() -> str needs { vault.Files } { match vault.read_note("/p", "Plan.canvas") { .Ok(t) => t, .Err(_) => "?" } }
+
+/// The middle of a card in the window.
+priv fn spot(s: State, id: str) -> (f32, f32) {
+    for p in s.sheet.sheet.parts { if p.id == id { return (600.0 + (p.at.x + p.at.w / 2.0 - s.sheet.mid.x) * s.sheet.scale, 400.0 + (p.at.y + p.at.h / 2.0 - s.sheet.mid.y) * s.sheet.scale) } }
+    (0.0, 0.0)
+}
+
+priv fn pull(mut s: State, from: (f32, f32), to: (f32, f32)) needs { save.Notes, vault.Files, std.sys.Clock, Ruler } {
+    send(mut s, .SheetPress { x: from.0, y: from.1, clicks: 1, more: false })
+    send(mut s, .SheetPull { x: (from.0 + to.0) / 2.0, y: (from.1 + to.1) / 2.0 })
+    let _ = s.run_sheet()
+    send(mut s, .SheetPull { x: to.0, y: to.1 })
+    let _ = s.run_sheet()
+    send(mut s, .SheetRelease)
+    settle(mut s)
+}
+
+priv fn write_words(mut s: State, text: str) needs { vault.Files, Ruler } {
+    let w = s.sheet.writing[0]
+    let target = w.doc.lifetimes.right(w.pane.key)
+    assert target is .Some(_)
+    let right = target ?? return
+    let change = ui.EditorChange { document: w.doc.owner, target: right.target, change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: w.doc.len() }, text: text.clone(), basis: .Some(w.doc.rev()) } }
+    send(mut s, .SheetType { typed: Typed { change } })
+}
+
+test "cards are moved, sized and joined with the mouse, and a change is taken back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = plan_open()
+        let k = s.sheet.scale
+        let (x, y) = spot(s, "b")
+        pull(mut s, (x, y), (x + 50.0 * k, y + 100.0 * k))
+        assert plan() == PLAN.replace("\"x\":600,\"y\":0", "\"x\":650,\"y\":100")
+        // What was seen stays where it was, though the sheet became larger.
+        let (x2, y2) = spot(s, "b")
+        assert std.f32.abs(x2 - x - 50.0 * k) < 1.0 && std.f32.abs(y2 - y - 100.0 * k) < 1.0
+        send(mut s, .SheetTool { tool: .Back })
+        settle(mut s)
+        assert plan() == PLAN
+        send(mut s, .SheetTool { tool: .Forth })
+        settle(mut s)
+        assert plan().contains("\"x\":650,\"y\":100")
+        // The corner at the bottom right, and the point beside the left side.
+        pull(mut s, (x2 + 100.0 * k, y2 + 50.0 * k), (x2 + 150.0 * k, y2 + 70.0 * k))
+        assert plan().contains("\"x\":650,\"y\":100,\"width\":250,\"height\":120")
+        let (bx, by) = spot(s, "b")
+        pull(mut s, (bx - 125.0 * k - 16.0, by), spot(s, "a"))
+        assert plan().contains("\"fromNode\":\"b\",\"fromSide\":\"left\",\"toNode\":\"a\"}") && plan().contains("\"mine\":7")
+    } }
+}
+
+test "a group takes along what lies in it, and deleting takes the arrows along" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = plan_open()
+        let k = s.sheet.scale
+        let (x, y) = spot(s, "g")
+        // Beside the card, near the right edge of the group.
+        pull(mut s, (x + 150.0 * k, y + 100.0 * k), (x + 150.0 * k, y + 200.0 * k))
+        assert plan() == PLAN.replace("\"x\":-50,\"y\":-50", "\"x\":-50,\"y\":50").replace("\"x\":0,\"y\":0", "\"x\":0,\"y\":100")
+        send(mut s, .SheetTool { tool: .Color { n: 4 } })
+        settle(mut s)
+        assert plan().contains("\"color\":\"4\"")
+        send(mut s, .SheetTool { tool: .All })
+        send(mut s, .SheetTool { tool: .Drop })
+        settle(mut s)
+        assert !plan().contains("\"id\"") && s.sheet.trouble.is_empty() && s.sheet.changing
+        // What another program wrote is never undone.
+        put("/p/Plan.canvas", PLAN)
+        send(mut s, .SheetTool { tool: .Back })
+        settle(mut s)
+        assert plan() == PLAN && !s.notice.is_empty()
+    } }
+}
+
+test "words are written on a card, and no word is lost" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = plan_open()
+        send(mut s, .SheetPress { x: 600.0, y: 700.0, clicks: 2, more: false })
+        settle(mut s)
+        assert s.sheet.writing.len() == 1 && s.sheet.focus
+        write_words(mut s, "Grün ক")
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // Another program changes another card meanwhile.
+        put("/p/Plan.canvas", plan().replace("\"two\"", "\"changed\""))
+        send(mut s, .SheetTool { tool: .Step })
+        settle(mut s)
+        assert plan().contains("\"Grün ক\"") && plan().contains("\"changed\"") && s.sheet.writing.is_empty()
+        // The card goes away while someone writes on it.
+        send(mut s, .SheetTool { tool: .Write })
+        write_words(mut s, "kept words")
+        put("/p/Plan.canvas", PLAN)
+        send(mut s, .Sheet { act: .Close })
+        settle(mut s)
+        assert plan() == PLAN
+        let kept = vault.list_all("/p").entries.filter({ e => e.path.contains("my version") })
+        assert kept.len() == 1 && vault.read_note("/p", kept[0].path) is .Ok(t) && t == "kept words"
+    } }
+}
+
+test "a canvas is made, filled with a note, and only looked at without leave to write" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = plan_open()
+        send(mut s, .Sheet { act: .Close })
+        s.jobs.push(.NewCanvas { path: "New.canvas" })
+        settle(mut s)
+        assert s.sheet.on && s.sheet.changing && s.sheet.trouble.is_empty()
+        send(mut s, .SheetTool { tool: .File })
+        send(mut s, .QuickType { text: "n" })
+        send(mut s, .QuickEnter)
+        settle(mut s)
+        assert vault.read_note("/p", "New.canvas") is .Ok(t) && t.contains("\"file\":\"n.md\"") && s.sheet.on
+        s.may_edit = false
+        s.open_sheet("New.canvas")
+        send(mut s, .SheetTool { tool: .Change })
+        assert !s.sheet.changing
+    } }
+}
+
+test "a canvas is changed through the window, with the mouse and the keyboard" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = plan_open()
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let k = s.sheet.scale
+        let (x, y) = spot(s, "b")
+        w.input_with(mut s, .Down { x, y }, draw, update)
+        w.input_with(mut s, .Move { x: x + 30.0 * k, y }, draw, update)
+        w.input_with(mut s, .Move { x: x + 60.0 * k, y }, draw, update)
+        w.input_with(mut s, .Up { x: x + 60.0 * k, y }, draw, update)
+        settle(mut s)
+        assert plan().contains("\"x\":660,\"y\":0") && s.sheet.chosen == ["b"]
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Enter }, draw, update)
+        assert s.sheet.writing.len() == 1
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert w.focused() == sheet_field()
+        w.input_with(mut s, .Commit { text: " ü" }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // A line of its own, and letters that are commands elsewhere.
+        w.input_with(mut s, .Key { key: .Enter }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Commit { text: "n" }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, update)
+        settle(mut s)
+        assert plan().contains("\"two ü\\nn\"") && s.sheet.writing.is_empty() && s.sheet.on && s.sheet.sheet.parts.len() == 3
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Delete }, draw, update)
+        settle(mut s)
+        assert !plan().contains("\"b\"") && plan().contains("\"a\"")
+    } }
+}

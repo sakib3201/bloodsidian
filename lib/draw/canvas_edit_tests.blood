@@ -1,0 +1,57 @@
+namespace draw
+
+priv fn after(src: str, e: SheetEdit) -> str { match change_canvas(src, e) { .Ok((t, _)) => t, .Err(t) => "!${t.text()}" } }
+
+const TWO: str = "{\n\t\"nodes\":[\n\t\t{\"id\":\"a\",\"x\":0,\"y\":-5.5,\"width\":10,\"height\":20,\"type\":\"text\",\"text\":\"q\\\"}]\",\"mine\":{\"k\":[1,2]}},\n\t\t{\"id\":\"b\",\"type\":\"group\",\"x\":1,\"y\":2,\"width\":3,\"height\":4}\n\t],\n\t\"edges\":[\n\t\t{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"b\",\"color\":\"1\"}\n\t],\n\t\"metadata\":{\"v\":\"1.0\"}\n}"
+
+test "a change of a canvas touches only what it is about" {
+    assert after(TWO, .Move { ids: ["a"], x: 10.0, y: 0.5 }) == TWO.replace("\"x\":0,\"y\":-5.5", "\"x\":10,\"y\":-5")
+    assert after(TWO, .Words { id: "a", text: "new\n\"ক\" \\" }) == TWO.replace("\"q\\\"}]\"", "\"new\\n\\\"ক\\\" \\\\\"")
+    assert after(TWO, .Words { id: "b", text: "G" }) == TWO.replace("\"height\":4}", "\"height\":4,\"label\":\"G\"}")
+    assert after(TWO, .Words { id: "e", text: "why" }) == TWO.replace("\"color\":\"1\"}", "\"color\":\"1\",\"label\":\"why\"}")
+    assert after(TWO, .Color { ids: ["a", "e"], color: "" }) == TWO.replace(",\"color\":\"1\"", "")
+    assert after(TWO, .Color { ids: ["e"], color: "4" }) == TWO.replace("\"color\":\"1\"", "\"color\":\"4\"")
+    assert after(TWO, .Size { id: "b", at: Area { x: 9.0, y: 8.0, w: 7.0, h: 6.4 } }) == TWO.replace("\"x\":1,\"y\":2,\"width\":3,\"height\":4", "\"x\":9,\"y\":8,\"width\":7,\"height\":6")
+}
+
+test "things are added, joined and taken away, and arrows go with their cards" {
+    let gone = after(TWO, .Drop { ids: ["b"] })
+    assert gone.contains("\"mine\":{\"k\":[1,2]}}\n\t],") && !gone.contains("\"id\":\"b\"") && !gone.contains("\"id\":\"e\"") && gone.contains("\"metadata\":{\"v\":\"1.0\"}")
+    assert after(TWO, .Drop { ids: ["a", "b"] }).contains("\"nodes\":[\n\t\t\n\t]") && after(TWO, .Drop { ids: ["a"] }).contains("\"nodes\":[\n\t\t{\"id\":\"b\"")
+    let first = after("", .Add { kind: "text", words: "hi", at: Area { x: 1.0, y: 2.0, w: 30.0, h: 40.0 } })
+    let cards = try { cards_of(first)? } catch { std.json.Bad { .. } => [] }
+    assert cards.len() == 1 && cards[0].words == "hi" && cards[0].at.h == 40.0 && cards[0].id.len() == 16
+    let second = after(first, .Add { kind: "group", words: "", at: Area { x: 1.0, y: 2.0, w: 30.0, h: 40.0 } })
+    let both = try { cards_of(second)? } catch { std.json.Bad { .. } => [] }
+    assert both.len() == 2 && both[0].kind == "group" && both[0].id != both[1].id
+    let joined = after(second, .Join { from: both[0].id.clone(), from_side: "top", to: both[1].id.clone(), to_side: "" })
+    let arrows = try { arrows_of(joined)? } catch { std.json.Bad { .. } => [] }
+    assert arrows.len() == 1 && arrows[0].from_side == "top" && arrows[0].to_tip && after(joined, .Join { from: "x", from_side: "", to: "y", to_side: "" }) == joined
+}
+
+test "a canvas that is broken is left alone" {
+    for bad in ["{", "[]", "{\"nodes\":[{\"id\":\"a\"]}", "x", "{\"nodes\":{}}", "{\"nodes\":[}"] { assert after(bad, .Add { kind: "text", words: "", at: Area {} }).starts_with("!") }
+}
+
+test "any chain of changes leaves a file that can be read" (seed: u64) {
+    let d = std.rand.seeded(seed)
+    let src = ""
+    for n in 0..60 {
+        let cards = try { cards_of(if src.is_empty() { "{}" } else { src })? } catch { std.json.Bad { .. } => { assert false; return } }
+        let pick = (if cards.is_empty() { "none" } else { cards[d.below(cards.len())].id.clone() })
+        let other = (if cards.is_empty() { "none" } else { cards[d.below(cards.len())].id.clone() })
+        let at = Area { x: d.below(900).to_f32(), y: d.below(900).to_f32(), w: 50.0, h: 50.0 }
+        src = after(src, match d.below(8) {
+            0 | 1 => SheetEdit.Add { kind: if n % 3 == 0 { "group" } else { "text" }, words: "w$n\"\\", at }
+            2 => .Move { ids: [pick], x: -3.0, y: 4.0 }
+            // Words for a card that is gone are refused, so that nobody believes they were saved.
+            3 if cards.is_empty() => { assert after(src, .Words { id: pick, text: "x" }) == "!This is no longer on the canvas."; continue }
+            3 => .Words { id: pick, text: if n % 2 == 0 { "" } else { "{[\"ü" } }
+            4 => .Color { ids: [pick, other], color: if n % 2 == 0 { "" } else { "3" } }
+            5 if n % 2 == 0 => .Drop { ids: [pick] }
+            6 | 7 => .Join { from: pick, from_side: "", to: other, to_side: "left" }
+            _ => .Size { id: pick, at }
+        })
+        assert !src.starts_with("!")
+    }
+}

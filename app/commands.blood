@@ -44,6 +44,7 @@ fn State.commands(s: State) -> Vec<Command> {
     if s.may_edit {
         out.push(s.cmd("Add a line to today's note", "Ctrl+Shift+A", .Ask { question: .QuickLine }))
         out.push(s.cmd("New note", "Ctrl+N", .Ask { question: .New }))
+        out.push(s.cmd("New canvas", "", .Ask { question: .NewCanvas }))
         out.push(s.cmd("New folder", "Ctrl+Shift+N", .Ask { question: .NewFolder { inside: "" } }))
         out.push(s.cmd("Rename, move or delete a folder", "", .Offer { what: .Dirs }))
         out.push(s.cmd("Replace in all notes", "Ctrl+Shift+H", .Ask { question: .FindAll }))

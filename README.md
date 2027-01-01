@@ -211,7 +211,10 @@ text("In", years, "years")
 - Obsidian's canvases (`.canvas`) and Excalidraw drawings (`.excalidraw` and `.excalidraw.md`) open from the file list, quick open and links.
   Drag to move, zoom with the wheel or `+` and `-`, press `0` to see all of it, and click a card to go to its note.
 - `![[Map.canvas]]` shows one inside a note.
-- They can be looked at, not changed by hand. When you rename a note or folder in Bloodsidian, the canvases that show it get the new name.
+- **Change** (or `E`) changes a canvas. Double click makes a card or writes on one, dragging moves, a corner resizes, and the dots beside a chosen card are pulled to another card for an arrow.
+  Below are notes and pictures, web addresses, groups and colours. `Delete` removes, `Ctrl+Z` takes back. *New canvas* in `Ctrl+P` makes an empty one.
+- Every change is saved at once and touches only its own place in the file, so what other programs wrote there stays. Drawings can only be looked at.
+- When you rename a note or folder in Bloodsidian, the canvases that show it get the new name.
 
 ### Tasks, days and boards
 

@@ -18,7 +18,9 @@ paths:
   reader, so what it accepts is drawn.
 - **Canvases and drawings:** `lib/draw/sheet.blood` reads `.canvas` (`canvas_file.blood`) and Excalidraw (`excalidraw.blood`, unpacked by `packed.blood`) into a
   `Sheet`: a `Drawing`, pictures and links. `app/sheet.blood` shows it over the window (`run_sheet` is in both window loops); in a note it is a block of the kind `SHEET`.
-  They are only read. `Drawing.through` leaves out what the window does not show. `vault.EntryKind.Sheet` is not for `.excalidraw.md`, which is a note.
+  A canvas is changed by `canvas_edit.blood` (`SheetEdit`) through places in the JSON text (`json_bits.blood`), never by writing the file anew. `app/sheet_change.blood` has the mouse and keys;
+  `State.change_sheet` puts each change on top of what the file says now, and words without a place go to `rescue_words`. `Sheet.parts` and `Sheet.origin` say what can be taken and where. `--show canvas|canvaswords|newcanvas`.
+  `Drawing.through` leaves out what the window does not show. `vault.EntryKind.Sheet` is not for `.excalidraw.md`, which is a note.
 - **Scripts and directions:** `lib/rich/scripts.blood` says which script a letter belongs to and where a line may break; `rich.blood` cuts a line into
   runs by script and direction. A `Run`'s bytes are in reading order and its place on the line is not, so ask `spans`, `point_of` and
   `byte_near` instead of counting along. Look at `Many languages.md` after changes there.
