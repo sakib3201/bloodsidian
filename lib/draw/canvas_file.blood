@@ -24,9 +24,13 @@ priv fn Kit.card_ink(k: Kit, name: str) -> Option<Ink> {
 /// The colours that a card may have, from `1` to `6`.
 pub fn Kit.card_colors(k: Kit) -> Vec<u32> { [(k.card_ink("$n") ?? ink(0)).rgb for n in 1..7] }
 
-/// Whether the file is a canvas with nothing on it yet.
-pub fn is_blank_canvas(path: str, src: str) -> bool {
-    path.ends_with(".canvas") && try { cards_of(if src.trim_view().is_empty() { "{}" } else { src.clone() })?.is_empty() } catch { std.json.Bad { .. } => false }
+/// Whether nothing is on the canvas or in the drawing yet.
+pub fn is_blank_sheet(path: str, src: str) -> bool {
+    if kind_of(path) != .Canvas {
+        let json = if kind_of(path) == .ExcalidrawNote { drawing_in(src) ?? return false } else if src.trim_view().is_empty() { "{}" } else { src.clone() }
+        return try { elements_of(json, false)?.is_empty() } catch { std.json.Bad { .. } => false }
+    }
+    try { cards_of(if src.trim_view().is_empty() { "{}" } else { src.clone() })?.is_empty() } catch { std.json.Bad { .. } => false }
 }
 
 priv fn cards_of(src: str) -> Vec<Card> fails { std.json.Bad } {
@@ -117,7 +121,7 @@ fn read_canvas(src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Tro
         let start = if a.from_tip { Pt { x: p.x + u.x * 8.0, y: p.y + u.y * 8.0 } } else { p }
         s.drawing.bend("arrow ${a.id}", start, c1, c2, end, Pen { ink: own, width: 2.5 })
         let way = [on_curve(p, c1, c2, q, n.to_f32() / 16.0) for n in 0..17]
-        s.parts.push(Part { id: a.id.clone(), kind: "arrow", at: around(way, 0.0), words: a.label.clone(), color: a.color.clone(), path: way })
+        s.parts.push(Part { id: a.id.clone(), kind: "arrow", turned: true, at: around(way, 0.0), words: a.label.clone(), color: a.color.clone(), path: way })
         if a.to_tip { s.drawing.tip("tip ${a.id}", c2, q, 13.0, own) }
         if a.from_tip { s.drawing.tip("tip back ${a.id}", c1, p, 13.0, own) }
         if a.label.is_empty() { continue }

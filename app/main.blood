@@ -310,10 +310,17 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             }
             return
         }
-        "canvas" | "canvaswords" => {
+        "canvas" | "canvaswords" | "pen" => {
             let _ = s.run_sheet()
             s.sheet.changing = s.may_edit
-            for p in s.sheet.sheet.parts { if p.kind == "text" { s.sheet.chosen = [p.id.clone()] } }
+            for p in s.sheet.sheet.parts { if p.kind is "text" | "rectangle" { s.sheet.chosen = [p.id.clone()] } }
+            if name == "pen" {
+                // A stroke that is not finished.
+                s.use_sheet_tool(.Take { pencil: .Pen })
+                s.sheet.ink = 5
+                s.press_sheet(s.width * 0.3, s.height * 0.6, 1, false)
+                for n in 0..40 { s.pull_sheet(s.width * (0.3 + n.to_f32() * 0.01), s.height * (0.6 + 0.08 * std.f32.sin(n.to_f32() / 4.0))) }
+            }
             if name == "canvaswords" { s.write_on_sheet() }
             return
         }

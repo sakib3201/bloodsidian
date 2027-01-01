@@ -132,3 +132,103 @@ priv fn put_letter(mut out: Vec<u8>, c: u32) {
     }
     if c >= 0x80 { out.push((0x80 | (c & 63)).to_u8()) }
 }
+
+priv struct Packer { out: Vec<u8> = [], value: u32 = 0, held: u32 = 0, size: u32 = 2, room: u32 = 2 }
+
+/// Writes `n` bits, the lowest first.
+priv fn Packer.put(mut p: Packer, n: u32, bits: u32) {
+    for i in 0u32..n {
+        p.value = p.value << 1 | (bits >> i) & 1
+        p.held += 1
+        if p.held == 6 {
+            p.out.push(SIGNS.byte(p.value.to_u64()))
+            p.value = 0
+            p.held = 0
+        }
+    }
+}
+
+priv fn Packer.grow(mut p: Packer) {
+    p.room -= 1
+    if p.room == 0 {
+        p.room = 1u32 << p.size
+        p.size += 1
+    }
+}
+
+/// Writes the piece `code`. A letter that was not written yet is spelled out.
+priv fn Packer.piece(mut p: Packer, code: u32, mut fresh: std.Map<u32, u32>) {
+    if fresh.get_cloned(code) is .Some(letter) {
+        if letter < 256 {
+            p.put(p.size, 0)
+            p.put(8, letter)
+        } else {
+            p.put(p.size, 1)
+            p.put(16, letter)
+        }
+        p.grow()
+        let _ = fresh.remove(code)
+    } else { p.put(p.size, code) }
+    p.grow()
+}
+
+/// Packs a text as the plugin does: what `unpack` reads, in lines of 256 signs.
+fn pack(text: str) -> str {
+    let letters: std.Map<u32, u32> = std.Map.new()
+    let pieces: std.Map<u64, u32> = std.Map.new()
+    let fresh: std.Map<u32, u32> = std.Map.new()
+    let p = Packer {}
+    let next: u32 = 3
+    let now: Option<u32> = .None
+    for unit in units_of(text) {
+        let c = unit.to_u32()
+        if !letters.contains(c) {
+            letters.insert(c, next)
+            fresh.insert(next, c)
+            next += 1
+        }
+        let own = letters.get_cloned(c) ?? 0
+        if now is .Some(was) {
+            let key = was.to_u64() << 16 | c.to_u64()
+            if pieces.get_cloned(key) is .Some(known) {
+                now = .Some(known)
+                continue
+            }
+            p.piece(was, mut fresh)
+            pieces.insert(key, next)
+            next += 1
+        }
+        now = .Some(own)
+    }
+    if now is .Some(was) { p.piece(was, mut fresh) }
+    p.put(p.size, 2)
+    p.put(6 - p.held, 0)
+    while p.out.len() % 4 != 0 { p.out.push('=') }
+    let out = ""
+    let signs = std.text.from_utf8_slice(p.out.view_of()) ?? return ""
+    let at: u64 = 0
+    while at < signs.len() {
+        if at > 0 { out.push("\n\n") }
+        let end = std.num.min(at + 256, signs.len())
+        out.push(signs[at..end])
+        at = end
+    }
+    out
+}
+
+/// The text as JavaScript counts it.
+priv fn units_of(text: str) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity<u16>(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i).to_u32()
+        let (n, value): (u64, u32) = if c < 0x80 { (1, c) } else if c < 0xe0 { (2, c & 31) } else if c < 0xf0 { (3, c & 15) } else { (4, c & 7) }
+        for k in 1..n { if i + k < text.len() { value = value << 6 | text.byte(i + k).to_u32() & 63 } }
+        if value < 0x10000 { out.push(value.to_u16()) } else {
+            out.push((0xd800 + ((value - 0x10000) >> 10)).to_u16())
+            out.push((0xdc00 + ((value - 0x10000) & 1023)).to_u16())
+        }
+        i += n
+    }
+    out
+}

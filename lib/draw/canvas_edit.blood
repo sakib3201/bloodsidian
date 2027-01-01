@@ -12,6 +12,10 @@ pub enum SheetEdit {
     /// `1` to `6`, or nothing.
     Color { ids: Vec<str>, color: str }
     Drop { ids: Vec<str> }
+    /// Something drawn by hand: `kind` is `freedraw`, `rectangle`, `ellipse`, `diamond`, `line` or `arrow`. Only in drawings, as `Fill`.
+    Draw { kind: str, points: Vec<Pt>, color: str }
+    /// Fills shapes, or empties those that are filled.
+    Fill { ids: Vec<str> }
     /// A new arrow. Each side is `top`, `right`, `bottom` or `left`, or nothing.
     Join { from: str, from_side: str, to: str, to_side: str }
 }
@@ -61,6 +65,7 @@ pub fn change_canvas(src: str, edit: SheetEdit) -> Result<(str, str), Trouble> {
             nodes.drop(ids, mut out)
             edges.drop(gone, mut out)
         }
+        .Draw { .. } | .Fill { .. } => {}
         .Join { from, from_side, to, to_side } => {
             if from == to || !nodes.ids.contains(from) || !nodes.ids.contains(to) { return .Ok((src.clone(), "")) }
             id = new_id(text, all_ids(nodes, edges))
@@ -79,6 +84,11 @@ priv fn all_ids(a: JsonList, b: JsonList) -> Vec<str> {
 }
 
 /// The same for any sheet that can be changed.
-pub fn change_sheet(path: str, src: str, edit: SheetEdit) -> Result<(str, str), Trouble> {
-    match kind_of(path) { .Canvas => change_canvas(src, edit), _ => .Err(Trouble { why: "This drawing can only be looked at." }) }
+pub fn change_sheet(path: str, src: str, edit: SheetEdit, k: Kit) -> Result<(str, str), Trouble> {
+    match kind_of(path) {
+        .Canvas => change_canvas(src, edit)
+        .Excalidraw => match change_elements(if src.trim_view().is_empty() { "{\"type\":\"excalidraw\",\"version\":2}" } else { src.clone() }, edit, k) { .Ok((t, id, _)) => .Ok((t, id)), .Err(t) => .Err(t) }
+        .ExcalidrawNote => change_excalidraw_note(src, edit, k)
+        .None => .Err(Trouble { why: "This is no drawing." })
+    }
 }

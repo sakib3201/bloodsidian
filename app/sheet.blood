@@ -1,5 +1,5 @@
 /// Canvases and drawings over the whole window, to look at: they can be moved, made larger, and lead to the notes on them.
-/// `lib/draw/sheet.blood` reads the files. `app/sheet_change.blood` changes a canvas.
+/// `lib/draw/sheet.blood` reads the files. `app/sheet_change.blood` changes them.
 namespace bloodsidian
 
 pub struct SheetView {
@@ -43,6 +43,11 @@ pub struct SheetView {
     write_next: bool = false
     focus: bool = false
     texts: u64 = 0
+    /// What a drawing is changed with, the colour for it, and the line that is being drawn, in the places of the file.
+    pencil: Pencil = .Choose
+    ink: u64 = 0
+    drawn: Vec<draw.Pt> = []
+    ghost: draw.Drawing = draw.Drawing {}
 }
 
 @derive(Copy, Eq)
@@ -90,7 +95,7 @@ pub fn State.run_sheet(mut s: State) -> bool needs { vault.Files } {
         if inside.contains(p) || s.tree.find(p) is .None { continue }
         if vault.read_note(s.lib.root, p) is .Ok(t) { inside.insert(p.clone(), t) }
     }
-    s.sheet.src = src
+    s.sheet.src = draw.unpacked(path, src)
     s.sheet.inside = move inside
     s.make_sheet()
     if s.sheet.fit {
@@ -104,9 +109,9 @@ pub fn State.run_sheet(mut s: State) -> bool needs { vault.Files } {
 priv fn State.make_sheet(mut s: State) {
     s.sheet.fresh = false
     let (path, src) = (s.sheet.path.clone(), s.sheet.src.clone())
-    if s.sheet.trying is .Some(edit) && draw.change_sheet(path, src, edit) is .Ok((t, _)) { src = t }
+    if s.sheet.trying is .Some(edit) && draw.change_sheet(path, src, edit, s.kind.kit) is .Ok((t, _)) { src = t }
     let was = s.sheet.sheet.origin
-    let made = if s.may_edit && draw.is_blank_canvas(path, src) { Result<draw.Sheet, draw.Trouble>.Ok(draw.Sheet { origin: was }) } else { draw.read_sheet(path, src, s.sheet.inside, s.kind.kit) }
+    let made = if s.may_edit && draw.is_blank_sheet(path, src) { Result<draw.Sheet, draw.Trouble>.Ok(draw.Sheet { origin: was }) } else { draw.read_sheet(path, src, s.sheet.inside, s.kind.kit) }
     match move made {
         .Ok(made) => {
             let made = made
@@ -246,6 +251,10 @@ fn draw_sheet(s: State, b: SheetView, mut v: ui.View<Msg>) {
     v.stack("sheet", ui.Box { h: .Fill, style: veil }) { mut v =>
         draw_keys(s, mut v)
         draw_shapes(b.sheet.drawing.through(f, corner.x, corner.y, s.width, s.height), s.kind, mut v)
+        if !b.ghost.shapes.is_empty() {
+            let o = b.sheet.origin
+            v.stack("ghost", ui.Box { h: .Fill }) { mut v => draw_shapes(b.ghost.through(f, corner.x - o.x * f, corner.y - o.y * f, s.width, s.height), s.kind, mut v) }
+        }
         for i in 0..b.sheet.pictures.len() {
             let h = b.sheet.pictures.get_view(i) ?? break
             let .Some(.Ready { id, w: pw, h: ph }) = s.pics.items.get_view(h.to) else { continue }
