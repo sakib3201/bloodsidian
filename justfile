@@ -1,4 +1,4 @@
-export BLOOD_CC := justfile_directory() / ".toolchain/bin/clang"
+export BLOOD_CC := justfile_directory() / "tools/cc.sh"
 
 # List the commands
 default:
@@ -78,6 +78,10 @@ try-search: build
 # Let a pretended desktop turn light and dark, on a bus of its own, and see whether the look follows
 try-desktop: build
     python3 tools/try-desktop.py
+
+# Type Japanese and Korean with a pretended input method, in a KWin without a screen
+try-typing: build
+    tools/try-typing.sh
 
 # Build a graphics library that reserves less memory (needs Rust, takes minutes)
 light-graphics:

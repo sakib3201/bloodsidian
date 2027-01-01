@@ -9,7 +9,7 @@ paths:
   belongs to this version is in `~/.blood/toolchains/v0.0.30/share/skill/` (`SKILL.md`, `references/traps.md`,
   `references/language.md`). `blood guide list` names the short guides: `ui`, `ownership`, `effects`, `testing`, `perf`, `traps`, `style`.
 - **Look before writing a helper:** `blood map --sig 'std.*WORD*'` and `blood pkg search WORD`. Often Blood has it already.
-- **Run Blood through `just`**, or export `BLOOD_CC=$PWD/.toolchain/bin/clang` first.
+- **Run Blood through `just`**, or export `BLOOD_CC=$PWD/tools/cc.sh` first.
 - **While working:** `blood test lib/index -k "part of a name"` runs only that. `--trace TEST` shows how one failed, `dbg(x)` prints a value.
 - **Text from people and files** can hold any language. `s[a..b]` stops the program when it cuts a character in two,
   so never step over a first letter by one byte. Try such code with `ü`, `ș`, `ক` and an emoji.

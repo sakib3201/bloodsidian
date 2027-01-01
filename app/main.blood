@@ -716,12 +716,13 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         s.remind.asks = []
         for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
         run_errands(mut s, mut sh)
-        // An input method shows its list of words beside the cursor.
+        // An input method works only while there is a cursor, and shows its list of words beside it. Blood's own fields tell it
+        // theirs when a frame is shown, so the end is told before that and the cursor of a note after it.
         let writes = s.pane.editing && !s.has_panel()
         let spot = if writes { s.caret_box() } else { Option<ui.Rect>.None }
-        if spot != ime_at {
-            ime_at = spot
-            if spot is .Some(at) { let _ = ui.WindowHost.set_ime_cursor(sh.host_handle(), [ui.ImeCursor.at(ui.Rect { y: at.y + s.look.space.tabs, ..at }, 0, 0)]) }
+        if spot is .None && ime_at is .Some(_) {
+            ime_at = .None
+            let _ = ui.WindowHost.set_ime_cursor(sh.host_handle(), [ui.ImeCursor.inactive()])
         }
         if !writes { s.composing = "" }
         let kind = w.step_host_with(s, mut sh, draw)
@@ -737,6 +738,11 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
                 // The box that is open from the start gets the keyboard, which only a message can give.
                 if args.line { ui.dispatch_with(mut w, mut s, .Ask { question: .QuickLine }, draw, update) } else if args.root.is_empty() { ui.dispatch_with(mut w, mut s, .Offer { what: .Folders }, draw, update) }
             }
+        }
+        // Not in the middle of a word, or some input methods begin it again.
+        if spot is .Some(at) && spot != ime_at && s.composing.is_empty() {
+            ime_at = spot
+            let _ = ui.WindowHost.set_ime_cursor(sh.host_handle(), [ui.ImeCursor.at(ui.Rect { y: at.y + s.look.space.tabs, ..at }, 0, 0)])
         }
         if s.touched {
             s.touched = false
@@ -758,6 +764,8 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         open = sh.poll_inputs_with(wait, mut into, mut w, mut s, ui.OutlineText {}, draw, update)
         // The user went to another window: save at once.
         for i in 0..into.len() { if into[i].kind == ui.engine.EV_BLUR { s.save_soon() } }
+        // Back in this window, the input method has to be told again.
+        for i in 0..into.len() { if into[i].kind == ui.engine.EV_FOCUS { ime_at = .None } }
     }
     desk.close()
     // Keys that came together with the wish to close.
