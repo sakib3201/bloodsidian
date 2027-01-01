@@ -197,7 +197,7 @@ priv fn style(look: theme.Theme) -> str {
         ":root{color-scheme:${if c.ground & 0xff < 128 { "dark" } else { "light" }}}"
         "body{margin:0;background:${hex(c.ground)};color:${hex(c.text)};font:${num(look.text.body.size)}px/1.58 Inter,system-ui,\"Noto Sans\",\"Noto Sans Bengali\",sans-serif}"
         "main{max-width:44rem;margin:0 auto;padding:3rem 1.25rem 6rem;overflow-wrap:break-word}"
-        "h1,h2,h3,h4,h5,h6{color:${hex(c.heading)};line-height:1.25;margin:2.2rem 0 .8rem}h1{font-size:1.9em}h2{font-size:1.37em}h3,h4,h5,h6{font-size:1.1em}main>:first-child{margin-top:0}"
+        "h1,h2,h3,h4,h5,h6{color:${hex(c.heading)};line-height:1.25;margin:2.2rem 0 .8rem}h1{font-size:1.9em}h2{font-size:1.37em}h3{font-size:1.1em}h4{font-size:1.02em}h5{font-size:.94em}h6{font-size:.86em}main>:first-child{margin-top:0}"
         "p{margin:.8rem 0}li>p{margin:.3rem 0}ul,ol{padding:0;margin:.6rem 0}li{margin-inline-start:1.6rem}a{color:${hex(c.link)}}.away{color:${hex(c.muted)}}"
         "li.task{list-style:none;position:relative}li.task>input,li.task>.sign{position:absolute;inset-inline-start:-1.5rem;top:.35rem;margin:0}li.task>.sign{top:0;color:${hex(c.muted)}}"
         "code,kbd,pre,svg .code{font-family:\"JetBrains Mono\",ui-monospace,monospace}code,kbd{font-size:.86em;background:${hex(c.panel)};border-radius:3px;padding:.1em .3em}kbd{border:1px solid ${hex(c.strong_rule)}}"

@@ -51,6 +51,8 @@ paths:
   `save.Notes` on a thread of its own, always into a folder that it just made (`new_folder`). What cannot be taken along goes into `left`, never silently away. `--show import`, `COPY --import EXPORT`.
 - **PDFs:** `app/pdf.blood`. The pages are blocks of the kind `Embed` with names such as `a.pdf#page=3`, so the reader, tabs and places work as for notes. `Pictures.papers` knows the sizes, only pages near
   the view are drawn (`next_pictures`) and kept (`drop_far_pages`). `Pdf.Poppler` in `app/browser.blood` starts Poppler's programs. `is_read_only` keeps drafts away from PDFs and bases.
+- **Small comforts:** `app/comfort.blood`: undo after deleting, commands used last, a copy of a note, and the bars that scroll (`Rail`, drawn over the window from `note_track` and
+  `tree_track`). `--show undelete`. Make a scene only with `new_scene`: keys share its room, and Blood drops those that find none without a word.
 - **The folder:** `app/folders.blood` chooses it. The window loop ends when `State.places.next` is set, and `main` opens that folder in a new window, so
   everything is saved as when closing. With `--last` and nothing to open, the root is empty: no code may read or write then.
 - **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and
