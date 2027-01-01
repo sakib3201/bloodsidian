@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 663] = [
+const BN: [(str, str); 677] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -665,4 +665,18 @@ const BN: [(str, str); 663] = [
     ("Write", "লিখুন"),
     ("This is no longer on the canvas.", "এটি আর ক্যানভাসে নেই।"),
     ("This canvas cannot be read.", "এই ক্যানভাস পড়া যাচ্ছে না।"),
+    ("New drawing", "নতুন অঙ্কন"),
+    ("Cannot make this drawing", "এই অঙ্কন বানানো যাচ্ছে না"),
+    ("Enter makes it, in the form of Excalidraw's plugin for Obsidian.", "Enter চাপলে তৈরি হবে, Obsidian-এর Excalidraw প্লাগইনের ধাঁচে।"),
+    ("Choose", "বাছুন"),
+    ("Pen", "কলম"),
+    ("Box", "বাক্স"),
+    ("Ellipse", "উপবৃত্ত"),
+    ("Diamond", "রুইতন"),
+    ("Arrow", "তীর"),
+    ("Fill", "ভরাট"),
+    ("This is no longer in the drawing.", "এটি আর অঙ্কনে নেই।"),
+    ("This drawing cannot be read.", "এই অঙ্কন পড়া যাচ্ছে না।"),
+    ("This drawing is too large to be changed here.", "এই অঙ্কন এত বড় যে এখানে বদলানো যায় না।"),
+    ("There is no drawing in this note, or it is damaged.", "এই নোটে কোনো অঙ্কন নেই, বা তা নষ্ট।"),
 ]

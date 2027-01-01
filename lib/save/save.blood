@@ -200,6 +200,9 @@ fn note_end(path: str) -> u64 {
 /// Whether `path` names a canvas of Obsidian. One is only changed when a note it shows gets another name.
 pub fn is_plain_canvas(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".canvas") }
 
+/// The same for a drawing of Excalidraw in a file of its own.
+pub fn is_plain_drawing(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".excalidraw") }
+
 /// The same for a picture.
 pub fn is_plain_picture(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".png") }
 
@@ -277,7 +280,7 @@ priv struct Swap { path: str, base: str, text: str, keep: bool }
 
 priv fn write_note(root: str, backup: str, swap: Swap) -> Outcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let Swap { path, base, text, keep } = swap.clone()
-    let at = try { if is_plain_canvas(path) { real_file(root, path)? } else { real(root, path)? } } catch {
+    let at = try { if is_plain_canvas(path) || is_plain_drawing(path) { real_file(root, path)? } else { real(root, path)? } } catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Changed { theirs: .None }
         _ => ?
     }

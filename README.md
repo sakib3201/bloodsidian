@@ -213,7 +213,9 @@ text("In", years, "years")
 - `![[Map.canvas]]` shows one inside a note.
 - **Change** (or `E`) changes a canvas. Double click makes a card or writes on one, dragging moves, a corner resizes, and the dots beside a chosen card are pulled to another card for an arrow.
   Below are notes and pictures, web addresses, groups and colours. `Delete` removes, `Ctrl+Z` takes back. *New canvas* in `Ctrl+P` makes an empty one.
-- Every change is saved at once and touches only its own place in the file, so what other programs wrote there stays. Drawings can only be looked at.
+- Every change is saved at once and touches only its own place in the file, so what other programs wrote there stays.
+- Drawings are changed the same way, with a pen, boxes, ellipses, diamonds, arrows, lines and words (`P` `R` `O` `D` `A` `L` `T`, `V` to choose). Arrows hold on to shapes, and double click writes in one.
+  *New drawing* makes one in the form of the Excalidraw plugin. Pressure of a pen and the hand-drawn look are not kept on screen, but stay in the file.
 - When you rename a note or folder in Bloodsidian, the canvases that show it get the new name.
 
 ### Tasks, days and boards

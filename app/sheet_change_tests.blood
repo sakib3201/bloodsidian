@@ -178,3 +178,79 @@ test "a canvas is changed through the window, with the mouse and the keyboard" {
         assert !plan().contains("\"b\"") && plan().contains("\"a\"")
     } }
 }
+
+priv fn drawing_open() -> State needs { std.sys.Fs, vault.Files, Ruler, save.Notes, std.sys.Clock } {
+    let s = plan_open()
+    send(mut s, .Sheet { act: .Close })
+    s.jobs.push(.NewDrawing { path: "D.excalidraw.md" })
+    settle(mut s)
+    assert s.sheet.on && s.sheet.changing && s.sheet.trouble.is_empty() && s.draws()
+    s
+}
+priv fn drawing() -> str needs { vault.Files } { match vault.read_note("/p", "D.excalidraw.md") { .Ok(t) => t, .Err(_) => "?" } }
+
+test "a drawing is made with pen, shapes and arrows" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = drawing_open()
+        for (x, color) in [(300.0f32, 1u64), (700.0, 0)] {
+            send(mut s, .SheetTool { tool: .Take { pencil: .Box } })
+            send(mut s, .SheetTool { tool: .Color { n: color } })
+            pull(mut s, (x, 300.0), (x + 150.0, 400.0))
+            assert s.sheet.pencil is .Choose && s.sheet.chosen.len() == 1 && s.sheet.ghost.shapes.is_empty()
+        }
+        let parts = s.sheet.sheet.parts.clone()
+        assert parts.len() == 2 && drawing().contains("\"strokeColor\":\"#e03131\"")
+        send(mut s, .SheetTool { tool: .Take { pencil: .Arrow } })
+        pull(mut s, spot(s, parts[0].id), spot(s, parts[1].id))
+        assert drawing().contains("\"startBinding\":{\"elementId\":\"${parts[0].id}\"") && drawing().contains("\"endBinding\":{\"elementId\":\"${parts[1].id}\"")
+        // The pen stays, so that one can go on.
+        send(mut s, .SheetTool { tool: .Take { pencil: .Pen } })
+        pull(mut s, (400.0, 500.0), (500.0, 550.0))
+        pull(mut s, (400.0, 600.0), (500.0, 650.0))
+        assert s.sheet.pencil is .Pen && s.sheet.sheet.parts.len() == 5 && s.sheet.chosen.is_empty()
+        send(mut s, .SheetTool { tool: .Step })
+        // An empty box lets a click through to nothing but takes it itself when nothing lies in it.
+        let (x, y) = spot(s, parts[1].id)
+        let k = s.sheet.scale
+        pull(mut s, (x, y + 10.0), (x + 100.0 * k, y + 10.0))
+        assert s.sheet.chosen == [parts[1].id.clone()]
+        let before = drawing()
+        send(mut s, .SheetTool { tool: .Fill })
+        settle(mut s)
+        assert drawing().contains("\"backgroundColor\":\"#e9ecef\"")
+        send(mut s, .SheetTool { tool: .Back })
+        settle(mut s)
+        assert drawing() == before
+        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    } }
+}
+
+test "words are written in a drawing, and empty ones leave nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = drawing_open()
+        send(mut s, .SheetPress { x: 500.0, y: 300.0, clicks: 2, more: false })
+        settle(mut s)
+        assert s.sheet.writing.len() == 1
+        write_words(mut s, "Grün ক")
+        send(mut s, .SheetTool { tool: .Step })
+        settle(mut s)
+        assert drawing().contains("## Text Elements\nGrün ক ^") && s.sheet.sheet.parts.len() == 1 && s.sheet.sheet.parts[0].words == "Grün ক"
+        send(mut s, .SheetTool { tool: .Take { pencil: .Words } })
+        send(mut s, .SheetPress { x: 900.0, y: 600.0, clicks: 1, more: false })
+        settle(mut s)
+        assert s.sheet.writing.len() == 1 && s.sheet.sheet.parts.len() == 2
+        send(mut s, .SheetTool { tool: .Step })
+        settle(mut s)
+        assert s.sheet.writing.is_empty() && s.sheet.sheet.parts.len() == 1
+        // Words in a shape.
+        send(mut s, .SheetTool { tool: .Take { pencil: .Ellipse } })
+        pull(mut s, (100.0, 500.0), (400.0, 700.0))
+        send(mut s, .SheetTool { tool: .Write })
+        write_words(mut s, "round")
+        send(mut s, .SheetTool { tool: .Step })
+        settle(mut s)
+        assert s.sheet.sheet.parts.len() == 2 && s.sheet.sheet.parts[1].words == "round" && drawing().contains("round ^")
+    } }
+}

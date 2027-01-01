@@ -161,12 +161,12 @@ fn json_text(t: str) -> str {
 }
 
 /// A number that is not in `used`. The same file gives the same one.
-fn new_id(src: str, used: Vec<str>) -> str {
+fn new_id(src: str, used: Vec<str>, signs: u64 = 16) -> str {
     let h: u64 = 14695981039346656037
     for i in 0..src.len() { h = (h ^ src.byte(i).to_u64()).wrapping_mul(1099511628211) }
     while true {
         let id = ""
-        for i in 0..16u64 { let d = h >> (i * 4) & 15; id.push("0123456789abcdef"[d..d + 1]) }
+        for i in 0..signs { let d = h >> (i * 4) & 15; id.push("0123456789abcdef"[d..d + 1]) }
         if !used.contains(id) { return id }
         h = h.wrapping_mul(1099511628211).wrapping_add(1)
     }

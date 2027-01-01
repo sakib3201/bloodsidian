@@ -1424,7 +1424,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     if s.sheet.on && !s.quick.on {
         if !s.sheet.changing { draw_sheet_arrows(mut v) }
         if s.sheet.writing.is_empty() { draw_sheet_keys(mut v) }
-        draw_change_keys(s.sheet, mut v)
+        draw_change_keys(s.sheet, s.draws(), mut v)
         return
     }
     if s.quick.on {
