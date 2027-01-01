@@ -1,0 +1,21 @@
+/// Which of the system's fonts Blood may use.
+namespace bloodsidian
+
+@repr(transparent)
+pub struct FontConfig { priv raw: u64 }
+
+/// The system's list of fonts.
+pub extern service FontList {
+    fn load() -> Option<FontConfig> = "FcInitLoadConfig";
+    fn add(list: FontConfig, rules: std.ffi.CStr, complain: i32) -> i32 = "FcConfigParseAndLoadFromMemory";
+    fn use_it(list: FontConfig) -> i32 = "FcConfigSetCurrent";
+}
+
+/// Call it before the first window. Blood asks FreeType for ready pictures of coloured emoji, but the newest kind of such a
+/// font (COLRv1, which Fedora brings along) has none, and every emoji stayed empty. Without that font they come from one
+/// that can be drawn: a coloured one of the older kind if there is one, else in the colour of the text.
+pub fn skip_empty_emoji() needs { FontList } {
+    let list = FontList.load() ?? return
+    let rules = c"<?xml version=\"1.0\"?><fontconfig><selectfont><rejectfont><glob>*COLRv1*</glob><glob>*NotoColorEmoji-Regular*</glob></rejectfont></selectfont></fontconfig>"
+    if FontList.add(list, rules, 0) != 0 { let _ = FontList.use_it(list) }
+}
