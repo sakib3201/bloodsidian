@@ -329,7 +329,13 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
                     let mark = mark_at(12.0, free + 4.0, theme.TextSize { size: small.size, line }, rgb(if g.trouble.is_empty() { c.muted } else { c.removed }), .Body)
                     write_line(mut v, said[i], ui.PaintText { at: ui.Rect { y: i.to_f32() * step + mark.at.y, ..mark.at }, ..mark })
                 }
-                if g.part is .Changes { draw_quiet_on("commit", tr(look, "Commit"), ui.Rect { x: inner - 94.0, y: 4.0, w: 90.0, h: line - 8.0 }, !g.ticked.is_empty(), look, mut v, .Git { act: .Commit }) }
+                if g.part is .Changes { 
+                    let at = ui.Rect { x: inner - 94.0, y: 4.0, w: 90.0, h: line - 8.0 }
+                    // With nothing to commit it is only a word, and no button.
+                    if g.items.is_empty() { write_line(mut v, tr(look, "Commit"), mark_to(at.x, at.w, theme.TextSize { size: small.size, line }, rgb(c.strong_rule), .Body, .Center)) } else {
+                        draw_quiet_on("commit", tr(look, "Commit"), at, !g.ticked.is_empty() && !g.message.trim_view().is_empty() && !g.busy, look, mut v, .Git { act: .Commit })
+                    }
+                }
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Git { act: .Wheel { down: dy > 0.0 } }), _ => .Pass } }

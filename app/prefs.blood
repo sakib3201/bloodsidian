@@ -27,7 +27,27 @@ pub struct Prefs {
 pub enum PrefAct { Open, Close, Show { part: PrefPart }, Step { down: bool }, Wheel { down: bool }, Turn { row: u64, up: bool }, TurnHere { up: bool }, Enter, Pick { row: u64 }, Caught { keys: str }, Usual { row: u64 } }
 
 /// How many rows fit in the window.
-fn State.pref_rows(s: State) -> u64 { std.num.clamp(((s.height * 0.92 - 130.0) / s.look.text.hit.line).floor(), 4.0, 14.0).to_u64() }
+/// How high a row is. In a small window it has room for a finger, and for two lines.
+fn State.pref_line(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } else { s.look.text.hit.line } }
+
+/// Words in a row, on two lines when one is too short for them.
+priv fn write_row(s: State, text: str, x: f32, w: f32, h: f32, ink: ui.Color, align: ui.TextAlign, mut v: ui.View<Msg>) {
+    let kit = s.kind.kit
+    let size = s.look.text.hit.size
+    if kit.width(text, size, .Body) <= w || h < 2.4 * size {
+        write_line(mut v, kit.cut(text, size, .Body, w), mark_to(x, w, theme.TextSize { size, line: h }, ink, .Body, align))
+        return
+    }
+    let small = s.look.text.section.size
+    let step = small * 1.35
+    let lines = kit.lines(text, small, .Body, w)
+    for i in 0..std.num.min(lines.len(), 2) {
+        let mark = mark_to(x, w, theme.TextSize { size: small, line: step }, ink, .Body, align)
+        write_line(mut v, if i == 1 && lines.len() > 2 { kit.cut(std.text.join(lines[1..].to_vec(), " "), small, .Body, w) } else { lines[i].clone() }, ui.PaintText { at: ui.Rect { y: (h - step * std.num.min(lines.len(), 2).to_f32()) / 2.0 + i.to_f32() * step + mark.at.y, ..mark.at }, ..mark })
+    }
+}
+
+fn State.pref_rows(s: State) -> u64 { std.num.clamp(((s.height * 0.92 - 130.0) / s.pref_line()).floor(), 4.0, 14.0).to_u64() }
 
 // Keys as words.
 
@@ -335,7 +355,7 @@ pub fn draw_prefs(s: State, p: Prefs, mut v: ui.View<Msg>) {
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
             let size = look.text.hit
             let n = s.pref_count()
-            paint_bar(rows_long(p.first, s.pref_rows(), n), ui.Rect { x: 0.0, y: sp.quick_pad + size.line, w: w - 2.0, h: s.pref_rows().to_f32() * size.line }, rgb(c.strong_rule), mut v)
+            paint_bar(rows_long(p.first, s.pref_rows(), n), ui.Rect { x: 0.0, y: sp.quick_pad + size.line, w: w - 2.0, h: s.pref_rows().to_f32() * s.pref_line() }, rgb(c.strong_rule), mut v)
             v.stack("head", ui.Box { h: .Fixed(size.line) }) { mut v =>
                 let (a, b) = (tr(look, "Settings"), tr(look, "Keyboard shortcuts"))
                 let (aw, bw) = (s.kind.kit.width(a, look.text.small.size, .Body) + 28.0, s.kind.kit.width(b, look.text.small.size, .Body) + 28.0)
@@ -369,16 +389,16 @@ priv fn pref_style(s: State, i: u64, mut v: ui.View<Msg>) -> ui.StyleId {
 
 priv fn draw_pref(s: State, p: Pref, i: u64, w: f32, mut v: ui.View<Msg>) {
     let look = s.look
-    let size = look.text.hit
+    let size = theme.TextSize { size: look.text.hit.size, line: s.pref_line() }
     let (name, value, steps) = s.pref_row(p)
     let style = pref_style(s, i, mut v)
     v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
         let side: f32 = 30.0
         let wide = std.num.min(s.kind.kit.width(value, size.size, .Body) + 8.0, w * 0.4)
         let room = w - 24.0 - if steps { 2.0 * side + 76.0 } else { wide + 12.0 }
-        write_line(mut v, s.kind.kit.cut(name, size.size, .Body, room - 4.0), mark_at(12.0, room, size, rgb(look.color.text), .Body))
+        write_row(s, name, 12.0, room, size.line, rgb(look.color.text), .Left, mut v)
         let small = theme.TextSize { size: size.size, line: size.line }
-        if steps { write_line(mut v, value, mark_to(w - side - 76.0, 68.0, small, rgb(look.color.text), .Body, .Center)) } else { write_line(mut v, s.kind.kit.cut(value, size.size, .Body, wide), mark_to(w - 12.0 - wide, wide, small, rgb(look.color.link), .Body, .Right)) }
+        if steps { write_line(mut v, value, mark_to(w - side - 76.0, 68.0, small, rgb(look.color.text), .Body, .Center)) } else { write_row(s, value, w - 12.0 - wide, wide, size.line, rgb(look.color.link), .Right, mut v) }
         v.on_click(s.pref_msg(p) ?? .Prefs { act: .Pick { row: i } })
         if steps {
             draw_quiet_on("less", "−", ui.Rect { x: w - 2.0 * side - 76.0, y: 4.0, w: side, h: size.line - 8.0 }, true, look, mut v, .Prefs { act: .Turn { row: i, up: false } })
@@ -389,7 +409,7 @@ priv fn draw_pref(s: State, p: Pref, i: u64, w: f32, mut v: ui.View<Msg>) {
 
 priv fn draw_key_row(s: State, k: Command, i: u64, w: f32, mut v: ui.View<Msg>) {
     let look = s.look
-    let size = look.text.hit
+    let size = theme.TextSize { size: look.text.hit.size, line: s.pref_line() }
     let style = pref_style(s, i, mut v)
     let own = k.keys != k.usual
     v.stack("k$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
@@ -398,7 +418,7 @@ priv fn draw_key_row(s: State, k: Command, i: u64, w: f32, mut v: ui.View<Msg>) 
         let keys = if s.prefs.waits == k.id { "…" } else if k.keys.is_empty() { "–" } else { k.keys.clone() }
         let kw = s.kind.kit.width(keys, look.text.small.size, .Body) + 8.0
         let room = w - 30.0 - kw - bw
-        write_line(mut v, s.kind.kit.cut(k.name, size.size, .Body, room), mark_at(12.0, room + 4.0, size, rgb(look.color.text), .Body))
+        write_row(s, k.name, 12.0, room, size.line, rgb(look.color.text), .Left, mut v)
         write_line(mut v, keys, mark_to(w - 12.0 - bw - kw, kw, theme.TextSize { size: look.text.small.size, line: size.line }, rgb(if own { look.color.link } else { look.color.muted }), .Body, .Right))
         v.on_click(.Prefs { act: .Pick { row: i } })
         if own { draw_quiet_on("usual", back, ui.Rect { x: w - bw - 4.0, y: 4.0, w: bw, h: size.line - 8.0 }, false, look, mut v, .Prefs { act: .Usual { row: i } }) }

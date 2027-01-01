@@ -351,6 +351,11 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "quickline" => s.ask(.QuickLine)
         "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
         "delete" => s.ask(.Delete { path: s.path() })
+        "undelete" => {
+            // Only what is said then. Nothing is deleted for a picture.
+            s.lost = s.path()
+            s.notice = s.gone_words(s.lost)
+        }
         "property" => s.ask(.Property { at: 0, name: "title" })
         "names" => s.add_op(.Type { text: "[[wa" })
         "headings" => s.add_op(.Type { text: "[[#" })

@@ -70,7 +70,7 @@ and `bloodsidian-update` do that by themselves.
 - Opens an existing Obsidian vault in place, with the same files, links, folders and properties Obsidian sees.
 - Tabs, back and forward history, quick open, a resizable sidebar that one click hides, a section list, two side-by-side panes and
   remembered reading positions.
-- `Ctrl+P` runs any command by a few letters of its name. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
+- `Ctrl+P` runs any command by a few letters of its name, with those you used last on top. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
 - `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
 - **Sort** above the tree orders notes by name or by when they were changed. Right click a folder to give it an icon, an emoji or a colour. Both are kept
   outside of the vault.
@@ -157,7 +157,7 @@ text("In", years, "years")
 
 ### Search and quick open
 
-- `Ctrl+Shift+F` searches the text of every note and opens the result at the matching line.
+- `Ctrl+Shift+F` searches the text of every note and opens the result at the matching line. When nothing is found, `Enter` makes a note with that name.
 - `-word` leaves notes out, and `file:name` looks at names only. `Ctrl+Enter` keeps a search, and `Tab` in the empty box shows those you kept.
 - A code block with the word `query` shows what a search finds inside a note, as in Obsidian. A part of a search the app does not know, such as `OR`
   or `line:`, is named there, and no half answer is given.
@@ -269,7 +269,7 @@ text("In", years, "years")
 
 ### Keep the vault tidy
 
-- Right click a note or folder in the tree to make, rename, move or delete it. Or pull it onto another folder with the mouse. All links follow,
+- Right click a note or folder in the tree to make, copy, rename, move or delete it, to copy a link to it, or to show it in the file manager. A deleted note comes back with `Undo` or `Ctrl+Z`. Or pull it onto another folder with the mouse. All links follow,
   and `Ctrl+Z` takes a move back. The notes of a deleted folder are under Deleted notes.
 - `Ctrl+Shift+H` replaces words in all notes. It first shows how many places change, and some of the lines. Accents count: `u` never matches `ü`.
 - `Ctrl+P` also gives a tag or a property another name everywhere, merges a note into another, gives the chosen text a note of its own,
