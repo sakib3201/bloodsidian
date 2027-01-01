@@ -323,3 +323,83 @@ test "a click on a task's box changes one letter" {
         assert draft_text(s) == NOTE.replace("[ ]", "[x]") && !s.pane.editing
     }
 }
+
+const PARTS: [str; 12] = [
+    "# A title\n\n", "Some **bold** words and a [[other]] link.\n\n", "- [ ] task\n- item\n  - deeper\n\n", "> [!note]- Folded\n> inside\n\n", "> quote\n> more\n\n", "| a | b |\n|---|---|\n| x1 | y1 |\n\n",
+    "```go\ncode()\n```\n\n", "## Lower\n\n", "Two lines\nof text with ü and ক.\n\n", "1. one\n2. two\n\n", "```chart\ntype: bar\n```\n\n", "![[other]]\n\n"
+]
+
+const KEYS: [str; 14] = ["a", "b", " ", "*", "#", "-", "\n", "ü", "ক", "[[", "`", "> ", "word", "| "]
+
+/// What is on show, as far as both ways of bringing it up to date must agree.
+priv fn on_show(s: State) -> str {
+    let r = s.pane.reader
+    let out = "${r.list.offset()} ${r.steps} ${r.prints} ${r.message}"
+    for i in 0..r.rows.len() {
+        let w = r.rows.get_view(i) ?? break
+        out.push("\n${w.block} ${w.line} ${w.step} ${w.above} ${w.pad_top} ${w.pad_bottom} ${w.laid} ${w.tall} ${w.room} ${w.placed.len()} ${r.list.rows.height(i)}")
+    }
+    if r.caret is .Some(m) { out.push("\n${m.row} ${m.at.x} ${m.at.y} ${m.at.h}") }
+    out
+}
+
+test "typing shows the same whether the page is made anew or only its raw part" (seed: u64) {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let at = seed.wrapping_mul(6364136223846793005).wrapping_add(99991)
+        let text = ""
+        for _ in 0..14 {
+            at = at.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            // A chart is laid out again by one way only, which changes nothing that is seen.
+            let n = (at / 8589934592) % 12
+            if n != 10 && (seed % 2 == 0 || n != 11) { text.push(PARTS[n]) }
+        }
+        text.push("The end.")
+        let (quick, plain) = (desk(text), desk(text))
+        turn(mut quick)
+        turn(mut plain)
+        let short: u64 = 0
+        for _ in 0..150 {
+            at = at.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let dice = (at / 8589934592) % 100
+            let op: Op = if dice < 55 { .Type { text: KEYS[(at / 34359738368) % 14].clone() } } else if dice < 70 { .Erase { back: dice % 2 == 0, word: false } } else if dice < 76 { .Undo } else if dice < 80 { .Redo } else if dice < 82 { .Enter } else if dice < 90 { .Go { way: .Down, extend: false, word: false } } else if dice < 94 { .Go { way: .Left, extend: dice == 93, word: false } } else { .Press { x: 30.0 + (at / 34359738368 % 300).to_f32(), y: (at / 68719476736 % 700).to_f32(), clicks: 1, extend: false } }
+            if plain.open_draft() is .Some(i) { plain.drafts[i].since = .None }
+            let first = quick.pane.reader.page.note.blocks.len()
+            act(mut quick, op)
+            act(mut plain, op)
+            assert draft_text(quick) == draft_text(plain) && caret(quick) == caret(plain)
+            assert quick.pane.reader.page.note == plain.pane.reader.page.note
+            assert on_show(quick) == on_show(plain)
+            if op is .Type { .. } && quick.pane.reader.page.note.blocks.len() == first { short += 1 }
+        }
+        assert short > 10
+    }
+}
+
+test "a letter in the raw part is shown without making the page anew" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk(NOTE)
+        turn(mut s)
+        tap(mut s, "Second", 1)
+        let page = make_page(s.drafts[0].note, "n.md", s.lib, .Some(raw_of(s)), mut s.inside)
+        let was = s.drafts[0].raw_range()
+        s.drafts[0].since = .Some(Since { rev: s.drafts[0].doc.rev() })
+        s.drafts[0].type_text("A")
+        s.drafts[0].type_text("b")
+        s.drafts[0].erase(true, .Letter)
+        let since = s.drafts[0].since ?? Since { rev: 0 }
+        assert page.retype(s.drafts[0].note, raw_of(s), was, since) is .Some(_)
+        assert page.note == make_page(s.drafts[0].note, "n.md", s.lib, .Some(raw_of(s)), mut s.inside).note
+        // A second paragraph is more than that.
+        let before = page.note.clone()
+        was = s.drafts[0].raw_range()
+        s.drafts[0].since = .Some(Since { rev: s.drafts[0].doc.rev() })
+        s.drafts[0].type_text("\n\n")
+        assert page.retype(s.drafts[0].note, raw_of(s), was, s.drafts[0].since ?? Since { rev: 0 }) is .None
+        assert page.note == before
+    }
+}
+
+priv fn raw_of(s: State) -> RawPart {
+    let (from, to) = s.drafts[0].raw_range()
+    RawPart { from, to, text: s.drafts[0].text()[from..to].clone() }
+}

@@ -231,6 +231,28 @@ pub fn Reader.change(mut r: Reader, move page: Page, view: f32, look: theme.Them
     let _ = r.list.scroll_to(offset)
 }
 
+/// Shows what was typed in the raw part, when nothing else of the page changed: only its row is laid out again. Does what `change` with a
+/// new page would do, or returns false and does nothing.
+fn Reader.retype(mut r: Reader, n: note.Note, raw: RawPart, was: (u64, u64), since: Since, look: theme.Theme) -> bool {
+    if !r.message.is_empty() || !r.shut.is_empty() || r.prints.len() != r.page.note.blocks.len() { return false }
+    let offset = r.list.offset()
+    let block = r.page.retype(n, raw, was, since) ?? return false
+    r.prints[block] = print_of_block(r.page.note.blocks[block])
+    let (at, end) = (0u64, r.rows.len())
+    while at < end {
+        let mid = (at + end) / 2
+        if r.rows[mid].block < block { at = mid + 1 } else { end = mid }
+    }
+    if at < r.rows.len() && r.rows[at].block == block {
+        let row = r.rows[at]
+        let fresh = Row { block, line: row.line, step: row.step, above: row.above, pad_top: row.pad_top, pad_bottom: row.pad_bottom }
+        let _ = r.list.resize(at, fresh.above + fresh.pad_top + fresh.pad_bottom + guess_height(r.page.note.blocks[block], look))
+        r.rows[at] = move fresh
+    }
+    let _ = r.list.scroll_to(offset)
+    true
+}
+
 /// Whether a folded callout hides this block. Its own title stays on show.
 priv fn Reader.hidden(r: Reader, b: note.Block) -> bool {
     let at = b.group

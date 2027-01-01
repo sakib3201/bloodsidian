@@ -13,6 +13,11 @@ priv struct Trail { group: u64, before: ui.doc.Selection, after: ui.doc.Selectio
 @derive(Eq, Show)
 pub struct Clash { theirs: Option<str> }
 
+/// What changed since a page was made from the draft at `rev`: one range of the text, and the blocks that may say something new.
+/// Only while the note keeps its number of blocks.
+@derive(Copy)
+pub struct Since { rev: u64, change: Option<note.Change> = .None, touched: Option<note.Touched> = .None }
+
 pub struct Draft {
     path: str
     doc: ui.doc.Document
@@ -37,6 +42,7 @@ pub struct Draft {
     trouble: str = ""
     /// What agents wrote, while nobody changed it since.
     marked: Vec<(u64, u64)> = []
+    since: Option<Since> = .None
     priv defined: bool
     priv trail: Vec<Trail> = []
     priv undone: Vec<Trail> = []
@@ -82,17 +88,23 @@ pub fn Draft.go(mut d: Draft, at: u64, extend: bool) {
     d.doing = .Nothing
 }
 
+priv fn change_of(delta: ui.doc.EditDelta) -> note.Change { note.Change { at: delta.at, deleted: delta.deleted_len, inserted: delta.inserted_len } }
+
 /// Takes the note's text again after the document changed.
-priv fn Draft.follow(mut d: Draft, delta: ui.doc.EditDelta) {
-    let c = note.Change { at: delta.at, deleted: delta.deleted_len, inserted: delta.inserted_len }
-    let src = d.doc.to_str()
-    d.note.reread(src, c, d.defined)
-    d.defined = note.reaches_far(src)
+priv fn Draft.follow(mut d: Draft, c: note.Change) {
+    let was_far = d.defined
+    d.defined = if was_far { note.reaches_far(d.doc.text()) } else { note.reaches_far_after(d.doc.text(), c) }
+    let touched = d.note.reread_from(d.doc.text(), c, was_far || d.defined)
+    d.since = if d.since is .Some(was) && touched is .Some(t) { .Some(Since { rev: was.rev, change: .Some(if was.change is .Some(first) { first.then(c) } else { c }), touched: .Some(if was.touched is .Some(o) { o.with(t) } else { t }) }) } else { .None }
     d.wish_x = .None
+}
+
+/// Moves the marks of what agents wrote, and drops those that were written over.
+priv fn Draft.move_marks(mut d: Draft, c: note.Change) {
     let kept: Vec<(u64, u64)> = []
     for (from, to) in d.marked {
-        if delta.at >= to { kept.push((from, to)) }
-        else if delta.at + delta.deleted_len <= from { kept.push((from - delta.deleted_len + delta.inserted_len, to - delta.deleted_len + delta.inserted_len)) }
+        if c.at >= to { kept.push((from, to)) }
+        else if c.at + c.deleted <= from { kept.push((from - c.deleted + c.inserted, to - c.deleted + c.inserted)) }
     }
     d.marked = move kept
 }
@@ -101,7 +113,8 @@ priv fn Draft.follow(mut d: Draft, delta: ui.doc.EditDelta) {
 priv fn Draft.put(mut d: Draft, from: u64, to: u64, text: str) {
     let before = d.sel
     let delta = d.doc.apply(d.doc.rev(), .Replace { selection: ui.doc.Selection { anchor: from, caret: to }, text: text.clone() }) ?? return
-    d.follow(delta)
+    d.move_marks(change_of(delta))
+    d.follow(change_of(delta))
     let at = delta.at + delta.inserted_len
     d.sel = ui.doc.Selection { anchor: at, caret: at }
     d.trail.push(Trail { group: d.group, before, after: d.sel })
@@ -118,32 +131,39 @@ pub fn Draft.undo(mut d: Draft) {
     d.doing = .Nothing
     if d.trail.is_empty() { return }
     let group = d.trail[d.trail.len() - 1].group
+    // All letters of the step come back first, and then the note is read once.
+    let all: Option<note.Change> = .None
     while !d.trail.is_empty() && d.trail[d.trail.len() - 1].group == group {
         let last = d.trail[d.trail.len() - 1]
         let .Some(delta) = d.doc.apply(d.doc.rev(), .Undo) else {
             // The document forgot its oldest edits.
             d.trail = []
-            return
+            break
         }
         d.trail.truncate(d.trail.len() - 1)
-        d.follow(delta)
+        d.move_marks(change_of(delta))
+        all = .Some(if all is .Some(c) { c.then(change_of(delta)) } else { change_of(delta) })
         d.sel = last.before
         d.undone.push(last)
     }
+    if all is .Some(c) { d.follow(c) }
 }
 
 pub fn Draft.redo(mut d: Draft) {
     d.doing = .Nothing
     if d.undone.is_empty() { return }
     let group = d.undone[d.undone.len() - 1].group
+    let all: Option<note.Change> = .None
     while !d.undone.is_empty() && d.undone[d.undone.len() - 1].group == group {
         let next = d.undone[d.undone.len() - 1]
-        let delta = d.doc.apply(d.doc.rev(), .Redo) ?? return
+        let .Some(delta) = d.doc.apply(d.doc.rev(), .Redo) else { break }
         d.undone.truncate(d.undone.len() - 1)
-        d.follow(delta)
+        d.move_marks(change_of(delta))
+        all = .Some(if all is .Some(c) { c.then(change_of(delta)) } else { change_of(delta) })
         d.sel = next.after
         d.trail.push(next)
     }
+    if all is .Some(c) { d.follow(c) }
 }
 
 /// The line ending this file uses.

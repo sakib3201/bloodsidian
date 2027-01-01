@@ -28,3 +28,43 @@ test "seek stays inside the text" {
     assert seek("0123456789abcdef", "f", 0) == .Some(15)
     assert seek("0123456789abcdefg", "fg", 0) == .Some(15)
 }
+
+test "counting finds as many places as going from one to the next" (seed: u64) {
+    let r = seed
+    let text = ""
+    let letters = ["a", "b", "ab", " ", "ü", "ক"]
+    for _ in 0..300 {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        text = "$text${letters[(r >> 33) % 6]}"
+    }
+    for what in ["a", "b", " ", "aa", "ab", "aab", "ba b", "ü", "কa", "ababab", "zzz", text.clone(), "$text."] {
+        let (at, want) = (0u64, 0u64)
+        while seek(text, what, at) is .Some(found) {
+            want += 1
+            at = found + what.len()
+        }
+        for most in [1u64, 2, 7, 1000] { assert count_up_to(text, what, most) == std.num.min(want, most) }
+    }
+    assert count_up_to("aaaa", "aa", 9) == 2 && count_up_to("", "a", 9) == 0 && count_up_to("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaa", 99) == 11
+}
+
+test "the best sixty notes are the first sixty of all in order" (seed: u64) {
+    let r = seed
+    let l = Books {}
+    for i in 0..200 {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        let text = ""
+        for _ in 0..(r >> 33) % 6 { text.push("bean soup\n") }
+        let name: str = if (r >> 40) % 9 == 0 { "bean" } else { "note" }
+        l.add("${(r >> 45) % 7}/$name $i.md", text, [])
+    }
+    let q = read_query("bean")
+    let all: Vec<Found> = []
+    for i in 0..l.docs.len() { if l.docs[i].count(q) is .Some((total, named)) { all.push(Found { doc: i, total, named }) } }
+    all.sort_by { a, b =>
+        if a.named != b.named { if a.named { std.Ordering.Less } else { std.Ordering.Greater } }
+        else if a.total != b.total { std.Ord.cmp(b.total, a.total) } else { std.Ord.cmp(l.docs[a.doc].path, l.docs[b.doc].path) }
+    }
+    assert all.len() > 60
+    assert [h.path.clone() for h in l.search(q)] == [l.docs[f.doc].path.clone() for f in all[0..60]]
+}

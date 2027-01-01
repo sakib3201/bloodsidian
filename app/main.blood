@@ -543,7 +543,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             for path in paths { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } }
             s.heard(paths)
             refreshes += 1
-            s.refresh(vault.list_all(args.root))
+            s.take_in(paths)
             w.invalidate()
         }
         while done.try_recv() is .Ok(d) {
