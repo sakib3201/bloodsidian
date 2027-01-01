@@ -163,7 +163,7 @@ priv fn add_trash(trash: str, backup: str, mut out: Vec<Gone>) needs { std.sys.F
 /// Whether the note at `path` may be called `name` in the trash, where a number is added to a name that is taken.
 priv fn same_name(path: str, name: str) -> bool {
     let own = std.path.file_name(path) ?? ""
-    own == name || (own.len() > 3 && name.starts_with("${own[0..own.len() - 3]} "))
+    own == name || name.starts_with("${own[0..own.len() - note_end(own)]} ")
 }
 
 /// What a version says.

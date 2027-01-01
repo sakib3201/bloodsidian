@@ -663,7 +663,7 @@ pub fn State.rescue(mut s: State) -> Vec<str> needs { save.Notes } {
 
 /// Writes `text` as a new note beside `path`, and returns its path.
 pub fn spare_copy(path: str, text: str) -> Option<str> needs { save.Notes } {
-    let stem = path[0..path.len() - 3].clone()
+    let stem = note.bare_path(path)
     for n in 1..100 {
         let to = if n == 1 { "$stem (my version).md" } else { "$stem (my version $n).md" }
         if save.Notes.create(to, text) is .Done { return .Some(to) }

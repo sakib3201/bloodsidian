@@ -14,3 +14,7 @@ test "bad options are named" {
     for size in ["900", "9x9", "axb"] { assert read_args(["--size", size.clone()]) is .Err }
     assert read_args(["--what", "1"]) is .Err
 }
+
+test "a file that was clicked counts more than the last folder" {
+    assert read_args(["--last", "--edit", "/v/a b.md"]) == .Ok(Args { root: "/v/a b.md", edit: true }) && read_args(["--last", "--edit"]) == .Ok(Args { last: true, edit: true })
+}

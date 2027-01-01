@@ -1,9 +1,9 @@
-/// Shows the answers of Dataview blocks and Obsidian's Bases in place of the questions. `lib/query` works them out from all notes; the file is
+/// Shows the answers of Dataview blocks, search blocks and Obsidian's Bases in place of the questions. `lib/query` works them out from all notes; the file is
 /// never changed. The page keeps an old answer until the new one is there.
 namespace bloodsidian
 
 @derive(Copy, Eq, Show)
-pub enum AskKind { Dataview, Base }
+pub enum AskKind { Dataview, Base, Search }
 
 /// `from` is the note that asks. `only` names one view of a base, and `file` is the base it is in, if that is a file.
 @derive(Eq, Show)
@@ -32,12 +32,12 @@ const ASK_AT_ONCE_NS: u64 = 8_000_000
 
 pub fn is_base(path: str) -> bool { std.text.lower(path).ends_with(".base") }
 
-fn Asking.key(q: Asking) -> str { "${q.from}\n${if q.kind == .Base { "base" } else { "dataview" }}\n${q.only}\n${q.file}\n${q.text}" }
+fn Asking.key(q: Asking) -> str { "${q.from}\n${match q.kind { .Base => "base", .Dataview => "dataview", .Search => "query" }}\n${q.only}\n${q.file}\n${q.text}" }
 
 /// The question that a block of code asks.
 fn question_in(b: note.Block, from: str) -> Option<Asking> {
     if !(b.kind is .Code) { return .None }
-    let kind: AskKind = match b.info { "dataview" => .Dataview, "base" => .Base, _ => return .None }
+    let kind: AskKind = match b.info { "dataview" => .Dataview, "base" => .Base, "query" => .Search, _ => return .None }
     .Some(Asking { kind, from: from.clone(), only: "", text: b.text.plain.clone(), file: if is_base(from) { from.clone() } else { "" } })
 }
 
@@ -133,8 +133,14 @@ pub fn State.run_queries(mut s: State) -> bool needs { vault.Files, Ruler } {
     for q in asks {
         let key = q.key()
         if answers.contains(key) { continue }
+        if q.kind is .Search {
+            let a = s.answer_search_block(q)
+            if !(s.lib.answers.get_view(key) is .Some(old) && old.title == a.title && old.note == a.note) { news = true }
+            answers.insert(key, move a)
+            continue
+        }
         s.asked.world.ask_from(q.from)
-        let made = match q.kind { .Dataview => query.dataview(q.text, s.asked.world, words), .Base => query.base(q.text, q.only, mut s.asked.world, words) }
+        let made = match q.kind { .Dataview => query.dataview(q.text, s.asked.world, words), _ => query.base(q.text, q.only, mut s.asked.world, words) }
         let name = if q.file.is_empty() { tr(s.look, "Query") } else { std.path.file_name(q.file) ?? q.file.clone() }
         let answer = match made {
             .Ok(a) => Answered { ask: q.clone(), title: tr(s.look, "{} · results: {}", ["$name", "${a.count}"]), note: note.read(a.mark) }
@@ -154,6 +160,26 @@ pub fn State.run_queries(mut s: State) -> bool needs { vault.Files, Ruler } {
         s.flip()
     }
     true
+}
+
+priv fn said_only(q: Asking, title: str, why: str) -> Answered { Answered { ask: q.clone(), title: title.clone(), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: why.clone() } }] } } }
+
+/// The notes that a block with the word `query` finds, each with its lines. The note that asks always has the words, so it is left out.
+priv fn State.answer_search_block(s: State, q: Asking) -> Answered {
+    let name = tr(s.look, "Search for {}", ["${q.text.replace("\n", " ").trim()}"])
+    if index.unknown_in(q.text) is .Some(part) { return said_only(q, tr(s.look, "{} cannot be answered", ["$name"]), tr(s.look, "This part of the search is not known here: {}", ["$part"])) }
+    let want = index.read_query(q.text)
+    if want.is_empty() { return said_only(q, tr(s.look, "{} cannot be answered", ["$name"]), tr(s.look, "Nothing was found.")) }
+    let hits = s.books.search(want)
+    hits.retain() { h => h.path != q.from }
+    let out = note.Note {}
+    for h in hits {
+        let title = file_title(h.path)
+        out.blocks.push(note.Block { kind: .Para, start: 0, end: 0, text: note.Text { marks: [note.Inline { start: 0, end: title.len(), link: .Note { target: h.path.clone() } }], plain: title } })
+        for l in h.lines { out.blocks.push(note.Block { kind: .Para, start: 0, end: 0, text: found_text(l), marker: .Bullet, depth: 1, tight: true }) }
+    }
+    if hits.is_empty() { return said_only(q, tr(s.look, "{} · results: {}", ["$name", "0"]), tr(s.look, "No results")) }
+    Answered { ask: q.clone(), title: tr(s.look, "{} · results: {}", ["$name", "${hits.len()}"]), note: move out }
 }
 
 /// Makes the page of this side again with the answers that are there now.

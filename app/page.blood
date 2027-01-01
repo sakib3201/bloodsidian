@@ -191,7 +191,7 @@ priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Li
 /// A note's name without its folders and `.md`.
 pub fn file_title(path: str) -> str {
     let name = std.path.file_name(path) ?? path.clone()
-    if std.text.lower(name).ends_with(".md") { name[0..name.len() - 3].clone() } else { name }
+    note.bare_path(name)
 }
 
 /// The part of the note that is shown as it is written.

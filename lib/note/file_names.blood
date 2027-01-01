@@ -1,0 +1,17 @@
+/// Which files are notes, and what they are called without the end of their name.
+namespace note
+
+/// Obsidian knows only `.md`. Other programs also write `.markdown`.
+const NOTE_ENDS: [str; 2] = [".md", ".markdown"]
+
+/// How long the end of the name is, or 0 when it is no note.
+priv fn note_end(path: str) -> u64 {
+    let low = std.text.ascii_lower_str(path)
+    for end in NOTE_ENDS { if low.ends_with(end) { return end.len() } }
+    0
+}
+
+pub fn is_note_file(path: str) -> bool { note_end(path) > 0 }
+
+/// The path without `.md`. Other files keep all of their name.
+pub fn bare_path(path: str) -> str { path[0..path.len() - note_end(path)].clone() }

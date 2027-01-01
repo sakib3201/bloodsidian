@@ -1,0 +1,142 @@
+/// Search blocks, kept searches, reminders and single files.
+namespace bloodsidian
+
+priv fn fresh_state(root: str) -> State needs { vault.Files } {
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    State.new(root, vault.list_all(root), move kind, 1200.0, 800.0)
+}
+
+priv fn until_answered(mut s: State) needs { vault.Files, Ruler } {
+    let _ = s.load()
+    s.prepare()
+    let turns: u64 = 0
+    while s.run_queries() && turns < 20 { turns += 1 }
+    assert turns < 20
+}
+
+priv fn plain_words(s: State) -> str { std.text.join([b.text.plain.clone() for b in s.pane.reader.page.note.blocks], "|") }
+
+test "a search block shows what it finds, and says what it does not know" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/p/ask.md", "```query\nbeans -tag:old\n```\n")
+        put("/p/odd.md", "```query\ncorn OR peas\n```\n")
+        put("/p/a.md", "# A\nWater the **beans** [[b]]\n")
+        put("/p/b.md", "#old beans\n")
+        let s = fresh_state("/p")
+        s.open("ask.md", "", false)
+        until_answered(mut s)
+        assert plain_words(s) == "Search for beans -tag:old · results: 1|a|Water the **beans** [[b]]"
+        assert s.pane.reader.page.note.blocks[1].text.marks[0].link == note.Link.Note { target: "a.md" }
+        // Another note has the word now.
+        put("/p/b.md", "beans\n")
+        s.heard(["b.md"])
+        s.refresh(vault.list_all("/p"))
+        until_answered(mut s)
+        assert plain_words(s).contains("results: 2|a|")
+        s.open("odd.md", "", false)
+        until_answered(mut s)
+        assert plain_words(s) == "Search for corn OR peas cannot be answered|This part of the search is not known here: OR"
+    }
+}
+
+test "searches are kept, used again and dropped" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard, save.Notes.Disk("/p", "/b") } {
+        put("/p/a.md", "beans\n")
+        let s = fresh_state("/p")
+        s.find.show_about("")
+        for text in ["-beans", "beans", " tag:x "] {
+            s.find.text = text.clone()
+            s.keep_search()
+        }
+        assert s.searches == ["tag:x", "beans"]
+        let saved = s.to_save()
+        let t = fresh_state("/p")
+        t.restore(saved)
+        t.offer(.Searches)
+        assert t.quick.hits == ["tag:x", "beans"]
+        order_step(mut t, .QuickPick { hit: 1 })
+        assert t.find.on && t.find.text == "beans"
+        t.keep_search()
+        assert t.searches == ["tag:x"]
+    }
+}
+
+test "the minute of a task is read" {
+    let day = (note.day_of("2027-01-31") ?? 0) * 86400
+    assert alarm_in("Call ü ⏰ 2027-01-31 14:30") == .Some((day + 52200, true, "Call ü"))
+    assert alarm_in("(@2027-01-31T09:05) কাজ") == .Some((day + 32700, true, "কাজ")) && alarm_in("x (@2027-01-31) y") == .Some((day, false, "x y"))
+    for bad in ["Call", "⏰", "⏰ soon", "(@2027-02-31 10:00)", "(@2027-01-31 10:00", "⏰ 2027-01-3ü"] { assert alarm_in(bad) is .None }
+    assert alarm_in("a ⏰ 2027-01-31 25:00") == .Some((day, false, "a 25:00"))
+}
+
+test "a task is told once, when its time has come" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        let day = (note.day_of("2027-01-31") ?? 0) * 86400
+        put("/p/a.md", "- [ ] Beans 📅 2027-01-31\n- [x] Done 📅 2027-01-31\n- [ ] Call ⏰ 2027-01-31 14:30\n- [ ] No day\n")
+        put("/p/sub/b.md", "- [ ] Later 📅 2027-02-01\n")
+        let d = Dues {}
+        d.update("/p", [""])
+        let morning = d.between(day - 1, day + 30000)
+        assert morning.len() == 1 && morning[0].0.text == "Beans" && morning[0].1 == "a.md"
+        assert d.between(day + 30000, day + 52199).is_empty()
+        let call = d.between(day + 52199, day + 52200)
+        assert remind_words(call, "One", "{} of them") == ("One", "14:30 Call · a")
+        assert remind_words(d.between(day - 1, day + 86400), "One", "{} of them").0 == "3 of them"
+        // A change and a folder that is gone.
+        put("/p/a.md", "- [x] Call ⏰ 2027-01-31 14:30\n")
+        d.update("/p", ["a.md"])
+        assert d.between(day - 1, day + 86399).is_empty()
+        std.sys.Fs.rename("/p/sub", "/p/other")?
+        d.update("/p", ["sub", "other"])
+        let moved = d.between(day, day + 86400)
+        assert moved.len() == 1 && moved[0].1 == "other/b.md"
+    }
+}
+
+test "reminders are off until they are asked for" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = fresh_state("/p")
+        s.now = 1
+        s.clock = 1000000
+        s.today = 11
+        s.tend_reminders()
+        assert s.remind.asks.is_empty()
+        s.turn_reminders()
+        s.tend_reminders()
+        assert s.remind.asks.len() == 1 && s.remind.asks[0].since == 11 * 86400 - 1 && s.remind.asks[0].paths == [""]
+        // Nothing is asked before the answer is there.
+        s.now = 100_000_000_000
+        s.tend_reminders()
+        assert s.remind.asks.len() == 1
+        assert s.hear_reminder(RemindSaid { now: 1000000, sent: 0, failed: true }) && !s.hear_reminder(RemindSaid { now: 1000000, sent: 0, failed: true })
+        assert s.remind.told == 0 && !s.hear_reminder(RemindSaid { now: 1000000, sent: 1, failed: false }) && s.remind.told == 1000000
+        s.heard(["a.md"])
+        s.clock = 1000020
+        s.tend_reminders()
+        assert s.remind.asks.len() == 2 && s.remind.asks[1].since == 1000000 && s.remind.asks[1].paths == ["a.md"]
+    }
+}
+
+test "a file opens in the folder of notes it belongs to, or by itself" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        put("/h/v/.obsidian/app.json", "{}")
+        put("/h/v/sub/a.md", "a")
+        put("/h/known/b.markdown", "b")
+        put("/h/down/c.MD", "c")
+        put("/h/down/deep/d.md", "d")
+        for (path, root, name, flat) in [("/h/v/sub/a.md", "/h/v", "sub/a.md", false), ("/h/known/b.markdown", "/h/known", "b.markdown", false), ("/h/down/c.MD", "/h/down", "c.MD", true)] {
+            let a = Args { root: path.clone(), last: true }
+            a.find_file(["/h/known"])
+            assert a.root == root && a.note == name && a.flat == flat
+            assert a == Args { root: root.clone(), note: name.clone(), flat }
+        }
+        // Folders and what is not there stay as they are.
+        for path in ["/h/v", "/h/down/none.md", "/h/v/.obsidian/app.json"] {
+            let a = Args { root: path.clone() }
+            a.find_file([])
+            assert a == Args { root: path.clone() }
+        }
+        provide { vault.Files.Flat("/h/down") } { assert [e.path.clone() for e in vault.list_all("/h/down").entries] == ["c.MD"] && is_folder("/h/v") }
+        assert [e.name.clone() for e in vault.list_all("/h/known").entries] == ["b"] && save.is_plain("x/b.markdown")
+    }
+}

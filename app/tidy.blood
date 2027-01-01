@@ -237,7 +237,7 @@ fn State.take_out(mut s: State, path: str, from: u64, to: u64, text: str, into: 
     s.refresh(vault.list_all(s.lib.root))
     let short = s.lib.path_for(file_title(into), path) is .Some(p) && p == into
     let i = s.draft_at(path) ?? return true
-    s.drafts[i].change([index.Edit { from, to, text: "[[${if short { file_title(into) } else { into[0..into.len() - 3].clone() }}]]" }])
+    s.drafts[i].change([index.Edit { from, to, text: "[[${if short { file_title(into) } else { note.bare_path(into) }}]]" }])
     s.drafts[i].touch(s.now)
     s.drafts[i].due_ns = 1
     s.touched = true

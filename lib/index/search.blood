@@ -9,9 +9,17 @@ pub struct Doc { path: str, low: str, caps: Vec<u8>, raw: str = "", low_path: st
 /// `rev` grows whenever something in it changes.
 pub struct Books { docs: Vec<Doc> = [], rev: u64 = 0 }
 
-/// What to look for. All of it must be in a note. Everything is in small letters.
+/// What to look for. All of it, but not what is in `not`, must be in a note. Everything is in small letters.
 @derive(Eq, Show)
-pub struct Query { words: Vec<str> = [], paths: Vec<str> = [], tags: Vec<str> = [] }
+pub struct Query {
+    words: Vec<str> = []
+    paths: Vec<str> = []
+    tags: Vec<str> = []
+    /// Parts of the note's own name.
+    files: Vec<str> = []
+    /// What must not be there, one thing in each.
+    not: Vec<Query> = []
+}
 
 /// A line with a match. `at` is where the first match starts in the file; `marks` are places in `text`. Of a task, `at` is the place of its
 /// sign, and `sign` says what stands there; `day` is when it is due.
@@ -30,9 +38,9 @@ const NOTES_MAX: u64 = 60
 /// How many bytes of a line are shown.
 const WIDTH: u64 = 120
 
-pub fn Query.is_empty(q: Query) -> bool { q.words.is_empty() && q.paths.is_empty() && q.tags.is_empty() }
+pub fn Query.is_empty(q: Query) -> bool { q.words.is_empty() && q.paths.is_empty() && q.tags.is_empty() && q.files.is_empty() }
 
-/// Reads `two words "exact words" path:folder tag:name`.
+/// Reads `two words "exact words" path:folder file:name tag:name -without`. Only what should not be there is nothing to look for.
 pub fn read_query(text: str) -> Query {
     let q = Query {}
     let low = fold(text, .Accents)
@@ -42,8 +50,10 @@ pub fn read_query(text: str) -> Query {
             i += 1
             continue
         }
-        let kind: u64 = if low[i..].starts_with("path:") { 1 } else if low[i..].starts_with("tag:") { 2 } else { 0 }
-        i += if kind == 1 { 5 } else if kind == 2 { 4 } else { 0 }
+        let without = low.byte(i) == '-' && i + 1 < low.len() && low.byte(i + 1) > 32
+        if without { i += 1 }
+        let kind: u64 = if low[i..].starts_with("path:") { 1 } else if low[i..].starts_with("tag:") { 2 } else if low[i..].starts_with("file:") { 3 } else { 0 }
+        i += if kind == 1 || kind == 3 { 5 } else if kind == 2 { 4 } else { 0 }
         let quoted = i < low.len() && low.byte(i) == '"'
         if quoted { i += 1 }
         let from = i
@@ -51,13 +61,38 @@ pub fn read_query(text: str) -> Query {
         let part = low[from..i].clone()
         if quoted { i += 1 }
         if part.trim_view().is_empty() { continue }
+        let one = Query {}
         match kind {
-            1 => q.paths.push(part)
-            2 => q.tags.push(part.strip_prefix("#") ?? part)
-            _ => q.words.push(part)
+            1 => one.paths.push(part)
+            2 => one.tags.push(part.strip_prefix("#") ?? part)
+            3 => one.files.push(part)
+            _ => one.words.push(part)
+        }
+        if without { q.not.push(move one) } else {
+            for w in one.words { q.words.push(w.clone()) }
+            for p in one.paths { q.paths.push(p.clone()) }
+            for t in one.tags { q.tags.push(t.clone()) }
+            for f in one.files { q.files.push(f.clone()) }
         }
     }
     q
+}
+
+/// What Obsidian's search also knows and this one does not.
+const UNKNOWN_SIGNS: [str; 10] = ["line:", "block:", "section:", "content:", "task:", "task-todo:", "task-done:", "match-case:", "ignore-case:", "["]
+
+/// The first part of a question that would be misunderstood, so that nobody takes the answer for the right one.
+pub fn unknown_in(text: str) -> Option<str> {
+    let quoted = false
+    for part in text.replace("\n", " ").split(" ") {
+        let inside = quoted
+        if part.count("\"") % 2 == 1 { quoted = !quoted }
+        if inside || part.is_empty() { continue }
+        let bare = part.strip_prefix("-") ?? part.clone()
+        if part == "OR" || bare.starts_with("(") || (bare.len() > 1 && bare.starts_with("/") && bare.ends_with("/")) { return .Some(part.clone()) }
+        for sign in UNKNOWN_SIGNS { if bare.starts_with(sign) { return .Some(part.clone()) } }
+    }
+    .None
 }
 
 priv fn read_doc(path: str, text: str, tags: Vec<str>) -> Doc {
@@ -217,6 +252,8 @@ fn Doc.count(d: Doc, q: Query) -> Option<(u64, bool)> {
     for p in q.paths { if !d.low_path.contains(p) { return .None } }
     for t in q.tags { if !has_tag(d, t) { return .None } }
     let name = std.path.file_name(d.low_path) ?? d.low_path.clone()
+    for f in q.files { if !name.contains(f) { return .None } }
+    for n in q.not { if d.count(n) is .Some(_) { return .None } }
     let named = !q.words.is_empty()
     let total: u64 = 0
     for w in q.words {

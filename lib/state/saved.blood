@@ -38,6 +38,10 @@ pub struct Saved {
     /// How the notes in the tree are sorted.
     order: str = "name"
     folder_marks: Vec<FolderMark> = []
+    /// Searches to use again, newest first.
+    searches: Vec<str> = []
+    /// Up to when the desktop was told about tasks that are due, in seconds on the clock in the room.
+    reminded: i64 = 0
 }
 
 /// The only code in the app that writes. It takes a name, not a path, so it cannot reach another folder.

@@ -57,6 +57,9 @@ Your notes are left alone by all of these. The Flatpak runs in a sandbox that se
 **First start:** from the menu the app opens the folder that was open last, and you can write in it. Right click the entry and choose "Open for reading only"
 to change nothing. After the script, the archive or the RPM, KDE's search (`Alt+Space`) also finds notes by name.
 
+**A single file:** `bloodsidian NOTE.md` opens a note, and the program for files offers the app for `.md` and `.markdown`. A file in a folder of notes opens
+there. For any other file the app lists only the notes beside it, and does not look into the folders there.
+
 **Checksums:** the files are not signed. `sha256sum -c --ignore-missing SHA256SUMS` beside a download says whether it is exactly the released one; the script
 and `bloodsidian-update` do that by themselves.
 
@@ -154,6 +157,9 @@ text("In", years, "years")
 ### Search and quick open
 
 - `Ctrl+Shift+F` searches the text of every note and opens the result at the matching line.
+- `-word` leaves notes out, and `file:name` looks at names only. `Ctrl+Enter` keeps a search, and `Tab` in the empty box shows those you kept.
+- A code block with the word `query` shows what a search finds inside a note, as in Obsidian. A part of a search the app does not know, such as `OR`
+  or `line:`, is named there, and no half answer is given.
 - All words must match; `"exact words"` must stay together; `path:folder` and `tag:name` narrow the search.
 - `Ctrl+O` opens a note by part of its name.
 - `Ctrl+F` finds words in the open note, and `Ctrl+H` finds and replaces.
@@ -200,6 +206,8 @@ text("In", years, "years")
 ### Tasks, days and boards
 
 - `Ctrl+J` lists the open tasks of all notes. Type to narrow them down, click a box or press `Ctrl+Enter` to tick one, and `Tab` shows those that are done.
+- "Tell on the desktop when a task is due" in `Ctrl+P` shows a message of the desktop on the day of a task, or at the minute in
+  `⏰ 2027-01-31 14:30` or `(@2027-01-31 14:30)`. It is off at first, and works only while the app runs.
 - Tasks can have dates in the way of Obsidian's Tasks plugin: `📅` due, `⏳` planned, `🛫` start, or `[due:: 2027-01-31]`. The list sorts them into overdue, today, the next 7 days and later.
 - Type `/` behind a space in a task to add a date or a rule. Days can be words such as `tomorrow`, `friday` or `in 3 days`, in English, Bengali, German, Spanish and French.
 - A task with `🔁 every week` leaves the next one above it when you tick it. Bloodsidian writes the day it was done as `✅ 2027-01-31`.

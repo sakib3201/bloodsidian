@@ -44,12 +44,15 @@ paths:
   `lib/note/board.blood` changes its text. `run_kanban` is in both window loops. `--show tasks|calendar|board`.
 - **Order and icons:** `app/order.blood` sorts the tree (`State.order`; the list of paths for links keeps its own order), draws folder icons and adds the quick line to today's
   note through `follow_all`. `--show order|icon|foldermarks|quickline`.
+- **Reminders:** `app/remind.blood` reads due tasks on a thread of its own, only with `layout.reminders` on, and `lib/bus/tell.blood` sends the message. `Saved.reminded` says up to
+  when everything was told. `just try-desktop` takes such a message.
+- **Single files:** `app/open_file.blood` finds the folder for a clicked file. With `Args.flat` the layer `vault.Files.Flat` hides the folders beside it, and nothing may walk below.
 - **KDE's search:** `bloodsidian --answer-search` is started by D-Bus (`packaging/`). `lib/bus` speaks D-Bus, `app/finder.blood` answers with the names of notes, and opens one
   through the bridge method `show` or `open_window` in `app/browser.blood`. Run `just try-search` after changing any of these.
 - **Closed parts:** `app/fold.blood` hides blocks of the page, named by their words, and never the file. The cursor and every jump open what hides them.
   Keys with Ctrl+Shift need a line for the small and for the capital letter.
 - **Queries:** `lib/query` reads and answers Dataview blocks (`dql.blood`) and Bases (`base.blood`) as Markdown; both use one reader of expressions (`expr.blood`, `eval.blood`,
   `calls.blood`). `app/queries.blood` puts the answer in place of the block, as a group of the kind `Embed`. `State.learn` reads only notes that changed, 8 ms in each frame.
-  What is not known must say so (`oops`), never give a wrong answer. A `.base` never gets a draft (`is_base`).
+  Blocks with the word `query` go through `index.read_query` and `index.unknown_in`. What is not known must say so (`oops`), never give a wrong answer. A `.base` never gets a draft (`is_base`).
 - **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same
   `Msg`. `app/quick_open.blood` is one box for notes, commands and tags; `app/peek.blood` shows the note behind a link and needs `run_peek` in both window loops.

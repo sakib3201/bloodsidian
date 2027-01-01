@@ -15,6 +15,16 @@ test "a query is read" {
     assert read_query("  \"\" tag: ").is_empty() && read_query("\"open").words == ["open"]
 }
 
+test "what should not be there is left out" {
+    let l = shelf()
+    assert hits_of(l, "wall -beans") == ["work/Wall.md", "work/Log.md"] && hits_of(l, "wall -path:work") == ["Garden plan.md"]
+    assert hits_of(l, "wall -\"on monday\" -tag:garden") == ["work/Wall.md"] && hits_of(l, "file:lo") == ["work/Log.md"] && hits_of(l, "wall -file:wall").len() == 2
+    // Only leaving out is no question, and a lone line is a word.
+    assert hits_of(l, "-beans").is_empty() && read_query("a - b").words == ["a", "-", "b"]
+    assert unknown_in("two \"line: x OR\" -tag:b path:a") is .None
+    assert unknown_in("a OR b") == .Some("OR") && unknown_in("x\nline:(a b)") == .Some("line:(a") && unknown_in("/a+/") == .Some("/a+/") && unknown_in("-(a b)") == .Some("-(a")
+}
+
 test "all words must be there, in any case, in the name or the text" {
     let l = shelf()
     // A name counts more than text.

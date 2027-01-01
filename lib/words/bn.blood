@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 478] = [
+const BN: [(str, str); 493] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -218,7 +218,6 @@ const BN: [(str, str); 478] = [
     ("No other note links to this one or names it.", "আর কোনো নোট এর লিংক বা নাম দেয়নি।"),
     ("Nothing was found.", "কিছু পাওয়া যায়নি।"),
     ("{} with a link, and {} with only the name.", "লিংকসহ {}, আর শুধু নামসহ {}।"),
-    ("Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down.", "শব্দগুলো নোটের যেকোনো জায়গায় থাকতে পারে। \"এই শব্দগুলো\" একসঙ্গে থাকতে হবে। path:folder ও tag:name দিয়ে সীমিত করুন।"),
     ("More than {} in {}.", "{}-এর বেশি, {}-তে।"),
     ("{} in {}.", "{}, {}-তে।"),
     ("Links to this note", "এই নোটের লিংক"),
@@ -480,4 +479,20 @@ const BN: [(str, str); 478] = [
     ("Close all folders in the file list", "তালিকার সব ফোল্ডার বন্ধ করুন"),
     ("An icon or colour for this folder", "এই ফোল্ডারের জন্য আইকন বা রং"),
     ("Sort", "সাজান"),
+    ("Stop telling when a task is due", "কাজের সময় হলে আর জানাবেন না"),
+    ("Tell on the desktop when a task is due", "কাজের সময় হলে ডেস্কটপে জানান"),
+    ("Searches you kept", "আপনার রাখা খোঁজ"),
+    ("Search for {}", "{} খোঁজা"),
+    ("This part of the search is not known here: {}", "খোঁজার এই অংশটি এখানে চেনা নয়: {}"),
+    ("Which search?", "কোন খোঁজ?"),
+    ("No search was kept yet. Ctrl+Enter in the search keeps one.", "এখনো কোনো খোঁজ রাখা হয়নি। খোঁজার ঘরে Ctrl+Enter চাপলে রাখা হয়।"),
+    ("A task is due", "একটি কাজের সময় হয়েছে"),
+    ("{} tasks are due", "{}টি কাজের সময় হয়েছে"),
+    ("The desktop did not show that a task is due.", "একটি কাজের সময় হয়েছে, কিন্তু ডেস্কটপ তা দেখায়নি।"),
+    ("While the app runs, the desktop tells when a task is due.", "অ্যাপ চালু থাকলে কাজের সময় হলে ডেস্কটপ জানাবে।"),
+    ("The desktop does not tell about tasks any more.", "ডেস্কটপ আর কাজের কথা জানাবে না।"),
+    ("Tab shows the searches you kept.", "Tab চাপলে আপনার রাখা খোঁজ দেখা যায়।"),
+    ("You kept this search. Ctrl+Enter drops it.", "এই খোঁজটি রাখা আছে। Ctrl+Enter চাপলে বাদ যাবে।"),
+    ("Ctrl+Enter keeps this search.", "Ctrl+Enter চাপলে এই খোঁজটি রাখা হয়।"),
+    ("Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down, and -word leaves notes out.", "শব্দগুলো নোটের যেকোনো জায়গায় থাকতে পারে। \"এই শব্দগুলো\" পাশাপাশি থাকতে হবে। path:folder ও tag:name দিয়ে খোঁজ ছোট করা যায়, আর -word দিলে সেই শব্দের নোট বাদ যায়।"),
 ]

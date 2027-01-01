@@ -1,0 +1,42 @@
+/// Messages that the desktop shows (specifications.freedesktop.org/notification-spec).
+namespace bus
+
+const TELLER: str = "org.freedesktop.Notifications"
+
+/// Shows a message in the corner of the desktop. False when nobody shows it. `body` may hold any text: its signs are made harmless here.
+pub fn tell(place: str, title: str, body: str, icon: str) -> bool needs { std.os.Libc, std.sys.Unix } {
+    let line = connect(place) ?? return false
+    let sent = line.send(Message { path: "/org/freedesktop/Notifications", interface: TELLER, member: "Notify", to: TELLER, signature: "susssasa{sv}i", body: told(title, body, icon) })
+    let done = false
+    let asked = line.asked()
+    for _ in 0..20 {
+        if !sent { break }
+        let m = line.next(PATIENCE_MS).message ?? break
+        if m.answers != asked { continue }
+        done = m.kind == ANSWER
+        break
+    }
+    line.leave()
+    done
+}
+
+fn told(title: str, body: str, icon: str) -> Vec<u8> {
+    let p = Packer {}
+    p.text("Bloodsidian")
+    p.number(0)
+    p.text(icon)
+    p.text(title)
+    p.text(body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    let buttons = p.open(4)
+    p.close(buttons)
+    let hints = p.open(8)
+    p.align(8)
+    // It belongs to the app's entry in the menu.
+    p.text("desktop-entry")
+    p.kinds("s")
+    p.text(icon)
+    p.close(hints)
+    // The desktop decides how long it stays.
+    p.number(0xffff_ffff)
+    move p.out
+}

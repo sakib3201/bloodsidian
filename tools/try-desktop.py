@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lets a pretended desktop turn light and dark, on a bus made for this, and looks whether the app follows. Your desktop is not touched."""
+"""Lets a pretended desktop turn light and dark, on a bus made for this, and looks whether the app follows.
+It also takes the messages about tasks that are due. Your desktop is not touched."""
 import json, os, pathlib, shutil, socket, struct, subprocess, sys, tempfile, time
 
 root = pathlib.Path(__file__).resolve().parent.parent
@@ -28,10 +29,11 @@ class Portal:
         self.s.sendall(b"\0AUTH EXTERNAL %s\r\n" % str(os.getuid()).encode().hex().encode())
         assert self.f.readline().startswith(b"OK")
         self.s.sendall(b"BEGIN\r\n")
-        self.serial, self.asked = 0, 0
+        self.serial, self.asked, self.told = 0, 0, []
         bus = {1: "/org/freedesktop/DBus", 2: "org.freedesktop.DBus", 6: "org.freedesktop.DBus"}
         self.send(1, {**bus, 3: "Hello"})
         self.send(1, {**bus, 3: "RequestName"}, "su", pad(text(b"", "org.freedesktop.portal.Desktop"), 4) + struct.pack("<I", 4))
+        self.send(1, {**bus, 3: "RequestName"}, "su", pad(text(b"", "org.freedesktop.Notifications"), 4) + struct.pack("<I", 4))
 
     def send(self, kind, fields, signature="", body=b""):
         self.serial += 1
@@ -66,6 +68,12 @@ class Portal:
                 self.asked += 1
                 self.send(2, {5: serial, 6: rest[at + 4:at + 4 + size].decode()}, "v", pad(b"\1v\0\1u\0", 4) + struct.pack("<I", value))
 
+            if kind == 1 and b"Notify\0" in rest:
+                at = rest.index(b"\7\1s\0") + 4
+                size = struct.unpack("<I", rest[at:at + 4])[0]
+                self.told.append(rest[-body:].decode(errors="replace"))
+                self.send(2, {5: serial, 6: rest[at + 4:at + 4 + size].decode()}, "u", struct.pack("<I", 1))
+
     def turn(self, value):
         body = pad(text(text(b"", "org.freedesktop.appearance"), "color-scheme") + b"\1u\0", 4) + struct.pack("<I", value)
         self.send(4, {1: "/org/freedesktop/portal/desktop", 2: "org.freedesktop.portal.Settings", 3: "SettingChanged"}, "ssv", body)
@@ -98,7 +106,7 @@ try:
         sys.exit(f"try-desktop: {what}: the ground is {now}, not {want}")
 
     look.write_text("{}")
-    app = subprocess.Popen([root / "bin/bloodsidian", tmp / "Notes", "--off-screen", "40"], env=env, stderr=subprocess.DEVNULL)
+    app = subprocess.Popen([root / "bin/bloodsidian", tmp / "Notes", "--off-screen", "60"], env=env, stderr=subprocess.DEVNULL)
     while not (tmp / "run/bloodsidian.sock").exists():
         time.sleep(0.05)
         assert app.poll() is None, "the app ended"
@@ -115,10 +123,22 @@ try:
     portal.turn(2)
     portal.hear(2, 0.8)
     assert ground(env) == "#24262d", "it still follows"
+    # A task that is due today is told once, when that is wanted.
+    (tmp / "Notes/Due.md").write_text(f"- [ ] Water <beans> ü 📅 {time.strftime('%Y-%m-%d')}\n- [x] Done 📅 {time.strftime('%Y-%m-%d')}\n")
+    portal.hear(2, 0.8)
+    assert not portal.told, "a task was told although nobody asked for it"
+    look.write_text('{"layout.reminders": "on"}')
+    for _ in range(20):
+        portal.hear(2, 0.2)
+        if portal.told:
+            break
+    assert len(portal.told) == 1 and "Water &lt;beans&gt; ü · Due" in portal.told[0] and "Done" not in portal.told[0], f"the message about a task is wrong: {portal.told}"
+    portal.hear(2, 16)
+    assert len(portal.told) == 1, "a task was told twice"
     assert app.poll() is None, "the app ended"
 finally:
     if app:
         app.terminate()
         app.wait()
     shutil.rmtree(tmp)
-print("ok: the look follows the desktop's light and dark")
+print("ok: the look follows the desktop's light and dark, and it is told about tasks that are due")

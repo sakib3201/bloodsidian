@@ -71,6 +71,10 @@ pub enum Msg {
     QuickOpen
     Offer { what: Offer }
     Spell { act: SpellAct }
+    /// Turns on or off that the desktop tells about tasks.
+    Remind
+    /// Keeps the search that is typed, or drops it when it was kept.
+    KeepSearch
     /// The notes that lead to the open one.
     Backlinks
     QuickType { text: str }
@@ -238,6 +242,9 @@ pub struct State {
     kanban: Kanban = Kanban {}
     sheet: SheetView = SheetView {}
     spelling: Spelling = Spelling {}
+    remind: Reminding = Reminding {}
+    /// Searches that were kept, newest first.
+    searches: Vec<str> = []
     /// The files that lie on canvases, so that they do not count as unused.
     on_canvas: Vec<str> = []
     looks: Looks = Looks {}
@@ -657,6 +664,7 @@ pub fn State.to_save(mut s: State) -> state.Saved {
         tabs: [t.path.clone() for t in s.pane.tabs], active: s.pane.active, second, second_active, right: s.right, share: s.share, folders: s.tree.open_folders()
         recent: [p.clone() for p in s.recent if exists.contains(p)], marks: [p.clone() for p in s.marks if exists.contains(p)], readings
         order: s.order.clone(), folder_marks: [m.clone() for m in s.folder_marks if s.tree.find(m.path) is .Some(_)]
+        searches: s.searches.clone(), reminded: s.remind.told
     }
 }
 
@@ -680,6 +688,8 @@ pub fn State.restore(mut s: State, saved: state.Saved) {
     s.recent = saved.recent.clone()
     s.marks = saved.marks.clone()
     s.folder_marks = saved.folder_marks.clone()
+    s.searches = saved.searches.clone()
+    s.remind.told = saved.reminded
     if ORDERS.any({ o => o.0 == saved.order }) { s.order = saved.order.clone() }
     if s.order != "name" { s.jobs.push(.SortTree) }
     for r in saved.readings { s.readings.insert(r.path.clone(), r.spot) }
@@ -727,6 +737,7 @@ fn State.search(mut s: State, text: str) {
         .Loose => .Some(s.loose_ends())
         .Themes => .Some(s.theme_rows())
         .Order => .Some(s.order_rows())
+        .Searches => .Some([(q.clone(), "") for q in s.searches])
         .Icon { path } => .Some(s.icon_rows(path, typed))
         .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
         _ => .None
@@ -825,6 +836,12 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
             s.quick.on = false
             s.drop_word(name)
             cmds
+        }
+        .Searches => {
+            s.quick.on = false
+            let out = take(mut s, .FindOpen, move cmds)
+            s.find.text = name
+            out
         }
         .Tags => {
             s.quick.on = false
@@ -1127,6 +1144,8 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.find.text = text
             s.find.stale = true
         }
+        .Remind => s.turn_reminders()
+        .KeepSearch => s.keep_search()
         .FindStep { down } => {
             let n = s.find_rows()
             s.find.step(down, n)
@@ -1258,6 +1277,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .FindStep { down: false })
         v.key(.Down, plain, .FindStep { down: true })
         v.key(.Enter, plain, .FindEnter)
+        if s.find.for_words() {
+            v.key(.Enter, ctrl, .KeepSearch)
+            v.key(.Tab, plain, .Offer { what: .Searches })
+        }
         if s.find.tasks.on { v.key(.Tab, plain, .TasksDone) }
         return
     }
