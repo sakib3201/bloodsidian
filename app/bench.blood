@@ -56,7 +56,7 @@ priv fn poke(mut b: Bench, mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>
     frame(mut b, mut s, mut sh, mut w)
 }
 
-pub fn bench_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, Heap } {
+pub fn bench_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, Heap, std.tasks.Tasks } {
     let b = Bench {}
     std.sys.Stdio.eprintln("operation\ttimes\thalf within us\tworst us\tallocations\tmemory after kB")
     let saved = sized(args, state.Saved {})
@@ -151,7 +151,7 @@ pub fn bench_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
     while s.run_graph() {}
     let jobs: Vec<GraphJob> = []
     std.mem.swap(mut jobs, mut s.graph.jobs)
-    for job in move jobs { s.hear_graph(place_job(job)) }
+    for job in move jobs { s.hear_graph(place_job_together(job)) }
     b.end()
     b.tell("find links and place the graph")
     s.now += 1_000_000_000

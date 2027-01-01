@@ -79,71 +79,111 @@ priv fn list_crowds(cells: Vec<Cell>, c: u64, mut out: Vec<Crowd>) {
 
 priv fn quarter(c: Cell, p: Pt) -> u64 { (if p.x >= c.x + c.size / 2.0 { 1u64 } else { 0u64 }) + (if p.y >= c.y + c.size / 2.0 { 2u64 } else { 0u64 }) }
 
-/// Where each of `count` notes goes. `ties` are pairs of linked notes.
-pub fn place_graph(count: u64, ties: Vec<(u64, u64)>) -> Vec<Pt> {
-    let at: Vec<Pt> = []
+/// How the squares push the notes from number `from` on away from each other. Each note only looks at where all were, so parts of them
+/// may be worked out at the same time, and the result is the same.
+priv fn push_apart(at: [Pt], crowds: [Crowd], from: u64, mut push: [Pt]) {
+    for k in 0..push.len {
+        let i = from + k
+        let p = at[i]
+        let (fx, fy) = (0.0f32, 0.0f32)
+        let n: u64 = 0
+        while n < crowds.len {
+            let c = crowds[n]
+            let dx = p.x - c.x
+            let dy = p.y - c.y
+            let far = dx * dx + dy * dy
+            if c.wide > far * COARSE * COARSE {
+                n += 1
+                continue
+            }
+            n = c.skip
+            if c.only == i { continue }
+            let f = c.push / std.num.max(far, 1.0)
+            fx += dx * f
+            fy += dy * f
+        }
+        // A light pull to the middle keeps notes without links from drifting away.
+        push[k] = Pt { x: fx - p.x * 0.7, y: fy - p.y * 0.7 }
+    }
+}
+
+/// A graph on its way to its places, one round after the other.
+priv struct Placing { at: Vec<Pt> = [], degree: Vec<f32> = [], push: Vec<Pt> = [], cells: Vec<Cell> = [], crowds: Vec<Crowd> = [], rounds: u64 = 0 }
+
+priv fn Placing.new(count: u64, ties: Vec<(u64, u64)>) -> Placing {
+    let g = Placing {}
     // They start on a spiral, like the seeds of a sunflower: evenly, and never at the same place.
     for i in 0..count {
         let n = i.to_f32()
         let r = APART * 0.7 * std.f32.sqrt(n + 0.5)
-        at.push(Pt { x: r * std.f32.cos(n * 2.3999632), y: r * std.f32.sin(n * 2.3999632) })
+        g.at.push(Pt { x: r * std.f32.cos(n * 2.3999632), y: r * std.f32.sin(n * 2.3999632) })
+        g.push.push(Pt {})
+        g.degree.push(0.0)
     }
-    if count < 2 { return at }
-    let degree: Vec<f32> = [0.0 for _ in at]
+    if count < 2 { return g }
     for (a, b) in ties {
-        degree[a] += 1.0
-        degree[b] += 1.0
+        g.degree[a] += 1.0
+        g.degree[b] += 1.0
     }
-    let rounds: u64 = if count > 3000 { 160 } else if count > 800 { 240 } else { 400 }
-    let push: Vec<Pt> = [Pt {} for _ in at]
-    let cells: Vec<Cell> = []
-    let crowds: Vec<Crowd> = []
-    for round in 0..rounds {
-        // Large steps first, then smaller and smaller ones.
-        let left = 1.0 - round.to_f32() / rounds.to_f32()
-        let step = APART * (0.02 + 1.2 * left * left)
-        sort_into_cells(at, mut cells)
-        crowds.clear()
-        list_crowds(cells, 0, mut crowds)
-        for i in 0..count {
-            let p = at[i]
-            let (fx, fy) = (0.0f32, 0.0f32)
-            let n: u64 = 0
-            while n < crowds.len() {
-                let c = crowds[n]
-                let dx = p.x - c.x
-                let dy = p.y - c.y
-                let far = dx * dx + dy * dy
-                if c.wide > far * COARSE * COARSE {
-                    n += 1
-                    continue
-                }
-                n = c.skip
-                if c.only == i { continue }
-                let f = c.push / std.num.max(far, 1.0)
-                fx += dx * f
-                fy += dy * f
-            }
-            // A light pull to the middle keeps notes without links from drifting away.
-            push[i] = Pt { x: fx - p.x * 0.7, y: fy - p.y * 0.7 }
-        }
-        for (a, b) in ties {
-            let (dx, dy) = (at[b].x - at[a].x, at[b].y - at[a].y)
-            let far = std.f32.sqrt(dx * dx + dy * dy)
-            // Notes with many links pull less with each one, so that they do not crush what is around them.
-            let f = far / APART * 1.5 / std.f32.sqrt(std.num.min(degree[a], degree[b]))
-            push[a].x += dx * f
-            push[a].y += dy * f
-            push[b].x -= dx * f
-            push[b].y -= dy * f
-        }
-        for i in 0..count {
-            let long = std.f32.sqrt(push[i].x * push[i].x + push[i].y * push[i].y)
-            if long < 0.0001 { continue }
-            let go = std.num.min(long * 0.08, step) / long
-            at[i].x += push[i].x * go
-            at[i].y += push[i].y * go
-        }
+    g.rounds = if count > 3000 { 160 } else if count > 800 { 240 } else { 400 }
+    g
+}
+
+priv fn Placing.sort(mut g: Placing) {
+    sort_into_cells(g.at, mut g.cells)
+    g.crowds.clear()
+    list_crowds(g.cells, 0, mut g.crowds)
+}
+
+/// Pulls linked notes together, and then moves all of them.
+priv fn Placing.move_all(mut g: Placing, round: u64, ties: Vec<(u64, u64)>) {
+    for (a, b) in ties {
+        let (dx, dy) = (g.at[b].x - g.at[a].x, g.at[b].y - g.at[a].y)
+        let far = std.f32.sqrt(dx * dx + dy * dy)
+        // Notes with many links pull less with each one, so that they do not crush what is around them.
+        let f = far / APART * 1.5 / std.f32.sqrt(std.num.min(g.degree[a], g.degree[b]))
+        g.push[a].x += dx * f
+        g.push[a].y += dy * f
+        g.push[b].x -= dx * f
+        g.push[b].y -= dy * f
     }
-    at
+    // Large steps first, then smaller and smaller ones.
+    let left = 1.0 - round.to_f32() / g.rounds.to_f32()
+    let step = APART * (0.02 + 1.2 * left * left)
+    for i in 0..g.at.len() {
+        let long = std.f32.sqrt(g.push[i].x * g.push[i].x + g.push[i].y * g.push[i].y)
+        if long < 0.0001 { continue }
+        let go = std.num.min(long * 0.08, step) / long
+        g.at[i].x += g.push[i].x * go
+        g.at[i].y += g.push[i].y * go
+    }
+}
+
+/// Where each of `count` notes goes. `ties` are pairs of linked notes.
+pub fn place_graph(count: u64, ties: Vec<(u64, u64)>) -> Vec<Pt> {
+    let g = Placing.new(count, ties)
+    for round in 0..g.rounds {
+        g.sort()
+        push_apart(g.at, g.crowds, 0, mut g.push)
+        g.move_all(round, ties)
+    }
+    move g.at
+}
+
+/// Fewer notes than this are placed sooner than others could help.
+const MANY: u64 = 500
+/// How many notes one helper takes at a time.
+const SHARE: u64 = 128
+
+/// The same places, sooner: several threads work on a large graph.
+pub fn place_graph_together(count: u64, ties: Vec<(u64, u64)>) -> Vec<Pt> needs { std.tasks.Tasks } {
+    if count < MANY { return place_graph(count, ties) }
+    let g = Placing.new(count, ties)
+    for round in 0..g.rounds {
+        g.sort()
+        let (at, crowds): ([Pt], [Crowd]) = (g.at, g.crowds)
+        std.tasks.par_for_chunks_mut<Pt>(mut g.push, SHARE) { n, mut part => push_apart(at, crowds, n * SHARE, mut part) }
+        g.move_all(round, ties)
+    }
+    move g.at
 }

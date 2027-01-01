@@ -7,11 +7,14 @@ pub struct GraphDone { id: u64, at: Vec<draw.Pt> }
 
 pub fn place_job(job: GraphJob) -> GraphDone { GraphDone { id: job.id, at: draw.place_graph(job.count, job.ties) } }
 
+/// The same with several threads.
+pub fn place_job_together(job: GraphJob) -> GraphDone needs { std.tasks.Tasks } { GraphDone { id: job.id, at: draw.place_graph_together(job.count, job.ties) } }
+
 /// Runs on its own thread.
-fn place_graphs(jobs: std.sync.Channel<GraphJob>, done: std.sync.Channel<GraphDone>) {
+fn place_graphs(jobs: std.sync.Channel<GraphJob>, done: std.sync.Channel<GraphDone>) needs { std.tasks.Tasks } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
-        if done.send(place_job(job)) is .Err(_) { return }
+        if done.send(place_job_together(job)) is .Err(_) { return }
     }
 }
 

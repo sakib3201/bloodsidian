@@ -35,3 +35,45 @@ test "five thousand notes are placed, none is lost and none lies on another" {
     for p in at { most = std.num.max(most, std.num.max(std.f32.abs(p.x), std.f32.abs(p.y))) }
     assert most > 500.0 && most < 20000.0
 }
+
+test "several threads place a graph exactly like one" {
+    for count in [1u64, 499, 500, 513, 1400] {
+        let ties: Vec<(u64, u64)> = []
+        let x: u64 = count
+        for i in 1..count {
+            x = (x * 1103515245 + 12345) % 2147483648
+            ties.push(((x / 65536) % i, i))
+        }
+        let want = place_graph(count, ties)
+        provide { std.tasks.Tasks = std.tasks.PoolTasks } { assert place_graph_together(count, ties) == want }
+    }
+}
+
+test "a graph is placed while many other threads only wait, as in the app" {
+    let ties: Vec<(u64, u64)> = [(i / 3, i) for i in 1u64..600]
+    let want = place_graph(600, ties)
+    provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        let quiet: std.sync.Channel<u64> = std.sync.Channel.unbounded<u64>()
+        scope {
+            let a = fork { wait_for(quiet) }
+            let b = fork { wait_for(quiet) }
+            let c = fork { wait_for(quiet) }
+            let d = fork { wait_for(quiet) }
+            let e = fork { wait_for(quiet) }
+            let f = fork { wait_for(quiet) }
+            let g = fork { wait_for(quiet) }
+            let h = fork { wait_for(quiet) }
+            let i = fork { wait_for(quiet) }
+            let k = fork { wait_for(quiet) }
+            let placed = fork { place_graph_together(600, ties) }
+            let got = placed.join_ok()
+            quiet.close()
+            a.join_ok(); b.join_ok(); c.join_ok(); d.join_ok(); e.join_ok()
+            f.join_ok(); g.join_ok(); h.join_ok(); i.join_ok(); k.join_ok()
+            assert got == want
+        }
+        quiet.release()
+    }
+}
+
+priv fn wait_for(c: std.sync.Channel<u64>) { let _ = try { c.recv()? } catch { std.sync.ChannelClosed { .. } => 0 } }
