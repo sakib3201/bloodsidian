@@ -62,6 +62,30 @@ priv fn before(a: Found, b: Found) -> std.Ordering {
     if by_key is .Equal { std.Ord.cmp(a.entry.name, b.entry.name) } else { by_key }
 }
 
+@derive(Copy, Eq)
+priv enum What { Nothing, Folder, Note, Sheet, Picture }
+
+/// What the vault shows for one name in a folder. Hidden ones and other files are nothing.
+priv fn what_is(root: str, path: str, e: std.sys.DirEntry) -> What needs { Files } {
+    if e.name.starts_with(".") { return .Nothing }
+    if e.kind is .Dir { return if is_picture(e.name) { .Nothing } else { .Folder } }
+    let kind: What = if is_picture(e.name) { .Picture } else if is_note(e.name) { .Note } else if is_sheet(e.name) { .Sheet } else { .Nothing }
+    match e.kind {
+        .File => kind
+        // Linked folders are left out: they could lead round in a circle.
+        .Symlink => if !(kind is .Nothing) && stays_inside(root, path) { kind } else { .Nothing }
+        _ => .Nothing
+    }
+}
+
+/// Whether there is still a file at `path` that the vault shows. Its kind follows from its name. Only its own folder is read for that.
+pub fn is_still_there(root: str, path: str) -> bool needs { Files } {
+    let dir = std.path.parent(path) ?? ""
+    let listed = try { Files.list(if dir.is_empty() { root.clone() } else { "$root/$dir" })? } catch { std.sys.IoError { .. } => return false }
+    for e in listed { if join(dir, e.name) == path { return what_is(root, path, e) is .Note | .Sheet | .Picture } }
+    false
+}
+
 /// Adds what `dir` holds to `all`, each folder followed by its own contents.
 priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Files } {
     let from = if dir.is_empty() { root.clone() } else { "$root/$dir" }
@@ -78,18 +102,16 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Fi
     }
     let found: Vec<Found> = []
     for e in listed {
-        if e.name.starts_with(".") { continue }
         let path = join(dir, e.name)
-        if is_picture(e.name) {
-            if e.kind is .File || (e.kind is .Symlink && stays_inside(root, path)) { all.pictures.push(path) }
-            continue
-        }
-        let kind = match e.kind {
-            .Dir => EntryKind.Folder
-            .File => if is_note(e.name) { EntryKind.Note } else if is_sheet(e.name) { EntryKind.Sheet } else { continue }
-            // Linked folders are left out: they could lead round in a circle.
-            .Symlink => if !stays_inside(root, path) { continue } else if is_note(e.name) { EntryKind.Note } else if is_sheet(e.name) { EntryKind.Sheet } else { continue }
-            .Other => continue
+        let kind = match what_is(root, path, e) {
+            .Folder => EntryKind.Folder
+            .Note => EntryKind.Note
+            .Sheet => EntryKind.Sheet
+            .Picture => {
+                all.pictures.push(path)
+                continue
+            }
+            .Nothing => continue
         }
         let name = if kind is .Note { e.name[0..e.name.len() - 3].clone() } else { e.name.clone() }
         found.push(Found { key: std.text.lower(name), entry: Entry { path, name, kind, depth } })
