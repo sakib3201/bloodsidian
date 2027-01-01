@@ -183,6 +183,8 @@ text("In", years, "years")
   `just try-edit`.
 - `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
 
+![Typing a heading and bold words, and inserting a table with a slash](docs/images/write.gif)
+
 ### Canvases and drawings
 
 - Obsidian's canvases (`.canvas`) and Excalidraw drawings (`.excalidraw` and `.excalidraw.md`) open from the file list, quick open and links.
@@ -199,6 +201,8 @@ text("In", years, "years")
 - `Ctrl+Shift+J` shows a month. Days with a note have a dot; a click opens the note of a day or a week, and `Enter` makes one.
 - `Ctrl+Shift+E` shows a note as a board: headings with `##` are columns, and the list items under them are cards. Pull a card with the mouse or move it
   with `Ctrl` and the arrows, tick it with `Space`, add one with `Ctrl+N`. The file stays plain Markdown and works with the Kanban plugin of Obsidian.
+
+![Pulling the cards of a board into other columns](docs/images/board.gif)
 
 ### Queries and bases
 
@@ -233,7 +237,8 @@ text("In", years, "years")
   `bin/bloodsidian-mcp`.
 - A thin blue line marks what an agent wrote, and `Ctrl+Z` takes it back. Each change names the note version it was
   made for; agents cannot change a note that is not open or run code blocks.
-- Setup instructions are in [skills/bloodsidian/README.md](skills/bloodsidian/README.md).
+- How to connect one to the installed app: [Agents](https://bloodsidian.pages.dev/docs/agents/) in the documentation. With the app built from source:
+  [skills/bloodsidian/README.md](skills/bloodsidian/README.md).
 
 ### Make it yours
 
@@ -245,9 +250,12 @@ text("In", years, "years")
   "Save this look as a theme" makes such a file from what you see, and "Open the folder of themes" is where you copy one to a friend or put theirs.
 - **Light and dark:** with "Follow the desktop's light and dark" the app has one theme for each and changes with the desktop. Choosing a theme then
   changes the one you see. This needs a desktop with the usual portal, such as KDE Plasma or GNOME.
+- The [demo](https://bloodsidian.pages.dev/demo/?note=Make%20it%20yours) has the themes that come with the app too.
 - Unreadable looks and damaged files are refused; the last good look stays. `--plain-look` starts without the file.
 - `Ctrl+Shift+L` lists look changes, `Ctrl+Alt+Z` undoes the last one and `Ctrl+Alt+0` restores the default look.
 - Motion is short, interruptible and can be turned off completely with `Ctrl+Shift+M` or `--no-motion`.
+
+![Going through the themes in the list and keeping Warm paper](docs/images/themes.gif)
 
 ### Keys worth knowing
 

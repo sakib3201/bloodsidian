@@ -153,7 +153,7 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             }
             if q.what is .Folders || q.what is .Themes {
                 v.stack("hint", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }, mark_at(12.0, w - 40.0, theme.TextSize { size: look.text.small.size, line: look.text.hit.line }, rgb(c.muted), .Body))
+                    write_line(mut v, if q.what is .Themes && s.in_page { tr(look, "Enter keeps it, Escape does not.") } else if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }, mark_at(12.0, w - 40.0, theme.TextSize { size: look.text.small.size, line: look.text.hit.line }, rgb(c.muted), .Body))
                 }
             }
         }
