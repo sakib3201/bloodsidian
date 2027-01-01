@@ -185,6 +185,10 @@ text("In", years, "years")
 - "Tidy this note" in `Ctrl+P` lists blanks at the end of lines, double empty lines, headings without air, mixed list signs and wrong numbers. Put them right one by
   one or all at once; what the note shows stays the same.
 - `Ctrl+Shift+A` adds a line to today's note while another note stays open. Start with `[]` for a task.
+- `bloodsidian --quick-note` opens a small window for one line, which goes to today's note of the folder you used last. Give it a key in your desktop's settings: in KDE the
+  app's entry offers "Quick note", elsewhere make a shortcut for that command.
+- Copy files in your file manager and paste them into a note: each is copied beside your pictures and linked. This needs `wl-clipboard`. Dropping them with the mouse does
+  not work yet, because Blood does not pass it on.
 - Paste a web address over chosen words to make a link of them; `Ctrl+Shift+V` pastes only the text.
 - `Alt+Up` and `Alt+Down` move a line, a list item with all below it, a block, or a whole section when the cursor is in its heading.
 - Saves by itself after a short pause, with `Ctrl+S` to save now. A dot on the tab means something is not saved yet.
@@ -196,7 +200,8 @@ text("In", years, "years")
   back in its folder.
 - From the menu of apps, notes open for writing. In a terminal, writing needs `--edit`; without it the app cannot change a note. To try it on a copy, use
   `just try-edit`.
-- `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. It never pushes.
+- `Ctrl+Shift+G` opens the git panel: tick the files to commit, or put a commit into the open note. Fetch, Pull and Push are there when the branch has another
+  place. Nothing is ever forced, and when both places changed the same lines, your files stay as they were.
 
 ![Typing a heading and bold words, and inserting a table with a slash](docs/images/write.gif)
 
@@ -308,7 +313,7 @@ text("In", years, "years")
 | `Ctrl+Shift+N` | New folder |
 | `Ctrl+Shift+H` | Replace words in all notes |
 | `Ctrl+Shift+Y` | Older versions of the open note; `Tab` shows deleted notes |
-| `Ctrl+Shift+G` | Git panel: commit ticked files or insert a commit (never pushes) |
+| `Ctrl+Shift+G` | Git panel: commit ticked files or insert a commit, or fetch, pull and push |
 | `F5` | Show a note step by step; arrow keys go on and back |
 | `Ctrl+Shift+M` | Turn all movement off or on |
 | `Ctrl+Shift+L`, `Ctrl+Alt+Z`, `Ctrl+Alt+0` | List look changes, undo the last look change, restore the default look |

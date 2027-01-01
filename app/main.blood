@@ -129,6 +129,12 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             return
         }
         "drawer" => { s.drawer = true }
+        // The small window has no note open.
+        "lineonly" => {
+            s.only_line = true
+            s.ask(.QuickLine)
+            return
+        }
         "graph" | "near" => {
             s.act_on_graph(.Open)
             if name == "near" { s.act_on_graph(.Near) }
@@ -411,16 +417,21 @@ const FIRST_SHADE_MS: u64 = 250
 priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     // A folder that is only listed for one of its files keeps its tabs apart from those of the whole folder.
     let name = state.name_for(if args.flat { "${args.root}/*" } else { args.root })
-    let saved = sized(args, state.load(name))
+    // The small window for one line opens no notes and remembers nothing.
+    let saved = sized(args, if args.line { state.Saved { width: 560.0, height: 210.0 } } else { state.load(name) })
     if args.flat && saved.tabs.is_empty() { saved.sidebar = false }
     let from = std.perf.now_ns()
-    let mode: ui.SurfaceMode = if args.off_screen > 0 { .Headless { scale: .Scale1x } } else { .Standard { min_w_pt: 480.0, min_h_pt: 320.0 } }
+    let mode: ui.SurfaceMode = if args.off_screen > 0 { .Headless { scale: .Scale1x } } else { if args.line { .Standard { min_w_pt: 320.0, min_h_pt: 180.0 } } else { .Standard { min_w_pt: 480.0, min_h_pt: 320.0 } } }
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, mode)
     if !sh.is_open() { return (false, "") }
     defer sh.close()
     let s = start(args, saved, mut sh)
-    s.places.seen = if args.off_screen > 0 || args.root.is_empty() || args.flat { state.load_vaults() } else { state.remember_vault(args.root) }
+    s.places.seen = if args.off_screen > 0 || args.root.is_empty() || args.flat || args.line { state.load_vaults() } else { state.remember_vault(args.root) }
     if args.root.is_empty() { s.offer(.Folders) }
+    if args.line {
+        s.only_line = true
+        s.ask(.QuickLine)
+    }
     let jobs: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
     let done: std.sync.Channel<Decoded> = std.sync.Channel.unbounded<Decoded>()
     let changes: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
@@ -438,7 +449,7 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
         gits: std.sync.Channel.unbounded<GitJob>(), said: std.sync.Channel.unbounded<GitSaid>()
     }
     // Checks run without a window, and must not take the socket of an app that is open.
-    let socket = if args.off_screen > 0 { std.sys.Env.var_non_empty("BLOODSIDIAN_SOCKET") } else { bridge.place() }
+    let socket = if args.line { Option<str>.None } else if args.off_screen > 0 { std.sys.Env.var_non_empty("BLOODSIDIAN_SOCKET") } else { bridge.place() }
     let desk = bus.place_in(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "") ?? ""
     let root = args.root.clone()
     scope {
@@ -602,7 +613,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             typist.act(mut s, now)
             w.invalidate()
         }
+        // A window that has the folder open takes the line, so that two programs never write the same note.
+        if args.line && s.jobs.len() == 1 && s.jobs[0] is .AddLine { text } && add_in_window(s.lib.root, text) { s.jobs = [] }
         if s.run_jobs() { w.invalidate() }
+        if args.line && s.ask.on is .None && s.jobs.is_empty() { break }
         if s.tend_look(now) { w.invalidate() }
         if desk.tend(mut s, now) { w.invalidate() }
         if ready(mut s, mut sh) {
@@ -639,7 +653,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.spelling.unsaved = false
             if !state.save_words(s.spelling.own) { s.notice = tr(s.look, "Your own words cannot be saved. They stay until the app closes.") }
         }
-        s.tend_reminders()
+        if !args.line { s.tend_reminders() }
         for a in s.remind.asks { let _ = line.dues.send(a.clone()) }
         s.remind.asks = []
         for job in s.take_saves(false) { let _ = saves.send(job.clone()) }
@@ -660,7 +674,11 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             frames += 1
             active = now
             trimmed = false
-            if first == 0 { first = std.perf.now_ns() - from }
+            if first == 0 {
+                first = std.perf.now_ns() - from
+                // The box that is open from the start gets the keyboard, which only a message can give.
+                if args.line { ui.dispatch_with(mut w, mut s, .Ask { question: .QuickLine }, draw, update) } else if args.root.is_empty() { ui.dispatch_with(mut w, mut s, .Offer { what: .Folders }, draw, update) }
+            }
         }
         if s.touched {
             s.touched = false
@@ -668,7 +686,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         }
         if save_at > 0 && now >= save_at {
             save_at = 0
-            let _ = state.save(name, s.to_save())
+            if !args.line { let _ = state.save(name, s.to_save()) }
         }
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
         if s.forget_books() || (!trimmed && now > active + TRIM_AFTER_NS) {
@@ -687,8 +705,9 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     // Keys that came together with the wish to close.
     let _ = ready(mut s, mut sh)
     if args.torture { std.sys.Stdio.eprintln("typed ${typist.typed} words, settled ${typist.settled} conflicts, renamed ${typist.renamed} times, pasted ${typist.pasted} pictures") }
+    if args.line && args.off_screen > 0 && w.focused() == ask_field() { std.sys.Stdio.eprintln("the field has the keyboard") }
     if args.off_screen > 0 { std.sys.Stdio.eprintln("first frame after ${first / 1000000} ms, $frames frames, $refreshes refreshes, ${s.lib.notes} notes, ${s.pics.items.len()} pictures") }
-    if !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
+    if !args.line && !state.save(name, s.to_save()) { std.sys.Stdio.eprintln("bloodsidian: could not save where you stopped reading") }
 }
 
 /// Saves everything before the app closes, and tells what could not be saved in its place.
@@ -813,6 +832,8 @@ pub fn main() -> u8 {
             }
             if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() || !args.shot.is_empty() { if args.flat { provide { vault.Files.Flat(args.root) } { make_one(args) } } else { make_one(args) } } else {
                 if args.last { args.root = last_folder() }
+                // Without a folder there is nothing to write into, so the window asks for one.
+                if args.line && args.root.is_empty() { args.line = false }
                 // A window that has this folder shows the note. Checks without a window leave it alone.
                 if !args.note.is_empty() && !args.flat && args.off_screen == 0 && was_file && show_in_window(args.root, args.note) { return 0 }
                 let went = true

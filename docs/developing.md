@@ -208,7 +208,7 @@ just screenshots
 - `lib/script` runs Psychoscript blocks under limits on their own thread. `lib/runner` starts `sh`, `python`
   and `js` blocks only after a click and a confirmation. `lib/bridge` carries agent requests from `mcp/` to
   `app/agent.blood` through a socket.
-- `lib/repo` is the only package that starts `git`, and it never pushes. `lib/diff_note` reads diff blocks and
+- `lib/repo` is the only package that starts `git`, and it pushes only when the user clicks Push, never by force. `lib/diff_note` reads diff blocks and
   `lib/coderef` resolves live code references.
 - Movement is data: `lib/motion_steps` is the clock, `lib/draw/tween.blood` the in-between pictures, and
   `app/player.blood` decides when to move. `Pictures.still` turns it all off; `--no-motion` does the same from

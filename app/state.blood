@@ -162,6 +162,8 @@ pub struct Errands { url: str = "", folder: str = "", clip: Option<str> = .None,
 
 pub struct State {
     lib: Library
+    /// The window is only for a line for today's note.
+    only_line: bool = false
     /// The vault's name.
     title: str
     tree: Tree
@@ -1492,6 +1494,11 @@ priv fn draw_edge(s: State, mut v: ui.View<Msg>) {
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.only_line {
+        let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.ground)) })
+        v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v => if s.ask.on is .Some(q) { draw_ask(s, q, mut v) } }
+        return
+    }
     draw_keys(s, mut v)
     let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.ground)) })
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>

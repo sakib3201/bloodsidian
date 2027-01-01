@@ -115,7 +115,7 @@ test "only ticked files are committed, with a message" {
         let s = dev_desk()
         ask_for(mut s, .Git { act: .Open })
         s.git.jobs.clear()
-        s.hear_git(.Status { items: [repo.Item { path: "dev.md", kind: .Changed }, repo.Item { path: "code.py", kind: .New }] })
+        s.hear_git(.Status { items: [repo.Item { path: "dev.md", kind: .Changed }, repo.Item { path: "code.py", kind: .New }], far: .None })
         ask_for(mut s, .Git { act: .Enter })
         assert s.git.jobs.is_empty() && !s.git.trouble.is_empty()
         ask_for(mut s, .Git { act: .Tick { path: "dev.md" } })

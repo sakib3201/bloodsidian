@@ -1,0 +1,41 @@
+namespace index
+
+priv fn near_shelf() -> Books {
+    let l = Books {}
+    for (p, t) in [("Plan.md", "The garden needs water. Garden beds, and a gardener."), ("Süß.md", "Kräuter im Garten, ঘরের বাগান"), ("x.md", "harden form from")] { l.add(p, t, []) }
+    l
+}
+
+priv fn near_to(text: str) -> str {
+    match near_shelf().nearest(read_query(text)) { .Some((_, all)) => std.text.join(["${a.0}>${a.1}" for a in all], " "), .None => "" }
+}
+
+test "one letter apart" {
+    for (a, b, want) in [("garden", "gardne", true), ("garden", "gaden", true), ("garden", "gardden", true), ("garden", "gerden", true), ("garden", "garden", false), ("garden", "gerdan", false), ("ab", "ba", true), ("বাগান", "বাগন", true), ("abcd", "badc", false)] {
+        assert is_near(chars_of(a), chars_of(b)) == want
+    }
+}
+
+test "a search without an answer finds the nearest word" {
+    assert near_to("gardne") == "gardne>garden" && near_to("graden water") == "graden>garden" && near_to("ගarden") == "ගarden>garden"
+    assert near_to("krauterr") == "krauterr>krauter" && near_to("বাগন") == "বাগন>বাগান" && near_to("ঘরেব") == "ঘরেব>ঘরের"
+    // Nothing to guess: it is there, it is short, or nothing is near.
+    assert near_to("garden") == "" && near_to("gar") == "" && near_to("wat") == "" && near_to("zebra") == "" && near_to("gardne zebra") == ""
+    assert near_to("frmo").ends_with("form") || near_to("frmo").ends_with("from")
+    let l = near_shelf()
+    let .Some((q, _)) = l.nearest(read_query("gardne -beds")) else { assert false; return }
+    assert q.words == ["garden"] && q.not.len() == 1 && l.search(q).len() == 0
+}
+
+test "a wrong letter anywhere is forgiven" (seed: u64) {
+    let word = "lavender"
+    let l = Books {}
+    l.add("a.md", "some lavender here", [])
+    let at = seed % word.len()
+    for typed in ["${word[0..at]}${word[at + 1..]}", "${word[0..at]}q${word[at..]}", "${word[0..at]}q${word[at + 1..]}", if at > 0 { "${word[0..at - 1]}${word[at..at + 1]}${word[at - 1..at]}${word[at + 1..]}" } else { "lavendre" }] {
+        // Without its first or last letter the word is still a part of the other.
+        if word.contains(typed) { continue }
+        let .Some((q, _)) = l.nearest(read_query(typed)) else { assert typed == ""; return }
+        assert q.words == [word.clone()]
+    }
+}

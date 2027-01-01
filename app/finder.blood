@@ -86,6 +86,12 @@ fn show_in_window(root: str, path: str) -> bool needs { std.sys.Unix, std.sys.En
     bridge.ask(place, "show", "{\"root\":${std.json.encode(root)},\"path\":${std.json.encode(path)}}", 3000) is .Ok(_)
 }
 
+/// Gives a line for today's note to the window that has this folder. False when there is none that may write.
+fn add_in_window(root: str, text: str) -> bool needs { std.sys.Unix, std.sys.Env, std.sys.Clock, std.os.Libc } {
+    let place = bridge.place() ?? return false
+    bridge.ask(place, "add_line", "{\"root\":${std.json.encode(root)},\"text\":${std.json.encode(text)}}", 3000) is .Ok(_)
+}
+
 /// Answers the desktop until it is quiet. False when that was not possible.
 fn serve_search() -> bool needs { std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, vault.Files } {
     let place = bus.place_in(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? return false) ?? return false

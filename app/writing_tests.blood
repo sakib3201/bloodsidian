@@ -197,14 +197,14 @@ test "a copied picture becomes a new file, shown at the cursor" {
             assert is_png(png.view_of())
             // Twice within a second: neither replaces the other.
             for _ in 0..2 {
-                s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Some(png.clone())) })
+                s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Picture { bytes: png.clone() }) })
                 round(mut s, .Noted)
             }
             let files = [p.clone() for p in s.lib.index.paths if p.starts_with("files/pics/Pasted image ")]
             assert files.len() == 2
             for f in files { assert text_of(s, "sub/a.md").contains("![[${std.path.file_name(f) ?? ""}]]") }
             let had = text_of(s, "sub/a.md")
-            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.None) })
+            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Nothing) })
             s.hear_clip(ClipSaid { ask, got: .Err("no wl-paste") })
             assert s.notice == "no wl-paste" && text_of(s, "sub/a.md") == had
         }

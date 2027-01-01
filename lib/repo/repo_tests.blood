@@ -35,3 +35,42 @@ test "only the chosen files are committed" {
         assert status("/proc") is .Err(_)
     }
 }
+
+test "commits go to another place and come back" {
+    provide { std.sys.Host } {
+        let top = "/tmp/bloodsidian-far-${std.perf.now_ns()}"
+        std.sys.Fs.make_dir_all("$top/a")?
+        let me = "git config user.name T && git config user.email t@example.com && git config core.hooksPath /dev/null && git config commit.gpgsign false"
+        sh("$top/a", "git init -q -b main . && $me && echo one > a.md && echo b > b.md && git add . && git commit -qm first")?
+        let (a, b) = ("$top/a", "$top/b")
+        assert far(a) is .None && push(a) is .Err(_) && fetch(a) is .Err(_)
+        sh(top, "git init -q --bare -b main far.git")?
+        sh(a, "git remote add origin ../far.git")?
+        let .Some(f) = far(a) else { assert false; return }
+        assert !f.known && f.remote == "origin" && f.branch == "main"
+        assert push(a) is .Ok(_)
+        sh(top, "git clone -q far.git b && cd b && $me")?
+        // One side sends, the other looks and then gets it.
+        sh(a, "echo two >> a.md && git commit -qam second")?
+        assert far(a) == .Some(Far { branch: "main", remote: "origin", target: "refs/heads/main", ahead: 1, behind: 0, known: true })
+        assert push(a) is .Ok(_) && fetch(b) is .Ok(_)
+        let .Some(g) = far(b) else { assert false; return }
+        assert g.behind == 1 && g.ahead == 0 && sh(b, "cat a.md")? == "one"
+        assert pull(b) is .Ok(_) && sh(b, "cat a.md")? == "one\ntwo"
+        // Different files go together; what is not committed stays.
+        sh(a, "echo three >> a.md && git commit -qam third")?
+        sh(b, "echo c >> b.md && git commit -qam other && echo mine > new.md")?
+        assert push(a) is .Ok(_) && push(b) == .Err("the other place has commits that are not here. Get them first")
+        assert pull(b) is .Ok(_) && sh(b, "cat a.md b.md new.md")? == "one\ntwo\nthree\nb\nc\nmine" && push(b) is .Ok(_)
+        // The same line on both sides: nothing changes, and no merge is left behind.
+        assert pull(a) is .Ok(_)
+        sh(a, "echo A > a.md && git commit -qam A")?
+        sh(b, "echo B > a.md && git commit -qam B")?
+        assert push(a) is .Ok(_) && pull(b) is .Err(_)
+        assert sh(b, "cat a.md new.md")? == "B\nmine" && status(b) == .Ok([Item { path: "new.md", kind: .New }])
+        // A file that is changed and not committed is never written over.
+        sh(b, "git reset -q --hard HEAD~1 && echo unsaved >> a.md")?
+        assert pull(b) is .Err(_) && sh(b, "tail -n 1 a.md")? == "unsaved"
+        std.sys.Fs.remove_tree(top)?
+    }
+}

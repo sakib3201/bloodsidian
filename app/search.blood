@@ -14,6 +14,8 @@ pub struct Find {
     linked: u64 = 0
     tasks: Tasks = Tasks {}
     hits: Vec<index.Hit> = []
+    /// Words that stand nowhere, and the near ones that were looked for in their place.
+    near: Vec<(str, str)> = []
     rows: Vec<FindRow> = []
     /// The lines on show, laid out. They have the same places as `rows`.
     placed: Vec<Option<rich.Placed>> = []
@@ -147,6 +149,18 @@ fn State.read_books(mut s: State) -> bool needs { vault.Files } {
     !s.find.unread.is_empty()
 }
 
+/// Looks for what was typed. Only when there is nothing, and every note was read, one wrong letter is forgiven.
+priv fn State.search_notes(mut s: State) {
+    let q = index.read_query(s.find.text)
+    s.find.hits = s.books.search(q)
+    s.find.near = []
+    if !s.find.hits.is_empty() || !s.find.unread.is_empty() { return }
+    if s.books.nearest(q) is .Some((other, changed)) {
+        s.find.hits = s.books.search(other)
+        s.find.near = move changed
+    }
+}
+
 /// Brings the results up to date before a frame. Of several letters typed since the last one, only the last counts.
 /// True when another frame is needed.
 pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
@@ -157,7 +171,7 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
         // What was typed and is not saved yet counts as well, and what was undone no longer does.
         s.sync_books()
         let (was, top) = (s.find.chosen, s.find.top)
-        if s.find.tasks.on { s.find_tasks() } else if s.find.about.is_empty() { s.find.hits = s.books.search(index.read_query(s.find.text)) } else { s.find_leads() }
+        if s.find.tasks.on { s.find_tasks() } else if s.find.about.is_empty() { s.search_notes() } else { s.find_leads() }
         s.find.rows = []
         s.find.placed = []
         for h in 0..s.find.hits.len() {
@@ -343,6 +357,7 @@ priv fn Find.summary(f: Find, look: theme.Theme) -> str {
     if index.read_query(f.text).is_empty() { return tr(look, "Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down, and -word leaves notes out.") }
     if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
     if f.hits.is_empty() { return tr(look, "Nothing was found.") }
+    if !f.near.is_empty() { return tr(look, "No note has “{}”. These have “{}”.", [std.text.join([n.0.clone() for n in f.near], " "), std.text.join([n.1.clone() for n in f.near], " ")]) }
     let total: u64 = 0
     let most = false
     for h in f.hits {

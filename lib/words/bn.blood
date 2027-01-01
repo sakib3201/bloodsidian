@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 526] = [
+const BN: [(str, str); 539] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -528,4 +528,17 @@ const BN: [(str, str); 526] = [
     ("Make a link of the chosen words", "বাছাই করা শব্দ থেকে লিংক বানান"),
     ("Make this line a heading, a smaller one, or a line again", "এই লাইনকে শিরোনাম, ছোট শিরোনাম বা আবার লাইন করুন"),
     ("Tidy this note", "এই নোটটি গোছান"),
+    ("Cannot copy this file", "এই ফাইলটি কপি করা যায়নি"),
+    ("A note is being saved. Try again in a moment.", "একটি নোট সংরক্ষণ হচ্ছে। একটু পরে আবার চেষ্টা করুন।"),
+    ("Looked for news.", "নতুন কিছু আছে কি না দেখা হলো।"),
+    ("Everything is here.", "সব এখানে আনা হয়েছে।"),
+    ("Everything is sent.", "সব পাঠানো হয়েছে।"),
+    ("Fetch", "খোঁজ নিন"),
+    ("Pull", "আনুন"),
+    ("Push", "পাঠান"),
+    ("{}: not sent yet", "{}: এখনো পাঠানো হয়নি"),
+    ("{}: the same as {}", "{}: {}-এর সঙ্গে সমান"),
+    ("{}: {} to get, {} to send", "{}: আনার বাকি {}, পাঠানোর বাকি {}"),
+    ("No note has “{}”. These have “{}”.", "কোনো নোটে “{}” নেই। এগুলোতে “{}” আছে।"),
+    ("Enter adds it and closes this window. Start with [] for a task.", "Enter চাপলে যোগ হয়ে জানালাটি বন্ধ হবে। কাজ হলে [] দিয়ে শুরু করুন।"),
 ]
