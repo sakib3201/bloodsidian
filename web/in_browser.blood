@@ -148,7 +148,26 @@ layer HeldSaves(store: u64): save.Notes {
         .Done
     }
     fn picture(_path: str, _bytes: [u8]) -> save.Outcome { .Failed { why: "the demo keeps no pictures" } }
-    fn file(_path: str, _bytes: [u8]) -> save.Outcome { .Failed { why: "the demo keeps no files" } }
+    /// Only canvases, which are text.
+    fn file(path: str, bytes: [u8]) -> save.Outcome {
+        let text = std.text.from_utf8_slice(bytes) ?? return .Failed { why: "the demo keeps no files" }
+        if !save.is_plain_canvas(path) { return .Failed { why: "the demo keeps no files" } }
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if st.notes.contains(path) { return exists_already() }
+        st.notes.insert(path.clone(), text)
+        st.changed = true
+        .Done
+    }
+    fn new_folder(path: str) -> save.Outcome {
+        let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
+        defer { std.hot.box_put<Store>(store, move st) }
+        if path.is_empty() || !save.is_plain("$path/x.md") { return .Failed { why: "this name cannot be used" } }
+        if st.has_folder(path) { return exists_already() }
+        st.folders.push(path.clone())
+        st.changed = true
+        .Done
+    }
     fn folder(path: str) -> save.Outcome {
         let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
         defer { std.hot.box_put<Store>(store, move st) }
@@ -273,7 +292,7 @@ layer PageClock(at: u64, wall_ns: i64, zone: i64): std.sys.Clock {
 const SCRIPT_STEPS: u64 = 20_000_000
 
 /// `fresh` says that something changed between two pictures, so the next one is drawn anew.
-struct Web { app: State, surface: ui.web.Surface<Msg>, store: u64, said: str = "", fresh: bool = false }
+struct WebApp { app: State, surface: ui.web.Surface<Msg>, store: u64, said: str = "", fresh: bool = false }
 
 /// What the window loop, `ready` and the threads do on Linux, one after another. True when something new is to be drawn.
 fn web_ready(mut s: State, store: u64, now: u64) -> bool {
@@ -355,14 +374,14 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     s.may_edit = true
     s.in_page = true
     s.pics.still = reduced
-    std.hot.box_new<Web>(Web { app: move s, surface: ui.web.Surface.open<Msg>(width, height, reduced), store: std.hot.box_new<Store>(Store {}) })
+    std.hot.box_new<WebApp>(WebApp { app: move s, surface: ui.web.Surface.open<Msg>(width, height, reduced), store: std.hot.box_new<Store>(Store {}) })
 }
 
 /// The browser's widths: first how far each font rises, then one width for each letter in the order `Advances.new` asks for them.
 @export("set_width")
 pub fn set_width(handle: u64, widths: [f32]) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     if widths.len() < rich.FACES { return false }
     let all: Vec<f32> = [x for x in widths]
     w.app.kind.rise = [all[i] for i in 0..rich.FACES]
@@ -389,8 +408,8 @@ fn may_hold(path: str) -> bool {
 /// page's own zero.
 @export("open_vault")
 pub fn open_vault(handle: u64, wall_ns: i64, zone: i64, data: [u8]) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
     let held = try { std.json.decode<HeldVault>(text)? } catch { std.json.Bad { .. } => return false }
     let st = Store { wall_ns, zone, folders: held.folders.clone() }
@@ -411,8 +430,8 @@ pub fn open_vault(handle: u64, wall_ns: i64, zone: i64, data: [u8]) -> bool {
 /// Asks for everything typed to be kept now, because the page is about to go.
 @export("settle")
 pub fn settle(handle: u64) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let now = w.app.now
     let _ = web_ready(mut w.app, w.store, now)
     provide { HeldSaves(w.store) } {
@@ -426,8 +445,8 @@ pub fn settle(handle: u64) -> bool {
 /// 64 bring the phone's keyboard, because there is something to search for, 128 measure pieces of text.
 @export("news")
 pub fn news(handle: u64) -> u32 {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return 0u32 }
     defer { std.hot.box_put<Store>(w.store, move st) }
     let out = 0u32
@@ -446,8 +465,8 @@ pub fn news(handle: u64) -> u32 {
 /// of the open note, 4 its text, block by block, 5 the pieces of text to measure. Each is handed over once.
 @export("tell")
 pub fn tell(handle: u64, what: u32) -> u32 {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let saved = w.app.to_save()
     let title = file_title(w.app.path())
     let look = w.app.looks.text.clone()
@@ -503,8 +522,8 @@ fn told_note(s: State) -> Vec<HeldBlock> {
 /// The widths of what `tell(5)` named, in the same order, at one point of text size. Everything is laid out again with them.
 @export("take_sizes")
 pub fn take_sizes(handle: u64, widths: [f32]) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return false }
     defer { std.hot.box_put<Store>(w.store, move st) }
     if widths.len() != st.asked.len() { return false }
@@ -518,8 +537,8 @@ pub fn take_sizes(handle: u64, widths: [f32]) -> bool {
 
 @export("read_said")
 pub fn read_said(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let n = std.num.min(out.len(), w.said.len())
     for i in 0..n { out[i] = w.said.byte(i) }
     n.to_u32()
@@ -528,8 +547,8 @@ pub fn read_said(handle: u64, mut out: [u8]) -> u32 {
 /// Text from the page's clipboard, just before the key for pasting.
 @export("take_clip")
 pub fn take_clip(handle: u64, data: [u8]) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return false }
     defer { std.hot.box_put<Store>(w.store, move st) }
     st.clip = std.text.from_utf8_lossy(data)
@@ -538,16 +557,16 @@ pub fn take_clip(handle: u64, data: [u8]) -> bool {
 
 @export("close_surface")
 pub fn close_surface(handle: u64) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
     let _ = std.hot.try_box_drop<Store>(w.store)
-    std.hot.box_put<Web>(handle, move w)
-    std.hot.try_box_drop<Web>(handle)
+    std.hot.box_put<WebApp>(handle, move w)
+    std.hot.try_box_drop<WebApp>(handle)
 }
 
 @export("step_surface")
 pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     // First the event, then what it asks for, and only then the picture. So one frame shows it all.
     if kind != 0 {
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
@@ -568,8 +587,8 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
 
 @export("edit_surface")
 pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
-    let .Some(w) = std.hot.try_box_take<Web>(handle) else { return false }
-    defer { std.hot.box_put<Web>(handle, move w) }
+    let .Some(w) = std.hot.try_box_take<WebApp>(handle) else { return false }
+    defer { std.hot.box_put<WebApp>(handle, move w) }
     w.surface.edit_with(mut w.app, id, time_ns, basis, command, anchor, caret, data, draw, update)
 }
 
@@ -577,96 +596,96 @@ pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32
 // (all `Surface.copy_*` planes hold plain `Copy` values, never views into `s`).
 @export("read_surface_text")
 pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_text(mut out[0u64..len])
 }
 
 @export("read_surface_quads")
 pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_quads(mut out[0u64..len])
 }
 
 @export("read_surface_tris")
 pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_tris(mut out[0u64..len])
 }
 
 @export("read_surface_icons")
 pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_icons(mut out[0u64..len])
 }
 
 @export("read_surface_runs")
 pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_runs(mut out[0u64..len])
 }
 
 @export("read_surface_glyphs")
 pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_glyphs(mut out[0u64..len])
 }
 
 @export("read_surface_strokes")
 pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_strokes(mut out[0u64..len])
 }
 
 @export("read_surface_images")
 pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_images(mut out[0u64..len])
 }
 
 @export("read_surface_clips")
 pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_clips(mut out[0u64..len])
 }
 
 @export("read_surface_controls")
 pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_controls(mut out[0u64..len])
 }
 
 @export("read_surface_names")
 pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_names(mut out[0u64..len])
 }
 
 @export("read_surface_surfaces")
 pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<Web>(handle) else { return 0u32 }
-    defer { std.hot.box_put<Web>(handle, move s) }
+    let .Some(s) = std.hot.try_box_take<WebApp>(handle) else { return 0u32 }
+    defer { std.hot.box_put<WebApp>(handle, move s) }
     let len = out.len()
     s.surface.copy_surfaces(mut out[0u64..len])
 }
