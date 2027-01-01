@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds what people install, into dist/: an archive, a Flatpak, an RPM if rpmbuild is there, and SHA256SUMS over all of them.
+# Builds what people install, into dist/: an archive, a Flatpak, an RPM if rpmbuild is there, the script get.sh, and SHA256SUMS over all of them.
 #   tools/package.sh             SIGN_KEY=<gpg key> also signs the RPM and the sums, and puts the public key into the program and into dist/
 # Nothing is sent anywhere.
 set -euo pipefail
@@ -13,11 +13,15 @@ if [ -n "${SIGN_KEY:-}" ]; then
 fi
 id=io.github.sakib3201.Bloodsidian
 version=$(sed -n 's/.*version: "\([0-9.]*\)".*/\1/p' app/package.blood | head -n 1)
-grep -q "VERSION: str = \"$version\"" app/args.blood || { echo "package: app/args.blood and app/package.blood name different versions" >&2; exit 1; }
+for f in app/args.blood mcp/main.blood; do
+    grep -q "VERSION: str = \"$version\"" $f || { echo "package: $f and app/package.blood name different versions" >&2; exit 1; }
+done
 # Times and order in the archive come from the commit, not from this moment.
 stamp=$(git log -1 --format=%ct); name="bloodsidian-$version-linux-x86_64"
 work="$root/.cache/package"; tree="$work/$name"; app="$tree/lib/bloodsidian"
 rm -rf "$work"; mkdir -p "$app"/{bin,lib,assets,LICENSES} "$tree/share" dist
+# What an older build left there must not go out with this one.
+rm -f dist/bloodsidian-* dist/SHA256SUMS* dist/get.sh dist/release-notes.md
 echo "==> program"
 blood build bloodsidian.main --release -o "$app/bin/bloodsidian" >/dev/null &
 one=$!
@@ -56,7 +60,8 @@ desktop-file-validate "$tree/share/applications/$id.desktop"
 appstreamcli validate --no-net "$tree/share/metainfo/$id.metainfo.xml" >/dev/null || { appstreamcli validate --no-net "$tree/share/metainfo/$id.metainfo.xml"; exit 1; }
 
 echo "==> archive"
-made=("$name.tar.gz")
+made=("$name.tar.gz" get.sh)
+install -m755 packaging/get.sh dist/get.sh
 tar -C "$work" --sort=name --mtime="@$stamp" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "dist/$name.tar.gz"
 
 echo "==> Flatpak"
@@ -88,7 +93,6 @@ if command -v rpmbuild >/dev/null; then
     done
 else echo "package: no RPM, because rpmbuild is not installed" >&2; fi
 
-rm -f dist/bloodsidian-release-key.asc
 if [ -n "${SIGN_KEY:-}" ]; then cp "$app/release-key.asc" dist/bloodsidian-release-key.asc; made+=(bloodsidian-release-key.asc); fi
-(cd dist && sha256sum "${made[@]}" > SHA256SUMS && rm -f SHA256SUMS.asc && { [ -z "${SIGN_KEY:-}" ] || gpg --local-user "$SIGN_KEY" --armor --detach-sign SHA256SUMS; })
+(cd dist && sha256sum "${made[@]}" > SHA256SUMS && { [ -z "${SIGN_KEY:-}" ] || gpg --local-user "$SIGN_KEY" --armor --detach-sign SHA256SUMS; })
 echo "==> done"; ls -l dist

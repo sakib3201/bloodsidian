@@ -1,6 +1,6 @@
 Package {
     name: "bloodsidian"
-    version: "0.1.0"
+    version: "0.0.1"
     entry: "bloodsidian.main"
     ffi: .Some { value: Ffi { symbols: ["mallopt", "malloc_trim"] } }
     deps: [

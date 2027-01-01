@@ -2,7 +2,7 @@
 /// itself, and the older ones, which begin with `initialize`.
 namespace bloodsidian_mcp
 
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.0.1"
 const MODERN: str = "2026-07-28"
 const OLDER: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 

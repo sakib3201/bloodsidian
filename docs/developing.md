@@ -138,17 +138,33 @@ Other tools that run without a window:
 | `just try-loop` | Runs the window loop off screen while files change; checks saving and reopening. |
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
 | `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
+| `just try-systems [IMAGE...]` | Runs `dist/get.sh` on other Linux systems in containers: installs, draws a note and removes it. |
 | `just try-desktop` | Lets a pretended desktop turn light and dark on a D-Bus of its own, and sees whether the look follows. Opens no window. |
 | `just try-search` | Asks `bloodsidian --answer-search` what KDE's search would ask, on a D-Bus of its own. Opens no window. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
 
 ## Packages
 
-`tools/package.sh` builds for every x86-64 computer (`BLOOD_CPU=generic`) and sends nothing anywhere. The version is in `app/package.blood` and
-`app/args.blood`. The app lies in `lib/bloodsidian/` with its graphics library and fonts, and `bin/` holds links to it. The Flatpak needs only
+`tools/package.sh` builds for every x86-64 computer (`BLOOD_CPU=generic`) and sends nothing anywhere. The version is in `app/package.blood`,
+`app/args.blood` and the same two places of `mcp/`; `just release-version` changes all of them. The app lies in `lib/bloodsidian/` with its graphics library and fonts, and `bin/` holds links to it. The Flatpak needs only
 `flatpak` and `org.freedesktop.Platform` 26.08; the RPM needs `rpmbuild`. `SIGN_KEY=KEY tools/package.sh` signs the RPM (needs `rpm-sign`) and `SHA256SUMS` and puts the
 public key into the program, whose `bloodsidian-update` then refuses every release that this key did not sign.
 `packaging/` holds the menu entry, the store page, the icon, the RPM recipe and the scripts for installing and updating.
+`packaging/get.sh` is what people run with `curl`. `just try-systems` runs it on Ubuntu, Debian, Fedora and Arch in containers; it needs `podman` and downloads
+those systems once.
+
+## Releases
+
+1. For a new number: `just release-version 0.2.0`. Write what is new into `docs/releases/0.2.0.md`, and commit both.
+2. `just release` builds and tries everything. `dist/` then holds exactly the files to upload, and `release-notes.md` with the text.
+3. Merge `develop` into `main` and push `main`.
+4. `just release-draft` puts the files and the text on GitHub as a draft, which visitors do not see. It needs `gh auth login`, and refuses when GitHub's
+   `main` is not the source the files were built from. `just release-draft --dry-run` only checks.
+5. Open the draft on GitHub, look at it, and press **Publish release**. This makes the tag `v0.2.0`, and the install line and `bloodsidian-update` bring the new
+   version from then on. Leave "Set as a pre-release" off, because they do not see those.
+
+By hand instead of step 4: on GitHub choose **Draft a new release**, the tag `v0.2.0` on `main`, paste `dist/release-notes.md` as the text and add all other files of `dist/`.
+They must all go in under their own names, `SHA256SUMS` and `get.sh` too.
 
 ## Screenshots and demo vault
 
