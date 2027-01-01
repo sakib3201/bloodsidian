@@ -554,9 +554,10 @@ fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pa
     }
     let may = s.may_edit && b.depth == 0 && b.quote == 0 && b.group is .None && l.ran && unsaved(l)
     if may {
+        // It sits on the upper edge of the box, where it covers no value of a slider.
         let w: f32 = 118.0
-        let spot = ui.Rect { x: at.x + at.w - w - 4.0, y: at.y + 4.0, w, h: 26.0 }
-        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.code_ground)), hover_bg: .Some(rgb(c.panel)) })
+        let spot = ui.Rect { x: at.x + at.w - w - 4.0, y: at.y - 13.0, w, h: 26.0 }
+        let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.panel)), hover_bg: .Some(rgb(c.chosen)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)) })
         v.stack("keep", around(spot)) { mut v =>
             v.stack("on", within(spot, style)) { mut v =>
                 write_line(mut v, tr(look, "Save as default"), mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: spot.h }, rgb(c.muted), .Body, .Center))

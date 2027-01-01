@@ -65,28 +65,53 @@ pub fn draw_conflict(s: State, p: Pane, c: Clash, mut v: ui.View<Msg>) {
     let (mine, theirs) = compare(s.drafts[i].doc.to_str(), c.theirs ?? "", 3)
     let w = std.num.max(p.reader.width, 120.0)
     let half = (w - look.space.sidebar_pad) / 2.0
+    let gap = look.space.sidebar_pad
+    // Every choice must be seen, so in a narrow window they stand below each other.
+    let share = std.num.min((w - 2.0 * gap) / 3.0, CHOICE)
+    let slim = share < 176.0
+    let high = look.text.hit.line
+    let title = if gone { tr(look, "Another program deleted this note") } else { tr(look, "Another program changed this note") }
+    let why = tr(look, "You typed in it at the same time. Nothing is saved until you choose. The other version is kept as a backup.")
+    let count: f32 = if gone { 2.0 } else { 3.0 }
     v.col("conflict", ui.Box { h: .Fill, pad: ui.Insets { top: look.space.note_top } }) { mut v =>
-        v.stack("title", ui.Box { h: .Fixed(look.text.heading3.line) }) { mut v =>
-            write_line(mut v, if gone { tr(look, "Another program deleted this note") } else { tr(look, "Another program changed this note") }, mark_at(0.0, w, look.text.heading3, rgb(look.color.text), .Bold))
-        }
-        v.stack("why", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
-            write_line(mut v, tr(look, "You typed in it at the same time. Nothing is saved until you choose. The other version is kept as a backup."), mark_at(0.0, w, look.text.small, rgb(look.color.muted), .Body))
-        }
-        v.row("choices", ui.Box { h: .Fixed(look.text.hit.line + look.space.sidebar_pad), gap: look.space.sidebar_pad }) { mut v =>
-            draw_choice("mine", tr(look, "Keep mine"), "1", look, mut v, .Settle { choice: .Mine })
-            draw_choice("theirs", if gone { tr(look, "Let it go") } else { tr(look, "Use the other") }, "2", look, mut v, .Settle { choice: .Theirs })
-            if !gone { draw_choice("both", tr(look, "Keep both notes"), "3", look, mut v, .Settle { choice: .Both }) }
+        draw_lines("title", s.kind.kit.lines(title, look.text.heading3.size, .Bold, w), 0.0, w, look.text.heading3, look.color.text, .Bold, mut v)
+        draw_lines("why", s.kind.kit.lines(why, look.text.small.size, .Body, w), 0.0, w, look.text.small, look.color.muted, .Body, mut v)
+        let wide = if slim { w } else { share }
+        if slim {
+            v.col("choices", ui.Box { h: .Fixed(count * (high + gap) + gap), gap, pad: ui.Insets { top: gap } }) { mut v => draw_choices(gone, wide, look, mut v) }
+        } else {
+            v.row("choices", ui.Box { h: .Fixed(high + gap), gap }) { mut v => draw_choices(gone, wide, look, mut v) }
         }
         v.row("sides", ui.Box { h: .Fill, gap: look.space.sidebar_pad }) { mut v =>
-            draw_side("a", tr(look, "Yours"), mine, half, look.color.added, look.color.added_ground, look, mut v)
-            if !gone { draw_side("b", tr(look, "The other"), theirs, half, look.color.link, look.color.chosen, look, mut v) }
+            draw_side("a", tr(look, "Yours"), mine, half, look.color.added, look.color.added_ground, s.kind.kit, look, mut v)
+            if !gone { draw_side("b", tr(look, "The other"), theirs, half, look.color.link, look.color.chosen, s.kind.kit, look, mut v) }
         }
     }
 }
 
-priv fn draw_choice(key: str, label: str, digit: str, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+/// How wide the button of a choice is, where there is room.
+const CHOICE: f32 = 190.0
+
+priv fn draw_choices(gone: bool, w: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+    draw_choice("mine", tr(look, "Keep mine"), "1", w, look, mut v, .Settle { choice: .Mine })
+    draw_choice("theirs", if gone { tr(look, "Let it go") } else { tr(look, "Use the other") }, "2", w, look, mut v, .Settle { choice: .Theirs })
+    if !gone { draw_choice("both", tr(look, "Keep both notes"), "3", w, look, mut v, .Settle { choice: .Both }) }
+}
+
+/// Text that needed several lines, each in its place.
+fn draw_lines(key: str, lines: Vec<str>, x: f32, w: f32, size: theme.TextSize, ink: u32, face: rich.Face, mut v: ui.View<Msg>) {
+    // Lines that belong together stand closer than the line of a single one.
+    let step = std.num.min(size.line, size.size * 1.5)
+    v.stack(key, ui.Box { h: .Fixed(size.line + step * (std.num.max(lines.len(), 1) - 1).to_f32()) }) { mut v =>
+        for i in 0..lines.len() {
+            let mark = mark_at(x, w, size, rgb(ink), face)
+            write_line(mut v, lines[i], ui.PaintText { at: ui.Rect { y: i.to_f32() * step + mark.at.y, ..mark.at }, ..mark })
+        }
+    }
+}
+
+priv fn draw_choice(key: str, label: str, digit: str, w: f32, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let c = look.color
-    let w: f32 = 190.0
     let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(c.panel)), hover_bg: .Some(rgb(c.chosen)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)) })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(look.text.hit.line), style }) { mut v =>
         write_line(mut v, label, mark_at(12.0, w - 70.0, look.text.hit, rgb(c.text), .Body))
@@ -100,20 +125,20 @@ priv fn draw_choice(key: str, label: str, digit: str, look: theme.Theme, mut v: 
 /// How many lines of a version are shown at most.
 const SIDE_LINES: u64 = 400
 
-priv fn draw_side(key: str, name: str, lines: Vec<SideLine>, w: f32, ink: u32, ground: u32, look: theme.Theme, mut v: ui.View<Msg>) {
+priv fn draw_side(key: str, name: str, lines: Vec<SideLine>, w: f32, ink: u32, ground: u32, kit: draw.Kit, look: theme.Theme, mut v: ui.View<Msg>) {
     let size = look.text.code
     v.col(key, ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
         v.stack("name", ui.Box { h: .Fixed(look.text.small.line) }) { mut v => write_line(mut v, name, mark_at(0.0, w, look.text.small, rgb(ink), .Bold)) }
         v.scroll("lines", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
             for i in 0..std.num.min(lines.len(), SIDE_LINES) {
-                // A long line continues below.
-                let letters = std.num.max(((w - 16.0) / (size.size * 0.6)).to_u64(), 10)
-                let rows = std.text.char_count(lines[i].text) / letters + 1
-                let h = size.line * rows.to_f32()
+                // A long line continues below. Nothing of it may be hidden, because the choice depends on it.
+                let parts: Vec<str> = if kit.width(lines[i].text, size.size, .Code) <= w - 16.0 { [lines[i].text.clone()] } else { kit.lines(lines[i].text, size.size, .Code, w - 16.0) }
+                let h = size.line * parts.len().to_f32()
                 v.stack("l$i", ui.Box { h: .Fixed(h) }) { mut v =>
                     if lines[i].own { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h }, fill: rgb(ground) }) }
-                    if rows == 1 { write_line(mut v, lines[i].text, mark_at(8.0, w - 16.0, size, rgb(look.color.text), .Code)) } else {
-                        write_line(mut v, lines[i].text, ui.PaintText { at: ui.Rect { x: 8.0, y: 0.0, w: w - 16.0, h }, color: rgb(look.color.text), font: font(.Code, size.size) })
+                    for n in 0..parts.len() {
+                        let mark = mark_at(8.0, w - 8.0, size, rgb(look.color.text), .Code)
+                        write_line(mut v, parts[n], ui.PaintText { at: ui.Rect { y: n.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
                     }
                 }
             }

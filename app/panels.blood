@@ -19,10 +19,11 @@ priv fn draw_tool(key: str, label: str, w: f32, on: bool, look: theme.Theme, mut
 pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
     let look = s.look
     let size = look.text.vault
-    let tool: f32 = 84.0
+    // Only as much room as the button needs, so that more of the name can be read.
+    let tool = s.kind.kit.width(tr(look, "Quick open"), look.text.small.size, .Body) + 16.0
     v.row("vault", ui.Box { h: .Fixed(size.line + look.space.vault_gap) }) { mut v =>
         v.stack("name", ui.Box { w: .Fixed(width - tool), h: .Fixed(size.line) }) { mut v =>
-            write_line(mut v, s.title, mark_at(look.space.row_corner * 2.0, width - tool - 12.0, size, rgb(if s.tree.onto == .Some("") { look.color.blue } else { look.color.text }), .Bold))
+            write_line(mut v, s.title, mark_at(look.space.row_corner * 2.0, width - tool - 8.0, size, rgb(if s.tree.onto == .Some("") { look.color.blue } else { look.color.text }), .Bold))
         }
         if s.shows("quick-open") { draw_tool("quick", tr(look, "Quick open"), tool, false, look, mut v, .QuickOpen) }
     }

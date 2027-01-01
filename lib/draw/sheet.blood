@@ -99,7 +99,7 @@ fn Drawing.tip(mut d: Drawing, name: str, from: Pt, at: Pt, size: f32, i: Ink) {
 fn Area.middle(a: Area, size: f32) -> Area { Area { y: a.y + a.h / 2.0 - size * 0.7, h: size * 1.4, ..a } }
 
 /// Cuts text into lines that fit. Words that are too long are cut as well.
-fn Kit.lines(k: Kit, text: str, size: f32, face: rich.Face, room: f32) -> Vec<str> {
+pub fn Kit.lines(k: Kit, text: str, size: f32, face: rich.Face, room: f32) -> Vec<str> {
     let out: Vec<str> = []
     for part in text.split("\n") {
         let line = ""
