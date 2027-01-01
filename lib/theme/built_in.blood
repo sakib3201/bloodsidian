@@ -5,11 +5,13 @@ namespace theme
 const TOLD: [str; 29] = ["ground", "panel", "code_ground", "rule", "strong_rule", "text", "heading", "muted", "blue", "on_blue", "link", "chosen", "selection", "code_type", "code_keyword", "code_quoted", "code_comment", "added", "added_ground", "removed", "removed_ground", "added_word", "removed_word", "chart1", "chart2", "chart3", "chart4", "chart5", "chart6"]
 
 /// A theme by its name, and its colours as `rrggbb`. The colours of charts were checked for colour-blind readers on each ground.
-const BUILT_IN: [(str, str); 4] = [
+const BUILT_IN: [(str, str); 5] = [
     ("Daylight", "ffffff f4f5f7 f6f7f9 e1e3e8 a9adb7 1c1d21 14151a 5b5f69 2f5fd0 ffffff 2453c4 e2eafc c4d6fb 3f4550 2450b8 7a4a00 626772 1a6b33 e4f5e8 b3261e fdeae8 b5e3c0 f7c3bf 2a62d0 cf4f14 009482 b98200 c23a74 006b00")
     ("Warm paper", "f7f1e3 efe7d4 f0e9d8 ddd2ba ad9f82 352c20 2a2218 655a48 9a4a1c fffaf0 8a3f14 e8d9b8 e3c896 4a4032 7b3a68 5f5212 675c4a 3f6212 e5ebc8 9c2a1c f5dccb c4d898 eeb9a2 2f5fb0 c04e16 00836f a37200 b43d6c 2f5f0a")
     ("Soft dark", "24262d 2d3038 292c33 3a3e48 646a78 d5d8df e3e5ea a7acb8 8fb0ea 15181e a3bff0 303b51 415478 c0c5d0 9dbbf0 dccb94 a0a6b2 95cfa1 2c3f33 f0948f 4a3135 35603f 743c40 7299e6 de6c38 2ea67a c68d20 d9648f 2f9a3a")
     ("High contrast", "000000 0c0c0c 0a0a0a 5a5a5a b0b0b0 ffffff ffffff d6d6d6 ffd60a 000000 8ec5ff 1d3a66 1c4f9c f0f0f0 8ec5ff ffe066 c4c4c4 7dff9b 06300f ff9d97 420a0a 0b5a20 851717 6b93ff e76624 19a578 d28e05 e24d8b 0f9a1f")
+    // The colours of blood-lang.org. What was removed is more orange than its red, so that it is not taken for the accent.
+    ("Blood", "0a0a0a 141414 111111 262626 6a6a6a e6e6e6 f2f2f2 a2a2a2 dc1f3a ffffff ff7285 2e1a1d 661022 b8b0a4 ff5c70 d1bc8c 949494 8fd0a0 10281a ffa08f 3a1a12 1f5230 7a2a1a 6b93ff e76624 19a578 d28e05 e24d8b 0f9a1f")
 ]
 
 /// The names of the themes that need no file.

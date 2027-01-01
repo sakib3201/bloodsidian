@@ -244,7 +244,7 @@ text("In", years, "years")
 
 - Colours, sizes and layout live in `~/.config/bloodsidian/look.json` as named settings, and apply as soon as the file
   is saved. `lib/theme/settings.blood` lists every setting.
-- **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
+- **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, Blood, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
   puts the old look back. A theme of your own is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, charts, sizes and space, and changes
   apply as soon as it is saved. Your own sizes and layout stay on top of any theme; colours you changed go, and `Ctrl+Alt+Z` brings them back.
   "Save this look as a theme" makes such a file from what you see, and "Open the folder of themes" is where you copy one to a friend or put theirs.

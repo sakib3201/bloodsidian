@@ -57,7 +57,7 @@ test "a damaged file says what is wrong" {
 }
 
 test "every theme of the app can be used, and changes every colour" {
-    assert built_in_names().len() == 4 && built_in("Nothing") is .None
+    assert built_in_names().len() == 5 && built_in("Nothing") is .None
     for name in built_in_names() {
         let all = built_in(name) ?? []
         for s in settings() { assert !(s.kind is .Color) || all.any({ c => c.name == s.name }) }
