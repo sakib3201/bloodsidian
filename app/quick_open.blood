@@ -127,16 +127,17 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
-            let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+            let ink = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
             let size = look.text.field
             // One line high, because a taller field puts its text at the top.
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
                 let empty = match q.what { .Notes => tr(look, "Open a note"), .Commands => tr(look, "What should happen?"), .Tags => tr(look, "Find a tag"), .Folders => tr(look, "Which folder has your notes?")
                     .Row { path } => tr(look, "What should happen with {}?", [file_title(path)]), .Dirs => tr(look, "Which folder?"), .Merge => tr(look, "Which note should take this one in?")
-                    .TagNames => tr(look, "Which tag gets another name?"), .PropNames => tr(look, "Which property gets another name?"), .Loose => tr(look, "Pictures no note shows, and notes no note links to")
+                    .TagNames => tr(look, "Which tag gets another name?"), .PropNames => tr(look, "Which property gets another name?"), .Loose => tr(look, "Unused pictures and notes")
                     .Spelling => tr(look, "Instead of “{}”", ["${s.spelling.spot.word}"]), .OwnWords => tr(look, "Which word is no word of yours any more?"), .Themes => tr(look, "Which theme?") }
-                v.field("field", empty, q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(q.text, empty, size.size)), style: ink }) { move text => .QuickType { text } }
+                if q.text.is_empty() { write_line(mut v, s.kind.kit.cut(empty, size.size, .Body, w - 48.0), mark_at(12.0, w - 40.0, size, rgb(c.text), .Body)) }
+                v.field("field", "", q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(q.text, empty, size.size)), style: ink }) { move text => .QuickType { text } }
                 // The field would keep these keys, so it is told what they do here.
                 v.on_key(.Up, ui.Mods {}, .QuickStep { down: false })
                 v.on_key(.Down, ui.Mods {}, .QuickStep { down: true })
@@ -152,9 +153,9 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
                 }
             }
             if q.what is .Folders || q.what is .Themes {
-                v.stack("hint", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, if q.what is .Themes && s.in_page { tr(look, "Enter keeps it, Escape does not.") } else if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }, mark_at(12.0, w - 40.0, theme.TextSize { size: look.text.small.size, line: look.text.hit.line }, rgb(c.muted), .Body))
-                }
+                let hint = if q.what is .Themes && s.in_page { tr(look, "Enter keeps it, Escape does not.") } else if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }
+                v.stack("air", ui.Box { h: .Fixed(6.0) }) { mut _v => }
+                draw_lines("hint", s.kind.kit.lines(hint, look.text.small.size, .Body, w - 44.0), 12.0, w - 40.0, look.text.small, c.muted, .Body, mut v)
             }
         }
         // A click in the box stays there; one beside it closes the box.
@@ -179,9 +180,13 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
             .Tags | .TagNames => ("#$path", q.sides[i].clone())
             .Folders => (std.path.file_name(path) ?? path.clone(), s.places.short(std.path.parent(path) ?? ""))
         }
-        write_line(mut v, name, mark_at(12.0, if q.sides[i].is_empty() { w - 24.0 } else { w * 0.62 - 12.0 }, look.text.hit, rgb(c.text), .Body))
+        // What stands on the right takes the room it needs, up to half, and the name gets the rest.
+        let kit = s.kind.kit
+        let side = kit.cut(folder, look.text.small.size, .Body, w * 0.5 - 12.0)
+        let taken = if side.is_empty() { 0.0 } else { kit.width(side, look.text.small.size, .Body) + 16.0 }
+        write_line(mut v, kit.cut(name, look.text.hit.size, .Body, w - 28.0 - taken), mark_at(12.0, w - 24.0 - taken, look.text.hit, rgb(c.text), .Body))
         let size = theme.TextSize { size: look.text.small.size, line: look.text.hit.line }
-        write_line(mut v, folder, mark_to(w * 0.64, w * 0.36 - 12.0, size, rgb(c.muted), .Body, .Right))
+        write_line(mut v, side, mark_to(w * 0.45, w * 0.55 - 12.0, size, rgb(c.muted), .Body, .Right))
         v.on_click(.QuickPick { hit: i })
     }
 }

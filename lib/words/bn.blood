@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 436] = [
+const BN: [(str, str); 441] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -274,7 +274,7 @@ const BN: [(str, str); 436] = [
     ("Choose the folder with your notes: Ctrl+Alt+O.", "আপনার নোটের ফোল্ডার বাছুন: Ctrl+Alt+O।"),
     ("Open another folder of notes", "নোটের অন্য ফোল্ডার খুলুন"),
     ("A note here is not saved yet, so this folder stays open.", "এখানে একটি নোট এখনও সংরক্ষণ হয়নি, তাই এই ফোল্ডারই খোলা থাকছে।"),
-    ("Pictures no note shows, and notes no note links to", "যে ছবি কোনো নোটে নেই, আর যে নোটে কোনো লিংক আসে না"),
+    ("Unused pictures and notes", "অব্যবহৃত ছবি ও নোট"),
     ("New folder", "নতুন ফোল্ডার"),
     ("Rename, move or delete a folder", "ফোল্ডারের নাম বদলান, সরান বা মুছুন"),
     ("Replace in all notes", "সব নোটে বদলান"),
@@ -438,4 +438,9 @@ const BN: [(str, str); 436] = [
     ("Query", "প্রশ্ন"),
     ("{} · results: {}", "{} · ফল: {}"),
     ("{} cannot be answered", "{}-এর উত্তর দেওয়া যায়নি"),
+    ("Versions", "সংস্করণ"),
+    ("Changes", "পরিবর্তন"),
+    ("new", "নতুন"),
+    ("changed", "বদলানো"),
+    ("deleted", "মোছা"),
 ]

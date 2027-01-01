@@ -267,12 +267,13 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
-            let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+            let ink = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
             let size = look.text.field
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
                 let empty = if f.tasks.on { if f.tasks.done { tr(look, "Tasks that are done") } else { tr(look, "Open tasks of all notes") } } else if f.about.is_empty() { tr(look, "Search in all notes") } else { tr(look, "What leads to {}", ["${file_title(f.about)}"]) }
-                v.field("field", empty, f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(f.text, empty, size.size)), style: ink }) { move text => .FindType { text } }
+                if f.text.is_empty() { write_line(mut v, s.kind.kit.cut(empty, size.size, .Body, inner - 32.0), mark_at(12.0, inner - 24.0, size, rgb(c.text), .Body)) }
+                v.field("field", "", f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(f.text, empty, size.size)), style: ink }) { move text => .FindType { text } }
                 v.on_key(.Up, ui.Mods {}, .FindStep { down: false })
                 v.on_key(.Down, ui.Mods {}, .FindStep { down: true })
                 v.on_key(.Enter, ui.Mods {}, .FindEnter)
@@ -283,9 +284,7 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
                 }
             }
             for i in f.top..std.num.min(f.top + s.find_rows(), f.rows.len()) { draw_found(s, f, i, inner, mut v) }
-            v.stack("say", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
-                write_line(mut v, f.summary(look), mark_at(12.0, inner - 24.0, look.text.small, rgb(c.muted), .Body))
-            }
+            draw_lines("say", s.kind.kit.lines(f.summary(look), look.text.small.size, .Body, inner - 28.0), 12.0, inner - 24.0, look.text.small, c.muted, .Body, mut v)
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.FindScroll { dy }), _ => .Pass } }
     }

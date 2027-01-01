@@ -274,7 +274,7 @@ priv fn Placed.cut(mut p: Placed, plain: str) {
         // One entry for each letter: its run, its first byte, its system, and what gives its direction.
         let signs: Vec<(u64, u64, u64)> = []
         let levels: Vec<u8> = []
-        let now: u64 = 0
+        let (now, other) = (0u64, 0u64)
         for n in i..end {
             let r = old[n]
             if r.face is .Math {
@@ -292,7 +292,10 @@ priv fn Placed.cut(mut p: Placed, plain: str) {
                     let d = std.text.decode_char(plain, c)
                     if d.len == 0 { break }
                     kind.push(d.c)
-                    if c == at { now = script_after(now, d.c) }
+                    if c == at {
+                        now = script_after(now, d.c, other)
+                        if now > 0 { other = now }
+                    }
                     c += d.len
                 }
                 signs.push((n, at, now))

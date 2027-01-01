@@ -375,7 +375,10 @@ fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mu
     let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(c.code_ground), radius: sp.corner })
     // The head: what it is, and the buttons.
     let buttons: f32 = if d.live { if d.fresh.is_empty() || !s.may_edit { 0.0 } else { 160.0 } } else { 190.0 + if d.view is .One { 70.0 } else { 0.0 } }
-    let name = s.kind.kit.cut(d.title, look.text.small.size, .Bold, at.w - buttons - 110.0)
+    // In a narrow note the file's own name says more than its folders.
+    let free = at.w - buttons - if d.said.is_empty() { 76.0 } else { 110.0 }
+    let whole = s.kind.kit.width(d.title, look.text.small.size, .Bold) <= free
+    let name = s.kind.kit.cut(if whole { d.title.clone() } else { (std.path.file_name(d.title) ?? d.title.clone()).split(" in ")[0].clone() }, look.text.small.size, .Bold, free)
     let wide = s.kind.kit.width(name, look.text.small.size, .Bold)
     say_at(name, ui.Rect { x: at.x + 12.0, y: at.y, w: wide + 8.0, h: head }, look.text.small.size, c.text, .Bold, mut v)
     let more = if d.said.is_empty() { page.count.clone() } else if page.count.is_empty() { d.said.clone() } else { "${d.said}  ${page.count}" }

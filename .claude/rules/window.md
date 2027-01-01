@@ -29,6 +29,8 @@ paths:
 - **The pointer's shape:** everything to click inside a note calls `v.cursor(...)` after its `on_click` or `on_input`, or it gets the text bar of the note around it. Links in
   drawings say it through `State.over`, the arrows that fold through `State.over_arrow`. `app/pointer_tests.blood` checks it.
 - **Long hints:** `draw_lines` with `Kit.lines` shows text that needs more than one line. Never cut off what someone must read before they choose.
+- **The empty text of a field:** in quick open and the search the app paints it with `write_line` under a field without a ground, since a field has one font and cannot mix scripts.
+- **Buttons over code:** `Extra.drop` moves code down when its first line would reach them. Whatever finds a place in a code block must add it.
 - **Words on screen:** every text of the app goes through `tr(look, "English text", [parts])`; its Bengali line is in `lib/words/bn.blood`, and
   `tools/words.py` (part of `just check`) says what is missing. Never put anything from a note or a file name through it. Agents and the terminal
   get English. `--language bengali` draws a picture that way.

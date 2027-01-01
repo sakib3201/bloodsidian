@@ -43,7 +43,13 @@ pub struct Extra {
     /// How a block that ran goes, and its output.
     how: Option<(note.Text, rich.Placed)> = .None
     output: Option<(note.Text, rich.Placed)> = .None
+    /// How much lower code stands, so that the buttons above it cover none.
+    drop: f32 = 0.0
 }
+
+/// How far from the right side the buttons of a code block begin: Copy alone, and with Run beside it.
+const COPY_ROOM: f32 = 60.0
+const RUN_ROOM: f32 = 114.0
 
 /// Where a group is: its sides, and its first and last row on show.
 @derive(Copy)
@@ -386,8 +392,13 @@ fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type, formulas: V
     p
 }
 
-/// Where the columns start. They are as wide as their text if that fits. Otherwise the widest ones share what is left.
-fn column_edges(natural: Vec<f32>, width: f32) -> Vec<f32> {
+/// Where the columns start. They are as wide as their text if that fits. Otherwise the widest ones share what is left, but none gets
+/// narrower than `least`, its longest word, if there is room for all of those.
+fn column_edges(natural: Vec<f32>, width: f32, least: Vec<f32> = []) -> Vec<f32> {
+    let wide = natural.clone()
+    let all: f32 = 0.0
+    for w in least { all += w }
+    let whole = least.len() == natural.len() && all <= width
     let left = width
     let open: Vec<bool> = [true for _ in natural]
     let count = natural.len()
@@ -406,11 +417,22 @@ fn column_edges(natural: Vec<f32>, width: f32) -> Vec<f32> {
                 share = left / count.to_f32()
             }
         }
+        if !settled || !whole { continue }
+        for i in 0..natural.len() {
+            if open[i] && least[i] > share {
+                open[i] = false
+                wide[i] = least[i]
+                left -= least[i]
+                count -= 1
+                settled = false
+                break
+            }
+        }
     }
     let edges: Vec<f32> = [0.0]
     let x: f32 = 0.0
     for i in 0..natural.len() {
-        x += if open[i] { share } else { natural[i] }
+        x += if open[i] { share } else { wide[i] }
         edges.push(x)
     }
     edges
@@ -427,7 +449,19 @@ priv fn table_columns(b: note.Block, cols: u64, width: f32, kind: Type, look: th
         let w = rich.place(cell, set, 100000.0, kind.kit.adv, wide).width * 1.02 + 2.0 * look.space.cell_x + 2.0
         natural[i % cols] = std.num.max(natural[i % cols], w)
     }
-    column_edges(natural, width)
+    let all: f32 = 0.0
+    for w in natural { all += w }
+    if all <= width { return column_edges(natural, width) }
+    let least: Vec<f32> = [0.0 for _ in 0..cols]
+    for i in 0..b.cells.len() {
+        let cell = b.cells.get_view(i) ?? continue
+        let set = setting_of(b, i / cols, look)
+        for word in cell.plain.replace("-", "- ").split(" ") {
+            let w = kind.kit.width(word, set.size.size, if set.bold { .Bold } else { .Body }) * 1.02 + 2.0 * look.space.cell_x + 2.0
+            least[i % cols] = std.num.max(least[i % cols], std.num.min(w, natural[i % cols]))
+        }
+    }
+    column_edges(natural, width, least)
 }
 
 fn points_in(s: str) -> f32 {
@@ -490,7 +524,14 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
         let pad = if b.kind is .Code { look.space.code_pad } else { 0.0 }
         let formulas = formulas_in(b.text, set, kind)
         let p = place(b.text, set, width - 2.0 * pad, kind, formulas)
-        out.height = p.height() + 2.0 * pad
+        if b.kind is .Code {
+            // A long first line stands below the buttons in the corner, which would cover its end.
+            let reach: f32 = 0.0
+            let (_, end) = p.runs_between(0, 1)
+            for i in 0..end { reach = std.num.max(reach, p.runs[i].x + p.runs[i].w) }
+            if reach > width - pad - (if can_run(b) { RUN_ROOM } else { COPY_ROOM }) { out.extra.drop = look.text.code.line }
+        }
+        out.height = p.height() + 2.0 * pad + out.extra.drop
         out.placed.push(move p)
         out.extra.formulas.push(move formulas)
     }

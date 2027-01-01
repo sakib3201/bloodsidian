@@ -33,7 +33,7 @@ fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
         }
         _ => {
             let pad = if b.kind is .Code { look.space.code_pad } else { 0.0 }
-            if row.placed.len() == 1 { out.push(Field { placed: 0, x: left + pad, y: top + pad, cell: 0 }) }
+            if row.placed.len() == 1 { out.push(Field { placed: 0, x: left + pad, y: top + pad + row.extra.drop, cell: 0 }) }
         }
     }
     out

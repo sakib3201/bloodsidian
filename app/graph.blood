@@ -326,7 +326,10 @@ priv fn draw_dot_names(s: State, g: Graph, all: Vec<draw.Pt>, lit: Vec<bool>, mu
         if taken.len() >= NAMES_SHOWN { break }
         let name = s.kind.kit.cut(file_title(g.web.paths[i]), size, .Body, 220.0)
         let w = s.kind.kit.width(name, size, .Body) + 4.0
-        let at = draw.Area { x: all[i].x + g.radius(i) + 4.0, y: all[i].y - line / 2.0, w, h: line }
+        // A name that would leave the window stands on the other side of its dot.
+        let right = all[i].x + g.radius(i) + 4.0
+        let left = all[i].x - g.radius(i) - 2.0 - w
+        let at = draw.Area { x: if right + w > s.width && left >= 0.0 { left } else { right }, y: all[i].y - line / 2.0, w, h: line }
         if taken.any({ t => t.meets(at) }) { continue }
         // In a small graph there is time to keep names off the other dots as well.
         if all.len() <= 600 && all.any({ q => at.holds(q.x, q.y) }) { continue }
@@ -345,7 +348,8 @@ priv fn draw_graph_head(s: State, g: Graph, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0) }) { mut v =>
         let said = if g.busy && g.at.is_empty() { tr(look, "Placing the notes…") } else {
             let (n, m) = (g.web.paths.len(), g.web.ties.len())
-            let base = "${count_of(look, n, "note")}, ${count_of(look, m, "link")}"
+            let both = "${count_of(look, n, "note")}, ${count_of(look, m, "link")}"
+            let base = if s.kind.kit.width(both, look.text.hit.size, .Body) > std.num.max(s.width - 24.0 - tools - 20.0, 70.0) { count_of(look, n, "note") } else { both }
             if g.over is .Some(o) && o < n { "${file_title(g.web.paths[o])}: ${g.web.near[o].len()} linked" } else { base }
         }
         v.stack("said", ui.Box { w: .Fixed(std.num.max(s.width - 24.0 - tools - 10.0, 80.0)), h: .Fixed(line) }) { mut v =>
