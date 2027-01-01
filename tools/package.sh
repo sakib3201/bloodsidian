@@ -13,7 +13,9 @@ if [ -n "${SIGN_KEY:-}" ]; then
 fi
 id=io.github.sakib3201.Bloodsidian
 version=$(sed -n 's/.*version: "\([0-9.]*\)".*/\1/p' app/package.blood | head -n 1)
-grep -q "VERSION: str = \"$version\"" app/args.blood || { echo "package: app/args.blood and app/package.blood name different versions" >&2; exit 1; }
+for f in app/args.blood mcp/main.blood; do
+    grep -q "VERSION: str = \"$version\"" $f || { echo "package: $f and app/package.blood name different versions" >&2; exit 1; }
+done
 # Times and order in the archive come from the commit, not from this moment.
 stamp=$(git log -1 --format=%ct); name="bloodsidian-$version-linux-x86_64"
 work="$root/.cache/package"; tree="$work/$name"; app="$tree/lib/bloodsidian"

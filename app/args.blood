@@ -8,7 +8,7 @@
 namespace bloodsidian
 
 /// The same as in `package.blood`; `tools/package.sh` compares them.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.0.1"
 
 /// `note` is relative to `root`. With `shot`, a picture is written there and no window opens.
 /// Without a size, `w` and `h` are 0: then the last one is used.

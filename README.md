@@ -19,6 +19,8 @@ and keeping code in notes alive.
 
 ## Install on Linux
 
+Bloodsidian is a pre-alpha: expect mistakes and changes, and keep a backup of your notes.
+
 ```sh
 curl -fsSL https://github.com/sakib3201/bloodsidian/releases/latest/download/get.sh | sh
 ```
