@@ -1,0 +1,69 @@
+/// Tables as a whole, the bar over chosen words, and tidying.
+namespace bloodsidian
+
+const SMALL_TABLE: str = "Top\n\n| Name | N |\n| :-- | --: |\n| ü | 10 |\n| b | 9 |\n|  | 2 |\n\nEnd"
+
+/// The table after `act`, with the cursor put at `words` before. `¦` marks the cursor.
+priv fn after_act(src: str, words: str, acts: Vec<TableAct>) -> str {
+    let d = Draft.new("n.md", src)
+    d.go(src.find(words) ?? 0, false)
+    for a in acts { let _ = d.change_table(a) }
+    let t = d.doc.to_str()
+    "${t[0..d.sel.caret]}¦${t[d.sel.caret..]}"
+}
+
+test "columns are added, moved and taken out" {
+    assert after_act(SMALL_TABLE, "9", [.ColAfter]) == "Top\n\n| Name | N |  |\n| :-- | --: |---|\n| ü | 10 |  |\n| b | 9 | ¦ |\n|  | 2 |  |\n\nEnd"
+    assert after_act(SMALL_TABLE, "9", [.ColLeft]) == "Top\n\n| N | Name |\n| --: | :-- |\n| 10 | ü |\n| ¦9 | b |\n| 2 |  |\n\nEnd"
+    assert after_act(SMALL_TABLE, "9", [.ColLeft, .ColRight]).replace("¦", "") == SMALL_TABLE
+    assert after_act(SMALL_TABLE, "Name", [.DropCol]) == "Top\n\n|¦ N |\n| --: |\n| 10 |\n| 9 |\n| 2 |\n\nEnd".replace("|¦ N", "| ¦N")
+    // The last column stays, and nothing happens beside a table or in code.
+    assert after_act(SMALL_TABLE, "9", [.ColRight, .DropCol, .DropCol]).contains("| Name |\n")
+    assert after_act(SMALL_TABLE, "End", [.ColAfter]).replace("¦", "") == SMALL_TABLE
+    assert after_act("```\n| a | b |\n|---|---|\n```\n", "a", [.ColAfter]).replace("¦", "") == "```\n| a | b |\n|---|---|\n```\n"
+    // Without signs at the ends, in a quote, with a hidden sign, and with the line ends of Windows.
+    assert after_act("> a \\| x | b\r\n> --- | ---\r\n> 1 | 2\r\n", "2", [.ColBefore]) == "> |a \\| x |  | b|\r\n> |--- |---| ---|\r\n> |1 | ¦ | 2|\r\n"
+}
+
+test "rows are added, moved, sorted and taken out" {
+    assert after_act(SMALL_TABLE, "9", [.SortUp]) == "Top\n\n| Name | N |\n| :-- | --: |\n|  | 2 |\n| b | ¦9 |\n| ü | 10 |\n\nEnd"
+    assert after_act(SMALL_TABLE, "ü", [.SortUp]) == "Top\n\n| Name | N |\n| :-- | --: |\n| b | 9 |\n| ¦ü | 10 |\n|  | 2 |\n\nEnd"
+    assert after_act(SMALL_TABLE, "ü", [.SortDown]).contains("| ¦ü | 10 |\n| b | 9 |\n|  | 2 |")
+    assert after_act(SMALL_TABLE, "ü", [.RowDown]).contains("| b | 9 |\n| ¦ü | 10 |\n") && after_act(SMALL_TABLE, "ü", [.RowUp]).replace("¦", "") == SMALL_TABLE
+    assert after_act(SMALL_TABLE, "Name", [.RowBelow]).contains("| --: |\n| ¦ |  |\n| ü |") && after_act(SMALL_TABLE, "b |", [.RowAbove]).contains("10 |\n| ¦ |  |\n| b |")
+    assert after_act(SMALL_TABLE, "b |", [.DropRow, .DropRow, .DropRow, .DropRow]).replace("¦", "") == "Top\n\n| Name | N |\n| :-- | --: |\n\nEnd"
+}
+
+test "a table is changed in one step that can be taken back" {
+    let d = Draft.new("n.md", SMALL_TABLE)
+    d.go(SMALL_TABLE.find("b |") ?? 0, false)
+    assert d.change_table(.SortUp) && d.change_table(.DropCol)
+    d.undo()
+    d.undo()
+    assert d.doc.to_str() == SMALL_TABLE && !d.change_table(.ColLeft)
+}
+
+test "a link and a heading are made of what is chosen" {
+    let d = Draft.new("n.md", "One ü[x] two\nmore")
+    d.go(4, false)
+    d.go(9, true)
+    d.make_link()
+    assert d.doc.to_str() == "One [ü\\[x\\]]() two\nmore" && d.text()[d.sel.caret..].starts_with(") two")
+    let h = Draft.new("n.md", "One two\n")
+    h.go(4, false)
+    h.go(7, true)
+    for want in ["## One two\n", "### One two\n", "One two\n"] {
+        h.step_heading()
+        assert h.doc.to_str() == want && h.selected() == "two"
+    }
+}
+
+test "the bar comes for words, and not for code or several paragraphs" {
+    let src = "One two\nthree\n\nfour\n\n```\ncode\n```\n"
+    for (from, to, want) in [(0u64, 3u64, true), (4, 13, true), (0, 17, false), (24, 27, false), (3, 4, false), (2, 2, false)] {
+        let d = Draft.new("n.md", src)
+        d.go(from, false)
+        d.go(to, true)
+        assert d.takes_bar() == want
+    }
+}

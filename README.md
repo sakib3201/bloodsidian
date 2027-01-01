@@ -180,6 +180,10 @@ text("In", years, "years")
   `Escape` start and stop keyboard writing.
 - Undo and redo, bold and italic, list indentation, find and replace, property editing, `[[` note-name completion and
   pasted pictures (via `wl-paste`). Headings and named blocks are offered after `[[Note#`, and the vault's tags after `#`.
+- Chosen words get a small bar with bold, italic, highlight, link and heading. `layout.hide` with `bar` takes it away.
+- "Table" above the table you write in adds, moves, sorts and takes out columns and rows.
+- "Tidy this note" in `Ctrl+P` lists blanks at the end of lines, double empty lines, headings without air, mixed list signs and wrong numbers. Put them right one by
+  one or all at once; what the note shows stays the same.
 - `Ctrl+Shift+A` adds a line to today's note while another note stays open. Start with `[]` for a task.
 - Paste a web address over chosen words to make a link of them; `Ctrl+Shift+V` pastes only the text.
 - `Alt+Up` and `Alt+Down` move a line, a list item with all below it, a block, or a whole section when the cursor is in its heading.
@@ -291,7 +295,7 @@ text("In", years, "years")
 | `Ctrl+D`, `Ctrl+Shift+D` | Today's note; this week's note |
 | `Ctrl+E`, `Escape` | Start and stop writing with the keyboard |
 | `Ctrl+Z`, `Ctrl+Y` | Undo, redo (also takes back an agent's change) |
-| `Ctrl+B`, `Ctrl+I` | Bold, italic |
+| `Ctrl+B`, `Ctrl+I`, `Ctrl+K` | Bold, italic, link |
 | `Ctrl+S`, `Ctrl+H` | Save now; find and replace in the open note |
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
 | `Ctrl+J` | All tasks |

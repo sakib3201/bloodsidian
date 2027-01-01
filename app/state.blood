@@ -737,6 +737,8 @@ fn State.search(mut s: State, text: str) {
         .Loose => .Some(s.loose_ends())
         .Themes => .Some(s.theme_rows())
         .Order => .Some(s.order_rows())
+        .Table => .Some(s.table_rows())
+        .Tidy => .Some(s.neat_rows())
         .Searches => .Some([(q.clone(), "") for q in s.searches])
         .Icon { path } => .Some(s.icon_rows(path, typed))
         .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
@@ -835,6 +837,17 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
         .OwnWords => {
             s.quick.on = false
             s.drop_word(name)
+            cmds
+        }
+        .Table => {
+            s.quick.on = false
+            s.pick_table(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Tidy => {
+            s.pick_neat(name)
+            if !s.quick.on && s.pane.editing { cmds.focus(s.note_field()) }
             cmds
         }
         .Searches => {
@@ -1497,6 +1510,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if !s.composing.is_empty() && s.pane.editing && !s.has_panel() { draw_composing(s, mut v) }
         if s.names.on && !s.names.list.hits.is_empty() && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
+        draw_bar(s, mut v)
         if s.peek.pane is .Some(p) && !s.has_panel() { draw_peek(s, p, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.kanban.on { draw_kanban(s, s.kanban, mut v) }

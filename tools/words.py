@@ -23,6 +23,8 @@ for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} match
              "Due today", "Due tomorrow", "Due in a week", "Due in a month", "Repeat every day", "Repeat every week", "Repeat every month", "Repeat every year",
              "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file",
              "By name, from A to Z", "By name, from Z to A", "Changed last comes first", "Changed last comes at the end",
+             "{} change", "{} changes", "Sort by this column, A to Z", "Sort by this column, Z to A", "Add a column on the right", "Add a column on the left", "Move the column to the right",
+             "Move the column to the left", "Add a row below", "Add a row above", "Move the row up", "Move the row down", "Take out this column", "Take out this row",
              "Folder", "Book", "Star", "Heart", "House", "Work", "Calendar page", "Music", "Camera", "Code", "Flag", "Person", "Leaf", "Light bulb", "Pencil", "Tick",
              "Type a name.", "This name cannot be used."]:
     used.setdefault(text, "by value")

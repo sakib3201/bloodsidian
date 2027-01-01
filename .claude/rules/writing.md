@@ -36,6 +36,8 @@ paths:
   goes through `escape`, and only `http`, `https` and `mailto` become links. Two `$` signs in a Blood text are one: write four for a formula's sign.
 - **What is offered while writing:** `Names.kind` says what the list under the cursor holds. Notes and the `/` list are in `app/editor/names.blood`, headings, blocks and
   tags in `hints.blood`. `--show names|headings|hashtags` with `--at WORDS` draws them. `app/editor/move.blood` finds what `Alt` with an arrow moves.
+- **The bar, tables, tidying:** `app/editor/bar.blood` draws the bar over chosen words and the button of a table, `table.blood` changes a whole table in one step, and
+  `lib/note/neat.blood` finds what is untidy. A new rule there must pass the test that a tidied note shows the same. `--show bar|table|tidy`.
 - **The `/` list and Tab in tables:** `State.pieces` in `app/editor/names.blood`, `Draft.step_cell` in `draft.blood`.
 - **Obsidian's settings:** `lib/vault/settings.blood` reads `.obsidian/`, and nothing writes there. `lib/note/template.blood` knows the
   date signs. `State.open_diary` makes daily and weekly notes.
