@@ -69,6 +69,8 @@ and `bloodsidian-update` do that by themselves.
   remembered reading positions.
 - `Ctrl+P` runs any command by a few letters of its name. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
 - `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
+- **Sort** above the tree orders notes by name or by when they were changed. Right click a folder to give it an icon, an emoji or a colour. Both are kept
+  outside of the vault.
 - Bookmarks above the tree (`Ctrl+Shift+K`), closed tabs that come back (`Ctrl+Shift+T`), and tabs by number (`Ctrl+1` to `Ctrl+9`).
 - Built for long notes: full-width text, quiet dark and light themes, fast layout and smooth scrolling.
 - The window is native and GPU-drawn. Nothing is rendered in a browser.
@@ -172,6 +174,7 @@ text("In", years, "years")
   `Escape` start and stop keyboard writing.
 - Undo and redo, bold and italic, list indentation, find and replace, property editing, `[[` note-name completion and
   pasted pictures (via `wl-paste`). Headings and named blocks are offered after `[[Note#`, and the vault's tags after `#`.
+- `Ctrl+Shift+A` adds a line to today's note while another note stays open. Start with `[]` for a task.
 - Paste a web address over chosen words to make a link of them; `Ctrl+Shift+V` pastes only the text.
 - `Alt+Up` and `Alt+Down` move a line, a list item with all below it, a block, or a whole section when the cursor is in its heading.
 - Saves by itself after a short pause, with `Ctrl+S` to save now. A dot on the tab means something is not saved yet.
@@ -266,6 +269,7 @@ text("In", years, "years")
 | `Ctrl+O` | Open a note by part of its name |
 | `Ctrl+Alt+O` | Open another folder of notes |
 | `Alt+Left`, `Alt+Right` | Back and forward |
+| `Ctrl+Shift+A` | Add a line to today's note |
 | `Alt+Up`, `Alt+Down` | Move the line, list item, block or section while writing |
 | `Ctrl+Shift+V` | Paste without making a link of chosen words |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` | Next tab, previous tab, close tab |

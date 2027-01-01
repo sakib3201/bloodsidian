@@ -180,10 +180,11 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             s.now += 2_000_000_000
             return
         }
-        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "themes" | "rowmenu" => {
+        "foldermarks" => for (path, icon, color) in [("attachments", "camera", 3u64), ("Projects", "work", 2), ("Shelf", "📚", 0), ("Templates", "", 1)] { s.folder_marks.push(state.FolderMark { path: path.clone(), icon: icon.clone(), color }) }
+        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "themes" | "rowmenu" | "order" | "icon" => {
             if name == "links" {
                 let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
-            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "themes" => .Themes, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "themes" => .Themes, "order" => .Order, "icon" => .Icon { path: s.tree.entries[0].path.clone() }, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
             s.now += 2_000_000_000
             return
         }
@@ -281,6 +282,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
         "savetheme" => s.ask(.SaveTheme)
         "webpage" => s.ask(.WebPage { path: s.path() })
+        "quickline" => s.ask(.QuickLine)
         "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
         "delete" => s.ask(.Delete { path: s.path() })
         "property" => s.ask(.Property { at: 0, name: "title" })

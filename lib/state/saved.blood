@@ -5,6 +5,10 @@ namespace state
 @derive(Eq, Show, std.Json)
 pub struct Reading { path: str, spot: Spot }
 
+/// How a folder looks in the tree: the name of an icon or an emoji, and the number of a colour, or 0.
+@derive(Eq, Show, std.Json)
+pub struct FolderMark { path: str, icon: str = "", color: u64 = 0 }
+
 @derive(Eq, Show, std.Json)
 pub struct Saved {
     version: u64 = 1
@@ -31,6 +35,9 @@ pub struct Saved {
     /// The bookmarks.
     marks: Vec<str> = []
     readings: Vec<Reading> = []
+    /// How the notes in the tree are sorted.
+    order: str = "name"
+    folder_marks: Vec<FolderMark> = []
 }
 
 /// The only code in the app that writes. It takes a name, not a path, so it cannot reach another folder.

@@ -142,6 +142,7 @@ fn State.rename_path(mut s: State, from: str, to: str, undo: Vec<Followed>, kind
         touched.push(m.place_of(p))
     }
     s.heard(touched)
+    if kind is .Folder { s.move_marks(from, to) }
     // Folders that are open in the tree stay open.
     if kind is .Folder { for e in mut s.tree.entries { if e.path == from { e.path = to.clone() } else { e.path = m.place_of(e.path) } } }
     let missed: Vec<str> = []
