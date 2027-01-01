@@ -40,6 +40,9 @@ pub fn Page.path_of(p: Page, block: u64) -> str {
     p.path.clone()
 }
 
+/// Whether everything on the page comes from its own note: no other note, canvas, code or answer stands in it.
+pub fn Page.stands_alone(p: Page) -> bool { p.sources.is_empty() && p.asks.is_empty() && !p.note.blocks.any({ b => b.kind is .Code && (b.info == SHEET || b.info == "base" || is_ref(b) || is_diff(b)) }) }
+
 /// Whether a link to `name` in the note `from` leads somewhere.
 priv fn Inside.leads(mut i: Inside, name: str, from: str, lib: Library) -> bool {
     if name.is_empty() { return true }

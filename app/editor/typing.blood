@@ -217,8 +217,9 @@ fn State.other_is_stale(mut s: State, path: str) {
     s.flip()
 }
 
-/// Looks at the open note's file again. False when the note has to be opened afresh.
-fn State.hear_disk(mut s: State) -> bool needs { vault.Files } {
+/// Looks at the open note's file again. False when the note has to be opened afresh. `calm` says that nothing else which the page shows,
+/// and no name that a link leads to, can have changed.
+fn State.hear_disk(mut s: State, calm: bool) -> bool needs { vault.Files } {
     let path = s.path()
     if s.pane.reader.page.path != path { return false }
     let i = s.open_draft() ?? return false
@@ -239,7 +240,7 @@ fn State.hear_disk(mut s: State) -> bool needs { vault.Files } {
         }
     }
     // Links and embeds may lead elsewhere now.
-    s.show_draft(i, true)
+    s.show_draft(i, !calm)
     true
 }
 

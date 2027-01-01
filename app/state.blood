@@ -539,7 +539,7 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
     s.fit_tree()
     let _ = s.tree.list.scroll_to(top)
-    s.look_again(hint)
+    s.look_again(hint, .None)
 }
 
 /// Takes in that the files at `paths` changed. When all of them were there before and still are, such as after saving a note, the tree and
@@ -552,21 +552,21 @@ pub fn State.take_in(mut s: State, paths: Vec<str>) needs { vault.Files } {
         s.refresh(vault.list_all(s.lib.root))
         return
     }
-    s.look_again(hint_for(s.lib.root, s.tree.entries, s.look))
+    s.look_again(hint_for(s.lib.root, s.tree.entries, s.look), .Some(paths.clone()))
 }
 
-/// Shows what the files say now.
-priv fn State.look_again(mut s: State, hint: str) needs { vault.Files } {
+/// Shows what the files say now. `only` names the files that changed when no name came or went.
+priv fn State.look_again(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     s.inside = Inside {}
     s.find.check = true
     s.here.stale = true
     s.sheet.stale = true
     s.named = .None
     s.vault = vault.read_settings(s.lib.root)
-    s.refresh_side(hint)
+    s.refresh_side(hint, only)
     if s.other is .Some(_) {
         s.flip()
-        s.refresh_side(hint)
+        s.refresh_side(hint, only)
         s.flip()
     }
 }
@@ -583,13 +583,16 @@ priv fn State.read_again(mut s: State, path: str, view: f32) -> bool needs { vau
     true
 }
 
-fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
+fn State.refresh_side(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     if s.pane.tabs.is_empty() {
         s.pane.reader = Reader.say(hint)
         return
     }
     if s.pane.wanted is .Some(_) { return }
-    if s.may_edit && s.hear_disk() { return }
+    // A page that shows nothing of other files stays as it is while only those change.
+    let calm = only is .Some(_) && s.pane.reader.message.is_empty() && s.pane.reader.page.path == s.path() && s.pane.reader.page.stands_alone()
+    if s.may_edit && s.hear_disk(calm) { return }
+    if calm && only is .Some(paths) && !paths.contains(s.path()) { return }
     let spot = s.pane.reader.spot()
     let folded = s.pane.reader.folded.clone()
     let was_shown = s.pane.reader.message.is_empty()

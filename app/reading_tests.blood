@@ -313,32 +313,42 @@ test "in a window as small as a phone's the sidebar lies over the note, and goes
 
 test "a file that was there before and still is changes only what it says, and everything else is listed anew" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
-        // One takes in the paths that changed, the other lists the vault each time.
-        let (short, whole) = (garden(), garden())
-        for s in [0u64, 1] { if s == 0 { short.open("b.md", "", false) } else { whole.open("b.md", "", false) } }
-        send(mut short, .Top)
-        send(mut whole, .Top)
-        for step in 0u64..8 {
-            let changed: Vec<str> = match step {
-                0 => { put("/g/b.md", "# Other\n\n[[a]] and [[new]]\n"); ["b.md"] }
-                1 => { put("/g/new.md", "n"); ["new.md"] }
-                2 => { put("/g/new.md", "more"); ["new.md", "b.md"] }
-                3 => { put("/g/deep/one.md", "in a folder"); ["deep", "deep/one.md"] }
-                4 => { put("/g/deep/two.png", "no picture"); ["deep/two.png"] }
-                5 => { let _ = try { std.sys.Fs.remove("/g/new.md")? } catch { std.sys.IoError { .. } => () }; ["new.md", "b.md"] }
-                6 => { put("/g/b.md", "the end"); put("/g/last.md", "x"); [""] }
-                _ => { put("/g/b.md", "again"); ["b.md", "b.md"] }
-            }
-            short.heard(changed)
-            whole.heard(changed)
-            short.take_in(changed)
-            whole.refresh(vault.list_all("/g"))
-            short.prepare()
-            whole.prepare()
-            assert short.tree.entries == whole.tree.entries
-            assert short.lib.index.paths == whole.lib.index.paths && short.lib.notes == whole.lib.notes
-            assert short.pane.reader.page.note == whole.pane.reader.page.note && short.pane.reader.message == whole.pane.reader.message
-        }
-        assert vault.is_still_there("/g", "deep/one.md") && !vault.is_still_there("/g", "deep") && !vault.is_still_there("/g", "new.md") && !vault.is_still_there("/g", "no/where.md")
+        // One takes in the paths that changed, the other lists the vault each time. First only reading, then writing.
+        for writes in [false, true] { check_taking_in(writes) }
     }
+}
+
+priv fn check_taking_in(writes: bool) needs { std.sys.Fs, vault.Files, Ruler } {
+    let (short, whole) = (garden(), garden())
+    short.may_edit = writes
+    whole.may_edit = writes
+    short.open("b.md", "", false)
+    whole.open("b.md", "", false)
+    send(mut short, .Top)
+    send(mut whole, .Top)
+    for step in 0u64..11 {
+        let changed: Vec<str> = match step {
+            8 => { put("/g/b.md", "![[a]] shows\n\n![[a]]\n"); ["b.md"] }
+            9 => { put("/g/a.md", "another A"); ["a.md"] }
+            10 => { put("/g/b.md", "[[a]] and [[gone]]"); ["b.md"] }
+            0 => { put("/g/b.md", "# Other\n\n[[a]] and [[new]]\n"); ["b.md"] }
+            1 => { put("/g/new.md", "n"); ["new.md"] }
+            2 => { put("/g/new.md", "more"); ["new.md", "b.md"] }
+            3 => { put("/g/deep/one.md", "in a folder"); ["deep", "deep/one.md"] }
+            4 => { put("/g/deep/two.png", "no picture"); ["deep/two.png"] }
+            5 => { let _ = try { std.sys.Fs.remove("/g/new.md")? } catch { std.sys.IoError { .. } => () }; ["new.md", "b.md"] }
+            6 => { put("/g/b.md", "the end"); put("/g/last.md", "x"); [""] }
+            _ => { put("/g/b.md", "again"); ["b.md", "b.md"] }
+        }
+        short.heard(changed)
+        whole.heard(changed)
+        short.take_in(changed)
+        whole.refresh(vault.list_all("/g"))
+        short.prepare()
+        whole.prepare()
+        assert short.tree.entries == whole.tree.entries
+        assert short.lib.index.paths == whole.lib.index.paths && short.lib.notes == whole.lib.notes
+        assert short.pane.reader.page.note == whole.pane.reader.page.note && short.pane.reader.message == whole.pane.reader.message
+    }
+    assert vault.is_still_there("/g", "deep/one.md") && !vault.is_still_there("/g", "deep") && !vault.is_still_there("/g", "new.md") && !vault.is_still_there("/g", "no/where.md")
 }
