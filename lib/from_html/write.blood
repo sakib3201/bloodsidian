@@ -1,0 +1,385 @@
+/// Writes parts of a page as Markdown.
+namespace from_html
+
+/// Puts more words after others, with one space at most between them.
+fn add(mut out: str, more: str) {
+    if (out.ends_with(" ") || out.ends_with("\n")) && more.starts_with(" ") { out.push(more.trim_start_view()) } else {
+        // One sign for a new line breaks it, and two or more begin a new paragraph.
+        if more.starts_with("\n") {
+            let again = out.ends_with("\n")
+            out = out.trim_end()
+            if again { out.push("\n") }
+        }
+        out.push(more)
+    }
+}
+
+/// Spaces and line ends in HTML mean one space.
+fn clean(text: str) -> str {
+    let out: str = ""
+    let gap = false
+    let all_w = text.replace("\u{1}", "").replace("\u{200b}", "").replace("\u{ad}", "").replace("\t", " ").replace("\r", " ").replace("\n", " ").split(" ")
+    for i in 0..all_w.len() {
+        let w = all_w[i].clone()
+        if i > 0 { gap = true }
+        if w.is_empty() { continue }
+        if gap { out.push(" ") }
+        gap = false
+        out.push(w)
+    }
+    if gap { out.push(" ") }
+    out
+}
+
+priv fn is_word_byte(c: u8) -> bool { c >= 128 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') }
+
+/// Words in which no sign means something in Markdown.
+fn escape(t: str, at: Place) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    let money = t.contains("$") && t.count("$") > 1
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if is_word_byte(c) || c == ' ' { continue }
+        let before = if i == 0 { ' ' } else { t.byte(i - 1) }
+        let next = if i + 1 < t.len() { t.byte(i + 1) } else { ' ' }
+        let means = match c {
+            '*' | '`' | '[' | '\\' => true
+            '_' => !(is_word_byte(before) && is_word_byte(next))
+            '<' => is_word_byte(next) || next == '/' || next == '!'
+            '=' | '~' | '%' => next == c
+            '#' => before == ' ' && is_word_byte(next)
+            '$' => money
+            '|' => at.table
+            _ => false
+        }
+        if !means { continue }
+        out.push(t[from..i])
+        out.push("\\")
+        from = i
+    }
+    out.push(t[from..])
+    out
+}
+
+/// Signs at the start of a line that would make it something else.
+fn guard_lines(t: str) -> str {
+    let out: Vec<str> = []
+    for l in t.lines() {
+        let n = std.text.skip_bytes(l, 0, |c| -> bool { c >= '0' && c <= '9' })
+        if l.starts_with("- ") || l.starts_with("+ ") || l.starts_with(">") || l.starts_with("# ") || l.starts_with("## ") || l.starts_with("---") || l == "-" { out.push("\\$l") } else if n > 0 && n < 10 && (l[n..].starts_with(". ") || l[n..].starts_with(") ")) { out.push("${l[0..n]}\\${l[n..]}") } else { out.push(l.clone()) }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Signs around words. Spaces at the ends stay outside, or the signs mean nothing.
+fn wrap(sign: str, inner: str) -> str {
+    let core = inner.trim()
+    if core.is_empty() || core.starts_with(sign) || core.ends_with(sign) { return inner.clone() }
+    "${if inner.starts_with(" ") || inner.starts_with("\n") { " " } else { "" }}$sign$core$sign${if inner.ends_with(" ") || inner.ends_with("\n") { " " } else { "" }}"
+}
+
+fn code_span(text: str, at: Place) -> str {
+    let t = clean(text).trim()
+    if t.is_empty() { return "" }
+    if at.table { t = t.replace("|", "\\|") }
+    if !t.contains("`") { return "`$t`" }
+    let sign = if t.contains("``") { "```" } else { "``" }
+    "$sign $t $sign"
+}
+
+priv fn small(text: str, up: bool) -> str {
+    let t = text.trim()
+    let (from, to) = if up { ("0123456789+-n", "⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁺ ⁻ ⁿ") } else { ("0123456789+-", "₀ ₁ ₂ ₃ ₄ ₅ ₆ ₇ ₈ ₉ ₊ ₋") }
+    let signs = to.split(" ")
+    let out: str = ""
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let at = if c < 128 { from.find("${std.text.from_scalar(c.to_u32())}") ?? return text.clone() } else { return text.clone() }
+        out.push(signs[at])
+    }
+    out
+}
+
+/// Whether it is part of a list. Elsewhere a box to tick belongs to the page and not to its words.
+priv fn Doc.in_item(d: Doc, id: u64) -> bool {
+    let at = d.parent[id]
+    for _ in 0..4 { if d.tag(at) == "li" { return true }; at = d.parent[at] }
+    false
+}
+
+priv fn Doc.number(d: Doc, id: u64, name: str, other: u64) -> u64 { std.text.parse_u64(d.attr(id, name)) ?? other }
+
+/// The best address of a picture, and its words.
+priv fn Doc.picture(d: Doc, id: u64) -> Option<Picture> {
+    // Pictures of one dot only count readers.
+    if d.number(id, "width", 999) < 3 || d.number(id, "height", 999) < 3 { return .None }
+    let alt = clean(d.attr(id, "alt")).trim().replace("[", "(").replace("]", ")").replace("|", "-")
+    for name in ["src", "data-src", "data-original", "data-lazy-src", "data-srcset", "srcset"] {
+        let given = d.attr(id, name).trim()
+        if given.is_empty() { continue }
+        if given.starts_with("data:image/") {
+            // A page often puts an empty picture there until the real one comes.
+            if given.len() > 400 { return .Some(Picture { url: given, alt }) }
+            continue
+        }
+        if given.starts_with("file:") { return .Some(Picture { url: given, alt }) }
+        let first = if name.ends_with("srcset") { (given.split(",")[0].trim().split(" "))[0].clone() } else { given }
+        if d.address(first) is .Some(url) { return .Some(Picture { url, alt }) }
+    }
+    .None
+}
+
+fn put_picture(mut pics: Vec<Picture>, p: Picture) -> str {
+    let n = pics.len()
+    for i in 0..pics.len() { if pics[i].url == p.url { n = i; break } }
+    if n == pics.len() { pics.push(p.clone()) }
+    "$MARK$n$MARK"
+}
+
+/// The words of everything in one part.
+priv fn Doc.within(d: Doc, id: u64, mut pics: Vec<Picture>, at: Place) -> str {
+    let out: str = ""
+    for c in d.tree.children(id) {
+        let more = d.inline(c, mut pics, at)
+        let apart = one_of(BLOCKS, d.tag(c))
+        if apart && !out.is_empty() { add(mut out, " ") }
+        add(mut out, more)
+        if apart { add(mut out, " ") }
+    }
+    out
+}
+
+/// The words of one part, on one line but for the breaks it asks for.
+fn Doc.inline(d: Doc, id: u64, mut pics: Vec<Picture>, at: Place) -> str {
+    let node = d.tree.nodes()[id]
+    if node.kind is .Text { return escape(clean(node.text), at) }
+    if d.skips(id) { return "" }
+    if d.tex(id) is .Some((t, _)) { return if t.is_empty() { "" } else { "$$${t.replace("\n", " ")}$$" } }
+    match node.tag {
+        "br" => if at.flat || at.table { " " } else { "\n" }
+        "strong" | "b" => wrap("**", d.within(id, mut pics, at))
+        "em" | "i" => wrap("*", d.within(id, mut pics, at))
+        "del" | "s" | "strike" => wrap("~~", d.within(id, mut pics, at))
+        "mark" => wrap("==", d.within(id, mut pics, at))
+        "code" | "kbd" | "samp" | "tt" => code_span(d.tree.text_content(id), at)
+        "sup" => small(d.within(id, mut pics, at), true)
+        "sub" => small(d.within(id, mut pics, at), false)
+        "q" => "“${d.within(id, mut pics, at)}”"
+        "input" => if !d.in_item(id) { "" } else if d.tree.has_attr(id, "checked") { "[x] " } else { "[ ] " }
+        "en-todo" => if d.attr(id, "checked") == "true" { "- [x] " } else { "- [ ] " }
+        "en-media" => if d.attr(id, "type").starts_with("image/") { put_picture(mut pics, Picture { url: "hash:${d.attr(id, "hash")}", alt: "" }) } else { put_picture(mut pics, Picture { url: "hash:${d.attr(id, "hash")}", alt: "file" }) }
+        "img" => match d.picture(id) { .Some(p) => put_picture(mut pics, p), .None => "" }
+        "iframe" | "video" | "audio" => {
+            let src = d.attr(id, "src").clone()
+            if src.is_empty() { for c in d.tree.children(id) { if d.tag(c) == "source" { src = d.attr(c, "src").clone(); break } } }
+            match d.address(src) { .Some(url) => "[${if node.tag == "audio" { "Audio" } else { "Video" }}]($url)", .None => "" }
+        }
+        "a" => {
+            let words = d.within(id, mut pics, Place { flat: true, ..at })
+            let core = words.trim()
+            if core.is_empty() || core.contains(MARK) { return words }
+            if d.attr(id, "href").starts_with("#") && one_of(["#", "¶", "§", "\\#", "🔗"], core) { return "" }
+            match d.address(d.attr(id, "href")) {
+                .Some(url) => "${if words.starts_with(" ") { " " } else { "" }}[$core]($url)${if words.ends_with(" ") { " " } else { "" }}"
+                .None => words
+            }
+        }
+        _ => d.within(id, mut pics, at)
+    }
+}
+
+/// One piece of a page that stands on lines of its own.
+struct Piece { text: str, list: bool = false }
+
+fn join_pieces(all: Vec<Piece>, tight: bool) -> str {
+    let out: str = ""
+    for p in all {
+        if p.text.is_empty() { continue }
+        if !out.is_empty() { out.push(if tight && p.list { "\n" } else { "\n\n" }) }
+        out.push(p.text)
+    }
+    out
+}
+
+fn Doc.blocks(d: Doc, id: u64, mut pics: Vec<Picture>) -> str { join_pieces(d.pieces(id, mut pics), false) }
+
+priv fn paragraph(run: str) -> str { let lines = [l.trim() for l in run.trim_view().lines()]; todo_or(std.text.join(lines, "\n")) }
+
+/// A task of Evernote is a task already.
+priv fn todo_or(t: str) -> str { if t.starts_with("- [ ] ") || t.starts_with("- [x] ") { t.clone() } else { guard_lines(t) } }
+
+fn Doc.pieces(d: Doc, id: u64, mut pics: Vec<Picture>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let run: str = ""
+    for c in d.tree.children(id) {
+        if d.skips(c) { continue }
+        let tag = d.tag(c)
+        let apart = d.tex(c) is .Some((_, true)) || (tag != "a" && (one_of(BLOCKS, tag) || d.blocky[c]))
+        if !apart { add(mut run, d.inline(c, mut pics, Place {})); continue }
+        out.push(Piece { text: paragraph(run) })
+        run = ""
+        let more = d.block(c, mut pics)
+        out.append_move(move more)
+    }
+    out.push(Piece { text: paragraph(run) })
+    out
+}
+
+priv fn Doc.block(d: Doc, id: u64, mut pics: Vec<Picture>) -> Vec<Piece> {
+    if d.tex(id) is .Some((t, _)) { return [Piece { text: "$$$$\n$t\n$$$$" }] }
+    let tag = d.tag(id)
+    let text: str = match tag {
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let words = d.inline(id, mut pics, Place { flat: true }).trim()
+            if words.is_empty() { "" } else { "${std.text.repeat("#", (tag.byte(1) - '0').to_u64())} $words" }
+        }
+        "hr" => "---"
+        "ul" | "ol" => return [Piece { text: d.list(id, mut pics), list: true }]
+        "li" => return [Piece { text: item(d.item_text(id, mut pics), "- "), list: true }]
+        "blockquote" => quote(d.blocks(id, mut pics))
+        "pre" => d.code(id)
+        "table" => d.table(id, mut pics)
+        "dt" => wrap("**", d.inline(id, mut pics, Place { flat: true })).trim()
+        "summary" => wrap("**", d.inline(id, mut pics, Place { flat: true })).trim()
+        _ => return d.pieces(id, mut pics)
+    }
+    [Piece { text }]
+}
+
+priv fn quote(text: str) -> str { if text.is_empty() { "" } else { std.text.join([if l.is_empty() { ">" } else { "> $l" } for l in text.lines()], "\n") } }
+
+/// Lines after the first stand below its words.
+priv fn item(text: str, mark: str) -> str {
+    let gap = std.text.repeat(" ", mark.len())
+    let out: str = mark.clone()
+    let all_l = text.lines()
+    for i in 0..all_l.len() {
+        let l = all_l[i].clone()
+        if i > 0 { out.push("\n") }
+        if i > 0 && !l.is_empty() { out.push(gap) }
+        out.push(l)
+    }
+    out.trim_end()
+}
+
+priv fn Doc.item_text(d: Doc, id: u64, mut pics: Vec<Picture>) -> str { join_pieces(d.pieces(id, mut pics), true) }
+
+priv fn Doc.list(d: Doc, id: u64, mut pics: Vec<Picture>) -> str {
+    let out: Vec<str> = []
+    let n = d.number(id, "start", 1)
+    let ordered = d.tag(id) == "ol"
+    for c in d.tree.children(id) {
+        if d.skips(c) { continue }
+        let tag = d.tag(c)
+        // Many programs put a list straight into a list. It belongs to the line above.
+        if tag == "ul" || tag == "ol" {
+            let inner = d.list(c, mut pics)
+            let gap = if ordered { "   " } else { "  " }
+            if !inner.is_empty() { out.push(if out.is_empty() { inner } else { std.text.join(["$gap$l" for l in inner.lines()], "\n") }) }
+            continue
+        }
+        let text = d.item_text(c, mut pics)
+        if text.is_empty() { continue }
+        out.push(item(text, if ordered { "$n. " } else { "- " }))
+        n += 1
+    }
+    std.text.join(out, "\n")
+}
+
+/// The words of a code block as they stand, with the breaks that are signs of their own.
+priv fn Doc.raw(d: Doc, id: u64, mut out: str) {
+    let node = d.tree.nodes()[id]
+    if node.kind is .Text { out.push(node.text.replace("\u{1}", "").replace("\r\n", "\n")); return }
+    if d.skips(id) { return }
+    if node.tag == "br" { out.push("\n") }
+    for c in d.tree.children(id) { d.raw(c, mut out) }
+    // Each line in a part of its own.
+    if (node.tag == "div" || node.tag == "p" || node.tag == "li" || node.tag == "tr") && !out.ends_with("\n") { out.push("\n") }
+}
+
+priv fn Doc.code(d: Doc, id: u64) -> str {
+    let text: str = ""
+    d.raw(id, mut text)
+    while text.ends_with("\n") || text.ends_with(" ") { text = text[0..text.len() - 1].clone() }
+    while text.starts_with("\n") { text = text[1..].clone() }
+    if text.trim_view().is_empty() { return "" }
+    let fence = "```"
+    while text.contains(fence) { fence.push("`") }
+    "$fence${d.code_lang(id)}\n$text\n$fence"
+}
+
+/// The language that the code, what is in it or what is around it names.
+priv fn Doc.code_lang(d: Doc, id: u64) -> str {
+    let places: Vec<u64> = [id]
+    for c in d.tree.children(id) { places.push(c) }
+    places.push(d.parent[id])
+    places.push(d.parent[d.parent[id]])
+    for p in places {
+        for name in ["data-lang", "data-language"] { if is_lang(d.attr(p, name)) { return std.text.lower(d.attr(p, name)) } }
+        let class = d.attr(p, "class")
+        for w in class.split(" ") {
+            for start in ["language-", "lang-", "highlight-source-", "highlight-text-", "sourceCode-"] {
+                let rest = w.strip_prefix(start) ?? continue
+                if is_lang(rest) { return std.text.lower(rest) }
+            }
+        }
+    }
+    ""
+}
+
+fn is_lang(t: str) -> bool { !t.is_empty() && t.len() < 20 && t != "none" && t != "plaintext" && t != "plain" && t != "text" && std.text.skip_bytes(t, 0, |c| -> bool { is_word_byte(c) || c == '+' || c == '#' || c == '-' }) == t.len() }
+
+priv fn Doc.rows(d: Doc, id: u64, mut out: Vec<u64>) {
+    for c in d.tree.children(id) {
+        if d.skips(c) || d.tag(c) == "table" { continue }
+        if d.tag(c) == "tr" { out.push(c) } else { d.rows(c, mut out) }
+    }
+}
+
+priv fn Doc.holds_tag(d: Doc, id: u64, tags: [str]) -> bool {
+    for c in d.tree.children(id) { if one_of(tags, d.tag(c)) || d.holds_tag(c, tags) { return true } }
+    false
+}
+
+priv fn Doc.table(d: Doc, id: u64, mut pics: Vec<Picture>) -> str {
+    let rows: Vec<u64> = []
+    d.rows(id, mut rows)
+    let cells: Vec<Vec<str>> = []
+    let wide: u64 = 0
+    // A table that only puts things beside each other, or one inside another, is read part by part.
+    let lays = d.attr(id, "role") == "presentation" || d.holds_tag(id, ["table", "pre", "h1", "h2", "h3"])
+    // How many more rows a cell of each column reaches down.
+    let down: Vec<u64> = []
+    for r in rows {
+        if lays { break }
+        let line: Vec<str> = []
+        let cols = [c for c in d.tree.children(r) if d.tag(c) == "td" || d.tag(c) == "th"]
+        for c in cols {
+            while line.len() < down.len() && down[line.len()] > 0 { down[line.len()] -= 1; line.push("") }
+            let text = d.inline(c, mut pics, Place { table: true, flat: true }).trim()
+            let (span, deep) = (std.num.min<u64>(d.number(c, "colspan", 1), 50), d.number(c, "rowspan", 1))
+            for k in 0..std.num.max<u64>(span, 1) {
+                while down.len() <= line.len() { down.push(0) }
+                down[line.len()] = if deep > 1 { deep - 1 } else { 0 }
+                line.push(if k == 0 { text.clone() } else { "" })
+            }
+        }
+        while line.len() < down.len() && down[line.len()] > 0 { down[line.len()] -= 1; line.push("") }
+        wide = std.num.max<u64>(wide, line.len())
+        if !line.is_empty() { cells.push(line) }
+    }
+    if lays || wide < 2 {
+        let parts: Vec<str> = []
+        for r in rows { for c in d.tree.children(r) { let t = d.blocks(c, mut pics); if !t.is_empty() { parts.push(t) } } }
+        return std.text.join(parts, "\n\n")
+    }
+    let out: Vec<str> = []
+    let all_line = cells
+    for i in 0..all_line.len() {
+        let line = all_line[i].clone()
+        out.push("| ${std.text.join(line, " | ")} |${std.text.repeat("  |", wide - line.len())}")
+        if i == 0 { out.push("|${std.text.repeat(" --- |", wide)}") }
+    }
+    std.text.join(out, "\n")
+}

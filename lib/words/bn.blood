@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 604] = [
+const BN: [(str, str); 621] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -606,4 +606,21 @@ const BN: [(str, str); 604] = [
     ("Markdown signs where you write", "যেখানে লিখছেন সেখানে Markdown চিহ্ন"),
     ("all of the paragraph", "পুরো অনুচ্ছেদের"),
     ("only those you touch", "শুধু যেগুলো ছুঁয়েছেন"),
+    ("Save a web page as a note", "একটি ওয়েব পাতা নোট হিসেবে রাখুন"),
+    ("Enter gets the page and its pictures. Only its text is kept, in the folder Clippings.", "Enter পাতা ও তার ছবি আনে। শুধু লেখাটুকু Clippings ফোল্ডারে রাখা হয়।"),
+    ("Getting the page…", "পাতা আনা হচ্ছে…"),
+    ("Another page is still on its way.", "আরেকটি পাতা এখনো আসছে।"),
+    ("Type the address of a page, such as https://example.org/page.", "একটি পাতার ঠিকানা লিখুন, যেমন https://example.org/page।"),
+    ("Cannot save this page", "এই পাতা রাখা যাচ্ছে না"),
+    ("The page is now a note in {}.", "পাতাটি এখন {}-এ একটি নোট।"),
+    ("Only addresses that start with https:// or http:// can be saved.", "শুধু https:// বা http:// দিয়ে শুরু ঠিকানা রাখা যায়।"),
+    ("Saving web pages needs the program curl, which could not be started.", "ওয়েব পাতা রাখতে curl প্রোগ্রাম লাগে, যা চালু করা যায়নি।"),
+    ("The page did not arrive in time.", "পাতাটি সময়মতো আসেনি।"),
+    ("This is too large to save.", "এটি রাখার জন্য খুব বড়।"),
+    ("This address was not found.", "এই ঠিকানা পাওয়া যায়নি।"),
+    ("The page could not be reached.", "পাতাটিতে পৌঁছানো যায়নি।"),
+    ("The letters of this page cannot be read.", "এই পাতার অক্ষর পড়া যাচ্ছে না।"),
+    ("This address leads to a file and not to a page.", "এই ঠিকানা কোনো পাতায় নয়, একটি ফাইলে যায়।"),
+    ("No text was found on this page. It may need a browser to show it.", "এই পাতায় কোনো লেখা পাওয়া যায়নি। হয়তো এটি দেখাতে ব্রাউজার লাগে।"),
+    ("Address", "ঠিকানা"),
 ]

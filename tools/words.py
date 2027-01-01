@@ -28,8 +28,13 @@ for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} match
              "{} change", "{} changes", "Sort by this column, A to Z", "Sort by this column, Z to A", "Add a column on the right", "Add a column on the left", "Move the column to the right",
              "Move the column to the left", "Add a row below", "Add a row above", "Move the row up", "Move the row down", "Take out this column", "Take out this row",
              "Folder", "Book", "Star", "Heart", "House", "Work", "Calendar page", "Music", "Camera", "Code", "Flag", "Person", "Leaf", "Light bulb", "Pencil", "Tick",
-             "Type a name.", "This name cannot be used."]:
+             "Type a name.", "This name cannot be used.",
+             "Another page is still on its way.", "Type the address of a page, such as https://example.org/page."]:
     used.setdefault(text, "by value")
+# What can go wrong with a page is found away from the window, and translated where it is said.
+for why in re.findall(r'\.Err\((?:if .*?)?"[^\n]*', open("app/clipper.blood", encoding="utf-8").read() + open("app/browser.blood", encoding="utf-8").read().split("pub service Web {")[1]):
+    for text in re.findall(r'"([A-Z][^"$]{12,})"', why):
+        used.setdefault(text, "app/clipper.blood")
 if "--list" in sys.argv:
     print("\n".join(used))
     sys.exit(0)

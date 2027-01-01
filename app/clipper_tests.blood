@@ -1,0 +1,54 @@
+namespace bloodsidian
+
+priv layer Web.Made: Web {
+    fn get(url: str, most: u64, seconds: u64) -> Result<Got, str> {
+        let png: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        if url == "https://a.org/beans" { return .Ok(Got { bytes: std.bytes.of_str("<html><head><title>Beans: \"a\" guide/1</title></head><body><article><p>Beans grow well in May, when the nights are warm.</p><p><img src=/b%20c.png><img src=http://192.168.1.1/x.png><img src=gone.png><img src=d?x=1></p></article></body></html>"), address: url.clone(), kind: "text/html; charset=UTF-8" }) }
+        if url == "https://a.org/b%20c.png" { return .Ok(Got { bytes: png, address: url.clone(), kind: "image/png" }) }
+        if url == "https://a.org/d?x=1" { return .Ok(Got { bytes: [255, 216, 255, 219, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], address: url.clone(), kind: "image/jpeg" }) }
+        if url == "https://a.org/file.zip" { return .Ok(Got { bytes: png, address: url.clone(), kind: "application/zip" }) }
+        assert !url.contains("192.168")
+        .Err("The server answered with 404.")
+    }
+    fn letters(bytes: Vec<u8>, from: str) -> Result<str, str> { .Err("no") }
+}
+
+priv fn fetched(url: str) -> Result<Kept, str> {
+    let asks: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    let got = provide { Web.Made } { fetch_page(url, asks) }
+    asks.release()
+    got
+}
+
+test "a web page becomes a note with its pictures, and a second one gets its own name" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/p", "/b") } {
+            put("/p/n.md", "x")
+            let s = asking()
+            s.ask(.SavePage)
+            s.ask.text = "no address"
+            assert !s.answer() && !s.ask.trouble.is_empty()
+            s.ask.text = "a.org/beans"
+            assert s.answer() && s.errands.page is .Some("https://a.org/beans") && s.errands.waits
+            for _ in 0..2 {
+                s.hear_page(PageSaid { got: fetched("https://a.org/beans") })
+                assert s.run_jobs()
+            }
+            let text = std.sys.Fs.read_text("/p/Clippings/Beans - a guide-1.md")?
+            assert text.starts_with("---\ntitle: \"Beans: \\\"a\\\" guide/1\"\nsource: \"https://a.org/beans\"\ncreated: ")
+            assert text.ends_with("when the nights are warm.\n\n![[Clippings/files/b c.png]]![](http://192.168.1.1/x.png)![](https://a.org/gone.png)![[Clippings/files/d.jpg]]\n")
+            assert std.sys.Fs.read_text("/p/Clippings/Beans - a guide-1 2.md")?.contains("![[Clippings/files/b c 2.png]]")
+            assert s.path() == "Clippings/Beans - a guide-1 2.md" && !s.errands.waits
+            s.hear_page(PageSaid { got: fetched("https://a.org/file.zip") })
+            assert s.jobs.is_empty() && s.notice.contains("leads to a file")
+        }
+    }
+}
+
+test "only addresses of the web are asked for, and names are safe for files" {
+    assert web_address(" example.org/a ") is .Some("https://example.org/a") && web_address("file:///etc/passwd") is .None && web_address("http://x y") is .None && web_address("beans") is .None
+    assert file_name_for("../a/b: [c] #d|e?", 99) == "-a-b - c d-e" && file_name_for("কখগ", 4) == "ক" && file_name_for("...", 9) == ""
+    for h in ["localhost", "127.0.0.1", "192.168.0.1", "10.1.1.1", "172.20.1.1", "printer", "[::1]", "nas.local"] { assert is_home(h) }
+    for h in ["example.org", "172.1.2.3", "8.8.8.8", "localhost.org"] { assert !is_home(h) }
+    assert charset_in("text/html; charset=\"shift_jis\"") == "shift_jis" && charset_in("text/html") == ""
+}

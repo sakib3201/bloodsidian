@@ -1,0 +1,7 @@
+/// Makes Markdown from web pages and from HTML of other apps. It touches no files and no network.
+Package {
+    name: "from_html"
+    version: "0.1.0"
+    deps: [Dep { name: "html" }]
+    caps: []
+}

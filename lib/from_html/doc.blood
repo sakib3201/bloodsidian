@@ -1,0 +1,121 @@
+namespace from_html
+
+/// A picture of the page. In the text stands a mark for it, until `Made.with` puts its file or its address there.
+@derive(Eq, Show)
+pub struct Picture { url: str, alt: str }
+
+@derive(Eq, Show, std.Default)
+pub struct Made { text: str = "", pictures: Vec<Picture> = [] }
+
+/// Stands on both sides of a picture's number. No page can hold it, since `clean` takes it out.
+const MARK: str = "\u{1}"
+
+/// The text with its pictures: a file of the vault where `files` names one, and otherwise the address on the web.
+pub fn Made.with(m: Made, files: [Option<str>]) -> str {
+    let out: str = ""
+    let all_part = m.text.split(MARK)
+    for i in 0..all_part.len() {
+        let part = all_part[i].clone()
+        if i % 2 == 0 { out.push(part); continue }
+        let n = std.text.parse_u64(part) ?? continue
+        if n >= m.pictures.len() { continue }
+        let p = m.pictures[n].clone()
+        if n < files.len && files[n] is .Some(f) { out.push("![[$f]]") } else if p.url.starts_with("http") { out.push("![${p.alt}](${p.url})") } else { out.push(p.alt) }
+    }
+    out
+}
+
+/// A page that was read, and what is counted once for each of its parts.
+struct Doc {
+    tree: html.Tree
+    base: str
+    /// Whether something that starts a line of its own is in it.
+    blocky: Vec<bool>
+    /// How many letters it has, and how many of them are links.
+    size: Vec<u64>
+    linked: Vec<u64>
+    parent: Vec<u64>
+    /// Not part of the article.
+    dropped: Vec<bool>
+}
+
+/// Where words stand: in a table `|` has a meaning, and on a flat line there are no breaks.
+@derive(Copy)
+struct Place { table: bool = false, flat: bool = false }
+
+const BLOCKS: [str; 41] = ["address", "article", "aside", "blockquote", "body", "center", "dd", "details", "dialog", "div", "dl", "dt", "en-note", "fieldset", "figcaption", "figure", "footer", "form",
+    "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "html", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tr", "ul", "th"]
+const NEVER: [str; 19] = ["script", "style", "template", "noscript", "svg", "canvas", "button", "select", "textarea", "head", "title", "meta", "link", "object", "embed", "nav", "dialog", "source", "track"]
+
+fn one_of(words: [str], word: str) -> bool {
+    for w in words { if w == word { return true } }
+    false
+}
+
+fn Doc.new(move tree: html.Tree, base: str) -> Doc {
+    let n = tree.nodes().len
+    let d = Doc { tree, base: base.clone(), blocky: Vec<bool>.filled(n, false), size: Vec<u64>.filled(n, 0), linked: Vec<u64>.filled(n, 0), parent: Vec<u64>.filled(n, 0), dropped: Vec<bool>.filled(n, false) }
+    // A part always comes after the one it is in, so backwards everything below is known.
+    for back in 0..n {
+        let id = n - 1 - back
+        let (blocky, size, linked) = (false, 0u64, 0u64)
+        for c in d.tree.children(id) {
+            d.parent[c] = id
+            if d.blocky[c] || one_of(BLOCKS, d.tree.nodes()[c].tag) { blocky = true }
+            if d.skips(c) { continue }
+            size += d.size[c]
+            linked += d.linked[c]
+        }
+        let node = d.tree.nodes()[id]
+        if node.kind is .Text { size = node.text.trim_view().len() }
+        d.blocky[id] = blocky
+        d.size[id] = size
+        d.linked[id] = if node.tag == "a" { size } else { linked }
+    }
+    d
+}
+
+fn Doc.tag(d: Doc, id: u64) -> view str from { d } { d.tree.nodes()[id].tag }
+
+fn Doc.attr(d: Doc, id: u64, name: str) -> str { if d.tree.attr(id, name) is .Some(v) { v.to_owned() } else { "" } }
+
+/// Whether its class is, or has among others, this word.
+fn Doc.has_class(d: Doc, id: u64, word: str) -> bool {
+    let class = d.attr(id, "class")
+    for w in class.split(" ") { if w == word { return true } }
+    false
+}
+
+/// What is never part of the words: programs, buttons, and what the page hides.
+fn Doc.skips(d: Doc, id: u64) -> bool {
+    if d.dropped[id] { return true }
+    let node = d.tree.nodes()[id]
+    if node.kind is .Text { return false }
+    // The formula itself is in a program for it, and read below.
+    if node.tag == "script" { return !d.attr(id, "type").starts_with("math/tex") }
+    if one_of(NEVER, node.tag) { return true }
+    if node.attrs.is_empty() { return false }
+    if node.tag == "input" { return d.attr(id, "type") != "checkbox" }
+    if d.tree.has_attr(id, "hidden") || (d.attr(id, "aria-hidden") == "true" && node.tag != "img") { return true }
+    let style = d.attr(id, "style").replace(" ", "")
+    // Evernote and others hide the formula's own text, and it is wanted.
+    if style.contains("display:none") && node.tag != "span" { return true }
+    for w in ["mw-editsection", "mw-indicators", "katex-html", "MathJax_Preview", "sr-only", "visually-hidden", "screen-reader-text", "mwe-math-fallback-image-inline", "mwe-math-fallback-image-display", "noprint", "gutter", "lineno", "reference"] {
+        if d.has_class(id, w) { return w != "reference" || node.tag == "sup" }
+    }
+    false
+}
+
+/// An address as it is seen from the page. Nothing when it leads nowhere outside it.
+fn Doc.address(d: Doc, href: str) -> Option<str> {
+    let t = href.trim()
+    if t.is_empty() || t.starts_with("#") { return .None }
+    let low = std.text.lower(t)
+    if low.starts_with("mailto:") || low.starts_with("tel:") { return .Some(t) }
+    let full = if low.starts_with("http://") || low.starts_with("https://") { t } else {
+        let u = std.url.resolve(d.base, t) ?? return .None
+        u.text.clone()
+    }
+    if !full.starts_with("http") { return .None }
+    .Some(full.replace(" ", "%20").replace("(", "%28").replace(")", "%29").replace("<", "%3C").replace(">", "%3E").replace("\n", ""))
+}
