@@ -171,7 +171,9 @@ text("In", years, "years")
 - Click in a note and type: the block with the cursor shows its Markdown while the rest stays formatted. `Ctrl+E` and
   `Escape` start and stop keyboard writing.
 - Undo and redo, bold and italic, list indentation, find and replace, property editing, `[[` note-name completion and
-  pasted pictures (via `wl-paste`).
+  pasted pictures (via `wl-paste`). Headings and named blocks are offered after `[[Note#`, and the vault's tags after `#`.
+- Paste a web address over chosen words to make a link of them; `Ctrl+Shift+V` pastes only the text.
+- `Alt+Up` and `Alt+Down` move a line, a list item with all below it, a block, or a whole section when the cursor is in its heading.
 - Saves by itself after a short pause, with `Ctrl+S` to save now. A dot on the tab means something is not saved yet.
 - If another program changed the same note, the app shows both versions and asks before replacing anything. Every
   replaced version goes to `~/.local/state/bloodsidian/backup/`; a deleted note goes to `.trash/` in the vault.
@@ -264,6 +266,8 @@ text("In", years, "years")
 | `Ctrl+O` | Open a note by part of its name |
 | `Ctrl+Alt+O` | Open another folder of notes |
 | `Alt+Left`, `Alt+Right` | Back and forward |
+| `Alt+Up`, `Alt+Down` | Move the line, list item, block or section while writing |
+| `Ctrl+Shift+V` | Paste without making a link of chosen words |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` | Next tab, previous tab, close tab |
 | `Ctrl+click` | Open a link or note in a new tab |
 | `Ctrl+\` | Show or hide the sidebar, like the button beside the tabs |

@@ -1,0 +1,241 @@
+/// Alt with an arrow: a line, a list item with all below it, a whole section, or a block changes places with its neighbour.
+namespace bloodsidian
+
+/// Two stretches of the text that change places, the upper one first. `blocks` keeps an empty line around both.
+@derive(Copy)
+priv struct Trade { a: (u64, u64), b: (u64, u64), blocks: bool = false, numbers: Option<u64> = .None }
+
+/// Where the last line with words before `at` ends.
+priv fn words_before(src: view str, at: u64, least: u64) -> u64 {
+    let end = at
+    while end > least && (src.byte(end - 1) == '\n' || src.byte(end - 1) == '\r' || src.byte(end - 1) == ' ' || src.byte(end - 1) == '\t') { end -= 1 }
+    note.line_around(src, end).1
+}
+
+/// How far in the sign of a list item stands, when the line starts one.
+priv fn item_column(line: view str) -> Option<u64> {
+    let sign = sign_of(line)
+    if sign.end > sign.quote { .Some(column_of(line, sign.quote)) } else { .None }
+}
+
+priv fn column_of(line: view str, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..to { n += if line.byte(i) == '\t' { 4 } else { 1 } }
+    n
+}
+
+/// Whether nothing stands on the line, except the signs of quotes.
+priv fn says_nothing(line: view str) -> bool {
+    for i in 0..line.len() { if !(line.byte(i) == ' ' || line.byte(i) == '\t' || line.byte(i) == '>') { return false } }
+    true
+}
+
+/// Where the list item that starts at `from` ends, with all below it. `stop` is the end of the list.
+priv fn item_end(src: view str, from: u64, col: u64, stop: u64) -> u64 {
+    let end = note.line_around(src, from).1
+    let at = note.next_line(src, from)
+    let gap = false
+    while at < stop {
+        let (a, b) = note.line_around(src, at)
+        let line = src[a..b]
+        if says_nothing(line) { gap = true } else {
+            let (lead, item) = (column_of(line, sign_of(line).quote), item_column(line) is .Some(_))
+            if lead <= col && (item || gap) { return end }
+            gap = false
+            end = b
+        }
+        let next = note.next_line(src, at)
+        if next == at { break }
+        at = next
+    }
+    end
+}
+
+/// The next line that says something, from the end of one at `end`.
+priv fn next_words(src: view str, end: u64, stop: u64) -> Option<u64> {
+    let at = note.next_line(src, end)
+    while at < stop {
+        let (a, b) = note.line_around(src, at)
+        if !says_nothing(src[a..b]) { return .Some(a) }
+        let next = note.next_line(src, at)
+        if next == at { break }
+        at = next
+    }
+    .None
+}
+
+/// The next heading in `all` that ends the section of heading `i`, or the number of headings.
+priv fn section_after(all: Vec<(u64, u64)>, i: u64) -> u64 {
+    let j = i + 1
+    while j < all.len() && all[j].1 > all[i].1 { j += 1 }
+    j
+}
+
+priv fn Draft.section_end(d: Draft, all: Vec<(u64, u64)>, i: u64) -> u64 {
+    let j = section_after(all, i)
+    words_before(d.text(), if j < all.len() { all[j].0 } else { d.text().len() }, all[i].0)
+}
+
+/// The section of the heading that the cursor is in, and the one beside it. The outer nothing says that the cursor is in no heading.
+priv fn Draft.trade_sections(d: Draft, up: bool) -> Option<Option<Trade>> {
+    let src = d.text()
+    let all: Vec<(u64, u64)> = []
+    let here: Option<u64> = .None
+    for b in d.note.blocks {
+        let .Heading { level } = b.kind else { continue }
+        if b.group is .Some(_) || b.depth > 0 { continue }
+        let from = note.line_around(src, b.start).0
+        if d.low() >= from && d.high() <= note.line_around(src, std.num.max(b.end, from)).1 { here = .Some(all.len()) }
+        all.push((from, level))
+    }
+    let k = here ?? return .None
+    let level = all[k].1
+    let other: u64 = 0
+    if up {
+        if k == 0 { return .Some(.None) }
+        other = k - 1
+        while other > 0 && all[other].1 > level { other -= 1 }
+    } else { other = section_after(all, k) }
+    if other >= all.len() || all[other].1 != level { return .Some(.None) }
+    let (x, y) = if up { (other, k) } else { (k, other) }
+    .Some(.Some(Trade { a: (all[x].0, d.section_end(all, x)), b: (all[y].0, d.section_end(all, y)), blocks: true }))
+}
+
+/// The list item the cursor is in, or all items that were chosen, and the one beside them.
+priv fn Draft.trade_items(d: Draft, from: u64, stop: u64, up: bool) -> Option<Option<Trade>> {
+    let src = d.text()
+    let start = note.line_around(src, d.low()).0
+    let col = item_column(src[start..note.line_around(src, start).1])
+    // A line that goes on with an item belongs to it.
+    while col is .None && start > from {
+        start = note.line_around(src, start - 1).0
+        col = item_column(src[start..note.line_around(src, start).1])
+    }
+    let c = col ?? return .None
+    let end = item_end(src, start, c, stop)
+    while d.high() > end {
+        let next = next_words(src, end, stop) ?? break
+        if item_column(src[next..note.line_around(src, next).1]) != .Some(c) { return .Some(.None) }
+        end = item_end(src, next, c, stop)
+    }
+    if !up {
+        let next = next_words(src, end, stop) ?? return .Some(.None)
+        if item_column(src[next..note.line_around(src, next).1]) != .Some(c) { return .Some(.None) }
+        return .Some(.Some(Trade { a: (start, end), b: (next, item_end(src, next, c, stop)), numbers: .Some(c) }))
+    }
+    let at = start
+    while at > from {
+        at = note.line_around(src, at - 1).0
+        let found = item_column(src[at..note.line_around(src, at).1]) ?? continue
+        if found > c { continue }
+        if found < c { break }
+        let last = item_end(src, at, c, stop)
+        return .Some(if next_words(src, last, stop) == .Some(start) { .Some(Trade { a: (at, last), b: (start, end), numbers: .Some(c) }) } else { .None })
+    }
+    .Some(.None)
+}
+
+/// The chosen lines and the line beside them, when both may stand in the other's place.
+priv fn Draft.trade_lines(d: Draft, from: u64, stop: u64, up: bool) -> Option<Trade> {
+    let src = d.text()
+    let mine = (note.line_around(src, d.low()).0, note.line_around(src, d.high()).1)
+    if up {
+        if mine.0 <= from { return .None }
+        return .Some(Trade { a: note.line_around(src, mine.0 - 1), b: mine })
+    }
+    let next = note.next_line(src, mine.1)
+    if next >= stop || next == mine.1 { return .None }
+    .Some(Trade { a: mine, b: note.line_around(src, next) })
+}
+
+priv fn Draft.trade(d: Draft, up: bool) -> Option<Trade> {
+    if d.trade_sections(up) is .Some(t) { return t }
+    let src = d.text()
+    let p = match d.note.piece_at(d.low()) { .Ok(p) => p, .Err(_) => return .None }
+    let q = match d.note.piece_at(d.high()) { .Ok(q) => q, .Err(_) => return .None }
+    if p == q {
+        let piece = d.note.pieces[p]
+        let to = if p + 1 < d.note.pieces.len() { d.note.pieces[p + 1].block } else { d.note.blocks.len() }
+        let (listed, head) = (false, false)
+        for i in piece.block..to {
+            if !(d.note.blocks[i].marker is .None) { listed = true }
+            if d.note.blocks[i].kind is .Title { head = true }
+        }
+        if listed && d.trade_items(piece.start, piece.end, up) is .Some(t) { return t }
+        let kind = d.kind_of(p, false)
+        let (from, stop) = (piece.start, piece.end)
+        if kind is .Some(.Table { .. }) {
+            // A table's head and the line under it stay where they are.
+            from = note.next_line(src, note.next_line(src, from))
+            if d.low() >= from { return d.trade_lines(from, stop, up) }
+        } else if kind is .Some(.Code) {
+            let first = src[from..note.line_around(src, from).1].trim_view()
+            if first.starts_with("```") || first.starts_with("~~~") || first.starts_with("$$$$") {
+                from = note.next_line(src, from)
+                stop = std.num.max(note.line_around(src, stop).0, from)
+            }
+            if d.low() >= from && d.high() < stop { return d.trade_lines(from, stop, up) }
+        } else {
+            if head { from = note.next_line(src, from) }
+            if d.low() >= from && d.trade_lines(from, stop, up) is .Some(t) { return .Some(t) }
+            if head && d.low() >= from { return .None }
+        }
+    }
+    // The whole block goes past its neighbour.
+    if up { if p == 0 { return .None } } else if q + 1 >= d.note.pieces.len() { return .None }
+    let mine = (d.note.pieces[p].start, d.note.pieces[q].end)
+    if up { .Some(Trade { a: (d.note.pieces[p - 1].start, d.note.pieces[p - 1].end), b: mine, blocks: true }) } else { .Some(Trade { a: mine, b: (d.note.pieces[q + 1].start, d.note.pieces[q + 1].end), blocks: true }) }
+}
+
+/// The numbers of the items in `text` whose signs stand `col` far in, and where they are.
+priv fn numbers_in(text: view str, col: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let (a, b) = note.line_around(text, at)
+        let line = text[a..b]
+        if item_column(line) == .Some(col) {
+            let from = sign_of(line).quote
+            let to = from
+            while to < line.len() && std.text.is_ascii_digit(line.byte(to)) { to += 1 }
+            if to > from { out.push((a + from, a + to)) }
+        }
+        let next = note.next_line(text, at)
+        if next == at { break }
+        at = next
+    }
+    out
+}
+
+/// Moves what the cursor is in, or what is chosen, up or down. The cursor goes along. Nothing happens where there is no place for it.
+pub fn Draft.move_lines(mut d: Draft, up: bool) {
+    let t = d.trade(up) ?? return
+    let src = d.doc.to_str()
+    let (gap, before, after) = (src[t.a.1..t.b.0].clone(), "", "")
+    if t.blocks {
+        // Blocks that stood next to each other without an empty line could become one.
+        let end = d.line_break()
+        if gap.count("\n") < 2 { gap = "$end$end" }
+        if t.a.0 > d.note.front && !note.is_blank_line(src, t.a.0 - 1) { before = end.clone() }
+        if t.b.1 < src.len() && !note.is_blank_line(src, note.next_line(src, t.b.1)) { after = end }
+    }
+    let text = "$before${src[t.b.0..t.b.1]}$gap${src[t.a.0..t.a.1]}$after"
+    let (low, to) = if up { (t.b.0, t.a.0 + before.len()) } else { (t.a.0, t.a.0 + before.len() + (t.b.1 - t.b.0) + gap.len()) }
+    let (anchor, caret) = (d.sel.anchor - low + to, d.sel.caret - low + to)
+    if t.numbers is .Some(col) {
+        // The items change places, and the numbers stay in order.
+        let old = src[t.a.0..t.b.1].clone()
+        let was = [old[a..b].clone() for (a, b) in numbers_in(old, col)]
+        let now = numbers_in(text, col)
+        if was.len() == now.len() {
+            for k in 0..now.len() {
+                let i = now.len() - 1 - k
+                let (a, b) = now[i]
+                text = "${text[0..a]}${was[i]}${text[b..]}"
+                anchor = place_after(anchor, t.a.0 + a, t.a.0 + b, was[i].len())
+                caret = place_after(caret, t.a.0 + a, t.a.0 + b, was[i].len())
+            }
+        }
+    }
+    d.put_over(t.a.0, t.b.1, text, ui.doc.Selection { anchor, caret })
+}

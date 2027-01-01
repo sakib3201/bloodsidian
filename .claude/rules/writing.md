@@ -34,6 +34,8 @@ paths:
   changed the note in between.
 - **Web pages:** `lib/web_page` turns a note into one HTML file, `app/export.blood` adds its pictures, and `save.Notes.web_page` writes it as a new file. Text of a note
   goes through `escape`, and only `http`, `https` and `mailto` become links. Two `$` signs in a Blood text are one: write four for a formula's sign.
+- **What is offered while writing:** `Names.kind` says what the list under the cursor holds. Notes and the `/` list are in `app/editor/names.blood`, headings, blocks and
+  tags in `hints.blood`. `--show names|headings|hashtags` with `--at WORDS` draws them. `app/editor/move.blood` finds what `Alt` with an arrow moves.
 - **The `/` list and Tab in tables:** `State.pieces` in `app/editor/names.blood`, `Draft.step_cell` in `draft.blood`.
 - **Obsidian's settings:** `lib/vault/settings.blood` reads `.obsidian/`, and nothing writes there. `lib/note/template.blood` knows the
   date signs. `State.open_diary` makes daily and weekly notes.

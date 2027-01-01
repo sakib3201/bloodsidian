@@ -1,0 +1,176 @@
+/// What else is offered while writing: the headings and named blocks of a note after `[[Note#`, and the tags of the vault after `#`.
+namespace bloodsidian
+
+/// How many tags are offered at most.
+const TAGS_SHOWN: u64 = 30
+
+/// The part of a note being typed at the cursor: where it starts, just after the `#` of `[[Note#`, and the note's name, which is empty for this note.
+pub fn Draft.part_start(d: Draft) -> Option<(u64, str)> {
+    if d.has_selection() || d.in_code() { return .None }
+    let src = d.text()
+    let at = d.sel.caret
+    let (line, _) = note.line_around(src, at)
+    let i = at
+    let sign: Option<u64> = .None
+    while i > line + 1 && at - i <= 2 * NAME_MAX {
+        let c = src.byte(i - 1)
+        if c == ']' || c == '|' { return .None }
+        if c == '#' { sign = .Some(i) }
+        if c == '[' {
+            if src.byte(i - 2) != '[' { return .None }
+            let from = sign ?? return .None
+            return .Some((from, src[i..from - 1].trim()))
+        }
+        i -= 1
+    }
+    .None
+}
+
+/// Where the tag being typed at the cursor starts, just after its `#`. At the start of a line a lone `#` may become a heading, so a letter must follow.
+pub fn Draft.tag_start(d: Draft) -> Option<u64> {
+    if d.has_selection() || d.in_code() { return .None }
+    let src = d.text()
+    let at = d.sel.caret
+    let (line, _) = note.line_around(src, at)
+    let i = at
+    while i > line && at - i <= NAME_MAX && note.is_tag_byte(src.byte(i - 1)) { i -= 1 }
+    if i == line || src.byte(i - 1) != '#' { return .None }
+    let sign = i - 1
+    if sign > line && src.byte(sign - 1) != ' ' && src.byte(sign - 1) != '\t' { return .None }
+    if i == at && src[line..sign].trim_view().is_empty() { return .None }
+    // Between two backticks it is code.
+    if src[line..sign].count("`") % 2 == 1 { return .None }
+    .Some(i)
+}
+
+/// A heading as it is written in a link, without the signs that end one.
+priv fn link_words(heading: str) -> str {
+    let out = heading.clone()
+    for sign in ["#", "|", "^", "[", "]", "%%"] { out = out.replace(sign, " ") }
+    std.text.join([w.clone() for w in out.split(" ") if !w.is_empty()], " ")
+}
+
+/// The places in a note that a link can name, in order, each with what it is. A heading that comes twice is named with the one above it, and one that
+/// no link could reach is left out.
+fn parts_to_link(n: note.Note) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let above: Vec<(u64, str)> = []
+    for i in 0..n.blocks.len() {
+        let b = n.blocks.get_view(i) ?? break
+        if !b.id.is_empty() && !b.is_foot() { out.push(("^${b.id}", b.text.plain.clone())) }
+        let .Heading { level } = b.kind else { continue }
+        let name = link_words(b.text.plain)
+        while !above.is_empty() && above[above.len() - 1].0 >= level { above.truncate(above.len() - 1) }
+        let ways: Vec<str> = [name.clone()]
+        if !above.is_empty() { ways.push("${above[above.len() - 1].1}#$name") }
+        for way in ways {
+            if !name.is_empty() && n.find_part(way) is .Some((at, _)) && at == i {
+                out.push((way.clone(), "#".repeat(level)))
+                break
+            }
+        }
+        above.push((level, name))
+    }
+    out
+}
+
+/// Offers the parts of the note `name`. The note is read once for each link.
+fn State.offer_parts(mut s: State, i: u64, from: u64, name: str) needs { vault.Files } {
+    let typed = s.drafts[i].text()[from..s.drafts[i].sel.caret].clone()
+    let here = s.drafts[i].path.clone()
+    let path = if name.is_empty() { here.clone() } else { s.lib.path_for(name, here) ?? "" }
+    if !(s.names.on && s.names.kind is .Part && s.names.of == path && s.names.from == from) {
+        s.names.parts = []
+        if s.draft_at(path) is .Some(d) { s.names.parts = parts_to_link(s.drafts[d].note) }
+        else if path.ends_with(".md") && vault.read_note(s.lib.root, path) is .Ok(text) { s.names.parts = parts_to_link(note.read(text)) }
+        s.names.of = path
+    }
+    s.names.kind = .Part
+    s.names.from = from
+    s.names.list.pick_from(typed, s.names.parts)
+    s.names.on = !s.names.list.hits.is_empty()
+}
+
+/// Offers the tags that hold what was typed, those that start with it first. While notes are still read, the list may be empty and grow.
+fn State.offer_tags(mut s: State, i: u64, from: u64) {
+    let typed = s.drafts[i].text()[from..s.drafts[i].sel.caret].clone()
+    let want = index.fold(typed, .Accents)
+    let end = s.drafts[i].sel.caret
+    while end < s.drafts[i].doc.len() && note.is_tag_byte(s.drafts[i].text().byte(end)) { end += 1 }
+    let whole = index.fold(s.drafts[i].text()[from..end].clone(), .Accents)
+    if !(s.names.on && s.names.kind is .Tag && s.names.from == from) {
+        s.find.check = true
+        s.named = .None
+        s.names.tags = s.books.all_tags()
+    }
+    let first: Vec<(str, str)> = []
+    let more: Vec<(str, str)> = []
+    for t in s.names.tags {
+        let name = index.fold(t.name, .Accents)
+        // The tag that is being typed is in the note as well, and one with a space can only stand in the properties.
+        if name == want || name == whole && t.notes == 1 || !note.is_tag(t.name) { continue }
+        let row = (t.name.clone(), count_of(s.look, t.notes, "note"))
+        if name.starts_with(want) { first.push(row) } else if name.contains(want) { more.push(row) }
+    }
+    for m in move more { first.push(m) }
+    if first.len() > TAGS_SHOWN { first.truncate(TAGS_SHOWN) }
+    s.names.kind = .Tag
+    s.names.from = from
+    s.names.list.pick_from("", first)
+    s.names.list.text = typed
+    s.names.on = true
+}
+
+/// The notes were read, so there may be more tags.
+fn State.more_tags(mut s: State) {
+    if !s.names.on || !(s.names.kind is .Tag) || !s.pane.editing { return }
+    let i = s.open_draft() ?? return
+    if s.drafts[i].tag_start() != .Some(s.names.from) { return }
+    let chosen = s.names.list.hits.get_cloned(s.names.list.chosen)
+    s.names.tags = s.books.all_tags()
+    s.offer_tags(i, s.names.from)
+    if chosen is .Some(name) && s.names.list.hits.find_index({ h => h == name }) is .Some(at) { s.names.list.chosen = at }
+}
+
+/// Puts the chosen heading, block or tag in place of what was typed.
+fn State.put_hint(mut s: State, i: u64, hit: u64) {
+    let name = s.names.list.hits.get_cloned(hit) ?? return
+    let (from, at) = (s.names.from, s.drafts[i].sel.caret)
+    // The offer was made for what stood here then.
+    let start: Option<u64> = if s.names.kind is .Tag { s.drafts[i].tag_start() } else if s.drafts[i].part_start() is .Some((f, _)) { .Some(f) } else { .None }
+    if start != .Some(from) || s.drafts[i].text()[from..at] != s.names.list.text { return }
+    let rest = s.drafts[i].text()[at..]
+    let text = name.clone()
+    let to = from + name.len()
+    if s.names.kind is .Part {
+        if rest.starts_with("]]") { to += 2 } else if !rest.starts_with("|") {
+            text = "$name]]"
+            to += 2
+        }
+    }
+    s.drafts[i].put_over(from, at, text, ui.doc.Selection { anchor: to, caret: to })
+}
+
+/// A `#` typed while names are offered takes the chosen note, so that its headings come next. A name that already leads to a note stays.
+fn State.take_name_for_part(mut s: State, i: u64) {
+    if !s.names.on || !(s.names.kind is .Note) || s.drafts[i].link_start() != .Some(s.names.from) { return }
+    let (from, at) = (s.names.from, s.drafts[i].sel.caret)
+    let typed = s.drafts[i].text()[from..at].clone()
+    if typed.trim_view().is_empty() || typed != s.names.list.text || s.lib.path_for(typed, s.drafts[i].path) is .Some(_) { return }
+    let path = s.names.list.hits.get_cloned(s.names.list.chosen) ?? return
+    let name = s.short_name(i, path)
+    s.drafts[i].put_over(from, at, name, ui.doc.Selection { anchor: from + name.len(), caret: from + name.len() })
+}
+
+/// The chosen words as a link, when `pasted` is one web address and the words can be the text of a link.
+fn Draft.link_over(d: Draft, pasted: str) -> Option<str> {
+    let url = pasted.trim()
+    if !d.has_selection() || d.in_code() || !(index.aim_of(url) is .Web { .. }) { return .None }
+    let all = d.selected()
+    let words = all.trim()
+    if words.is_empty() || words.contains("\n") || words.contains("[") || words.contains("]") || words.contains("`") || index.aim_of(words) is .Web { .. } { return .None }
+    // A bracket in the address would end the link early.
+    let to = if url.contains("(") || url.contains(")") { "<$url>" } else { url }
+    let lead = all.len() - all.trim_start_view().len()
+    .Some("${all[0..lead]}[$words]($to)${all[lead + words.len()..]}")
+}

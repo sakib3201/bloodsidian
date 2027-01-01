@@ -232,7 +232,7 @@ pub fn Draft.word_at(d: Draft, at: u64) -> (u64, u64) {
 }
 
 /// What kind the last or first block of a piece is.
-priv fn Draft.kind_of(d: Draft, piece: u64, last: bool) -> Option<note.Kind> {
+fn Draft.kind_of(d: Draft, piece: u64, last: bool) -> Option<note.Kind> {
     let from = d.note.pieces[piece].block
     let to = if piece + 1 < d.note.pieces.len() { d.note.pieces[piece + 1].block } else { d.note.blocks.len() }
     if from >= to { return .None }
@@ -281,10 +281,10 @@ pub fn Draft.in_code(d: Draft) -> bool {
 }
 
 /// What starts a list item: where its sign is, how long it is with the space after it, and what the next item gets.
-priv struct Sign { quote: u64, end: u64, next: str }
+struct Sign { quote: u64, end: u64, next: str }
 
 /// Reads the quote signs, the list sign and the task box a line starts with.
-priv fn sign_of(line: view str) -> Sign {
+fn sign_of(line: view str) -> Sign {
     let i: u64 = 0
     while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == '\t' || line.byte(i) == '>') { i += 1 }
     let quote = i
@@ -561,7 +561,7 @@ pub fn Draft.set_prop(mut d: Draft, at: u64, name: str, text: str) -> bool {
 }
 
 /// Where `at` is after `from..to` became `n` bytes.
-priv fn place_after(at: u64, from: u64, to: u64, n: u64) -> u64 { if at <= from { at } else if at >= to { at - (to - from) + n } else { from + n } }
+fn place_after(at: u64, from: u64, to: u64, n: u64) -> u64 { if at <= from { at } else if at >= to { at - (to - from) + n } else { from + n } }
 
 /// Replaces `from..to` as a step of its own for undo, and keeps the cursor at its words.
 pub fn Draft.swap(mut d: Draft, from: u64, to: u64, text: str) {
@@ -571,6 +571,16 @@ pub fn Draft.swap(mut d: Draft, from: u64, to: u64, text: str) {
     if d.trail.is_empty() { return }
     let n = text.len()
     d.sel = ui.doc.Selection { anchor: place_after(was.anchor, from, to, n), caret: place_after(was.caret, from, to, n) }
+    d.trail[d.trail.len() - 1].after = d.sel
+    d.doing = .Nothing
+}
+
+/// Replaces `from..to` as a step of its own for undo, and says where the cursor is after it.
+fn Draft.put_over(mut d: Draft, from: u64, to: u64, text: str, after: ui.doc.Selection) {
+    d.begin(.Nothing)
+    d.put(from, to, text)
+    if d.trail.is_empty() { return }
+    d.sel = after
     d.trail[d.trail.len() - 1].after = d.sel
     d.doing = .Nothing
 }

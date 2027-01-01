@@ -16,10 +16,14 @@ pub enum Op {
     Erase { back: bool, word: bool }
     Indent { back: bool }
     Wrap { sign: str }
+    /// Changes places with what stands above or below.
+    Move { up: bool }
     All
     Copy
     Cut
     Paste
+    /// Pastes what is there and makes no link of it.
+    PastePlain
     Undo
     Redo
     Tick { start: u64 }
@@ -57,7 +61,7 @@ pub enum Op {
 /// Whether it changes the text, and needs to know nothing about where letters are on the screen.
 fn Op.is_writing(op: Op) -> bool {
     match op {
-        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .AddProp { .. } | .DropProp { .. } | .Replace { .. } | .Put { .. } | .KeepValues { .. } | .Rewrite { .. } | .AddBlock { .. } | .Return { .. } => true
+        .Type { .. } | .Enter | .Erase { .. } | .Indent { .. } | .Wrap { .. } | .Cut | .Paste | .PastePlain | .Move { .. } | .Undo | .Redo | .Tick { .. } | .SetProp { .. } | .AddProp { .. } | .DropProp { .. } | .Replace { .. } | .Put { .. } | .KeepValues { .. } | .Rewrite { .. } | .AddBlock { .. } | .Return { .. } => true
         _ => false
     }
 }
@@ -112,7 +116,7 @@ fn key_op(s: State, key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
 
 /// The keys that names on offer take for themselves.
 priv fn name_op(s: State, key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
-    if !s.names.on || m.cmd || m.opt || m.shift { return .None }
+    if !s.names.on || s.names.list.hits.is_empty() || m.cmd || m.opt || m.shift { return .None }
     match key {
         .Up => .Some(.StepName { down: false })
         .Down => .Some(.StepName { down: true })
@@ -124,8 +128,8 @@ priv fn name_op(s: State, key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
 
 /// The keys that work in a note. Ctrl arrives as `cmd`.
 fn op_for(key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
-    // Alt belongs to the window: back and forward.
-    if m.opt { return .None }
+    // With Alt, left and right belong to the window: back and forward.
+    if m.opt { return if m.cmd || m.shift { .None } else { match key { .Up => .Some(.Move { up: true }), .Down => .Some(.Move { up: false }), _ => .None } } }
     match key {
         .Left => .Some(.Go { way: .Left, extend: m.shift, word: m.cmd })
         .Right => .Some(.Go { way: .Right, extend: m.shift, word: m.cmd })
@@ -146,7 +150,7 @@ fn op_for(key: ui.KeyIn, m: ui.Mods) -> Option<Op> {
                 "a" => .Some(.All)
                 "c" => .Some(.Copy)
                 "x" => .Some(.Cut)
-                "v" => .Some(.Paste)
+                "v" => .Some(if m.shift { .PastePlain } else { .Paste })
                 "z" => .Some(if m.shift { .Redo } else { .Undo })
                 "y" => .Some(.Redo)
                 "b" => .Some(.Wrap { sign: "**" })
@@ -423,7 +427,11 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         }
         .Release => ()
         .Go { way, extend, word } => s.go(i, way, extend, word)
-        .Type { text } => s.drafts[i].type_text(text)
+        .Type { text } => {
+            if text == "#" { s.take_name_for_part(i) }
+            s.drafts[i].type_text(text)
+        }
+        .Move { up } => s.drafts[i].move_lines(up)
         .Enter => s.drafts[i].enter()
         .Erase { back, word } => s.drafts[i].erase(back, if word { .Word } else { .Letter })
         .Indent { back } => { if !s.drafts[i].step_cell(back) { s.drafts[i].indent(back) } }
@@ -440,10 +448,10 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
                 s.drafts[i].cut()
             }
         }
-        .Paste => {
+        .Paste | .PastePlain => {
             let text = Board.read()
             // Without text there may be a picture, which takes a moment to fetch.
-            if text.is_empty() { s.errands.picture = .Some(ClipAsk { path: s.drafts[i].path.clone(), right: s.right }) } else { s.drafts[i].paste(text) }
+            if text.is_empty() { s.errands.picture = .Some(ClipAsk { path: s.drafts[i].path.clone(), right: s.right }) } else if op is .Paste && s.drafts[i].link_over(text) is .Some(link) { s.drafts[i].paste(link) } else { s.drafts[i].paste(text) }
         }
         .Put { text } => s.drafts[i].paste(text)
         .Replace { edits, rev: of } => { if of == rev { s.drafts[i].change(edits) } }

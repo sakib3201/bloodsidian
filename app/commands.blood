@@ -56,6 +56,10 @@ fn State.commands(s: State) -> Vec<Command> {
     out.push(Command { name: tr(s.look, "Show this note as a board"), keys: "Ctrl+Shift+E", msg: .Kanban { act: .Open } })
     out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
     out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
+    if s.may_edit && s.pane.editing {
+        out.push(Command { name: tr(s.look, "Move this line, item or section up"), keys: "Alt+↑", msg: .Edit { op: .Move { up: true } } })
+        out.push(Command { name: tr(s.look, "Move this line, item or section down"), keys: "Alt+↓", msg: .Edit { op: .Move { up: false } } })
+    }
     if s.may_edit {
         out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
         if s.look.layout.spelling && !s.in_page { out.push(Command { name: tr(s.look, "Other words for a wrong one"), keys: "F7", msg: .Spell { act: .Fix } }) }

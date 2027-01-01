@@ -406,7 +406,7 @@ pub fn tag_places(src: str, front: u64) -> Vec<(u64, u64)> {
     out
 }
 
-priv fn is_tag_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '/' || c >= 128 }
+pub fn is_tag_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '/' || c >= 128 }
 
 /// Whether `#name` is read as one whole tag.
 pub fn is_tag(name: str) -> bool { tag_places("#$name", 0) == [(1, name.len() + 1)] }
