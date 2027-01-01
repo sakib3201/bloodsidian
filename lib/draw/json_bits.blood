@@ -1,0 +1,174 @@
+/// Changes to a JSON file that touch only the bytes they are about, so that what other programs wrote into it stays as it was.
+namespace draw
+
+/// A field of an object: where its name begins, and where its value is.
+priv struct Bit { name: str, start: u64, from: u64, to: u64 }
+
+/// Bytes to replace.
+struct Patch { from: u64, to: u64, text: str }
+
+const DEEPEST: u64 = 200
+
+priv fn blank(src: str, at: u64) -> u64 { std.text.skip_bytes(src, at, |c| -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }) }
+
+/// Where the text that begins at `at` ends, behind its closing sign.
+priv fn past_text(src: str, at: u64) -> Option<u64> {
+    let i = at + 1
+    while i < src.len() {
+        let c = src.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '"' { return .Some(i + 1) }
+        i += 1
+    }
+    .None
+}
+
+priv fn past_value(src: str, at: u64) -> Option<u64> {
+    if at >= src.len() { return .None }
+    let c = src.byte(at)
+    if c == '"' { return past_text(src, at) }
+    if c != '{' && c != '[' {
+        let end = std.text.skip_bytes(src, at, |c| -> bool { c != ',' && c != '}' && c != ']' && c != ' ' && c != '\n' && c != '\t' && c != '\r' })
+        return if end > at { .Some(end) } else { .None }
+    }
+    let (i, deep) = (at, 0u64)
+    while i < src.len() {
+        match src.byte(i) {
+            '"' => { i = past_text(src, i)?; continue }
+            '{' | '[' => { deep += 1; if deep > DEEPEST { return .None } }
+            '}' | ']' => { deep -= 1; if deep == 0 { return .Some(i + 1) } }
+            _ => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The fields of the object at `at`.
+priv fn bits_of(src: str, at: u64) -> Option<Vec<Bit>> {
+    let out: Vec<Bit> = []
+    if at >= src.len() || src.byte(at) != '{' { return .None }
+    let i = blank(src, at + 1)
+    while i < src.len() && src.byte(i) == '"' {
+        let end = past_text(src, i)?
+        let colon = blank(src, end)
+        if colon >= src.len() || src.byte(colon) != ':' { return .None }
+        let from = blank(src, colon + 1)
+        let to = past_value(src, from)?
+        out.push(Bit { name: src[i + 1..end - 1].clone(), start: i, from, to })
+        i = blank(src, to)
+        if i < src.len() && src.byte(i) == ',' { i = blank(src, i + 1) }
+    }
+    if i < src.len() && src.byte(i) == '}' { .Some(out) } else { .None }
+}
+
+/// Where each thing of the list at `at` is.
+priv fn items_of(src: str, at: u64) -> Option<Vec<(u64, u64)>> {
+    let out: Vec<(u64, u64)> = []
+    if at >= src.len() || src.byte(at) != '[' { return .None }
+    let i = blank(src, at + 1)
+    while i < src.len() && src.byte(i) != ']' {
+        let to = past_value(src, i)?
+        out.push((i, to))
+        i = blank(src, to)
+        if i < src.len() && src.byte(i) == ',' { i = blank(src, i + 1) }
+    }
+    if i < src.len() { .Some(out) } else { .None }
+}
+
+priv fn bit_named(all: Vec<Bit>, name: str) -> Option<u64> { all.find_index() { b => b.name == name } }
+
+/// A list of the file, such as `nodes`, with the number that each thing in it goes by.
+struct JsonList { src: str, top: Vec<Bit>, field: Option<u64>, items: Vec<(u64, u64)>, ids: Vec<str> }
+
+fn JsonList.read(src: str, name: str) -> Option<JsonList> {
+    let top = bits_of(src, blank(src, 0))?
+    let field = bit_named(top, name)
+    let items: Vec<(u64, u64)> = if field is .Some(f) { items_of(src, top[f].from)? } else { [] }
+    let ids: Vec<str> = []
+    for (from, _) in items {
+        let bits = bits_of(src, from) ?? []
+        ids.push(if bit_named(bits, "id") is .Some(i) { src[bits[i].from..bits[i].to].clone().replace("\"", "") } else { "" })
+    }
+    .Some(JsonList { src: src.clone(), top, field, items, ids })
+}
+
+/// Gives the thing called `id` other values. An empty value takes the field away.
+fn JsonList.set(l: JsonList, id: str, values: Vec<(str, str)>, mut out: Vec<Patch>) {
+    let n = l.ids.find_index() { x => x == id } ?? return
+    let bits = bits_of(l.src, l.items[n].0) ?? return
+    let more = ""
+    for (name, value) in values {
+        if bit_named(bits, name) is .Some(i) {
+            if !value.is_empty() { out.push(Patch { from: bits[i].from, to: bits[i].to, text: value.clone() }); continue }
+            // The comma goes with it.
+            let (from, to) = if i + 1 < bits.len() { (bits[i].start, bits[i + 1].start) } else if i > 0 { (bits[i - 1].to, bits[i].to) } else { (bits[i].start, bits[i].to) }
+            out.push(Patch { from, to, text: "" })
+        } else if !value.is_empty() { more.push("${if bits.is_empty() && more.is_empty() { "" } else { "," }}\"$name\":$value") }
+    }
+    if more.is_empty() { return }
+    let end = if bits.is_empty() { l.items[n].0 + 1 } else { bits[bits.len() - 1].to }
+    out.push(Patch { from: end, to: end, text: more })
+}
+
+/// Takes things out of the list.
+fn JsonList.drop(l: JsonList, ids: Vec<str>, mut out: Vec<Patch>) {
+    let stays = [!ids.contains(id) for id in l.ids]
+    let last: Option<u64> = .None
+    for i in 0..stays.len() { if stays[i] { last = .Some(i) } }
+    for i in 0..stays.len() {
+        if stays[i] { continue }
+        // What lies behind goes up to the next thing. At the end the comma in front goes as well.
+        if last is .Some(k) && i < k { out.push(Patch { from: l.items[i].0, to: l.items[i + 1].0, text: "" }) }
+        else if last is .Some(k) { out.push(Patch { from: l.items[i - 1].1, to: l.items[i].1, text: "" }); let _ = k }
+        else if i + 1 < stays.len() { out.push(Patch { from: l.items[i].0, to: l.items[i + 1].0, text: "" }) }
+        else { out.push(Patch { from: l.items[i].0, to: l.items[i].1, text: "" }) }
+    }
+}
+
+/// Puts a thing at the end of the list, or at its beginning.
+fn JsonList.add(l: JsonList, name: str, thing: str, first: bool, mut out: Vec<Patch>) {
+    let f = l.field ?? {
+        let open = blank(l.src, 0) + 1
+        out.push(Patch { from: open, to: open, text: "\n\t\"$name\":[\n\t\t$thing\n\t]${if l.top.is_empty() { "\n" } else { "," }}" })
+        return
+    }
+    if l.items.is_empty() { out.push(Patch { from: l.top[f].from, to: l.top[f].to, text: "[\n\t\t$thing\n\t]" }) }
+    else if first { out.push(Patch { from: l.items[0].0, to: l.items[0].0, text: "$thing,\n\t\t" }) }
+    else { let end = l.items[l.items.len() - 1].1; out.push(Patch { from: end, to: end, text: ",\n\t\t$thing" }) }
+}
+
+/// Changes the text. Patches never lie on each other; those at the same place keep their order.
+fn patched(src: str, all: Vec<Patch>) -> str {
+    let order = [i for i in 0..all.len()]
+    order.sort_by { a, b => let by = std.Ord.cmp(all[a].from, all[b].from); if by is .Equal { std.Ord.cmp(a, b) } else { by } }
+    let (out, at) = ("", 0u64)
+    for i in order {
+        if all[i].from < at { continue }
+        out.push(src[at..all[i].from])
+        out.push(all[i].text)
+        at = all[i].to
+    }
+    out.push(src[at..])
+    out
+}
+
+/// A text as JSON writes it, with its signs `"`.
+fn json_text(t: str) -> str {
+    let out = t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+    for i in 0..32u32 { let sign = std.text.from_scalar(i); if out.contains(sign) { out = out.replace(sign, " ") } }
+    "\"$out\""
+}
+
+/// A number that is not in `used`. The same file gives the same one.
+fn new_id(src: str, used: Vec<str>) -> str {
+    let h: u64 = 14695981039346656037
+    for i in 0..src.len() { h = (h ^ src.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    while true {
+        let id = ""
+        for i in 0..16u64 { let d = h >> (i * 4) & 15; id.push("0123456789abcdef"[d..d + 1]) }
+        if !used.contains(id) { return id }
+        h = h.wrapping_mul(1099511628211).wrapping_add(1)
+    }
+    ""
+}

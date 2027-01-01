@@ -123,6 +123,7 @@ pub enum Msg {
     CloseFolders
     Kanban { act: KanbanAct }
     Sheet { act: SheetAct }
+    SheetTool { tool: SheetTool }, SheetType { typed: Typed }, SheetPress { x: f32, y: f32, clicks: u32, more: bool }, SheetPull { x: f32, y: f32 }, SheetRelease, SheetFocus
     /// Shows or hides the properties of notes.
     Props
     /// Something done to the text. It waits until the next frame, because it may need to know where letters are.
@@ -320,6 +321,7 @@ fn State.scripts_on_show(s: State) -> u64 {
     if s.calendar.on || s.sections { seen |= s.scripts_of_events() }
     for d in s.cards.decks { seen |= rich.scripts_in(d.name) }
     seen |= s.sheet.scripts
+    for w in s.sheet.writing { seen |= rich.scripts_in(w.doc.text()) }
     for m in s.folder_marks { seen |= rich.scripts_in(m.icon) }
     if s.quick.on && s.quick.what is .Folders { seen |= rich.scripts_in(s.places.home) }
     if s.quick.on { for t in s.quick.sides { seen |= rich.scripts_in(t) } }
@@ -786,6 +788,11 @@ fn State.search(mut s: State, text: str) {
         if what is .Themes && typed.trim_view().is_empty() { s.quick.chosen = s.theme_row() }
         return
     }
+    if what is .OnSheet {
+        let all = [p.clone() for p in s.lib.index.paths if p != s.sheet.path]
+        s.quick.search(text, all, s.recent, s.aliases)
+        return
+    }
     if what is .Merge {
         let here = s.path()
         s.quick.search(text, [n.clone() for n in s.notes() if n != here], [p.clone() for p in s.recent if p != here], s.aliases)
@@ -829,6 +836,11 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
         }
         .Folders => {
             s.go_to_folder(name)
+            cmds
+        }
+        .OnSheet => {
+            s.quick.on = false
+            s.add_part("file", name, s.sheet.mid.x, s.sheet.mid.y)
             cmds
         }
         .Merge => take(mut s, .Ask { question: .Merge { from: s.path(), into: name } }, move cmds)
@@ -920,6 +932,7 @@ fn State.close_panels(mut s: State) {
     s.calendar.on = false
     s.cards = Cards {}
     s.kanban.on = false
+    s.end_writing()
     s.sheet = SheetView {}
     s.peek = Peek {}
 }
@@ -1093,6 +1106,17 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.graph.on && !was { cmds.focus(ui.Id.none()) }
             if was && !s.graph.on && s.pane.editing { cmds.focus(s.note_field()) }
         }
+        .SheetTool { tool } => {
+            if tool is .File {
+                s.use_sheet_tool(tool)
+                cmds.focus(quick_field())
+            } else { s.use_sheet_tool(tool); cmds.focus(s.sheet_focus()) }
+        }
+        .SheetType { typed } => s.type_on_sheet(typed.change)
+        .SheetPress { x, y, clicks, more } => { s.press_sheet(x, y, clicks, more); cmds.focus(s.sheet_focus()) }
+        .SheetFocus => cmds.focus(s.sheet_focus())
+        .SheetPull { x, y } => s.pull_sheet(x, y)
+        .SheetRelease => s.release_sheet()
         .Sheet { act } => {
             let was = s.sheet.on
             s.act_on_sheet(act)
@@ -1397,8 +1421,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Down, plain, .Graph { act: .Pan { x: 0.0, y: 80.0 } })
         return
     }
-    if s.sheet.on {
-        draw_sheet_keys(mut v)
+    if s.sheet.on && !s.quick.on {
+        if !s.sheet.changing { draw_sheet_arrows(mut v) }
+        if s.sheet.writing.is_empty() { draw_sheet_keys(mut v) }
+        draw_change_keys(s.sheet, mut v)
         return
     }
     if s.quick.on {

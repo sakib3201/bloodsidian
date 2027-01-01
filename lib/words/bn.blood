@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 647] = [
+const BN: [(str, str); 663] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -649,4 +649,20 @@ const BN: [(str, str); 647] = [
     ("the file is damaged or of an unknown kind", "ফাইলটি নষ্ট বা অজানা ধরনের"),
     ("there is no such page", "এমন কোনো পৃষ্ঠা নেই"),
     ("Words inside a PDF cannot be searched yet.", "PDF-এর ভেতরের লেখা এখনও খোঁজা যায় না।"),
+    ("New canvas", "নতুন ক্যানভাস"),
+    ("Cannot make this canvas", "এই ক্যানভাস বানানো যাচ্ছে না"),
+    ("Enter makes it. Cards, notes and pictures can be laid out on it and joined by arrows.", "Enter চাপলে তৈরি হবে। এতে কার্ড, নোট ও ছবি সাজানো যায় এবং তীর দিয়ে জোড়া যায়।"),
+    ("Which note or picture?", "কোন নোট বা ছবি?"),
+    ("Cannot save this canvas", "এই ক্যানভাস সংরক্ষণ করা যাচ্ছে না"),
+    ("Another program keeps changing this canvas. Try again.", "অন্য একটি প্রোগ্রাম এই ক্যানভাস বারবার বদলাচ্ছে। আবার চেষ্টা করুন।"),
+    ("Your words are in {}.", "আপনার লেখা {}-এ আছে।"),
+    ("Your words are on the clipboard.", "আপনার লেখা ক্লিপবোর্ডে আছে।"),
+    ("Another program changed this canvas, so the change cannot be taken back.", "অন্য একটি প্রোগ্রাম এই ক্যানভাস বদলেছে, তাই বদলটি ফেরানো যাবে না।"),
+    ("Note or picture", "নোট বা ছবি"),
+    ("Web address", "ওয়েব ঠিকানা"),
+    ("Take back", "ফেরান"),
+    ("Open", "খুলুন"),
+    ("Write", "লিখুন"),
+    ("This is no longer on the canvas.", "এটি আর ক্যানভাসে নেই।"),
+    ("This canvas cannot be read.", "এই ক্যানভাস পড়া যাচ্ছে না।"),
 ]

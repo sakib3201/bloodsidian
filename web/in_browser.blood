@@ -557,6 +557,7 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
     let acts = kind != 0 && kind != ui.engine.EV_MOVE
     if web_ready(mut w.app, w.store, now_ns) || acts || w.fresh || w.app.is_moving() { w.surface.win.invalidate() }
     w.fresh = false
+    if w.app.sheet.focus { ui.dispatch_with(mut w.surface.win, mut w.app, .SheetFocus, draw, update) }
     let h = w.surface.step_with(mut w.app, now_ns, 0, 0, 0, 0, draw, update)
     if w.app.is_moving() { h.wakeup = .Now }
     // Blood leaves out the text of the field with the keyboard, for pages that lay an HTML field over it. Ours draws it.

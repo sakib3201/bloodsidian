@@ -310,6 +310,13 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             }
             return
         }
+        "canvas" | "canvaswords" => {
+            let _ = s.run_sheet()
+            s.sheet.changing = s.may_edit
+            for p in s.sheet.sheet.parts { if p.kind == "text" { s.sheet.chosen = [p.id.clone()] } }
+            if name == "canvaswords" { s.write_on_sheet() }
+            return
+        }
         _ => ()
     }
     let i = s.open_draft() ?? return
@@ -331,6 +338,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
         "savetheme" => s.ask(.SaveTheme)
         "savepage" => s.ask(.SavePage)
+        "newcanvas" => s.ask(.NewCanvas)
         "import" => s.ask(.Import)
         "webpage" => s.ask(.WebPage { path: s.path() })
         "quickline" => s.ask(.QuickLine)
@@ -744,6 +752,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         // A window that has the folder open takes the line, so that two programs never write the same note.
         if args.line && s.jobs.len() == 1 && s.jobs[0] is .AddLine { text } && add_in_window(s.lib.root, text) { s.jobs = [] }
         if s.run_jobs() { w.invalidate() }
+        if s.sheet.focus { ui.dispatch_with(mut w, mut s, .SheetFocus, draw, update) }
         if s.run_events() { w.invalidate() }
         if args.line && s.ask.on is .None && s.jobs.is_empty() { break }
         if s.tend_look(now) { w.invalidate() }
@@ -864,7 +873,9 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
 }
 
 /// Saves everything before the app closes, and tells what could not be saved in its place.
-priv fn finish_saving(mut s: State, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>) needs { std.sys.Stdio, save.Notes } {
+priv fn finish_saving(mut s: State, saves: std.sync.Channel<SaveJob>, saved_ones: std.sync.Channel<SaveAnswer>) needs { std.sys.Stdio, save.Notes, vault.Files, std.sys.Clock } {
+    s.end_writing()
+    let _ = s.run_jobs()
     // Twice, because text may have been typed while the last save was on its way.
     for _ in 0..2 {
         for job in s.take_saves(true) { let _ = saves.send(job.clone()) }

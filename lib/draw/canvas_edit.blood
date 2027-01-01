@@ -1,0 +1,84 @@
+/// Changes to a canvas: cards and groups are added, moved, written, coloured, joined and taken away.
+namespace draw
+
+/// One change. Places are those of the file, and things are named by their `id`.
+@derive(Eq, Show)
+pub enum SheetEdit {
+    /// Something new: `kind` is `text`, `file`, `link` or `group`.
+    Add { kind: str, words: str, at: Area }
+    Move { ids: Vec<str>, x: f32, y: f32 }
+    Size { id: str, at: Area }
+    Words { id: str, text: str }
+    /// `1` to `6`, or nothing.
+    Color { ids: Vec<str>, color: str }
+    Drop { ids: Vec<str> }
+    /// A new arrow. Each side is `top`, `right`, `bottom` or `left`, or nothing.
+    Join { from: str, from_side: str, to: str, to_side: str }
+}
+
+priv fn whole_number(x: f32) -> str { "${std.num.clamp(x, -1000000000.0, 1000000000.0).round().to_i64()}" }
+
+priv fn place_values(a: Area) -> Vec<(str, str)> { [("x", whole_number(a.x)), ("y", whole_number(a.y)), ("width", whole_number(a.w)), ("height", whole_number(a.h))] }
+
+/// The canvas after the change, and the `id` of what is new. A file that cannot be read is never changed.
+pub fn change_canvas(src: str, edit: SheetEdit) -> Result<(str, str), Trouble> {
+    let text = if src.trim_view().is_empty() { "{}" } else { src.clone() }
+    let bad = Trouble { why: "This canvas cannot be read." }
+    let cards = try {
+        let all = cards_of(text)?
+        let _ = arrows_of(text)?
+        all
+    } catch { std.json.Bad { .. } => return .Err(bad) }
+    let (.Some(nodes), .Some(edges)) = (JsonList.read(text, "nodes"), JsonList.read(text, "edges")) else { return .Err(bad) }
+    let out: Vec<Patch> = []
+    let id = ""
+    match edit {
+        .Add { kind, words, at } => {
+            id = new_id(text, all_ids(nodes, edges))
+            let field = match kind { "file" => "file", "link" => "url", "group" => "label", _ => "text" }
+            let place = std.text.join(["\"${v.0}\":${v.1}" for v in place_values(at)], ",")
+            // A group lies under everything that is there.
+            nodes.add("nodes", "{\"id\":\"$id\",\"type\":${json_text(kind)},\"$field\":${json_text(words)},$place}", kind == "group", mut out)
+        }
+        .Move { ids, x, y } => {
+            for c in cards { if ids.contains(c.id) { nodes.set(c.id, [("x", whole_number(c.at.x + x)), ("y", whole_number(c.at.y + y))], mut out) } }
+        }
+        .Size { id: which, at } => nodes.set(which, place_values(at), mut out)
+        .Words { id: which, text: words } => {
+            if cards.find_index({ c => c.id == which }) is .Some(i) {
+                let field = match cards[i].kind { "text" => "text", "file" => "file", "link" => "url", _ => "label" }
+                nodes.set(which, [(field, json_text(words))], mut out)
+            } else if !edges.ids.contains(which) { return .Err(Trouble { why: "This is no longer on the canvas." }) } else { edges.set(which, [("label", if words.is_empty() { "" } else { json_text(words) })], mut out) }
+        }
+        .Color { ids, color } => {
+            let value = if color.is_empty() { "" } else { json_text(color) }
+            for i in ids { if nodes.ids.contains(i) { nodes.set(i, [("color", value.clone())], mut out) } else { edges.set(i, [("color", value.clone())], mut out) } }
+        }
+        .Drop { ids } => {
+            let arrows = try { arrows_of(text)? } catch { std.json.Bad { .. } => return .Err(bad) }
+            // An arrow to nowhere has no meaning.
+            let gone = [a.id.clone() for a in arrows if ids.contains(a.id) || ids.contains(a.from) || ids.contains(a.to)]
+            nodes.drop(ids, mut out)
+            edges.drop(gone, mut out)
+        }
+        .Join { from, from_side, to, to_side } => {
+            if from == to || !nodes.ids.contains(from) || !nodes.ids.contains(to) { return .Ok((src.clone(), "")) }
+            id = new_id(text, all_ids(nodes, edges))
+            let (a, b) = (if from_side.is_empty() { "" } else { ",\"fromSide\":${json_text(from_side)}" }, if to_side.is_empty() { "" } else { ",\"toSide\":${json_text(to_side)}" })
+            edges.add("edges", "{\"id\":\"$id\",\"fromNode\":${json_text(from)}$a,\"toNode\":${json_text(to)}$b}", false, mut out)
+        }
+    }
+    if out.is_empty() { return .Ok((src.clone(), "")) }
+    .Ok((patched(text, out), id))
+}
+
+priv fn all_ids(a: JsonList, b: JsonList) -> Vec<str> {
+    let out = a.ids.clone()
+    for i in b.ids { out.push(i.clone()) }
+    out
+}
+
+/// The same for any sheet that can be changed.
+pub fn change_sheet(path: str, src: str, edit: SheetEdit) -> Result<(str, str), Trouble> {
+    match kind_of(path) { .Canvas => change_canvas(src, edit), _ => .Err(Trouble { why: "This drawing can only be looked at." }) }
+}

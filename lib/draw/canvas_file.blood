@@ -21,6 +21,14 @@ priv fn Kit.card_ink(k: Kit, name: str) -> Option<Ink> {
     }
 }
 
+/// The colours that a card may have, from `1` to `6`.
+pub fn Kit.card_colors(k: Kit) -> Vec<u32> { [(k.card_ink("$n") ?? ink(0)).rgb for n in 1..7] }
+
+/// Whether the file is a canvas with nothing on it yet.
+pub fn is_blank_canvas(path: str, src: str) -> bool {
+    path.ends_with(".canvas") && try { cards_of(if src.trim_view().is_empty() { "{}" } else { src.clone() })?.is_empty() } catch { std.json.Bad { .. } => false }
+}
+
 priv fn cards_of(src: str) -> Vec<Card> fails { std.json.Bad } {
     let out: Vec<Card> = []
     let own = std.bytes.of_str(src)
@@ -88,6 +96,7 @@ fn read_canvas(src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Tro
     let pad: f32 = 14.0
     for g in cards {
         if g.kind != "group" { continue }
+        s.parts.push(Part { id: g.id.clone(), kind: g.kind.clone(), at: g.at, words: g.words.clone(), color: g.color.clone() })
         let own = k.card_ink(g.color) ?? ink(c.strong_rule)
         s.drawing.add("group ${g.id}", .Box { at: g.at, fill: Ink { rgb: own.rgb, alpha: 0.07 }, border: Pen { ink: Ink { rgb: own.rgb, alpha: 0.6 }, width: 1.5 }, corner: 10.0 })
         if !g.words.is_empty() { s.drawing.add("group name ${g.id}", .Label { at: Area { x: g.at.x + 4.0, y: g.at.y - 34.0, w: std.num.max(g.at.w - 8.0, 20.0), h: 30.0 }, text: k.cut(g.words, 20.0, .Bold, std.num.max(g.at.w - 8.0, 20.0)), size: 20.0, face: .Bold, side: .Left, ink: ink(c.muted) }) }
@@ -107,6 +116,8 @@ fn read_canvas(src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Tro
         let end = if a.to_tip { Pt { x: q.x + v.x * 8.0, y: q.y + v.y * 8.0 } } else { q }
         let start = if a.from_tip { Pt { x: p.x + u.x * 8.0, y: p.y + u.y * 8.0 } } else { p }
         s.drawing.bend("arrow ${a.id}", start, c1, c2, end, Pen { ink: own, width: 2.5 })
+        let way = [on_curve(p, c1, c2, q, n.to_f32() / 16.0) for n in 0..17]
+        s.parts.push(Part { id: a.id.clone(), kind: "arrow", at: around(way, 0.0), words: a.label.clone(), color: a.color.clone(), path: way })
         if a.to_tip { s.drawing.tip("tip ${a.id}", c2, q, 13.0, own) }
         if a.from_tip { s.drawing.tip("tip back ${a.id}", c1, p, 13.0, own) }
         if a.label.is_empty() { continue }
@@ -121,6 +132,7 @@ fn read_canvas(src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Tro
     for card in cards {
         if card.kind == "group" { continue }
         let own = k.card_ink(card.color)
+        s.parts.push(Part { id: card.id.clone(), kind: card.kind.clone(), at: card.at, words: card.words.clone(), color: card.color.clone() })
         // The ground hides the arrows behind it, and a little of the card's colour lies on it.
         s.drawing.fill_box("card ground ${card.id}", card.at, ink(c.panel), 8.0)
         s.drawing.add("card ${card.id}", .Box { at: card.at, fill: match own { .Some(i) => Ink { rgb: i.rgb, alpha: 0.1 }, .None => Ink {} }, border: Pen { ink: own ?? ink(c.strong_rule), width: 1.5 }, corner: 8.0 })

@@ -41,6 +41,8 @@ pub enum Question {
     /// The address of a web page that should become a note.
     SavePage
     Import
+    /// A new canvas in the folder.
+    NewCanvas
 }
 
 /// How many notes the folder has, with those in the folders below it.
@@ -103,6 +105,11 @@ pub enum FileJob {
     WebPage { path: str, at: str }
     /// Puts a web page that arrived into a note.
     KeepPage { kept: Kept }
+    /// Changes a canvas. With `write`, words are wanted for what is new. `of` names the thing whose words these are.
+    Sheet { path: str, edits: Vec<draw.SheetEdit>, write: bool, of: str }
+    /// Takes the last change of a canvas back, or makes it again.
+    SheetStep { path: str, back: bool }
+    NewCanvas { path: str }
     Merge { from: str, into: str }
     TakeOut { path: str, from: u64, to: u64, text: str, into: str }
     /// Changes all notes. With `undo`, that is taken back.
@@ -130,7 +137,7 @@ fn State.ask(mut s: State, q: Question) {
         kind: kinds.find_index() { k => std.text.lower(file_title(k)) == "note" } ?? 0
         kinds: move kinds
         text: match q {
-            .New => if folder.is_empty() { "" } else { "$folder/" }
+            .New | .NewCanvas => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => note.bare_path(path)
             .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme | .SavePage | .Import => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
@@ -233,6 +240,14 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
                 }
             }
             .None => "Type the address of a page, such as https://example.org/page."
+        }
+        .NewCanvas => {
+            let typed = s.ask.text.trim()
+            let name = (typed.strip_suffix(".canvas") ?? typed).clone()
+            if name.is_empty() || name.ends_with("/") { "Type a name." } else if !save.is_plain_canvas("$name.canvas") { "This name cannot be used." } else if s.tree.find("$name.canvas") is .Some(_) { "There is already a file with this name." } else {
+                s.jobs.push(.NewCanvas { path: "$name.canvas" })
+                ""
+            }
         }
         .Import => match typed_path(s.ask.text, s.places.home) {
             .Some(from) => {
@@ -554,6 +569,18 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     s.notice = tr(s.look, "{} is now in the folder .trash of the vault.", [std.path.file_name(path) ?? path])
                 } else { s.say_failed(tr(s.look, "Cannot delete this file"), outcome) }
             }
+            .Sheet { path, edits, write, of } => s.change_sheet(path, edits, write, of)
+            .SheetStep { path, back } => s.step_sheet(path, back)
+            .NewCanvas { path } => {
+                let _ = save.Notes.folder(std.path.parent(path) ?? "")
+                let outcome = save.Notes.file(path, std.bytes.of_str("{\n\t\"nodes\":[],\n\t\"edges\":[]\n}").view_of())
+                if outcome is .Done {
+                    s.refresh(vault.list_all(s.lib.root))
+                    s.open_sheet(path)
+                    s.sheet.changing = true
+                    changed = true
+                } else { s.say_failed(tr(s.look, "Cannot make this canvas"), outcome) }
+            }
             .KeepPage { kept } => { if s.keep_page(kept) { changed = true } }
             .WebPage { path, at } => {
                 let src: Result<str, str> = match s.draft_at(path) {
@@ -829,6 +856,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .TakeOut { .. } => (tr(look, "Move the chosen text to a new note"), tr(look, "Enter makes the note and leaves a link to it here."))
         .WebPage { .. } => (tr(look, "Save this note as a web page"), tr(look, "Enter saves it. No file is replaced."))
         .SavePage => (tr(look, "Save a web page as a note"), tr(look, "Enter puts the article and its pictures into the folder Clippings, without menus and advertisements."))
+        .NewCanvas => (tr(look, "New canvas"), tr(look, "Enter makes it. Cards, notes and pictures can be laid out on it and joined by arrows."))
         .Import => (tr(look, "Bring notes from another app"), tr(look, "Type where the export lies: a ZIP of Notion or Google Keep, .enex of Evernote, .jex of Joplin, or a folder. All of it goes into a new folder."))
         .SaveTheme => (tr(look, "Save this look as a theme"), tr(look, "Enter saves its colours, sizes and space under this name."))
         .FindAll => (tr(look, "Which words should change in all notes?"), tr(look, "Enter goes on. Nothing changes yet."))
