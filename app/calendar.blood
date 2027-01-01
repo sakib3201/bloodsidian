@@ -143,10 +143,11 @@ pub fn draw_calendar(s: State, k: Calendar, mut v: ui.View<Msg>) {
                             continue
                         }
                         let has = s.tree.find(s.diary_path(day, false)) is .Some(_)
-                        draw_day(s, "d$i", "${day - first + 1}", DayLook { w: cell, h: tall, note: has, today: day == k.today, chosen: day == k.day }, mut v, .Calendar { act: .Pick { day } })
+                        draw_day(s, "d$i", "${day - first + 1}", DayLook { w: cell, h: tall, note: has, busy: s.events_on(day) > 0, today: day == k.today, chosen: day == k.day }, mut v, .Calendar { act: .Pick { day } })
                     }
                 }
             }
+            draw_events(s, k.day, 4.0, inner - 8.0, mut v)
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
                 let has = s.tree.find(s.diary_path(k.day, false)) is .Some(_)
                 let name = file_title(s.diary_path(k.day, false))
@@ -160,7 +161,7 @@ pub fn draw_calendar(s: State, k: Calendar, mut v: ui.View<Msg>) {
 }
 
 @derive(Copy)
-priv struct DayLook { w: f32, h: f32, note: bool = false, today: bool = false, chosen: bool = false, faint: bool = false }
+priv struct DayLook { w: f32, h: f32, note: bool = false, busy: bool = false, today: bool = false, chosen: bool = false, faint: bool = false }
 
 /// A day or the number of a week. A dot says that it has a note, and a ring that it is today.
 priv fn draw_day(s: State, key: str, label: str, d: DayLook, mut v: ui.View<Msg>, move msg: Msg) {
@@ -174,6 +175,8 @@ priv fn draw_day(s: State, key: str, label: str, d: DayLook, mut v: ui.View<Msg>
     v.stack(key, ui.Box { w: .Fixed(d.w), h: .Fixed(d.h), style }) { mut v =>
         write_line(mut v, label, mark_to(0.0, d.w, size, rgb(if d.faint { c.muted } else { c.text }), if d.note && !d.faint { .Bold } else { .Body }, .Center))
         let dot = look.space.dot * 0.8
+        // A short line says that something happens.
+        if d.busy { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: (d.w - 16.0) / 2.0, y: 4.0, w: 16.0, h: 2.0 }, fill: rgb(c.link), radius: 1.0 }) }
         if d.note { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: (d.w - dot) / 2.0, y: d.h - dot - 5.0, w: dot, h: dot }, fill: rgb(c.blue), radius: dot / 2.0 }) }
         v.on_click(move msg)
     }

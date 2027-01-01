@@ -14,6 +14,7 @@ Workspace {
         "lib/runner",
         "lib/save",
         "lib/script",
+        "lib/agenda",
         "lib/spell",
         "lib/state",
         "lib/theme",

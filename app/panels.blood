@@ -124,6 +124,12 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
                 write_line(mut v, tr(look, "No headings."), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
             }
         }
+        if s.events.day is .Some(d) && s.events.path == s.path() && s.events_on(d) > 0 {
+            v.stack("events", ui.Box { h: .Fixed(size.line * 1.6) }) { mut v =>
+                write_line(mut v, tr(look, "On this day"), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, theme.TextSize { size: size.size, line: size.line * 2.0 }, rgb(look.color.text), .Bold))
+            }
+            draw_events(s, d, sp.row_corner * 2.0, sp.sections - sp.sidebar_pad - sp.row_corner * 2.0, mut v)
+        }
     }
 }
 

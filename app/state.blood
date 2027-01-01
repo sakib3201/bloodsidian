@@ -116,6 +116,7 @@ pub enum Msg {
     TasksDone
     TickFound { row: u64 }
     Calendar { act: CalAct }
+    Cards { act: CardAct }
     /// Closes all folders of the tree.
     CloseFolders
     Kanban { act: KanbanAct }
@@ -235,6 +236,8 @@ pub struct State {
     git: Git = Git {}
     past: Past = Past {}
     calendar: Calendar = Calendar {}
+    cards: Cards = Cards {}
+    events: Events = Events {}
     /// Counted from 1970, on the clock in the room. 0 until it is known.
     today: i64 = 0
     /// The same clock in seconds.
@@ -309,6 +312,9 @@ fn State.scripts_on_show(s: State) -> u64 {
     let seen = s.lib.scripts | (if s.look.layout.language == "bengali" { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
     if s.other is .Some(p) { seen |= p.reader.scripts }
     if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
+    if s.cards.pane is .Some(p) { seen |= p.reader.scripts }
+    if s.calendar.on || s.sections { seen |= s.scripts_of_events() }
+    for d in s.cards.decks { seen |= rich.scripts_in(d.name) }
     seen |= s.sheet.scripts
     for m in s.folder_marks { seen |= rich.scripts_in(m.icon) }
     if s.quick.on && s.quick.what is .Folders { seen |= rich.scripts_in(s.places.home) }
@@ -591,6 +597,7 @@ pub fn State.take_in(mut s: State, paths: Vec<str>) needs { vault.Files } {
 /// Shows what the files say now. `only` names the files that changed when no name came or went.
 priv fn State.look_again(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     s.inside = Inside {}
+    s.events.stale = true
     s.find.check = true
     s.here.stale = true
     s.sheet.stale = true
@@ -894,6 +901,7 @@ fn State.close_panels(mut s: State) {
     s.past.on = false
     s.prefs.on = false
     s.calendar.on = false
+    s.cards = Cards {}
     s.kanban.on = false
     s.sheet = SheetView {}
     s.peek = Peek {}
@@ -1167,6 +1175,12 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             let was = s.kanban.on
             if s.act_on_kanban(act) { cmds.focus(ask_field()) } else if s.kanban.on && !was { cmds.focus(ui.Id.none()) }
         }
+        .Cards { act } => {
+            let was = s.cards.on
+            s.act_on_cards(act)
+            if s.cards.on && !was { cmds.focus(ui.Id.none()) }
+            if was && !s.cards.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
         .Calendar { act } => {
             let was = s.calendar.on
             s.act_on_calendar(act)
@@ -1297,6 +1311,7 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     s.key(mut v, .Char { ch: 'f' }, ctrl_shift, .FindOpen)
     s.key(mut v, .Char { ch: 'F' }, ctrl_shift, .FindOpen)
     s.key(mut v, .Char { ch: 'j' }, ctrl, .Tasks)
+    s.key(mut v, .Char { ch: 'j' }, ui.Mods { cmd: true, opt: true }, .Cards { act: .Open })
     s.key(mut v, .Char { ch: 'j' }, ctrl_shift, .Calendar { act: .Open })
     s.key(mut v, .Char { ch: 'J' }, ctrl_shift, .Calendar { act: .Open })
     s.key(mut v, .Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
@@ -1326,6 +1341,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     }
     if s.past.on {
         draw_past_keys(s.past.deleted, mut v)
+        return
+    }
+    if s.cards.on {
+        draw_cards_keys(s, mut v)
         return
     }
     if s.calendar.on {
@@ -1556,6 +1575,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.find.on { draw_find(s, s.find, mut v) }
         if s.git.on { draw_git(s, s.git, mut v) }
         if s.past.on { draw_past(s, s.past, mut v) }
+        if s.cards.on { draw_cards(s, s.cards, mut v) }
         if s.calendar.on { draw_calendar(s, s.calendar, mut v) }
         if s.ask.on is .Some(q) { draw_ask(s, q, mut v) }
         if s.large is .Some(d) { draw_large(s, d, mut v) }

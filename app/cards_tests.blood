@@ -1,0 +1,67 @@
+/// Learning with flashcards, from the list of groups to what is written in the notes.
+namespace bloodsidian
+
+priv fn cards_desk() -> State needs { std.sys.Fs, vault.Files } {
+    put("/c/Irish.md", "#flashcards/Words\n\nmadra::dog\ncat::cat\n- uisce:::water\n\nlate::card\n<!--SR:!2024-10-01,4,250-->\n\nfar::card\n<!--SR:!2099-10-01,4,250-->\n")
+    put("/c/Sky.md", "#flashcards/Sky\n\nThe ==sun== is hot.\n")
+    put("/c/Plain.md", "not::a card\n")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/c", vault.list_all("/c"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn deal(mut s: State, act: CardAct) needs { vault.Files, Ruler, save.Notes, std.sys.Clock, Board } {
+    s.today = 20000
+    let _ = update(mut s, .Cards { act: act.clone() }, ui.Cmds.new<Msg>())
+    s.today = 20000
+    s.jobs.retain() { j => !(j is .Today) }
+    let _ = s.run_jobs()
+    s.today = 20000
+    for i in 0..50 { if !s.run_cards() { break }; assert i < 49 }
+    let _ = s.run_cards()
+}
+
+test "what is due is asked first, and each answer is written in its note" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/c", "/b") } {
+            let s = cards_desk()
+            deal(mut s, .Open)
+            let _ = dbg(["${d.name}:${d.due}+${d.fresh}/${d.all}" for d in s.cards.decks])
+            assert ["${d.name}:${d.due}+${d.fresh}/${d.all}" for d in s.cards.decks] == [":1+5/7", "Sky:0+1/1", "Words:1+4/6"]
+            deal(mut s, .Pick { row: 2 })
+            assert [w.card.front.clone() for w in s.cards.waiting] == ["late", "madra", "cat", "uisce", "water"]
+            // Nothing is kept before the answer was seen.
+            deal(mut s, .Grade { how: .Good })
+            assert s.cards.waiting.len() == 5 && s.cards.pane is .Some(_)
+            for how in [note.Recall.Good, .Easy, .Hard, .Good, .Good] {
+                deal(mut s, .Enter)
+                assert s.cards.turned
+                deal(mut s, .Grade { how })
+            }
+            assert s.cards.done == 5 && s.cards.waiting.is_empty() && s.notice.is_empty()
+            let now = vault.read_note("/c", "Irish.md")
+            let .Ok(text) = now else { assert false; return }
+            assert text == "#flashcards/Words\n\nmadra::dog\n<!--SR:!2024-10-08,4,270-->\ncat::cat\n<!--SR:!2024-10-05,1,230-->\n- uisce:::water <!--SR:!2024-10-07,3,250!2024-10-07,3,250-->\n\nlate::card\n<!--SR:!2024-10-18,14,250-->\n\nfar::card\n<!--SR:!2099-10-01,4,250-->\n"
+            // Back to the groups: nothing is left in this one.
+            deal(mut s, .Close)
+            assert s.cards.on && !s.cards.asks && s.cards.decks[2].due + s.cards.decks[2].fresh == 0
+            deal(mut s, .Close)
+            assert !s.cards.on
+        }
+    }
+}
+
+test "a card that was changed meanwhile keeps its words" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/c", "/b") } {
+            let s = cards_desk()
+            deal(mut s, .Open)
+            deal(mut s, .Pick { row: 1 })
+            deal(mut s, .Turn)
+            put("/c/Sky.md", "#flashcards/Sky\n\nThe ==moon== is cold.\n")
+            deal(mut s, .Grade { how: .Good })
+            assert !s.notice.is_empty() && vault.read_note("/c", "Sky.md") == .Ok("#flashcards/Sky\n\nThe ==moon== is cold.\n")
+        }
+    }
+}

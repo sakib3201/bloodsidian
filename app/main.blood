@@ -71,6 +71,7 @@ priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vaul
         if s.run_find() { loaded = true }
         if s.run_quick() { loaded = true }
         if s.run_peek() { loaded = true }
+        if s.run_cards() { loaded = true }
         if s.run_graph() { loaded = true }
         if s.lay_past() { loaded = true }
         if s.run_kanban() { loaded = true }
@@ -81,8 +82,8 @@ priv fn lay_out(mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, vaul
 }
 
 /// Answers an agent. Its changes are on screen with the next frame.
-priv fn answer_call(mut s: State, sh: ui.Window, c: bridge.Call) -> bridge.Reply needs { ui.WindowHost, vault.Files } {
-    provide { Ruler.Window(sh.host_handle()), Board.Window(sh.host_handle()) } { bridge.Reply { id: c.id, answer: s.answer_agent(c.method, c.params) } }
+priv fn answer_call(mut s: State, sh: ui.Window, c: bridge.Call) -> bridge.Reply needs { ui.WindowHost, vault.Files, save.Notes } {
+    provide { Ruler.Window(sh.host_handle()), Board.Window(sh.host_handle()) } { bridge.Reply { id: c.id, answer: if c.method == "make_note" { s.agent_makes(c.params) } else { s.answer_agent(c.method, c.params) } } }
 }
 
 /// Runs on its own thread. Without a socket the app works, only agents cannot reach it.
@@ -112,7 +113,7 @@ fn sized(args: Args, saved: state.Saved) -> state.Saved {
 }
 
 /// Brings up a box for a picture.
-priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock, vault.Files } {
+priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock, vault.Files, Ruler } {
     match name {
         "props" => {
             let _ = update(mut s, .Props, ui.Cmds.new<Msg>())
@@ -142,6 +143,19 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         }
         "shortlines" => {
             let _ = s.change_look("You", [theme.Change { name: "layout.line_width", value: "560" }])
+            return
+        }
+        // The day of the open note, in the calendar or beside the note.
+        "events" | "beside" => {
+            s.sections = true
+            s.tell_time()
+            if name == "events" {
+                let _ = update(mut s, .Calendar { act: .Open }, ui.Cmds.new<Msg>())
+                s.jobs = []
+                s.calendar.today = s.today
+                s.calendar.day = s.day_of_note(s.path()) ?? s.today
+            }
+            s.now += 2_000_000_000
             return
         }
         "lineonly" => {
@@ -188,6 +202,21 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         }
         "board" => {
             let _ = update(mut s, .Kanban { act: .Open }, ui.Cmds.new<Msg>())
+            s.now += 2_000_000_000
+            return
+        }
+        "cards" | "card" | "answer" => {
+            let _ = update(mut s, .Cards { act: .Open }, ui.Cmds.new<Msg>())
+            s.jobs = []
+            s.tell_time()
+            let _ = s.run_cards()
+            while s.run_cards() {}
+            if name != "cards" {
+                let _ = update(mut s, .Cards { act: .Pick { row: 0 } }, ui.Cmds.new<Msg>())
+                let _ = s.run_cards()
+                if name == "answer" { let _ = update(mut s, .Cards { act: .Turn }, ui.Cmds.new<Msg>()) }
+                let _ = s.run_cards()
+            }
             s.now += 2_000_000_000
             return
         }
@@ -394,7 +423,8 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
         while ready(mut s, mut sh) {}
         if args.show == "found" { s.pick_found(s.find.chosen) }
     }
-    show_box(mut s, args.show)
+    provide { Ruler.Window(sh.host_handle()) } { show_box(mut s, args.show) }
+    let _ = s.run_events()
     let _ = ready(mut s, mut sh)
     if args.show == "spelling" || args.show == "spell" {
         provide { Speller.Hunspell } {
@@ -556,6 +586,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let _ = desk.tend(mut s, std.sys.Clock.now(), FIRST_SHADE_MS)
     s.spelling.own = state.load_words()
     s.prefs.keys = state.load_keys()
+    s.prefs.agents = state.load_agents()
     s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { s.pics.still = true }
@@ -631,6 +662,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         // A window that has the folder open takes the line, so that two programs never write the same note.
         if args.line && s.jobs.len() == 1 && s.jobs[0] is .AddLine { text } && add_in_window(s.lib.root, text) { s.jobs = [] }
         if s.run_jobs() { w.invalidate() }
+        if s.run_events() { w.invalidate() }
         if args.line && s.ask.on is .None && s.jobs.is_empty() { break }
         if s.tend_look(now) { w.invalidate() }
         if desk.tend(mut s, now) { w.invalidate() }
@@ -671,6 +703,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if s.prefs.unsaved {
             s.prefs.unsaved = false
             if !state.save_keys(s.prefs.keys) { s.notice = tr(s.look, "Your keys cannot be saved. They stay until the app closes.") }
+        }
+        if s.prefs.agents_unsaved {
+            s.prefs.agents_unsaved = false
+            if !state.save_agents(s.prefs.agents) { s.notice = tr(s.look, "What agents may do cannot be saved. It stays until the app closes.") }
         }
         if !args.line { s.tend_reminders() }
         for a in s.remind.asks { let _ = line.dues.send(a.clone()) }

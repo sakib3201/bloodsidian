@@ -1,0 +1,377 @@
+/// Events of a calendar file, as RFC 5545 writes them. Days count from 1970, and times are seconds.
+namespace agenda
+
+const DAY: i64 = 86400
+
+/// Which clock a time is read on: the one in the room, the one of the world, or one that the file describes.
+@derive(Copy, Eq, Show)
+priv enum Clock { Room, World, Zone { at: u64 } }
+
+@derive(Copy, Eq, Show)
+priv struct When { at: i64, clock: Clock = .Room, whole: bool = false }
+
+@derive(Copy, Eq, Show)
+priv enum Often { Daily, Weekly, Monthly, Yearly }
+
+/// A day of the week, and which one of the month or year: 2 is the second, -1 the last, 0 each.
+@derive(Copy, Eq, Show)
+priv struct Weekday { day: i64, nth: i64 = 0 }
+
+@derive(Eq, Show)
+priv struct Rule { often: Often = .Daily, every: i64 = 1, until: Option<When> = .None, count: i64 = 0, last: i64 = LAST, days: Vec<Weekday> = [], dates: Vec<i64> = [], months: Vec<i64> = [], places: Vec<i64> = [], week: i64 = 1 }
+
+/// The last day that is looked at: the end of the year 9999.
+const LAST: i64 = 2932896
+
+priv struct Event { id: str = "", title: str = "", place: str = "", from: When, long: i64 = 0, rule: Option<Rule> = .None, except: Vec<When> = [], instead: Option<When> = .None, off: bool = false }
+
+/// One part of a zone: from when on it counts, each year again, and how far its clock is ahead.
+priv struct Shift { from: i64, ahead: i64, rule: Option<Rule> = .None }
+
+priv struct Zone { name: str, shifts: Vec<Shift> = [] }
+
+/// What a calendar file holds. `odd` counts events that repeat in a way this cannot follow: only their first day is known.
+pub struct Agenda { events: Vec<Event> = [], zones: Vec<Zone> = [], odd: u64 = 0 }
+
+/// Something on a day. `from` and `to` are seconds of that day, and nothing when it takes the whole day. `zone` names a clock that the file does not explain.
+@derive(Eq, Show)
+pub struct Item { title: str, place: str = "", time: Option<(i64, i64)> = .None, zone: str = "" }
+
+// Days.
+
+priv fn part(day: i64, sign: str) -> i64 { std.num.parse_i64(note.date_text(day * DAY, sign)) ?? 1 }
+
+priv fn weekday(day: i64) -> i64 { ((day + 4) % 7 + 7) % 7 }
+
+priv fn first_of(y: i64, m: i64) -> i64 { note.day_of("${pad(y, 4)}-${pad(m, 2)}-01") ?? LAST }
+
+priv fn pad(n: i64, wide: u64) -> str {
+    let t = "$n"
+    while t.len() < wide { t = "0$t" }
+    t
+}
+
+/// Year, month, day of the month, and how long that month is.
+priv fn parts(day: i64) -> (i64, i64, i64, i64) {
+    let (y, m, d) = (part(day, "YYYY"), part(day, "M"), part(day, "D"))
+    (y, m, d, if m == 12 { 31 } else { first_of(y, m + 1) - first_of(y, m) })
+}
+
+// Reading.
+
+/// The lines of the file. A long one goes on in the next, which begins with a space, and may be cut in the middle of a letter.
+priv fn lines_of(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let now: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len {
+        let c = bytes[i]
+        if c == '\r' { i += 1; continue }
+        if c == '\n' {
+            if i + 1 < bytes.len && (bytes[i + 1] == ' ' || bytes[i + 1] == '\t') { i += 2; continue }
+            if !now.is_empty() { out.push(std.text.from_utf8_lossy(now.view_of())) }
+            now.clear()
+        } else { now.push(c) }
+        i += 1
+    }
+    if !now.is_empty() { out.push(std.text.from_utf8_lossy(now.view_of())) }
+    out
+}
+
+/// A line in its parts: the name, what is said about it, and the value.
+priv fn cut_line(line: str) -> (str, Vec<(str, str)>, str) {
+    let quoted = false
+    let cuts: Vec<u64> = []
+    let end = line.len()
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c == '"' { quoted = !quoted }
+        if quoted { continue }
+        if c == ';' { cuts.push(i) }
+        if c == ':' { end = i; break }
+    }
+    cuts.push(end)
+    let more: Vec<(str, str)> = []
+    for k in 1..cuts.len() {
+        let p = line[cuts[k - 1] + 1..cuts[k]].clone()
+        let eq = p.find("=") ?? continue
+        more.push((std.text.ascii_upper_str(p[0..eq].clone()), p[eq + 1..].clone().replace("\"", "")))
+    }
+    (std.text.ascii_upper_str(line[0..cuts[0]].clone()), more, if end < line.len() { line[end + 1..].clone() } else { "" })
+}
+
+priv fn plain(t: str) -> str { t.replace("\\\\", "\u{1}").replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\u{1}", "\\").trim() }
+
+priv fn number(t: str) -> Option<i64> { try { .Some(std.num.parse_i64(t.strip_prefix("+") ?? t)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None } }
+
+/// `20270131`, `20270131T143000` or `20270131T143000Z`.
+priv fn when_in(t: str, zone: Option<u64>) -> Option<When> {
+    if t.len() < 8 || !std.text.is_ascii(t) { return .None }
+    let day = note.day_of("${t[0..4]}-${t[4..6]}-${t[6..8]}")?
+    if t.len() == 8 { return .Some(When { at: day * DAY, whole: true }) }
+    if t.len() < 15 || t.byte(8) != 'T' { return .None }
+    let (h, m, s) = (number(t[9..11].clone())?, number(t[11..13].clone())?, number(t[13..15].clone())?)
+    if h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 60 { return .None }
+    .Some(When { at: day * DAY + h * 3600 + m * 60 + s, clock: if t.ends_with("Z") { .World } else { match zone { .Some(z) => .Zone { at: z }, .None => .Room } } })
+}
+
+/// `P1DT2H30M` in seconds.
+priv fn length_in(t: str) -> i64 {
+    let (sum, n, minus) = (0i64, 0i64, t.starts_with("-"))
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c >= '0' && c <= '9' { n = std.num.min(n * 10 + (c - '0').to_i64(), 1_000_000) } else {
+            sum += n * match c { 'W' => 7 * DAY, 'D' => DAY, 'H' => 3600, 'M' => 60, 'S' => 1, _ => 0 }
+            n = 0
+        }
+    }
+    if minus { 0 } else { sum }
+}
+
+/// `+0530` in seconds.
+priv fn ahead_in(t: str) -> i64 {
+    let digits = [(t.byte(i) - '0').to_i64() for i in 0..t.len() if t.byte(i) >= '0' && t.byte(i) <= '9']
+    if digits.len() < 4 { return 0 }
+    let s = (digits[0] * 10 + digits[1]) * 3600 + (digits[2] * 10 + digits[3]) * 60
+    if t.starts_with("-") { -s } else { s }
+}
+
+const DAY_SIGNS: [str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
+
+priv fn day_sign(t: str) -> Option<i64> {
+    for i in 0..7 { if DAY_SIGNS[i] == t { return .Some(i.to_i64()) } }
+    .None
+}
+
+/// A rule for repeating, or nothing when a part of it is not known here.
+priv fn rule_in(t: str) -> Option<Rule> {
+    let r = Rule {}
+    let known = false
+    for p in t.split(";") {
+        let eq = p.find("=") ?? continue
+        let v = std.text.ascii_upper_str(p[eq + 1..].trim())
+        let list = v.split(",")
+        match std.text.ascii_upper_str(p[0..eq].trim()) {
+            "FREQ" => {
+                r.often = match v { "DAILY" => .Daily, "WEEKLY" => .Weekly, "MONTHLY" => .Monthly, "YEARLY" => .Yearly, _ => return .None }
+                known = true
+            }
+            "INTERVAL" => { r.every = std.num.clamp(number(v) ?? 1, 1, 10000) }
+            "COUNT" => { r.count = std.num.max(number(v) ?? 1, 1) }
+            "UNTIL" => { r.until = .Some(when_in(v, .None)?) }
+            "WKST" => { r.week = day_sign(v) ?? 1 }
+            "BYDAY" => for d in list {
+                if d.len() < 2 || !std.text.is_ascii(d) { return .None }
+                let n = d[0..d.len() - 2].clone()
+                r.days.push(Weekday { day: day_sign(d[d.len() - 2..].clone())?, nth: if n.is_empty() { 0 } else { number(n)? } })
+            }
+            "BYMONTHDAY" => for d in list { r.dates.push(number(d)?) }
+            "BYMONTH" => for d in list { r.months.push(number(d)?) }
+            "BYSETPOS" => for d in list { r.places.push(number(d)?) }
+            _ => return .None
+        }
+    }
+    // Among the days of a year, these mean something else.
+    if r.often is .Yearly && r.months.is_empty() && (r.days.len() > 0 || !r.places.is_empty()) { return .None }
+    if !r.places.is_empty() && !(r.often is .Monthly) { return .None }
+    if known { .Some(r) } else { .None }
+}
+
+priv fn zone_at(mut a: Agenda, name: str) -> u64 {
+    for i in 0..a.zones.len() { if a.zones[i].name == name { return i } }
+    a.zones.push(Zone { name: name.clone() })
+    a.zones.len() - 1
+}
+
+/// Reads a calendar file. What is no calendar has no events.
+pub fn read(bytes: [u8]) -> Agenda {
+    let a = Agenda {}
+    let inside: Vec<str> = []
+    let now = Event { from: When { at: 0 } }
+    let (to, began, odd): (Option<When>, bool, bool) = (.None, false, false)
+    let extra: Vec<When> = []
+    let (zone, shift): (u64, Shift) = (0, Shift { from: 0, ahead: 0 })
+    for line in lines_of(bytes) {
+        let (name, more, value) = cut_line(line)
+        if name == "BEGIN" {
+            let what = std.text.ascii_upper_str(value.trim())
+            if what == "VEVENT" {
+                now = Event { from: When { at: 0 } }
+                to = .None
+                began = false
+                odd = false
+                extra = []
+            }
+            if what == "STANDARD" || what == "DAYLIGHT" { shift = Shift { from: 0, ahead: 0 } }
+            inside.push(what)
+            continue
+        }
+        let here: str = if inside.is_empty() { "" } else { inside[inside.len() - 1].clone() }
+        if name == "END" {
+            if here == "VEVENT" && began {
+                if to is .Some(t) { now.long = std.num.max(t.at - now.from.at, 0) }
+                if to is .None && now.long == 0 && now.from.whole { now.long = DAY }
+                if now.from.whole && now.long < DAY { now.long = DAY }
+                if odd { a.odd += 1 }
+                for e in extra { if e.at != now.from.at { a.events.push(Event { id: now.id.clone(), title: now.title.clone(), place: now.place.clone(), from: e, long: now.long, off: now.off }) } }
+                a.events.push(now.clone())
+            }
+            if (here == "STANDARD" || here == "DAYLIGHT") && zone < a.zones.len() { a.zones[zone].shifts.push(Shift { from: shift.from, ahead: shift.ahead, rule: shift.rule.clone() }) }
+            if !inside.is_empty() { inside.truncate(inside.len() - 1) }
+            continue
+        }
+        let in_zone: Option<u64> = .None
+        for (k, v) in more { if k == "TZID" { in_zone = .Some(zone_at(mut a, v)) } }
+        match here {
+            "VTIMEZONE" => { if name == "TZID" { zone = zone_at(mut a, value.trim()) } }
+            "STANDARD" | "DAYLIGHT" => match name {
+                "DTSTART" => { if when_in(value.trim(), .None) is .Some(w) { shift.from = w.at } }
+                "TZOFFSETTO" => { shift.ahead = ahead_in(value.trim()) }
+                "RRULE" => { shift.rule = rule_in(value) }
+                _ => ()
+            }
+            "VEVENT" => match name {
+                "UID" => { now.id = value.clone() }
+                "SUMMARY" => { now.title = plain(value) }
+                "LOCATION" => { now.place = plain(value) }
+                "STATUS" => { now.off = std.text.ascii_upper_str(value.trim()) == "CANCELLED" }
+                "DTSTART" => { if when_in(value.trim(), in_zone) is .Some(w) { now.from = w; began = true } }
+                "DTEND" => { to = when_in(value.trim(), in_zone) }
+                "DURATION" => { now.long = length_in(value.trim()) }
+                "RRULE" => {
+                    now.rule = rule_in(value)
+                    if now.rule is .None { odd = true }
+                }
+                "EXDATE" => for v in value.split(",") { if when_in(v.trim(), in_zone) is .Some(w) { now.except.push(w) } }
+                "RDATE" => for v in value.split(",") { if when_in(v.trim(), in_zone) is .Some(w) { extra.push(w) } else { odd = true } }
+                "RECURRENCE-ID" => { now.instead = when_in(value.trim(), in_zone) }
+                _ => ()
+            }
+            _ => ()
+        }
+    }
+    a.settle()
+    a
+}
+
+/// Ends each rule that has a count, and takes out of a row what stands there by itself.
+priv fn Agenda.settle(mut a: Agenda) {
+    let moved: std.Map<str, Vec<When>> = std.Map.new()
+    for e in a.events { if e.instead is .Some(w) { let l = moved.get_cloned(e.id) ?? []; l.push(w); moved.insert(e.id.clone(), l) } }
+    for i in 0..a.events.len() {
+        if a.events[i].instead is .None && moved.get_cloned(a.events[i].id) is .Some(l) { for w in l { a.events[i].except.push(w) } }
+        let r = match a.events[i].rule { .Some(r) => r.clone(), .None => continue }
+        let first = a.events[i].from.at.div_floor(DAY)
+        if r.until is .Some(u) {
+            // The end is on the clock of the world, and the row on its own.
+            let end = if u.clock is .World { u.at + a.ahead(a.events[i].from.clock, u.at) } else if u.whole { u.at + DAY - 1 } else { u.at }
+            r.last = (end - a.events[i].from.at % DAY).div_floor(DAY)
+        }
+        if r.count > 0 {
+            let (left, day) = (r.count, first)
+            while left > 0 && day < first + 40000 {
+                if day == first || falls_on(r, first, day) { left -= 1 }
+                if left == 0 { break }
+                day += 1
+            }
+            r.last = day
+        }
+        a.events[i].rule = .Some(r)
+    }
+}
+
+/// Whether a row that began on `first` is on `day`, without what was taken out.
+priv fn falls_on(r: Rule, first: i64, day: i64) -> bool {
+    if day < first || day > r.last { return false }
+    if day == first { return true }
+    let (w, every) = (weekday(day), r.every)
+    // Most days are out after this, without looking at the month.
+    if r.often is .Daily && (day - first) % every != 0 { return false }
+    if r.often is .Weekly {
+        let start = first - (weekday(first) - r.week + 7) % 7
+        if ((day - start) / 7) % every != 0 { return false }
+        if r.days.is_empty() { if w != weekday(first) { return false } } else if !r.days.any({ d => d.day == w }) { return false }
+        return r.months.is_empty() || r.months.contains(part(day, "M"))
+    }
+    if r.often is .Daily && r.days.is_empty() && r.months.is_empty() && r.dates.is_empty() { return true }
+    if !r.days.is_empty() && !r.days.any({ d => d.day == w }) { return false }
+    let (y, m, d, long) = parts(day)
+    if !r.months.is_empty() && !r.months.contains(m) { return false }
+    if !r.dates.is_empty() && !r.dates.any({ x => x == d || x < 0 && long + x + 1 == d }) { return false }
+    if r.often is .Daily { return true }
+    let (fy, fm, fd, _) = parts(first)
+    if r.often is .Yearly {
+        if (y - fy) % every != 0 || (r.months.is_empty() && m != fm) { return false }
+    } else if ((y - fy) * 12 + m - fm) % every != 0 { return false }
+    if r.days.is_empty() && r.dates.is_empty() { return d == fd }
+    if r.days.is_empty() { return true }
+    let nth = (d - 1) / 7 + 1
+    let from_end = -((long - d) / 7 + 1)
+    if !r.days.any({ x => x.day == w && (x.nth == 0 || x.nth == nth || x.nth == from_end) }) { return false }
+    if r.places.is_empty() { return true }
+    let all: Vec<i64> = [x for x in 1..long + 1 if r.days.any({ g => g.day == weekday(day - d + x) })]
+    let at = (all.find_index() { x => x == d } ?? return false).to_i64()
+    r.places.any({ p => p == at + 1 || p == at - all.len().to_i64() })
+}
+
+/// How far a clock is ahead of the one of the world, when it shows `at`.
+priv fn Agenda.ahead(a: Agenda, c: Clock, at: i64) -> i64 {
+    let .Zone { at: z } = c else { return 0 }
+    let best: Option<(i64, i64)> = .None
+    for s in a.zones[z].shifts {
+        let day = at.div_floor(DAY)
+        let first = s.from.div_floor(DAY)
+        let on = s.from
+        if s.from > at { continue }
+        if s.rule is .Some(r) {
+            // The last time the rule counted: this year or the one before.
+            for k in 0i64..366 { if day - k >= first && falls_on(r, first, day - k) && (day - k) * DAY + s.from % DAY <= at { on = (day - k) * DAY + s.from % DAY; break } }
+        }
+        if best is .None || best is .Some((b, _)) && on > b { best = .Some((on, s.ahead)) }
+    }
+    match best { .Some((_, s)) => s, .None => if a.zones[z].shifts.is_empty() { 0 } else { a.zones[z].shifts[0].ahead } }
+}
+
+/// The time on the clock in the room, which is `room` seconds ahead of the world.
+priv fn Agenda.in_room(a: Agenda, c: Clock, at: i64, room: i64) -> i64 {
+    match c {
+        .Room => at
+        .World => at + room
+        // A zone that the file only names is taken as it is written.
+        .Zone { at: z } => if a.zones[z].shifts.is_empty() { at } else { at - a.ahead(c, at) + room }
+    }
+}
+
+/// What happens on `day`: first what takes the whole day, then the rest by its time.
+pub fn Agenda.on(a: Agenda, day: i64, room: i64) -> Vec<Item> {
+    let all: Vec<(i64, i64, Item)> = []
+    for e in a.events {
+        if e.off { continue }
+        let (first, clock) = (e.from.at.div_floor(DAY), e.from.clock)
+        let long = (e.long / DAY)
+        // Far from the day, nothing needs to be worked out.
+        if first > day + 1 || (e.rule is .None && first + long + 2 < day) { continue }
+        let late = e.from.at - first * DAY
+        let low = if e.rule is .None { first } else { std.num.max(day - std.num.min(long, 60) - 2, first) }
+        let high = if e.rule is .None { first } else { day + 1 }
+        for d in low..high + 1 {
+            if e.rule is .Some(r) && !falls_on(r, first, d) { continue }
+            let at = d * DAY + late
+            if e.except.any({ x => if x.whole { x.at.div_floor(DAY) == d } else { a.in_room(x.clock, x.at, 0) == a.in_room(clock, at, 0) } }) { continue }
+            let from = if e.from.whole { at } else { a.in_room(clock, at, room) }
+            let to = from + e.long
+            // What ends at midnight is not on the next day.
+            if from >= (day + 1) * DAY || to < day * DAY || (to == day * DAY && e.long > 0) { continue }
+            let whole = e.from.whole || (from <= day * DAY && to >= (day + 1) * DAY)
+            let zone = if clock is .Zone { at: z } && a.zones[z].shifts.is_empty() { a.zones[z].name.clone() } else { "" }
+            let (x, y) = (std.num.max(from - day * DAY, 0), std.num.min(to - day * DAY, DAY))
+            all.push((if whole { -1 } else { x }, y, Item { title: e.title.clone(), place: e.place.clone(), time: if whole { .None } else { .Some((x, y)) }, zone }))
+        }
+    }
+    all.sort_by { p, q => if p.0 != q.0 { std.Ord.cmp(p.0, q.0) } else if p.1 != q.1 { std.Ord.cmp(p.1, q.1) } else { std.Ord.cmp(p.2.title, q.2.title) } }
+    [i.2.clone() for i in all]
+}
+
+pub fn Agenda.is_empty(a: Agenda) -> bool { a.events.is_empty() }
+
+pub fn Agenda.odd_ones(a: Agenda) -> u64 { a.odd }

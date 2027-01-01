@@ -10,6 +10,8 @@ pub enum Bulk {
     Prop { from: str, to: str }
     /// Puts `sign` at `at` in the task that says `line`.
     Tick { at: u64, line: str, sign: u8, today: i64 }
+    /// Writes when side `item` of the card `text` comes next.
+    Recall { at: u64, text: str, item: u64, plan: note.Turn }
     /// Puts a line at the end.
     Append { line: str }
     /// Nothing but what is taken back.
@@ -86,6 +88,7 @@ fn Bulk.edits(b: Bulk, src: str) -> Vec<index.Edit> {
         .Tag { from, to } => tag_edits(src, from, to)
         .Prop { from, to } => prop_edits(src, from, to)
         .Tick { at, line, sign, today } => tick_edits(src, at, line, sign, today)
+        .Recall { at, text, item, plan } => match note.plan_edit(src, at, text, item, plan) { .Some((a, b, t)) => [index.Edit { from: a, to: b, text: t }], .None => [] }
         .Append { line } => append_edits(src, line)
         .Back => []
     }
