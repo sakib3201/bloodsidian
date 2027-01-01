@@ -62,10 +62,14 @@ fn State.commands(s: State) -> Vec<Command> {
     out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
     out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
     if s.may_edit && s.pane.editing {
+        if s.open_draft() is .Some(i) && s.drafts[i].in_table() { out.push(Command { name: tr(s.look, "Change this table"), keys: "", msg: .Offer { what: .Table } }) }
+        out.push(Command { name: tr(s.look, "Make a link of the chosen words"), keys: "Ctrl+K", msg: .Edit { op: .Link } })
+        out.push(Command { name: tr(s.look, "Make this line a heading, a smaller one, or a line again"), keys: "", msg: .Edit { op: .Heading } })
         out.push(Command { name: tr(s.look, "Move this line, item or section up"), keys: "Alt+↑", msg: .Edit { op: .Move { up: true } } })
         out.push(Command { name: tr(s.look, "Move this line, item or section down"), keys: "Alt+↓", msg: .Edit { op: .Move { up: false } } })
     }
     if s.may_edit {
+        if s.open_draft() is .Some(_) { out.push(Command { name: tr(s.look, "Tidy this note"), keys: "", msg: .Offer { what: .Tidy } }) }
         out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
         if s.look.layout.spelling && !s.in_page { out.push(Command { name: tr(s.look, "Other words for a wrong one"), keys: "F7", msg: .Spell { act: .Fix } }) }
         out.push(Command { name: tr(s.look, "Find and replace in this note"), keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })

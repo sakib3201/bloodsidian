@@ -83,7 +83,7 @@ fn bulk_for(q: Question, text: str) -> Option<Bulk> {
 /// A number with its word, such as `1 note` or `3 notes`. `what` is `note`, `link`, `place` or `match`.
 fn count_of(look: theme.Theme, n: u64, what: str) -> str {
     let one = n == 1
-    let words = match what { "note" => if one { "{} note" } else { "{} notes" }, "link" => if one { "{} link" } else { "{} links" }, "place" => if one { "{} place" } else { "{} places" }, _ => if one { "{} match" } else { "{} matches" } }
+    let words = match what { "note" => if one { "{} note" } else { "{} notes" }, "link" => if one { "{} link" } else { "{} links" }, "change" => if one { "{} change" } else { "{} changes" }, "place" => if one { "{} place" } else { "{} places" }, _ => if one { "{} match" } else { "{} matches" } }
     tr(look, words, ["$n"])
 }
 
