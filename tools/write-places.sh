@@ -2,7 +2,7 @@
 # Fails if our code changes files or starts programs anywhere but in the places made for it. Tests may write, to memory.
 # lib/save/save.blood changes notes, lib/state/saved.blood writes the app's own state, outside the vault, lib/state/look_file.blood
 # writes the one file with the look, and
-# app/browser.blood starts the web browser, wl-paste and hunspell, and lib/bridge/bridge.blood makes and takes away its own socket. lib/repo starts
+# app/browser.blood starts the web browser, wl-paste, hunspell, and curl with iconv for pages that the user wants to keep, and lib/bridge/bridge.blood makes and takes away its own socket. lib/repo starts
 # git, and lib/runner the code blocks that the user clicked.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -21,7 +21,7 @@ fi
 # Agents and script blocks must have no way to git or to running code.
 reach=$(
     grep -rnE '\b(runner|repo)\b' lib/bridge lib/script mcp --include='*.blood' || true
-    grep -nE '\b(runner|repo)\.|\.Run\b|run_jobs|want_run|agree_to_run|start_run|agreed|act_on_git|git\.jobs|GitJob|update\(' app/agent.blood app/blocks/script.blood || true
+    grep -nE '\b(runner|repo)\.|\.Run\b|run_jobs|want_run|agree_to_run|start_run|agreed|act_on_git|git\.jobs|GitJob|errands\.|fetch_page|Web\.get|update\(' app/agent.blood app/blocks/script.blood || true
 )
 if [ -n "$reach" ]; then
     echo "$reach" >&2

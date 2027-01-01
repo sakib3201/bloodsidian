@@ -38,6 +38,8 @@ pub enum Question {
     RenameProp { name: str }
     /// A name for the look as it is now.
     SaveTheme
+    /// The address of a web page that should become a note.
+    SavePage
 }
 
 /// How many notes the folder has, with those in the folders below it.
@@ -98,6 +100,8 @@ pub enum FileJob {
     DiaryOn { day: i64, week: bool }
     /// Writes the note as a web page to the full path `at`.
     WebPage { path: str, at: str }
+    /// Puts a web page that arrived into a note.
+    KeepPage { kept: Kept }
     Merge { from: str, into: str }
     TakeOut { path: str, from: u64, to: u64, text: str, into: str }
     /// Changes all notes. With `undo`, that is taken back.
@@ -127,7 +131,7 @@ fn State.ask(mut s: State, q: Question) {
         text: match q {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => note.bare_path(path)
-            .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme => ""
+            .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme | .SavePage => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
             .RenameFolder { path } => path.clone()
             .WebPage { path } => "~/Downloads/${file_title(path)}.html"
@@ -217,6 +221,17 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
                 s.jobs.push(.WebPage { path: path.clone(), at: full })
                 ""
             }
+        }
+        .SavePage => match web_address(s.ask.text) {
+            .Some(url) => {
+                if s.errands.waits { "Another page is still on its way." } else {
+                    s.errands.page = .Some(url)
+                    s.errands.waits = true
+                    s.notice = tr(s.look, "Getting the page…")
+                    ""
+                }
+            }
+            .None => "Type the address of a page, such as https://example.org/page."
         }
         .SaveTheme => s.name_theme(s.ask.text.trim())
         .FindAll => {
@@ -431,16 +446,9 @@ priv fn State.copy_in(mut s: State, path: str, right: bool, files: Vec<CopiedFil
         if f.from.starts_with("${s.lib.root}/") { at = f.from[s.lib.root.len() + 1..].clone() } else {
             let made = save.Notes.folder(folder)
             if !(made is .Done) { s.say_failed(tr(s.look, "Cannot copy this file"), made); break }
-            let name = link_safe(std.path.file_name(f.from) ?? "")
-            let dot = name.rfind(".") ?? name.len()
-            for n in 1..100 {
-                let one = if n == 1 { name.clone() } else { "${name[0..dot]} $n${name[dot..]}" }
-                let to = if folder.is_empty() { one } else { "$folder/$one" }
-                let outcome = save.Notes.file(to, f.bytes.view_of())
-                if outcome is .Done { at = to; copied = true; break }
-                if outcome is .Failed { why } && why.contains("exists") { continue }
-                s.say_failed(tr(s.look, "Cannot copy this file"), outcome)
-                break
+            match put_beside(folder, link_safe(std.path.file_name(f.from) ?? ""), f.bytes.view_of()) {
+                .Ok(to) => { at = to; copied = true }
+                .Err(outcome) => s.say_failed(tr(s.look, "Cannot copy this file"), outcome)
             }
         }
         if !at.is_empty() { links.push(at) }
@@ -531,6 +539,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     s.notice = tr(s.look, "{} is now in the folder .trash of the vault.", [std.path.file_name(path) ?? path])
                 } else { s.say_failed(tr(s.look, "Cannot delete this file"), outcome) }
             }
+            .KeepPage { kept } => { if s.keep_page(kept) { changed = true } }
             .WebPage { path, at } => {
                 let src: Result<str, str> = match s.draft_at(path) {
                     .Some(i) => .Ok(s.drafts[i].doc.to_str())
@@ -804,6 +813,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .Merge { from, into } => (tr(look, "Put {} at the end of {}?", [file_title(from), file_title(into)]), match s.ask.links { .Some((links, _)) => tr(look, "Enter does it. {} will lead there, and the old note goes to the trash.", [count_of(look, links, "link")]), .None => tr(look, "Looking for links to this note…") })
         .TakeOut { .. } => (tr(look, "Move the chosen text to a new note"), tr(look, "Enter makes the note and leaves a link to it here."))
         .WebPage { .. } => (tr(look, "Save this note as a web page"), tr(look, "Enter saves it. No file is replaced."))
+        .SavePage => (tr(look, "Save a web page as a note"), tr(look, "Enter gets the page and its pictures. Only its text is kept, in the folder Clippings."))
         .SaveTheme => (tr(look, "Save this look as a theme"), tr(look, "Enter saves its colours, sizes and space under this name."))
         .FindAll => (tr(look, "Which words should change in all notes?"), tr(look, "Enter goes on. Nothing changes yet."))
         .ReplaceAll { find } => (tr(look, "What should “{}” become?", [find.clone()]), s.bulk_hint())
@@ -828,7 +838,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
                 if !still {
-                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), .Value { .. } => tr(look, "No value"), _ => tr(look, "Name") }
+                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), .Value { .. } => tr(look, "No value"), .SavePage => tr(look, "Address"), _ => tr(look, "Name") }
                     v.field("field", empty, s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(s.ask.text, empty, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)

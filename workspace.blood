@@ -7,6 +7,7 @@ Workspace {
         "lib/coderef",
         "lib/diff_note",
         "lib/draw",
+        "lib/from_html",
         "lib/index",
         "lib/motion_steps", "lib/note", "lib/query",
         "lib/repo",

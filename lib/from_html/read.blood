@@ -1,0 +1,174 @@
+/// Finds the article of a web page among its menus, and what the page says about itself.
+namespace from_html
+
+@derive(Eq, Show, std.Default)
+pub struct Page { title: str = "", author: str = "", published: str = "", about: str = "", address: str = "", body: Made = Made {} }
+
+/// Every limit is far above what a page has; a page beyond them is refused.
+const LIMITS: html.ParseOptions = html.ParseOptions { max_input_bytes: 33554432, max_nodes: 1000000, max_attrs: 2000000, max_depth: 512 }
+
+priv fn parse(text: str) -> Option<html.Tree> { try { .Some(html.parse(std.bytes.of_str(text).view_of(), LIMITS)?) } catch { html.ParseError.InputTooLarge { .. } | html.ParseError.InvalidUtf8 { .. } | html.ParseError.NodeLimit { .. } | html.ParseError.AttrLimit { .. } | html.ParseError.DepthLimit { .. } => .None } }
+
+/// The whole HTML as Markdown, for notes of other apps.
+pub fn convert(text: str, base: str = "") -> Made {
+    let tree = parse(text) ?? return Made {}
+    let d = Doc.new(tree, base)
+    let pics: Vec<Picture> = []
+    let out = d.blocks(0, mut pics)
+    Made { text: out, pictures: pics }
+}
+
+/// A title's letters without signs, to compare two.
+priv fn letters(t: str) -> str {
+    let out = clean(t)
+    for sign in ["*", "`", "#", "\\", " ", "_"] { out = out.replace(sign, "") }
+    out
+}
+
+/// Many titles end with the name of the site, which is not part of them.
+priv fn without_site(title: str, host: str, site: str) -> str {
+    for sign in [" | ", " – ", " — ", " - ", " · ", " :: "] {
+        let at = title.rfind(sign) ?? continue
+        let (front, name) = (title[0..at].trim(), title[at + sign.len()..].trim())
+        if front.is_empty() || name.is_empty() { continue }
+        let all = true
+        for w in std.text.lower(name).split(" ") { if !host.contains(w) { all = false } }
+        if all || name == site { return front }
+    }
+    title.clone()
+}
+
+/// The first of these names that the page gives a value.
+priv fn said(named: Vec<(str, str)>, names: [str]) -> str {
+    for n in names { for (k, v) in named { if k == n && !v.is_empty() { return v.clone() } } }
+    ""
+}
+
+/// The article of a web page. Nothing when the page has no words.
+pub fn read_page(text: str, address: str) -> Option<Page> {
+    let tree = parse(text) ?? return .None
+    let base = address.clone()
+    let named: Vec<(str, str)> = []
+    let (title, h1, canon) = (clean(tree.title() ?? "").trim(), "", "")
+    for id in 0..tree.nodes().len {
+        let tag: str = tree.nodes()[id].tag.clone()
+        if tag == "base" && tree.attr(id, "href") is .Some(h) { let u = std.url.resolve(address, h) ?? continue; base = u.text.clone() }
+        if tag == "h1" && h1.is_empty() { h1 = clean(tree.text_content(id)).trim() }
+        if tag == "link" && (tree.attr(id, "rel") ?? "") == "canonical" { if tree.attr(id, "href") is .Some(h) { canon = h.to_owned() } }
+        if tag != "meta" { continue }
+        let name = tree.attr(id, "property") ?? (tree.attr(id, "name") ?? continue)
+        named.push((std.text.lower(name), clean(tree.attr(id, "content") ?? "").trim()))
+    }
+    let given = said(named, ["og:title", "twitter:title"])
+    // The page's own heading has no name of the site behind it.
+    if h1.len() > 3 && (title.starts_with(h1) || given.starts_with(h1)) { title = h1.clone() } else if !given.is_empty() { title = given }
+    title = without_site(title, host_of(address), said(named, ["og:site_name"]))
+    let d = Doc.new(tree, base)
+    let top = d.article()
+    let pics: Vec<Picture> = []
+    let pieces = d.pieces(top, mut pics)
+    // The title is the note's name, so it is not said again.
+    for p in mut pieces {
+        if p.text.is_empty() { continue }
+        if p.text.starts_with("# ") && letters(p.text) == letters(h1) { p.text = "" }
+        break
+    }
+    let body = join_pieces(pieces, false)
+    if body.trim_view().is_empty() { return .None }
+    let author = said(named, ["author", "article:author", "parsely-author", "dc.creator"])
+    let day = said(named, ["article:published_time", "date", "datepublished", "dc.date", "parsely-pub-date"])
+    let at = d.address(canon) ?? address.clone()
+    .Some(Page {
+        title
+        author: if author.starts_with("http") { "" } else { author }
+        published: if is_day(day) { day[0..10].clone() } else { "" }
+        about: said(named, ["og:description", "description"])
+        // A page that names another site as its own address is not believed.
+        address: if host_of(at) == host_of(address) { at } else { address.clone() }
+        body: Made { text: body, pictures: pics }
+    })
+}
+
+priv fn is_day(t: str) -> bool {
+    if t.len() < 10 || !t.is_char_boundary(10) { return false }
+    for i in 0..10 { let c = t.byte(i); if i == 4 || i == 7 { if c != '-' { return false } } else if c < '0' || c > '9' { return false } }
+    true
+}
+
+pub fn host_of(url: str) -> str {
+    let rest = url.split("://").get_cloned(1) ?? return ""
+    let host = std.text.lower(rest.split("/")[0].split("?")[0])
+    host.strip_prefix("www.") ?? host
+}
+
+const GOOD: [str; 12] = ["article", "body", "content", "entry", "main", "page", "post", "text", "blog", "story", "markdown", "prose"]
+const BAD: [str; 27] = ["comment", "sidebar", "footer", "footnote-back", "share", "social", "related", "promo", "sponsor", "advert", "newsletter", "subscribe", "breadcrumb", "cookie", "popup", "menu", "navbox",
+    "pagination", "widget", "recommend", "outbrain", "taboola", "byline-share", "toolbar", "masthead", "catlinks", "skip-link"]
+
+priv fn Doc.names(d: Doc, id: u64) -> str { std.text.lower("${d.attr(id, "class")} ${d.attr(id, "id")}") }
+
+priv fn named_as(names: str, words: [str]) -> bool {
+    for w in words { if names.contains(w) { return true } }
+    false
+}
+
+/// The part that holds the article, as the reading view of a browser would pick it. What lies beside it is emptied.
+priv fn Doc.article(mut d: Doc) -> u64 {
+    let n = d.tree.nodes().len
+    let score = Vec<f64>.filled(n, 0.0)
+    for id in 0..n {
+        let tag = d.tag(id)
+        let said = d.size[id]
+        let parted = tag == "p" || tag == "pre" || tag == "blockquote" || tag == "td" || tag == "li"
+        // Old pages put their words straight into the part around them, with nothing but breaks between.
+        if !parted {
+            said = 0
+            for c in d.tree.children(id) { if d.tree.nodes()[c].kind is .Text { said += d.size[c] } }
+            if said < 80 || d.skips(id) || tag == "a" || tag == "span" { continue }
+        }
+        if said < 25 { continue }
+        let worth = 1.0 + std.num.min<f64>(said.to_f64() / 100.0, 100.0) + d.tree.text_content(id).count(",").to_f64() * 0.5
+        if tag == "li" || tag == "td" { worth *= 0.3 }
+        let up = if parted { d.parent[id] } else { id }
+        let share = 1.0
+        for _ in 0..3 {
+            score[up] += worth * share
+            if up == 0 { break }
+            up = d.parent[up]
+            share *= 0.5
+        }
+    }
+    let (best, most) = (0u64, 0.0f64)
+    for id in 0..n {
+        if score[id] <= 0.0 { continue }
+        let names = d.names(id)
+        let s = score[id] * (1.0 - d.linked[id].to_f64() / std.num.max<u64>(d.size[id], 1).to_f64())
+        if named_as(names, BAD) { s *= 0.4 } else if named_as(names, GOOD) { s *= 1.25 }
+        if d.tag(id) == "article" || d.tag(id) == "main" || d.attr(id, "itemprop") == "articleBody" { s *= 1.5 }
+        if s > most { best = id; most = s }
+    }
+    if most <= 0.0 { for id in 0..n { if d.tag(id) == "body" { return id } }; return 0 }
+    // An article may be in several parts beside each other. The one around them counts when it is not much more than they are.
+    let up = best
+    for _ in 0..8 {
+        if up == 0 || d.tag(up) == "article" || d.tag(up) == "main" { break }
+        up = d.parent[up]
+    }
+    if up != 0 && (d.tag(up) == "article" || d.tag(up) == "main") && d.size[up] < d.size[best] * 3 { best = up }
+    d.drop_below(best, d.size[best])
+    best
+}
+
+/// Takes out what stands in the article and is not part of it, such as buttons to share it and links to others.
+priv fn Doc.drop_below(mut d: Doc, id: u64, whole: u64) {
+    for c in d.tree.children(id).to_vec() {
+        if !(d.tree.nodes()[c].kind is .Element) { continue }
+        let names = d.names(c)
+        let beside = d.tag(c) == "aside" || d.tag(c) == "footer" || d.tag(c) == "form" || named_as(names, BAD)
+        // A large part with such a name is the article after all.
+        if beside && d.size[c] * 3 < whole { d.dropped[c] = true; continue }
+        // A short box full of links is a menu. Lists of sources have long words.
+        if (d.tag(c) == "ul" || d.tag(c) == "div" || d.tag(c) == "section") && d.linked[c] * 10 > d.size[c] * 9 && d.tree.children(c).len > 3 && d.size[c] * 8 < whole && d.size[c] < 400 { d.dropped[c] = true; continue }
+        d.drop_below(c, whole)
+    }
+}

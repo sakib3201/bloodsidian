@@ -250,6 +250,8 @@ text("In", years, "years")
 - Spell check is off until you choose "Check the spelling" in `Ctrl+P`. It marks wrong words on show, in several languages in one note, with the word
   lists of the program `hunspell` (`hunspell-en`, `hunspell-bn` and so on). `F7` or a right click offers other words, or keeps yours.
 - `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
+- `Ctrl+P`, then "Save a web page as a note", takes an address and keeps the article as Markdown with its pictures, code, tables and formulas, in the folder `Clippings`. Menus and
+  advertisements are left out. It needs `curl`, and pages that only a browser can build are refused. `bloodsidian FOLDER --save-page ADDRESS` does the same without a window.
 - `Ctrl+P`, then "Save this note as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
   From a terminal: `bloodsidian FOLDER --note "Name.md" --web-page out.html`.
 - Templates fill in `{{date}}` and `{{title}}`, and also the dates and the title written for the Templater plugin, such as `<% tp.date.now("YYYY-MM-DD", 7) %>`.

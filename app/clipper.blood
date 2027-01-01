@@ -1,0 +1,191 @@
+/// Saves a web page as a note, with its pictures. The network is used only for an address that the user typed.
+namespace bloodsidian
+
+fn is_web(url: str) -> bool { (url.starts_with("https://") || url.starts_with("http://")) && !url.contains(" ") && !url.contains("\n") && url.len() < 4000 }
+
+/// An address as people type it.
+fn web_address(text: str) -> Option<str> {
+    let t = text.trim()
+    let url = if t.contains("://") { t } else if t.contains(".") && !t.starts_with(".") { "https://$t" } else { return .None }
+    if is_web(url) { .Some(url) } else { .None }
+}
+
+/// The page may be no larger, and a picture neither.
+const PAGE_BYTES: u64 = 16 * 1024 * 1024
+const PICTURE_BYTES: u64 = 16 * 1024 * 1024
+const PICTURES_BYTES: u64 = 64 * 1024 * 1024
+const PICTURE_COUNT: u64 = 40
+
+/// A page that lies ready: its words, and the files that came with it, each with the number of its picture.
+@derive(Eq, Show)
+pub struct Kept { page: from_html.Page, files: Vec<KeptFile> }
+@derive(Eq, Show)
+pub struct KeptFile { nth: u64, name: str, bytes: Vec<u8> }
+pub struct PageSaid { got: Result<Kept, str> }
+
+/// Runs on its own thread, because the network may be slow.
+pub fn serve_pages(asks: std.sync.Channel<str>, said: std.sync.Channel<PageSaid>) needs { Web } {
+    loop {
+        let url = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        let got = fetch_page(url, asks)
+        if said.send(PageSaid { got: move got }) is .Err(_) { return }
+    }
+}
+
+/// `asks` is closed when the app closes; the rest of the pictures is not waited for then.
+fn fetch_page(url: str, asks: std.sync.Channel<str>) -> Result<Kept, str> needs { Web } {
+    let got = match Web.get(url, PAGE_BYTES, 20) { .Ok(g) => g, .Err(why) => return .Err(why) }
+    if !got.kind.is_empty() && !got.kind.contains("html") && !got.kind.contains("xml") { return .Err("This address leads to a file and not to a page.") }
+    let text = match page_text(got) { .Ok(t) => t, .Err(why) => return .Err(why) }
+    let page = from_html.read_page(text, got.address) ?? return .Err("No text was found on this page. It may need a browser to show it.")
+    let (files, size, misses) = (Vec<KeptFile>.new(), 0u64, 0u64)
+    for i in 0..page.body.pictures.len() {
+        if files.len() >= PICTURE_COUNT || size > PICTURES_BYTES || misses > 4 || asks.is_closed() { break }
+        let at = page.body.pictures[i].url.clone()
+        let bytes: Vec<u8> = if at.starts_with("data:") { data_bytes(at) ?? continue } else {
+            // A page on the web has no business with the computers at home.
+            if is_home(from_html.host_of(at)) && !is_home(from_html.host_of(got.address)) { continue }
+            match Web.get(at, PICTURE_BYTES, 10) { .Ok(g) => g.bytes.clone(), .Err(_) => { misses += 1; continue } }
+        }
+        let end = picture_end(bytes.view_of()) ?? continue
+        size += bytes.len()
+        files.push(KeptFile { nth: i, name: picture_name(at, end), bytes: move bytes })
+    }
+    .Ok(Kept { page, files: move files })
+}
+
+/// Whether the host is this computer, or one in the same house.
+fn is_home(host: str) -> bool {
+    let h = if host.starts_with("[") { host.clone() } else { host.split(":")[0].clone() }
+    if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".lan") || h.ends_with(".internal") || h.ends_with(".home") || h.starts_with("[") || !h.contains(".") { return true }
+    if h.starts_with("127.") || h.starts_with("10.") || h.starts_with("192.168.") || h.starts_with("169.254.") || h.starts_with("0.") { return true }
+    if h.starts_with("172.") { let n = std.text.parse_u64(h.split(".")[1]) ?? 0; return n >= 16 && n < 32 }
+    false
+}
+
+/// The page's text. Most say in which letters they are written, in the answer or near the top.
+fn page_text(got: Got) -> Result<str, str> needs { Web } {
+    let given = charset_in(got.kind)
+    let b = got.bytes.view_of()
+    if given.is_empty() { given = charset_in(std.text.lower(std.text.from_utf8_lossy(b[0..std.num.min<u64>(b.len, 2048)]))) }
+    match given {
+        "" | "utf-8" | "utf8" => .Ok(std.text.from_utf8_lossy(b))
+        "iso-8859-1" | "windows-1252" | "latin1" | "us-ascii" => .Ok(std.text.from_windows_1252(b))
+        _ => Web.letters(got.bytes.clone(), given)
+    }
+}
+
+fn charset_in(t: str) -> str {
+    let at = t.find("charset=") ?? return ""
+    let rest = t[at + 8..].clone()
+    while rest.starts_with("\"") || rest.starts_with("'") { rest = rest[1..].clone() }
+    let n = std.text.skip_bytes(rest, 0, |c| -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' })
+    rest[0..n].clone()
+}
+
+/// What the first bytes say a picture is. Nothing when the app could not show it.
+fn picture_end(b: [u8]) -> Option<str> {
+    if b.len < 16 { return .None }
+    if is_png(b) { return .Some(".png") }
+    if b[0] == 255 && b[1] == 216 && b[2] == 255 { return .Some(".jpg") }
+    if b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8' { return .Some(".gif") }
+    if b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P' { return .Some(".webp") }
+    let start = std.text.lower(std.text.from_utf8_lossy(b[0..std.num.min<u64>(b.len, 1024)]))
+    if start.trim_view().starts_with("<") && start.contains("<svg") { .Some(".svg") } else { .None }
+}
+
+/// The picture's name on the web, with the right ending.
+fn picture_name(url: str, end: str) -> str {
+    if url.starts_with("data:") { return "picture$end" }
+    let path = (url.split("?")[0].split("#"))[0].clone()
+    let name = ""
+    std.enc.push_percent_decode_lossy(mut name, std.path.file_name(path) ?? "")
+    let dot = name.rfind(".") ?? name.len()
+    let stem = file_name_for(name[0..dot], 60)
+    if stem.is_empty() { "picture$end" } else { "$stem$end" }
+}
+
+fn data_bytes(url: str) -> Option<Vec<u8>> {
+    let at = url.find(";base64,") ?? return .None
+    let rest = url[at + 8..].clone()
+    let clean = rest.replace("\n", "").replace(" ", "").replace("%2B", "+").replace("%2F", "/").replace("%3D", "=")
+    try { .Some(std.enc.base64_decode_vec(clean, .Standard)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// A title as a file's name: without the signs that links or other systems refuse, and not too long.
+fn file_name_for(title: str, most: u64) -> str {
+    let out = title.clone()
+    for sign in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]", "\n", "\t", "\r", "\0"] { out = out.replace(sign, if sign == ":" { " -" } else if sign == "/" || sign == "|" { "-" } else { " " }) }
+    while out.contains("  ") { out = out.replace("  ", " ") }
+    out = out.trim()
+    while out.starts_with(".") { out = out[1..].trim() }
+    if out.len() > most {
+        let end = most
+        while !out.is_char_boundary(end) { end -= 1 }
+        out = out[0..end].trim()
+    }
+    while out.ends_with(".") { out = out[0..out.len() - 1].trim() }
+    out
+}
+
+/// What the note says about the page, above its text. The names are those of Obsidian's own clipper.
+fn page_props(p: from_html.Page, day: str) -> str {
+    let out = "---\ntitle: ${quoted(p.title)}\nsource: ${quoted(p.address)}\n"
+    if !p.author.is_empty() { out.push("author: ${quoted(p.author)}\n") }
+    if !p.published.is_empty() { out.push("published: ${p.published}\n") }
+    out.push("created: $day\n")
+    if !p.about.is_empty() { out.push("description: ${quoted(p.about)}\n") }
+    out.push("tags:\n  - clippings\n---\n\n")
+    out
+}
+
+fn quoted(t: str) -> str { "\"${t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")}\"" }
+
+/// Where pages are kept, as Obsidian's clipper does it.
+const CLIPPINGS: str = "Clippings"
+
+pub fn State.hear_page(mut s: State, move said: PageSaid) {
+    s.errands.waits = false
+    match move said.got {
+        .Ok(kept) => s.jobs.push(.KeepPage { kept: move kept })
+        .Err(why) => { s.notice = tr(s.look, why) }
+    }
+}
+
+/// Puts a new file in a folder, beside those with the same name. Says where it is.
+fn put_beside(folder: str, name: str, bytes: [u8]) -> Result<str, save.Outcome> needs { save.Notes } {
+    let dot = name.rfind(".") ?? name.len()
+    for n in 1..100 {
+        let one = if n == 1 { name.clone() } else { "${name[0..dot]} $n${name[dot..]}" }
+        let to = if folder.is_empty() { one } else { "$folder/$one" }
+        let outcome = save.Notes.file(to, bytes)
+        if outcome is .Done { return .Ok(to) }
+        if outcome is .Failed { why } && why.contains("exists") { continue }
+        return .Err(outcome)
+    }
+    .Err(.Failed { why: "too many files have this name" })
+}
+
+/// Writes the pictures and the note, and opens it.
+fn State.keep_page(mut s: State, kept: Kept) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+    let made = save.Notes.folder(CLIPPINGS)
+    if !(made is .Done) { s.say_failed(tr(s.look, "Cannot save this page"), made); return false }
+    let name = file_name_for(kept.page.title, 120)
+    if name.is_empty() { name = file_name_for(from_html.host_of(kept.page.address), 120) }
+    let path = "$CLIPPINGS/$name.md"
+    for n in 2..100 { if s.tree.find(path) is .Some(_) { path = "$CLIPPINGS/$name $n.md" } else { break } }
+    // Without a folder for pictures they would all lie at the top of the vault.
+    let folder = s.vault.picture_folder(path)
+    if folder.is_empty() { folder = "$CLIPPINGS/files" }
+    let files = Vec<Option<str>>.filled(kept.page.body.pictures.len(), .None)
+    if !kept.files.is_empty() && save.Notes.folder(folder) is .Done {
+        for f in kept.files { if put_beside(folder, f.name, f.bytes.view_of()) is .Ok(at) { files[f.nth] = .Some(at.clone()) } }
+    }
+    let text = "${page_props(kept.page, note.date_text(local_seconds(), "YYYY-MM-DD"))}${kept.page.body.with(files.view_of())}\n"
+    let outcome = save.Notes.create(path, text)
+    s.refresh(vault.list_all(s.lib.root))
+    if !(outcome is .Done) { s.say_failed(tr(s.look, "Cannot save this page"), outcome); return true }
+    s.open(path, "", false)
+    s.notice = tr(s.look, "The page is now a note in {}.", [CLIPPINGS.clone()])
+    true
+}

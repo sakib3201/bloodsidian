@@ -1,0 +1,76 @@
+/// Formulas of web pages as TeX: from the TeX they carry along, or else from their MathML.
+namespace from_html
+
+/// A formula, however the page keeps it, and whether it stands on a line of its own. Nothing when this is no formula.
+fn Doc.tex(d: Doc, id: u64) -> Option<(str, bool)> {
+    let tag = d.tag(id)
+    if tag == "script" { return .Some((d.tree.nodes()[id].text.trim(), d.attr(id, "type").contains("display"))) }
+    if tag != "math" { return .None }
+    let apart = d.attr(id, "display") == "block"
+    let t = d.attr(id, "alttext").trim()
+    let todo: Vec<u64> = [id]
+    while !todo.is_empty() {
+        let at = todo.pop() ?? break
+        if d.tag(at) == "annotation" && d.attr(at, "encoding").contains("tex") { t = d.tree.text_content(at).trim(); break }
+        for c in d.tree.children(at) { todo.push(c) }
+    }
+    if t.is_empty() { t = clean(d.row(id)).trim() }
+    for lead in ["{\\displaystyle", "{\\textstyle"] { if t.starts_with(lead) && t.ends_with("}") { t = t[lead.len()..t.len() - 1].trim(); break } }
+    .Some((t, apart))
+}
+
+/// Signs that TeX has words for.
+const SIGNS: [(str, str); 56] = [
+    ("α", "\\alpha"), ("β", "\\beta"), ("γ", "\\gamma"), ("δ", "\\delta"), ("ε", "\\varepsilon"), ("ϵ", "\\epsilon"), ("ζ", "\\zeta"), ("η", "\\eta"), ("θ", "\\theta"), ("κ", "\\kappa"), ("λ", "\\lambda"), ("μ", "\\mu")
+    ("ν", "\\nu"), ("ξ", "\\xi"), ("π", "\\pi"), ("ρ", "\\rho"), ("σ", "\\sigma"), ("τ", "\\tau"), ("φ", "\\varphi"), ("ϕ", "\\phi"), ("χ", "\\chi"), ("ψ", "\\psi"), ("ω", "\\omega"), ("Γ", "\\Gamma"), ("Δ", "\\Delta"), ("Θ", "\\Theta")
+    ("Λ", "\\Lambda"), ("Π", "\\Pi"), ("Σ", "\\Sigma"), ("Φ", "\\Phi"), ("Ψ", "\\Psi"), ("Ω", "\\Omega"), ("∑", "\\sum"), ("∏", "\\prod"), ("∫", "\\int"), ("∞", "\\infty"), ("∂", "\\partial"), ("∇", "\\nabla"), ("×", "\\times")
+    ("⋅", "\\cdot"), ("±", "\\pm"), ("≤", "\\le"), ("≥", "\\ge"), ("≠", "\\ne"), ("≈", "\\approx"), ("≡", "\\equiv"), ("→", "\\to"), ("⇒", "\\Rightarrow"), ("∈", "\\in"), ("∀", "\\forall"), ("∃", "\\exists"), ("…", "\\dots"), ("⋯", "\\cdots"), ("−", "-"), ("{", "\\{"), ("}", "\\}")
+]
+
+priv fn sign_of(t: str) -> str {
+    for (sign, word) in SIGNS { if t == sign { return "$word " } }
+    // These join or space what is beside them, and are not seen.
+    if t == "\u{2061}" || t == "\u{2062}" || t == "\u{2063}" || t == "\u{2064}" { "" } else if t == "%" || t == "&" || t == "#" || t == "$$" { "\\$t" } else { t.clone() }
+}
+
+priv fn Doc.row(d: Doc, id: u64) -> str {
+    let out: str = ""
+    for c in d.tree.children(id) { if d.tree.nodes()[c].kind is .Element { out.push(d.formula(c)) } }
+    out
+}
+
+priv fn Doc.formula(d: Doc, id: u64) -> str {
+    let tag = d.tag(id)
+    let words = clean(d.tree.text_content(id)).trim()
+    let kids = [c for c in d.tree.children(id) if d.tree.nodes()[c].kind is .Element]
+    let part = [if kids.len() > i { "{${d.formula(kids[i])}}" } else { "{}" } for i in 0..3]
+    // `{` and `}` only hold together, so around one letter they are not needed.
+    let base = if kids.is_empty() { "" } else { let one = d.formula(kids[0]); if one.trim_view().len() < 2 { one } else { "{$one}" } }
+    match tag {
+        "mi" => { let sign = sign_of(words); if words.len() > 1 && sign == words && is_lang(words) { "\\operatorname{$words}" } else { sign } }
+        "mn" | "mo" => sign_of(words)
+        "mtext" | "ms" => if words.is_empty() { " " } else { "\\text{$words}" }
+        "mspace" => "\\ "
+        "msup" => "$base^${part[1]}"
+        "msub" => "${base}_${part[1]}"
+        "msubsup" => "${base}_${part[1]}^${part[2]}"
+        "munderover" => "${base}_${part[1]}^${part[2]}"
+        "munder" => "${base}_${part[1]}"
+        "mover" => match clean(if kids.len() > 1 { d.tree.text_content(kids[1]) } else { "" }).trim() {
+            "→" | "⃗" => "\\vec${part[0]}"
+            "¯" | "‾" | "―" => "\\overline${part[0]}"
+            "^" | "ˆ" => "\\hat${part[0]}"
+            "˙" => "\\dot${part[0]}"
+            "~" | "˜" => "\\tilde${part[0]}"
+            _ => "$base^${part[1]}"
+        }
+        "mfrac" => "\\frac${part[0]}${part[1]}"
+        "msqrt" => "\\sqrt{${d.row(id)}}"
+        "mroot" => "\\sqrt[${if kids.len() > 1 { d.formula(kids[1]) } else { "" }}]${part[0]}"
+        "mfenced" => "(${std.text.join([d.formula(k) for k in kids], ",")})"
+        "mtable" => "\\begin{matrix}${std.text.join([d.formula(k) for k in kids], " \\\\ ")}\\end{matrix}"
+        "mtr" => std.text.join([d.formula(k) for k in kids], " & ")
+        "annotation" | "annotation-xml" => ""
+        _ => d.row(id)
+    }
+}

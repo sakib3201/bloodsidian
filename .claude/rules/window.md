@@ -44,6 +44,9 @@ paths:
 - Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.
 - **Input methods:** the window loop tells the input method where the cursor of a note is, after a frame is shown, and tells it again when the window gets the keyboard back.
   `State.composing` holds unfinished letters. The protocol comes from `tools/wayland/` through `tools/cc.sh`. Run `just try-typing` after changing this or the loop.
+- **Web pages as notes:** `lib/from_html` makes Markdown from HTML (`read_page` finds the article, `convert` takes everything) and touches neither files nor network.
+  `app/clipper.blood` asks `curl` on a thread of its own, only for an address that the user typed, and writes through `save.Notes`. Pictures come by their first bytes, never from a computer at home.
+  Try it without a window: `bloodsidian COPY --save-page ADDRESS`. `--show savepage`.
 - **The folder:** `app/folders.blood` chooses it. The window loop ends when `State.places.next` is set, and `main` opens that folder in a new window, so
   everything is saved as when closing. With `--last` and nothing to open, the root is empty: no code may read or write then.
 - **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and

@@ -60,6 +60,7 @@ fn State.commands(s: State) -> Vec<Command> {
     out.push(s.cmd("Open all closed parts", "", .FoldPart { act: .Open }))
     out.push(s.cmd("Only the note, or everything again", "F11", .Focus))
     out.push(s.cmd("Count the words", "Ctrl+Shift+U", .Count))
+    if !s.in_page { out.push(s.cmd("Save a web page as a note", "", .Ask { question: .SavePage })) }
     if !s.in_page { out.push(s.cmd("Save this note as a web page", "", .Ask { question: .WebPage { path: here.clone() } })) }
     out.push(s.cmd("Show this note as a board", "Ctrl+Shift+E", .Kanban { act: .Open }))
     out.push(s.cmd("Show step by step", "F5", .Reveal { act: .Toggle }))
