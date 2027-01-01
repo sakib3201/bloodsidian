@@ -47,6 +47,8 @@ paths:
 - **Web pages as notes:** `lib/from_html` makes Markdown from HTML (`read_page` finds the article, `convert` takes everything) and touches neither files nor network.
   `app/clipper.blood` asks `curl` on a thread of its own, only for an address that the user typed, and writes through `save.Notes`. Pictures come by their first bytes, never from a computer at home.
   Try it without a window: `bloodsidian COPY --save-page ADDRESS`. `--show savepage`.
+- **Notes of other apps:** `lib/bring` turns the files of an export into notes and touches no disk; `bring.app_of` says which app it was. `app/bringing.blood` reads the export and writes through
+  `save.Notes` on a thread of its own, always into a folder that it just made (`new_folder`). What cannot be taken along goes into `left`, never silently away. `--show import`, `COPY --import EXPORT`.
 - **The folder:** `app/folders.blood` chooses it. The window loop ends when `State.places.next` is set, and `main` opens that folder in a new window, so
   everything is saved as when closing. With `--last` and nothing to open, the root is empty: no code may read or write then.
 - **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and

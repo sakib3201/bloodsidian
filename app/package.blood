@@ -22,7 +22,7 @@ Package {
         Dep { name: "rich" },
         Dep { name: "theme" },
         Dep { name: "web_page" },
-        Dep { name: "from_html" },
+        Dep { name: "from_html" }, Dep { name: "bring" },
         Dep { name: "words" },
         Dep { name: "vault", caps: [.Clock, .Env, .Fs] },
         Dep { name: "index" },

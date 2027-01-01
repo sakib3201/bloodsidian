@@ -1,0 +1,125 @@
+/// Evernote's `.enex` files: XML with the pages in HTML and the files in base64.
+namespace bring
+
+priv struct Thing { mime: str = "", name: str = "", data: str = "" }
+priv struct Raw { title: str = "", body: str = "", created: str = "", updated: str = "", author: str = "", source: str = "", tags: Vec<str> = [], things: Vec<Thing> = [] }
+
+/// "20260102T030405Z" in seconds from 1970, or 0.
+fn read_stamp(t: str) -> i64 {
+    if t.len() < 15 || t.byte(8) != 'T' { return 0 }
+    days_to(part_of(t, 0, 4), part_of(t, 4, 2), part_of(t, 6, 2)) * 86400 + part_of(t, 9, 2) * 3600 + part_of(t, 11, 2) * 60 + part_of(t, 13, 2)
+}
+
+priv fn part_of(t: str, from: u64, len: u64) -> i64 {
+    if !t.is_char_boundary(from) || !t.is_char_boundary(from + len) { return 0 }
+    std.text.parse_i64(t[from..from + len]) ?? 0
+}
+
+/// The notes, and whether the file could be read to its end.
+priv fn read_enex(bytes: [u8]) -> (Vec<Raw>, bool) {
+    let out: Vec<Raw> = []
+    let s = xml.Scanner.with_options(xml.Options { max_token_bytes: MOST, ..xml.Options.standard() })
+    s.push(bytes)
+    s.finish()
+    let (now, thing, words, deep) = (Raw {}, Thing {}, "", Vec<str>.new())
+    loop {
+        let step = try { s.next()? } catch { xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } | xml.Error.WrongState { .. } => return (out, false) }
+        let .Token { token } = step else { return (out, deep.is_empty()) }
+        match token.kind {
+            .StartTag => {
+                let name = std.text.from_utf8_lossy(token.local(s.buffer()))
+                if name == "note" { now = Raw {} }
+                if name == "resource" { thing = Thing {} }
+                words = ""
+                deep.push(name)
+            }
+            .Text => words.push(std.text.from_utf8_lossy(token.content(s.buffer())))
+            .Cdata => words.push("\u{1}${std.text.from_utf8_lossy(token.content(s.buffer()))}")
+            .EndTag => {
+                let name = deep.pop() ?? ""
+                if name != std.text.from_utf8_lossy(token.local(s.buffer())) { return (out, false) }
+                // What stands in CDATA is literal.
+                let text = if words.starts_with("\u{1}") || words.trim_view().starts_with("\u{1}") { words.replace("\u{1}", "").trim() } else if name == "data" { words.clone() } else { xml.decode(std.bytes.of_str(words).view_of()).trim() }
+                let inside = deep.contains("resource")
+                match name {
+                    "title" => if !inside { now.title = text }
+                    "content" => { now.body = text }
+                    "created" => if !inside { now.created = text }
+                    "updated" => if !inside { now.updated = text }
+                    "tag" => now.tags.push(text)
+                    "author" => { now.author = text }
+                    "source-url" => if !inside { now.source = text }
+                    "mime" => { thing.mime = text }
+                    "file-name" => { thing.name = text }
+                    "data" => { thing.data = text }
+                    "resource" => now.things.push(Thing { mime: thing.mime.clone(), name: thing.name.clone(), data: thing.data.clone() })
+                    "note" => { out.push(move now); now = Raw {} }
+                    _ => {}
+                }
+                words = ""
+            }
+            _ => {}
+        }
+    }
+}
+
+fn end_for(mime: str) -> str {
+    match mime {
+        "image/png" => ".png"
+        "image/jpeg" | "image/jpg" => ".jpg"
+        "image/gif" => ".gif"
+        "image/webp" => ".webp"
+        "image/svg+xml" => ".svg"
+        "application/pdf" => ".pdf"
+        "audio/mpeg" => ".mp3"
+        "audio/wav" | "audio/x-wav" => ".wav"
+        "audio/amr" => ".amr"
+        "audio/x-m4a" | "audio/mp4" | "audio/m4a" => ".m4a"
+        "video/mp4" => ".mp4"
+        "text/plain" => ".txt"
+        _ => ".bin"
+    }
+}
+
+fn read_evernote(all: Vec<Entry>, root: str, zone: i64) -> Brought {
+    let out = Brought { app: "Evernote" }
+    let names = Names {}
+    for e in all {
+        let (book, end) = cut_name(e.path)
+        if std.text.lower(end) != ".enex" { continue }
+        let (notes, whole) = read_enex(e.bytes.view_of())
+        if !whole { out.left.push("$book: this file is damaged. The notes after the damage are missing.") }
+        let folder = "$root/${from_html.file_name(book, 120)}"
+        let places: Map<str, str> = std.Map.new()
+        let paths: Vec<str> = []
+        for n in notes {
+            let to = names.take(folder, n.title, ".md")
+            if !places.contains("title:${n.title}") { places.insert("title:${n.title}", to.clone()) }
+            paths.push(to)
+        }
+        for i in 0..notes.len() {
+            let files: Map<str, str> = std.Map.new()
+            for t in notes[i].things {
+                let clean = t.data.replace("\n", "").replace("\r", "").replace(" ", "").replace("\t", "")
+                let bytes = try { std.enc.base64_decode_vec(clean, .Standard)? } catch { std.Malformed { .. } => {
+                    out.left.push("${notes[i].title}: a file in it is damaged.")
+                    continue
+                } }
+                let sum = md5(bytes.view_of())
+                if files.contains(sum) { continue }
+                let (stem, given) = cut_name(t.name)
+                let to = names.take("$folder/files", if stem.is_empty() { paths_stem(paths[i]) } else { stem }, if given.is_empty() { end_for(t.mime) } else { std.text.lower(given) })
+                files.insert(sum, to.clone())
+                out.files.push(Entry { path: to, bytes: move bytes })
+            }
+            let made = from_html.convert(notes[i].body)
+            let here = [files.get_cloned(p.url.strip_prefix("hash:") ?? "") for p in made.pictures]
+            if notes[i].body.contains("<en-crypt") { out.left.push("${notes[i].title}: text that is locked with a password.") }
+            let lead = props([("created", moment(read_stamp(notes[i].created), zone)), ("updated", moment(read_stamp(notes[i].updated), zone)), ("author", if notes[i].author.is_empty() { "" } else { from_html.quoted(notes[i].author) }), ("source", if notes[i].source.is_empty() { "" } else { from_html.quoted(notes[i].source) }), ("tags", tag_list(notes[i].tags))])
+            out.pages.push(Page { path: paths[i].clone(), text: "$lead${relink(made.with(here.view_of()), "", places)}\n" })
+        }
+    }
+    out
+}
+
+priv fn paths_stem(path: str) -> str { cut_name(path).0 }

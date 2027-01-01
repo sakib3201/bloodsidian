@@ -1,0 +1,71 @@
+/// Google Keep, from Google Takeout: one JSON file for each note, with its pictures beside it.
+namespace bring
+
+@derive(std.Json)
+priv struct KeepItem { text: str = "", isChecked: bool = false }
+@derive(std.Json)
+priv struct KeepName { name: str = "" }
+@derive(std.Json)
+priv struct KeepFile { filePath: str = "", mimetype: str = "" }
+@derive(std.Json)
+priv struct KeepLink { url: str = "", title: str = "" }
+@derive(std.Json)
+priv struct KeepNote {
+    title: str = "", textContent: str = "", listContent: Vec<KeepItem> = [], labels: Vec<KeepName> = [], attachments: Vec<KeepFile> = [], annotations: Vec<KeepLink> = []
+    isTrashed: bool = false, isPinned: bool = false, isArchived: bool = false, createdTimestampUsec: i64 = 0, userEditedTimestampUsec: i64 = 0
+}
+
+fn read_keep(all: Vec<Entry>, root: str, zone: i64) -> Brought {
+    let out = Brought { app: "Google Keep" }
+    let names = Names {}
+    let (at_path, taken): (Map<str, u64>, Map<str, str>) = (std.Map.new(), std.Map.new())
+    for i in 0..all.len() { at_path.insert(all[i].path.clone(), i) }
+    let trashed: u64 = 0
+    for e in all {
+        if !std.text.lower(e.path).ends_with(".json") { continue }
+        let text = std.text.from_utf8_lossy(e.bytes.view_of())
+        if !text.contains("\"userEditedTimestampUsec\"") { continue }
+        let n = try { std.json.decode<KeepNote>(text)? } catch { std.json.Bad { .. } => {
+            out.left.push("${std.path.file_name(e.path) ?? ""}: this note cannot be read.")
+            continue
+        } }
+        if n.isTrashed { trashed += 1; continue }
+        let parts: Vec<str> = []
+        // Keep shows words as they are typed, so no sign may mean something in Markdown by accident. Its own lists and links stay.
+        if !n.textContent.trim_view().is_empty() { parts.push(n.textContent.replace("\r\n", "\n").trim()) }
+        if !n.listContent.is_empty() { parts.push(std.text.join(["- [${if i.isChecked { "x" } else { " " }}] ${i.text.replace("\n", " ")}" for i in n.listContent], "\n")) }
+        let dir = std.path.parent(e.path) ?? ""
+        for f in n.attachments {
+            let found: Option<u64> = .None
+            let (stem, _) = cut_name(f.filePath)
+            // Google writes another end than the file has.
+            for end in ["", ".jpg", ".jpeg", ".png", ".gif", ".3gp", ".amr", ".webp"] {
+                let one = if end.is_empty() { "$dir/${f.filePath}" } else { "$dir/$stem$end" }
+                if at_path.get_cloned(one) is .Some(i) { found = .Some(i); break }
+            }
+            let i = found ?? { out.left.push("${n.title}: the file ${f.filePath} is not in the export."); continue }
+            let from = all[i].path.clone()
+            let to = taken.get_cloned(from) ?? {
+                let (name, end) = cut_name(from)
+                let new = names.take("$root/files", name, std.text.lower(end))
+                taken.insert(from, new.clone())
+                out.files.push(Entry { path: new.clone(), bytes: all[i].bytes.clone() })
+                new
+            }
+            parts.push(if is_picture(to) { "![[$to]]" } else { "[[$to]]" })
+        }
+        let links: Vec<KeepLink> = [l.clone() for l in n.annotations if l.url.starts_with("http") && !n.textContent.contains(l.url)]
+        if !links.is_empty() { parts.push(std.text.join(["- [${(if l.title.is_empty() { l.url.clone() } else { l.title.clone() }).replace("[", "(").replace("]", ")")}](${l.url.replace(" ", "%20").replace(")", "%29")})" for l in links], "\n")) }
+        let title = n.title.trim()
+        // Many notes there have no title. Their first words are one.
+        if title.is_empty() {
+            let first = (if n.textContent.trim_view().is_empty() && !n.listContent.is_empty() { n.listContent[0].text.clone() } else { n.textContent.trim().split("\n")[0].clone() })
+            title = from_html.file_name(first, 50)
+            if title.is_empty() { title = "Note of ${note.date_text(n.createdTimestampUsec / 1000000 + zone, "YYYY-MM-DD HHmm")}" }
+        }
+        let lead = props([("created", moment(n.createdTimestampUsec / 1000000, zone)), ("updated", moment(n.userEditedTimestampUsec / 1000000, zone)), ("pinned", if n.isPinned { "true" } else { "" }), ("archived", if n.isArchived { "true" } else { "" }), ("tags", tag_list([l.name.clone() for l in n.labels]))])
+        out.pages.push(Page { path: names.take(root, title, ".md"), text: "$lead${std.text.join(parts, "\n\n")}\n" })
+    }
+    if trashed > 0 { out.left.push("$trashed notes that lay in the trash there.") }
+    out
+}

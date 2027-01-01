@@ -101,7 +101,7 @@ fn picture_name(url: str, end: str) -> str {
     let name = ""
     std.enc.push_percent_decode_lossy(mut name, std.path.file_name(path) ?? "")
     let dot = name.rfind(".") ?? name.len()
-    let stem = file_name_for(name[0..dot], 60)
+    let stem = from_html.file_name(name[0..dot], 60)
     if stem.is_empty() { "picture$end" } else { "$stem$end" }
 }
 
@@ -112,34 +112,16 @@ fn data_bytes(url: str) -> Option<Vec<u8>> {
     try { .Some(std.enc.base64_decode_vec(clean, .Standard)?) } catch { std.Malformed { .. } => .None }
 }
 
-/// A title as a file's name: without the signs that links or other systems refuse, and not too long.
-fn file_name_for(title: str, most: u64) -> str {
-    let out = title.clone()
-    for sign in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]", "\n", "\t", "\r", "\0"] { out = out.replace(sign, if sign == ":" { " -" } else if sign == "/" || sign == "|" { "-" } else { " " }) }
-    while out.contains("  ") { out = out.replace("  ", " ") }
-    out = out.trim()
-    while out.starts_with(".") { out = out[1..].trim() }
-    if out.len() > most {
-        let end = most
-        while !out.is_char_boundary(end) { end -= 1 }
-        out = out[0..end].trim()
-    }
-    while out.ends_with(".") { out = out[0..out.len() - 1].trim() }
-    out
-}
-
 /// What the note says about the page, above its text. The names are those of Obsidian's own clipper.
 fn page_props(p: from_html.Page, day: str) -> str {
-    let out = "---\ntitle: ${quoted(p.title)}\nsource: ${quoted(p.address)}\n"
-    if !p.author.is_empty() { out.push("author: ${quoted(p.author)}\n") }
+    let out = "---\ntitle: ${from_html.quoted(p.title)}\nsource: ${from_html.quoted(p.address)}\n"
+    if !p.author.is_empty() { out.push("author: ${from_html.quoted(p.author)}\n") }
     if !p.published.is_empty() { out.push("published: ${p.published}\n") }
     out.push("created: $day\n")
-    if !p.about.is_empty() { out.push("description: ${quoted(p.about)}\n") }
+    if !p.about.is_empty() { out.push("description: ${from_html.quoted(p.about)}\n") }
     out.push("tags:\n  - clippings\n---\n\n")
     out
 }
-
-fn quoted(t: str) -> str { "\"${t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")}\"" }
 
 /// Where pages are kept, as Obsidian's clipper does it.
 const CLIPPINGS: str = "Clippings"
@@ -170,8 +152,8 @@ fn put_beside(folder: str, name: str, bytes: [u8]) -> Result<str, save.Outcome> 
 fn State.keep_page(mut s: State, kept: Kept) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
     let made = save.Notes.folder(CLIPPINGS)
     if !(made is .Done) { s.say_failed(tr(s.look, "Cannot save this page"), made); return false }
-    let name = file_name_for(kept.page.title, 120)
-    if name.is_empty() { name = file_name_for(from_html.host_of(kept.page.address), 120) }
+    let name = from_html.file_name(kept.page.title, 120)
+    if name.is_empty() { name = from_html.file_name(from_html.host_of(kept.page.address), 120) }
     let path = "$CLIPPINGS/$name.md"
     for n in 2..100 { if s.tree.find(path) is .Some(_) { path = "$CLIPPINGS/$name $n.md" } else { break } }
     // Without a folder for pictures they would all lie at the top of the vault.
