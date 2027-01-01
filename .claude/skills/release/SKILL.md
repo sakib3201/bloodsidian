@@ -15,3 +15,6 @@ Sakib must have asked for this release. The question "may I?" names what goes ou
 5. `git push origin main`, then `git push origin develop`. Never force. If it is refused, fetch and look why.
 6. If `web/` or anything the demo shows changed, tell Sakib that the demo in `../bloodsidian-web` needs `demo/build.sh`.
 7. `git switch develop`.
+
+For files people install, the steps are in `docs/developing.md`, "Releases": `just release` before step 4, and after step 5 Sakib runs `just release-draft` and
+publishes on GitHub. An agent runs `just release-draft` only when Sakib asked for exactly that, and never publishes.

@@ -17,6 +17,47 @@ and keeping code in notes alive.
 
 *Screenshots show the real app, drawn off screen from the invented notes in [`docs/demo-vault`](docs/demo-vault).*
 
+## Install on Linux
+
+```sh
+curl -fsSL https://github.com/sakib3201/bloodsidian/releases/latest/download/get.sh | sh
+```
+
+This downloads the newest release, compares its checksum and installs it for you alone, without `sudo`. The app is then in the menu.
+To read the script before you run it:
+
+```sh
+curl -fsSLO https://github.com/sakib3201/bloodsidian/releases/latest/download/get.sh
+less get.sh
+sh get.sh
+```
+
+Or take a file from the [newest release](https://github.com/sakib3201/bloodsidian/releases/latest):
+
+| File | For | How |
+|---|---|---|
+| `bloodsidian-VERSION.flatpak` | any Linux with Flatpak, also older ones | `flatpak install --user ./bloodsidian-VERSION.flatpak` |
+| `bloodsidian-VERSION-1.fc45.x86_64.rpm` | Fedora 45, for every user of the computer | `sudo dnf install ./bloodsidian-VERSION-1.fc45.x86_64.rpm` |
+| `bloodsidian-VERSION-linux-x86_64.tar.gz` | doing it by hand | unpack it and run `./install.sh` |
+
+**What it needs:** an Intel or AMD processor (x86-64) and a Vulkan driver. All but the Flatpak also need glibc 2.38, which Ubuntu 24.04, Debian 13,
+Fedora 39 and newer ones have. The script says which libraries are missing and how to get them. There is no version for Windows or macOS yet; the
+[demo](https://bloodsidian.pages.dev/demo/) runs in the browser.
+
+| | Update | Remove |
+|---|---|---|
+| Script or archive | `bloodsidian-update`, or by itself every week with `bloodsidian-update --weekly` | `~/.local/lib/bloodsidian/install.sh --remove` |
+| Flatpak | install the newer file | `flatpak uninstall io.github.sakib3201.Bloodsidian` |
+| RPM | install the newer file | `sudo dnf remove bloodsidian` |
+
+Your notes are left alone by all of these. The Flatpak runs in a sandbox that sees your home folder and has no internet.
+
+**First start:** from the menu the app opens the folder that was open last, and you can write in it. Right click the entry and choose "Open for reading only"
+to change nothing. After the script, the archive or the RPM, KDE's search (`Alt+Space`) also finds notes by name.
+
+**Checksums:** the files are not signed. `sha256sum -c --ignore-missing SHA256SUMS` beside a download says whether it is exactly the released one; the script
+and `bloodsidian-update` do that by themselves.
+
 ## Features
 
 ### A calm place to read
@@ -241,21 +282,6 @@ text("In", years, "years")
 | `F5` | Show a note step by step; arrow keys go on and back |
 | `Ctrl+Shift+M` | Turn all movement off or on |
 | `Ctrl+Shift+L`, `Ctrl+Alt+Z`, `Ctrl+Alt+0` | List look changes, undo the last look change, restore the default look |
-
-## Install on Linux
-
-There is no release yet; `just package` makes these files in `dist/` from the source:
-
-- **Archive:** unpack it and run `./install.sh`. It installs for you alone, without `sudo`, and adds the app to the menu.
-  `./install.sh --remove` takes it away again and leaves your notes alone.
-- **KDE search:** after installing the archive or the RPM, `Alt+Space` and the start menu also find notes by name, in the folder that was open last.
-- **Flatpak:** `flatpak install --user bloodsidian-VERSION.flatpak`. It runs in a sandbox that sees your home folder and has no internet.
-- **RPM** for Fedora: `sudo dnf install ./bloodsidian-VERSION-1.fc45.x86_64.rpm`.
-
-`sha256sum -c SHA256SUMS` in the folder with the download says whether a file is exactly the released one. An archive that was installed
-brings itself up to date with `bloodsidian-update`, or every week with `bloodsidian-update --weekly`; it checks each download the same way.
-
-From the menu the app opens the folder that was open last, and you can write in it. Right click the entry and choose "Open for reading only" to change nothing.
 
 ## Development
 
