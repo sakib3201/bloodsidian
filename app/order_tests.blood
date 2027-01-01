@@ -69,7 +69,7 @@ test "a folder gets an icon and a colour, which go along when it is renamed" {
             order_step(mut s, .AskEnter)
             assert s.mark_of("c") is .None && s.mark_of("d") is .Some(_) && s.mark_of("d/one") is .Some(_)
             assert s.to_save().folder_marks.len() == 2
-            s.choose_icon("d", "No icon and no colour")
+            s.choose_icon("d", "Remove icon and colour")
             assert s.mark_of("d") is .None
             // Words in another language are no icon.
             assert !s.icon_rows("d", "বই").any({ r => r.0 == "বই" })

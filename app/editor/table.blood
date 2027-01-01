@@ -6,9 +6,9 @@ pub enum TableAct { ColBefore, ColAfter, ColLeft, ColRight, DropCol, RowAbove, R
 
 /// What each act is called, in the order of the list.
 const TABLE_ACTS: [(TableAct, str); 12] = [
-    (.SortUp, "Sort by this column, A to Z"), (.SortDown, "Sort by this column, Z to A"), (.ColAfter, "Add a column on the right"), (.ColBefore, "Add a column on the left")
-    (.ColRight, "Move the column to the right"), (.ColLeft, "Move the column to the left"), (.RowBelow, "Add a row below"), (.RowAbove, "Add a row above"), (.RowUp, "Move the row up"), (.RowDown, "Move the row down")
-    (.DropCol, "Take out this column"), (.DropRow, "Take out this row"),
+    (.SortUp, "Sort by this column, A to Z"), (.SortDown, "Sort by this column, Z to A"), (.ColAfter, "Add a column to the right"), (.ColBefore, "Add a column to the left")
+    (.ColRight, "Move column right"), (.ColLeft, "Move column left"), (.RowBelow, "Add a row below"), (.RowAbove, "Add a row above"), (.RowUp, "Move row up"), (.RowDown, "Move row down")
+    (.DropCol, "Delete column"), (.DropRow, "Delete row"),
 ]
 
 /// A line of a table: what stands before it, and its cells with their blanks. `left` and `right` say whether a `|` is at its ends.

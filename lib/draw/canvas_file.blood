@@ -93,7 +93,7 @@ priv fn Card.gate(c: Card, side: str, other: Card) -> (Pt, Pt) {
 fn read_canvas(src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Trouble> {
     // A new canvas is an empty file.
     let text = if src.trim().is_empty() { "{}" } else { src.clone() }
-    let (cards, arrows) = try { (cards_of(text)?, arrows_of(text)?) } catch { _ => return .Err(Trouble { why: "This canvas cannot be read." }) }
+    let (cards, arrows) = try { (cards_of(text)?, arrows_of(text)?) } catch { _ => return .Err(Trouble { why: "This canvas could not be read." }) }
     if cards.is_empty() { return .Err(Trouble { why: "This canvas is empty." }) }
     let c = k.look.color
     let s = Sheet {}

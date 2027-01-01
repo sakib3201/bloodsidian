@@ -40,8 +40,12 @@ fn State.foot_tools(s: State, width: f32) -> Vec<(str, f32, Msg)> {
     all.push(("settings", tr(s.look, "Settings"), .Prefs { act: .Open }))
     let out: Vec<(str, f32, Msg)> = []
     let used: f32 = 0.0
+    // Longer words stand closer, so that no button is missing.
+    let words: f32 = 0.0
+    for a in all { if s.shows(a.0) { words += s.kind.kit.width(a.1, s.look.text.small.size, .Body) } }
+    let gap: f32 = if words + 16.0 * all.len().to_f32() > width { 8.0 } else { 16.0 }
     for (key, name, msg) in move all {
-        let w = s.kind.kit.width(name, s.look.text.small.size, .Body) + 16.0
+        let w = s.kind.kit.width(name, s.look.text.small.size, .Body) + gap
         if !s.shows(key) || used + w > width { continue }
         used += w
         out.push((name, w, move msg))
@@ -107,7 +111,7 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     let look = s.look
     let c = look.color
     let sp = look.space
-    let tool: f32 = 76.0
+    let tool = std.num.max(wide_for(s.kind.kit, tr(look, "Outline"), 76.0), wide_for(s.kind.kit, tr(look, "Board"), 76.0))
     let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if right { 0.0 } else { sp.side_button }) - (if s.may_show_sections() && s.shows("sections") { tool } else { 0.0 }) - (if p.reader.steps > 0 && s.shows("step-by-step") { STEPS_WIDE } else { 0.0 }) - (if p.reader.is_board() { tool } else { 0.0 })
     // Of two sides, only the one with the keyboard shows the blue line.
     let has_keys = s.other is .None || s.right == right
@@ -150,10 +154,10 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
         }
         if p.reader.is_board() { draw_tool("board", tr(look, "Board"), tool, false, look, mut v, .Kanban { act: .Open }) }
         if p.reader.steps > 0 && s.shows("step-by-step") {
-            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => tr(look, "Step by step") }
+            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => tr(look, "Present") }
             draw_tool("steps", label, STEPS_WIDE, p.reveal is .Some(_), look, mut v, .Reveal { act: .Toggle })
         }
-        if s.may_show_sections() && s.shows("sections") { draw_tool("sections", tr(look, "Sections"), tool, s.sections, look, mut v, .Sections) }
+        if s.may_show_sections() && s.shows("sections") { draw_tool("sections", tr(look, "Outline"), tool, s.sections, look, mut v, .Sections) }
     }
 }
 
@@ -179,7 +183,7 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
         }
         if all.is_empty() {
             v.stack("none", ui.Box { h: .Fixed(size.line) }) { mut v =>
-                write_line(mut v, tr(look, "No headings."), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
+                write_line(mut v, tr(look, "This note has no headings."), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
             }
         }
         if s.events.day is .Some(d) && s.events.path == s.path() && s.events_on(d) > 0 {
@@ -194,9 +198,9 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
 /// What the user should know now, or nothing.
 pub fn State.message(s: State) -> str {
     if !s.notice.is_empty() { return s.notice.clone() }
-    for d in s.drafts { if !d.trouble.is_empty() { return tr(s.look, "Cannot save {}: {}. What you typed is still here, and saving is tried again.", ["${file_title(d.path)}", "${d.trouble}"]) } }
+    for d in s.drafts { if !d.trouble.is_empty() { return tr(s.look, "Could not save {}: {}. Your text is still here, and saving will be retried.", ["${file_title(d.path)}", "${d.trouble}"]) } }
     let (here, there) = (s.path(), s.other_path())
-    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return tr(s.look, "Another program changed {} as well. Open it to choose a version; what you typed is not saved yet.", ["${file_title(d.path)}"]) } }
+    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return tr(s.look, "{} was also changed by another program. Open it to choose a version. Your changes are not saved yet.", ["${file_title(d.path)}"]) } }
     ""
 }
 

@@ -67,7 +67,7 @@ test "notes that cannot be shown say why" {
         send(mut s, .Row { row: 1, tab: false })
         assert s.pane.reader.message == "This note is empty."
         send(mut s, .Row { row: 3, tab: false })
-        assert s.pane.reader.message.contains("not valid text")
+        assert s.pane.reader.message.contains("not a text file")
         try { std.sys.Fs.remove("/v/long.md")? } catch { std.sys.IoError { .. } => assert false }
         send(mut s, .Row { row: 2, tab: false })
         assert s.pane.reader.message.contains("no longer exists")

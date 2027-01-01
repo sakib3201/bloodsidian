@@ -122,7 +122,7 @@ fn State.act_on_grid(mut s: State, act: GridAct) {
             let (from, to) = note.line_around(src, i)
             let box = src[from..to].find("[") ?? to - from
             if !src[from..to].contains(p.text) || from + box + 2 >= to || src.byte(from + box + 2) != ']' {
-                s.notice = tr(s.look, "This task changed in the meantime, so it was left alone.")
+                s.notice = tr(s.look, "This task was changed by another program, so nothing was done.")
                 return
             }
             s.tick_at(p.path, src, from + box + 1)
@@ -154,12 +154,12 @@ fn State.act_on_grid(mut s: State, act: GridAct) {
                     s.jobs.push(.SetValue { path, what: .Value { name, was: .Some(was), text: if on { "false" } else { "true" } } })
                     return
                 }
-                if !p.value.may_change() { s.notice = tr(s.look, "This property is written in an unusual way. Change it in its note."); return }
+                if !p.value.may_change() { s.notice = tr(s.look, "This property cannot be edited here. Change it in its note."); return }
                 s.ask(.Value { path, name, was: .Some(was) })
                 return
             }
             // Dataview's `name:: value` also counts as a property, but stands within the text.
-            if query.page_of(path, src).has_field(name) { s.notice = tr(s.look, "This value stands within the text of the note. Change it there."); return }
+            if query.page_of(path, src).has_field(name) { s.notice = tr(s.look, "This value is part of the note's text. Change it there."); return }
             s.ask(.Value { path, name, was: .None })
         }
     }
@@ -167,7 +167,7 @@ fn State.act_on_grid(mut s: State, act: GridAct) {
 
 /// Why `text` cannot be the value, if that is so.
 fn State.value_trouble(s: State, path: str, name: str, text: str) -> Option<str> {
-    let src = s.source_of(path) ?? return .Some("This property changed in the meantime, so it was left alone.")
+    let src = s.source_of(path) ?? return .Some("This property was changed by another program, so your edit was not applied.")
     let front = note.front_end(src)
     for p in note.read_props(src, front) {
         if p.name.is_empty() || index.fold(p.name, .Case) != index.fold(name, .Case) { continue }

@@ -40,7 +40,7 @@ priv fn raw_arg(params: str, name: str) -> Option<str> {
 
 /// Says no, and tells the user where it can be allowed.
 priv fn State.not_allowed(mut s: State, what: str) -> Result<str, bridge.Trouble> {
-    s.notice = tr(s.look, "An agent asked for something that is not allowed. Ctrl+, has what agents may do.")
+    s.notice = tr(s.look, "An agent's request was blocked. You can change its permissions in the settings (Ctrl+,).")
     refused("The user has not allowed agents to $what. They can allow it in Bloodsidian's settings (Ctrl+,). Ask them, and do not look for another way.")
 }
 
@@ -77,7 +77,7 @@ fn State.agent_makes(mut s: State, params: str) -> Result<str, bridge.Trouble> n
     }
     s.refresh(vault.list_all(s.lib.root))
     s.heard([path.clone()])
-    s.notice = tr(s.look, "An agent made the note {}.", [file_title(path)])
+    s.notice = tr(s.look, "An agent created the note {}.", [file_title(path)])
     .Ok("{\"path\":${std.json.encode(path)},\"version\":\"${version_of(text)}\"}")
 }
 

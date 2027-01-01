@@ -304,7 +304,7 @@ fn State.change_sheet(mut s: State, path: str, edits: Vec<draw.SheetEdit>, write
         // The first change keeps what was there before for the older versions.
         let outcome = save.Notes.write(path, src, text, s.sheet.back.is_empty())
         if outcome is .Changed { .. } { continue }
-        if !(outcome is .Done) { s.say_failed(tr(s.look, "Cannot save this canvas"), outcome); s.rescue_words(path, edits); return }
+        if !(outcome is .Done) { s.say_failed(tr(s.look, "Could not save this canvas"), outcome); s.rescue_words(path, edits); return }
         if s.sheet.path != path { return }
         s.sheet.forth = []
         let n = s.sheet.back.len()
@@ -325,8 +325,8 @@ fn State.change_sheet(mut s: State, path: str, edits: Vec<draw.SheetEdit>, write
 priv fn State.rescue_words(mut s: State, path: str, edits: Vec<draw.SheetEdit>) needs { save.Notes } {
     for e in edits {
         if e is .Words { text, .. } && !text.trim_view().is_empty() {
-            if spare_copy(path, text) is .Some(to) { s.notice = "${s.notice} ${tr(s.look, "Your words are in {}.", [to])}" }
-            else { s.errands.clip = .Some(text.clone()); s.notice = "${s.notice} ${tr(s.look, "Your words are on the clipboard.")}" }
+            if spare_copy(path, text) is .Some(to) { s.notice = "${s.notice} ${tr(s.look, "Your text was saved in {}.", [to])}" }
+            else { s.errands.clip = .Some(text.clone()); s.notice = "${s.notice} ${tr(s.look, "Your text was copied to the clipboard.")}" }
         }
     }
 }
@@ -343,13 +343,13 @@ fn State.step_sheet(mut s: State, path: str, back: bool) needs { save.Notes } {
         return
     }
     if outcome is .Failed { .. } {
-        s.say_failed(tr(s.look, "Cannot save this canvas"), outcome)
+        s.say_failed(tr(s.look, "Could not save this canvas"), outcome)
         if back { s.sheet.back.push(move step) } else { s.sheet.forth.push(move step) }
         return
     }
     s.sheet.back = []
     s.sheet.forth = []
-    s.notice = tr(s.look, "Another program changed this canvas, so the change cannot be taken back.")
+    s.notice = tr(s.look, "Another program changed this canvas, so this cannot be undone.")
 }
 
 fn State.use_sheet_tool(mut s: State, tool: SheetTool) {
@@ -530,7 +530,7 @@ fn draw_writing(s: State, w: Writing, mut v: ui.View<Msg>) {
     let ink = v.style(ui.Style { bg: .Some(rgb(look.color.panel)), radius: look.space.corner, border_w: 2.0, border: .Some(rgb(look.color.blue)), color: .Some(rgb(look.color.text)), caret_ink: .Some(rgb(look.color.blue)), pad: ui.Insets.all(10.0) })
     v.stack("words", around(at)) { mut v =>
         v.stack("on", within(at, box)) { mut v =>
-            v.editor("text", tr(look, "Words"), w.doc, w.pane, ui.EditorSpec { h: .Fixed { pt: high }, font: .Some(field_font(text, "", look.text.hit.size)), style: ink }) { move change => .SheetType { typed: Typed { change } } }
+            v.editor("text", tr(look, "Text"), w.doc, w.pane, ui.EditorSpec { h: .Fixed { pt: high }, font: .Some(field_font(text, "", look.text.hit.size)), style: ink }) { move change => .SheetType { typed: Typed { change } } }
             v.on_key(.Escape, ui.Mods {}, .SheetTool { tool: .Step })
             v.on_key(.Enter, ui.Mods { ctrl: true }, .SheetTool { tool: .Step })
             if small { v.on_key(.Enter, ui.Mods {}, .SheetTool { tool: .Step }) }
@@ -545,13 +545,13 @@ fn draw_sheet_tools(s: State, mut v: ui.View<Msg>) {
     let room = if s.is_slim() { 10.0f32 } else { 0.0f32 }
     let line = look.text.small.line + room
     let all: Vec<(str, str, SheetTool)> = if s.draws() {
-        [("choose", tr(look, "Choose"), .Take { pencil: .Choose }), ("pen", tr(look, "Pen"), .Take { pencil: .Pen }), ("box", tr(look, "Box"), .Take { pencil: .Box }), ("ellipse", tr(look, "Ellipse"), .Take { pencil: .Ellipse }), ("diamond", tr(look, "Diamond"), .Take { pencil: .Diamond }), ("arrow", tr(look, "Arrow"), .Take { pencil: .Arrow }), ("line", tr(look, "Line"), .Take { pencil: .Line }), ("words", tr(look, "Words"), .Take { pencil: .Words })]
+        [("choose", tr(look, "Select"), .Take { pencil: .Choose }), ("pen", tr(look, "Pen"), .Take { pencil: .Pen }), ("box", tr(look, "Rectangle"), .Take { pencil: .Box }), ("ellipse", tr(look, "Ellipse"), .Take { pencil: .Ellipse }), ("diamond", tr(look, "Diamond"), .Take { pencil: .Diamond }), ("arrow", tr(look, "Arrow"), .Take { pencil: .Arrow }), ("line", tr(look, "Line"), .Take { pencil: .Line }), ("words", tr(look, "Text"), .Take { pencil: .Words })]
     } else { [("card", tr(look, "New card"), .Card), ("file", tr(look, "Note or picture"), .File), ("link", tr(look, "Web address"), .Link), ("group", tr(look, "Group"), .Group)] }
-    if !s.sheet.back.is_empty() { all.push(("back", tr(look, "Take back"), .Back)) }
+    if !s.sheet.back.is_empty() { all.push(("back", tr(look, "Undo"), .Back)) }
     if !s.sheet.chosen.is_empty() {
         if s.sheet.chosen.len() == 1 && s.part(s.sheet.chosen[0]) is .Some(i) {
             if s.draws() && s.sheet.sheet.parts.any({ p => s.sheet.chosen.contains(p.id) && (p.kind == "rectangle" || p.kind == "ellipse" || p.kind == "diamond") }) { all.push(("fill", tr(look, "Fill"), .Fill)) }
-            all.push(("write", if s.sheet.sheet.parts[i].kind == "file" { tr(look, "Open") } else { tr(look, "Write") }, .Write))
+            all.push(("write", if s.sheet.sheet.parts[i].kind == "file" { tr(look, "Open") } else { tr(look, "Edit text") }, .Write))
         }
         all.push(("drop", tr(look, "Delete"), .Drop))
     }

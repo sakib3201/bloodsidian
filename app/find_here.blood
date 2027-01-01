@@ -62,7 +62,7 @@ fn State.act_on_here(mut s: State, act: HereAct) -> bool {
         .Open { replace } => {
             if s.path().is_empty() || s.open_clash() is .Some(_) { return false }
             if vault.is_pdf(s.path()) {
-                s.notice = tr(s.look, "Words inside a PDF cannot be searched yet.")
+                s.notice = tr(s.look, "Searching inside PDFs is not possible yet.")
                 return false
             }
             s.here.replace = (replace || (s.here.on && s.here.replace)) && s.may_edit
@@ -107,7 +107,7 @@ fn State.act_on_here(mut s: State, act: HereAct) -> bool {
             if !s.may_edit || s.here.hits.is_empty() { return false }
             let n = s.here.hits.len()
             s.replace_here([index.Edit { from: h.0, to: h.1, text: s.here.with.clone() } for h in s.here.hits])
-            s.here.said = tr(s.look, "Replaced {}. Ctrl+Z takes it back.", [count_of(s.look, n, "match")])
+            s.here.said = tr(s.look, "Replaced {}. Press Ctrl+Z to undo.", [count_of(s.look, n, "match")])
         }
         .Close => {
             s.here.on = false

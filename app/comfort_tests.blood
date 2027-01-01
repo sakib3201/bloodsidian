@@ -162,7 +162,7 @@ test "the focus view hides the rest and the count knows chosen text" {
             assert s.notice.contains("3 words") && s.notice.contains("1 min")
             step(mut s, .Edit { op: .Select { from: 0, to: 7 } })
             step(mut s, .Count)
-            assert s.notice.starts_with("Chosen") && s.notice.contains("2 words")
+            assert s.notice.starts_with("Selection") && s.notice.contains("2 words")
         }
     }
 }

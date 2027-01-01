@@ -132,7 +132,7 @@ fn draw_events(s: State, day: i64, x: f32, w: f32, mut v: ui.View<Msg>) {
         v.stack("e$i", ui.Box { h: .Fixed(small.line + size.size * 1.5 + 4.0) }) { mut v =>
             let when = if it.place.is_empty() { time_text(look, it) } else { "${time_text(look, it)} · ${it.place}" }
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 2.0, w: 2.0, h: small.line + size.size * 1.5 - 4.0 }, fill: rgb(look.color.blue), radius: 1.0 })
-            let title = if it.title.is_empty() { tr(look, "Without a name") } else { it.title.clone() }
+            let title = if it.title.is_empty() { tr(look, "Untitled") } else { it.title.clone() }
             write_line(mut v, s.kind.kit.cut(when, small.size, .Body, w - 12.0), mark_at(x + 10.0, w - 8.0, small, rgb(look.color.muted), .Body))
             let mark = mark_at(x + 10.0, w - 8.0, theme.TextSize { size: size.size, line: size.size * 1.5 }, rgb(look.color.text), .Body)
             write_line(mut v, s.kind.kit.cut(title, size.size, .Body, w - 12.0), ui.PaintText { at: ui.Rect { y: small.line + mark.at.y, ..mark.at }, ..mark })
@@ -140,7 +140,7 @@ fn draw_events(s: State, day: i64, x: f32, w: f32, mut v: ui.View<Msg>) {
     }
     let more: Vec<str> = []
     if all.len() > EVENTS_SHOWN { more.push(tr(look, "and {} more", ["${all.len() - EVENTS_SHOWN}"])) }
-    if !s.events.bad.is_empty() { more.push(tr(look, "{} cannot be read.", [s.events.bad[0].clone()])) }
-    if s.events.odd > 0 { more.push(tr(look, "Events that repeat in a way not known here: {}. Only their first day is shown.", ["${s.events.odd}"])) }
+    if !s.events.bad.is_empty() { more.push(tr(look, "Could not read {}.", [s.events.bad[0].clone()])) }
+    if s.events.odd > 0 { more.push(tr(look, "These events repeat in a way that is not supported: {}. Only their first day is shown.", ["${s.events.odd}"])) }
     for k in 0..more.len() { draw_lines("m$k", s.kind.kit.lines(more[k], small.size, .Body, w - 4.0), x, w, small, look.color.muted, .Body, mut v) }
 }

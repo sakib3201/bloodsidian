@@ -207,21 +207,21 @@ pub service Web {
 
 pub layer Web.Curl: Web needs { std.sys.Process } {
     fn get(url: str, most: u64, seconds: u64) -> Result<Got, str> {
-        if !is_web(url) { return .Err("Only addresses that start with https:// or http:// can be saved.") }
+        if !is_web(url) { return .Err("The address must start with https:// or http://.") }
         let c = std.sys.command("curl")
         // No settings of the user's own, no cookies, and no other protocol, not even after a redirect.
         for a in ["-q", "-sSL", "--compressed", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-redirs", "10", "--max-time", "$seconds", "--max-filesize", "$most"
             "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)", "-H", "Accept: text/html,image/*,*/*;q=0.8", "-w", "%{stderr}\n%{http_code}\n%{content_type}\n%{url_effective}", "--", url.clone()] { std.sys.arg(mut c, a) }
         std.sys.timeout(mut c, (seconds + 3) * 1_000_000_000)
-        let out = try { std.sys.run_bytes(c, most)? } catch { std.sys.IoError { .. } => return .Err("Saving web pages needs the program curl, which could not be started.") }
-        if out.timed_out { return .Err("The page did not arrive in time.") }
-        if out.truncated { return .Err("This is too large to save.") }
+        let out = try { std.sys.run_bytes(c, most)? } catch { std.sys.IoError { .. } => return .Err("Saving web pages needs the program curl. Install it and try again.") }
+        if out.timed_out { return .Err("The page took too long to load. Try again.") }
+        if out.truncated { return .Err("This page is too large to save.") }
         let said = std.text.from_utf8_lossy(out.stderr.view_of()).lines()
         if !(out.status is .Code { code: 0 }) {
-            return .Err(if out.status is .Code { code: 28 } { "The page did not arrive in time." } else if out.status is .Code { code: 63 } { "This is too large to save." } else if out.status is .Code { code: 6 } { "This address was not found." } else { "The page could not be reached." })
+            return .Err(if out.status is .Code { code: 28 } { "The page took too long to load. Try again." } else if out.status is .Code { code: 63 } { "This page is too large to save." } else if out.status is .Code { code: 6 } { "This address was not found. Check it and try again." } else { "Could not reach the page. Check your connection." })
         }
         let n = said.len()
-        if n < 3 { return .Err("The page could not be reached.") }
+        if n < 3 { return .Err("Could not reach the page. Check your connection.") }
         let code = said[n - 3].trim()
         if !code.starts_with("2") { return .Err("The server answered with $code.") }
         .Ok(Got { bytes: out.stdout.clone(), address: said[n - 1].trim(), kind: std.text.lower(said[n - 2].trim()) })
@@ -237,8 +237,8 @@ pub layer Web.Curl: Web needs { std.sys.Process } {
                 true
             } catch { std.sys.IoError { .. } => false }
             let out = child.close()?
-            if sent { .Ok(out.stdout.clone()) } else { .Err("The letters of this page cannot be read.") }
-        } catch { std.sys.IoError { .. } => .Err("The letters of this page cannot be read.") }
+            if sent { .Ok(out.stdout.clone()) } else { .Err("The text of this page could not be read.") }
+        } catch { std.sys.IoError { .. } => .Err("The text of this page could not be read.") }
     }
 }
 
@@ -265,7 +265,7 @@ priv fn poppler(name: str, args: Vec<str>, most: u64) -> Result<Vec<u8>, str> ne
     let c = std.sys.command(name)
     for a in args { std.sys.arg(mut c, a) }
     std.sys.timeout(mut c, 20_000_000_000)
-    let out = try { std.sys.run_bytes(c, most)? } catch { std.sys.IoError { .. } => return .Err("this needs the programs of Poppler (poppler-utils), which could not be started") }
+    let out = try { std.sys.run_bytes(c, most)? } catch { std.sys.IoError { .. } => return .Err("PDFs need the package poppler-utils, which is not installed") }
     if out.timed_out { return .Err("it took too long") }
     if out.status is .Code { code: 0 } { return .Ok(out.stdout.clone()) }
     let said = std.text.lower(std.text.from_utf8_lossy(out.stderr.view_of()))

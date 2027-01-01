@@ -36,7 +36,7 @@ fn typed_path(text: str, home: str) -> Option<str> {
 fn bring_in(ask: BringAsk) -> Result<Came, str> needs { std.sys.Fs, save.Notes } {
     let all = match read_export(ask.from) { .Ok(a) => a, .Err(why) => return .Err(why) }
     let app = bring.app_of(all)
-    if app.is_empty() { return .Err("No notes were found there. Notion, Evernote, Joplin, Google Keep, Markdown and HTML can be read.") }
+    if app.is_empty() { return .Err("No notes found there. You can import from Notion, Evernote, Joplin, Google Keep, Markdown and HTML.") }
     let want = match app { "Google Keep" => "Keep", "Notes" => from_html.file_name(stem_of(ask.from), 60), _ => app.clone() }
     if want.is_empty() { want = "Notes" }
     let root = want.clone()
@@ -44,7 +44,7 @@ fn bring_in(ask: BringAsk) -> Result<Came, str> needs { std.sys.Fs, save.Notes }
         match save.Notes.new_folder(root) {
             .Done => break
             .Failed { why } if why.contains("exists") => { root = "$want $n" }
-            .Failed { .. } | .Changed { .. } => return .Err("The notes cannot be written into this vault.")
+            .Failed { .. } | .Changed { .. } => return .Err("Could not write the notes into this vault.")
         }
     }
     let got = bring.read(all, root, ask.zone)
@@ -89,8 +89,8 @@ priv fn read_export(from: str) -> Result<Vec<bring.Entry>, str> needs { std.sys.
         if about.len > bring.MOST { return .Err("This export is too large.") }
         .Ok(bring.unpack(std.path.file_name(from) ?? "", std.sys.Fs.read(from)?)?)
     } catch {
-        std.sys.IoError { kind: .NotFound, .. } => .Err("There is no such file or folder.")
-        std.sys.IoError { .. } => .Err("The export cannot be read.")
+        std.sys.IoError { kind: .NotFound, .. } => .Err("This file or folder does not exist.")
+        std.sys.IoError { .. } => .Err("Could not read the export.")
         bring.Broken { why } => .Err(why)
     }
 }
@@ -113,7 +113,7 @@ priv fn read_folder(from: str) -> Result<Vec<bring.Entry>, str> needs { std.sys.
                 if size > bring.MOST || out.len() > 200000 { return .Err("This export is too large.") }
                 out.push(bring.Entry { path: "$lead$name", bytes: std.sys.Fs.read("$from/$lead$name")? })
             }
-        } catch { std.sys.IoError { .. } => return .Err("The export cannot be read.") }
+        } catch { std.sys.IoError { .. } => return .Err("Could not read the export.") }
     }
     .Ok(out)
 }
@@ -124,7 +124,7 @@ pub fn State.hear_bringing(mut s: State, move said: BringSaid) needs { vault.Fil
         .Ok(c) => {
             s.refresh(vault.list_all(s.lib.root))
             if !c.first.is_empty() { s.open(c.first, "", false) }
-            s.notice = if c.left == 0 { tr(s.look, "{} from {} are in the folder {}.", [count_of(s.look, c.notes, "note"), c.app.clone(), c.root.clone()]) } else { tr(s.look, "{} from {} are in the folder {}. This note says what was left out.", [count_of(s.look, c.notes, "note"), c.app.clone(), c.root.clone()]) }
+            s.notice = if c.left == 0 { tr(s.look, "Imported {} from {} into the folder {}.", [count_of(s.look, c.notes, "note"), c.app.clone(), c.root.clone()]) } else { tr(s.look, "Imported {} from {} into the folder {}. This note lists what was left out.", [count_of(s.look, c.notes, "note"), c.app.clone(), c.root.clone()]) }
         }
         .Err(why) => { s.notice = tr(s.look, why) }
     }

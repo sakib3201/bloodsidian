@@ -2,10 +2,10 @@
 namespace bloodsidian
 
 /// How notes are sorted in their folder. Folders stand before them, by name, and from Z to A when the notes are.
-const ORDERS: [(str, str); 4] = [("name", "By name, from A to Z"), ("name-back", "By name, from Z to A"), ("newest", "Changed last comes first"), ("oldest", "Changed last comes at the end")]
+const ORDERS: [(str, str); 4] = [("name", "Name, A to Z"), ("name-back", "Name, Z to A"), ("newest", "Last changed first"), ("oldest", "Last changed last")]
 
 const FOLDER_ICONS: [(Icon, str, str); 16] = [
-    (.Folder, "folder", "Folder"), (.Book, "book", "Book"), (.Star, "star", "Star"), (.Heart, "heart", "Heart"), (.House, "house", "House"), (.Work, "work", "Work"), (.Day, "day", "Calendar page"), (.Music, "music", "Music")
+    (.Folder, "folder", "Folder"), (.Book, "book", "Book"), (.Star, "star", "Star"), (.Heart, "heart", "Heart"), (.House, "house", "House"), (.Work, "work", "Work"), (.Day, "day", "Calendar"), (.Music, "music", "Music")
     (.Camera, "camera", "Camera"), (.Code, "code", "Code"), (.Flag, "flag", "Flag"), (.Person, "person", "Person"), (.Leaf, "leaf", "Leaf"), (.Bulb, "bulb", "Light bulb"), (.Pencil, "pencil", "Pencil"), (.Check, "check", "Tick")
 ]
 
@@ -100,10 +100,10 @@ fn State.icon_rows(s: State, path: str, typed: str) -> Vec<(str, str)> {
     let now = s.mark_of(path) ?? state.FolderMark { path: path.clone() }
     let used = tr(look, "in use")
     let out: Vec<(str, str)> = []
-    if is_emoji(typed) { out.push((typed.trim(), tr(look, "as the icon"))) }
+    if is_emoji(typed) { out.push((typed.trim(), tr(look, "use as icon"))) }
     for (_, name, words) in FOLDER_ICONS { out.push((tr(look, words), if now.icon == name { used.clone() } else { "" })) }
     for n in 1u64..=6 { out.push((tr(look, "Colour {}", ["$n"]), if now.color == n { used.clone() } else { "" })) }
-    if !now.icon.is_empty() || now.color > 0 { out.push((tr(look, "No icon and no colour"), "")) }
+    if !now.icon.is_empty() || now.color > 0 { out.push((tr(look, "Remove icon and colour"), "")) }
     out
 }
 
@@ -118,7 +118,7 @@ fn State.choose_icon(mut s: State, path: str, name: str) {
     if is_emoji(name) { m.icon = name.clone() }
     for (_, icon, words) in FOLDER_ICONS { if tr(s.look, words) == name { m.icon = icon.clone() } }
     for n in 1u64..=6 { if tr(s.look, "Colour {}", ["$n"]) == name { m.color = n } }
-    if tr(s.look, "No icon and no colour") == name { m = state.FolderMark { path: path.clone() } }
+    if tr(s.look, "Remove icon and colour") == name { m = state.FolderMark { path: path.clone() } }
     s.folder_marks.retain() { f => f.path != path }
     if !m.icon.is_empty() || m.color > 0 { s.folder_marks.push(m) }
     s.touched = true
@@ -191,7 +191,7 @@ fn State.add_line(mut s: State, typed: str, seconds: i64) -> bool needs { save.N
         if !(outcome is .Done) && !(outcome is .Failed { why } && why.contains("exists")) {
             s.ask(.QuickLine)
             s.ask.text = typed.clone()
-            s.ask.trouble = tr(s.look, "Today's note cannot be made, so nothing was added.")
+            s.ask.trouble = tr(s.look, "Nothing was added: today's note could not be created.")
             return false
         }
         s.refresh(vault.list_all(s.lib.root))
@@ -202,7 +202,7 @@ fn State.add_line(mut s: State, typed: str, seconds: i64) -> bool needs { save.N
     if done.is_empty() {
         s.ask(.QuickLine)
         s.ask.text = typed.clone()
-        s.ask.trouble = tr(s.look, "Today's note cannot be changed now, so nothing was added.")
+        s.ask.trouble = tr(s.look, "Nothing was added: today's note cannot be changed right now.")
         return made
     }
     s.notice = tr(s.look, "Added to {}.", [file_title(path)])

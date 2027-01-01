@@ -9,6 +9,17 @@ pub struct Calendar { on: bool = false, today: i64 = 0, day: i64 = 0 }
 @derive(Copy, Eq, Show)
 pub enum CalAct { Open, Close, Move { days: i64 }, Month { by: i64 }, Today, Pick { day: i64 }, Week { day: i64 }, Enter }
 
+/// A day and its month as people write them, such as `5 March`. In some languages the month has another form there than alone.
+fn day_in_month(look: theme.Theme, day: i64, month: i64) -> str {
+    let name = tr(look, MONTH_NAMES[(std.num.clamp(month, 1, 12) - 1).to_u64()])
+    match look.layout.language {
+        "spanish" | "portuguese" => "$day de $name"
+        "german" => "$day. $name"
+        "russian" => if name.ends_with("ь") || name.ends_with("й") { "$day ${name.replace("ь", "я").replace("й", "я")}" } else { "$day ${name}а" }
+        _ => "$day $name"
+    }
+}
+
 const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const DAY_NAMES: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
@@ -151,7 +162,7 @@ pub fn draw_calendar(s: State, k: Calendar, mut v: ui.View<Msg>) {
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
                 let has = s.tree.find(s.diary_path(k.day, false)) is .Some(_)
                 let name = file_title(s.diary_path(k.day, false))
-                let hint = if has { tr(look, "Enter opens {}.", [name]) } else if s.may_edit { tr(look, "Enter makes {}.", [name]) } else { tr(look, "There is no note for this day.") }
+                let hint = if has { tr(look, "Press Enter to open {}.", [name]) } else if s.may_edit { tr(look, "Press Enter to create {}.", [name]) } else { tr(look, "No note for this day.") }
                 write_line(mut v, s.kind.kit.cut(hint, small, .Body, inner - 8.0), mark_at(4.0, inner, theme.TextSize { size: small, line }, rgb(c.muted), .Body))
             }
         }

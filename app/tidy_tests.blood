@@ -51,7 +51,7 @@ test "a folder is made, moved with its links, taken back and deleted" {
             answer(mut s, .NewFolder { inside: "" }, "Work/New")
             assert s.tree.find("Work/New") is .Some(_)
             answer(mut s, .NewFolder { inside: "" }, "Garden")
-            assert s.ask.trouble.contains("already a folder")
+            assert s.ask.trouble.contains("with this name already exists")
             perform(mut s, .AskClose)
             // The open note has words that are not saved yet, and they come along.
             s.open("Garden/Beds.md", "", false)
@@ -61,7 +61,7 @@ test "a folder is made, moved with its links, taken back and deleted" {
             assert s.ask.text == "Garden" && s.ask.links == .Some((0, 0))
             perform(mut s, .AskType { text: "Garden/In" })
             perform(mut s, .AskEnter)
-            assert s.ask.trouble.contains("into itself")
+            assert s.ask.trouble.contains("cannot go into itself")
             perform(mut s, .AskType { text: "Work/Plot" })
             assert s.ask.links == .Some((2, 1))
             perform(mut s, .AskEnter)
@@ -183,7 +183,7 @@ test "tags and properties get another name everywhere" {
         provide { save.Notes.Disk("/e", "/b") } {
             let s = small_vault()
             answer(mut s, .RenameTag { name: "plan" }, "no good")
-            assert s.ask.trouble.contains("no spaces")
+            assert s.ask.trouble.contains("cannot contain spaces")
             perform(mut s, .AskClose)
             answer(mut s, .RenameTag { name: "plan" }, "#idea")
             assert at("/e/Home.md").ends_with("#idea/a") && at("/e/Garden/Beds.md").contains("tags: [idea, soil]")

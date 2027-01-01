@@ -35,7 +35,7 @@ test "a search block shows what it finds, and says what it does not know" {
         assert plain_words(s).contains("results: 2|a|")
         s.open("odd.md", "", false)
         until_answered(mut s)
-        assert plain_words(s) == "Search for corn OR peas cannot be answered|This part of the search is not known here: OR"
+        assert plain_words(s) == "Search for corn OR peas could not be answered|This part of the search is not supported: OR"
     }
 }
 

@@ -287,9 +287,9 @@ priv fn Work.resize(mut w: Work, id: str, at: Area) {
 
 /// The drawing after the change, the `id` of what is new, and the words that changed: nothing for those that are gone.
 priv fn change_elements(src: str, edit: SheetEdit, k: Kit) -> Result<(str, str, Vec<(str, Option<str>)>), Trouble> {
-    let bad = Trouble { why: "This drawing cannot be read." }
+    let bad = Trouble { why: "This drawing could not be read." }
     let all = try { elements_of(src, false)? } catch { std.json.Bad { .. } => return .Err(bad) }
-    if all.len() >= ELEMENTS_MOST { return .Err(Trouble { why: "This drawing is too large to be changed here." }) }
+    if all.len() >= ELEMENTS_MOST { return .Err(Trouble { why: "This drawing is too large to edit here." }) }
     let list = JsonList.read(src, "elements") ?? return .Err(bad)
     let w = Work { all: move all, k: k.clone(), ids: list.ids.clone() }
     let id = ""

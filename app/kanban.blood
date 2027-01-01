@@ -385,7 +385,7 @@ pub fn draw_kanban(s: State, k: Kanban, mut v: ui.View<Msg>) {
         }
         if k.cols.is_empty() && k.rev is .Some(_) {
             let at = ui.Rect { x: 20.0, y: s.board_top(), w: s.width - 40.0, h: line * 3.0 }
-            v.stack("none", around(at)) { mut v => v.stack("on", within(at, ui.StyleId.none())) { mut v => write_line(mut v, tr(look, "Headings with ## are the columns of a board, and the list items under them its cards. This note has no such heading."), ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: at.w, h: at.h }, color: rgb(c.muted), font: font(.Body, look.text.hit.size) }) } }
+            v.stack("none", around(at)) { mut v => v.stack("on", within(at, ui.StyleId.none())) { mut v => write_line(mut v, tr(look, "This note has no columns yet. Write ## headings for columns and list items for cards."), ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: at.w, h: at.h }, color: rgb(c.muted), font: font(.Body, look.text.hit.size) }) } }
         }
         if k.pulled && k.held is .Some(a) && k.has(a) {
             let card = k.laid[a.col][a.card]
@@ -394,11 +394,12 @@ pub fn draw_kanban(s: State, k: Kanban, mut v: ui.View<Msg>) {
             v.stack("pulled", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => draw_card(s, card, ui.Rect { x: 0.0, y: 0.0, ..at }, true, false, at.h, mut v) } }
         }
         v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0) }) { mut v =>
-            let w = std.num.max(s.width - 24.0 - 90.0 - 10.0, 80.0)
+            let back = wide_for(s.kind.kit, tr(look, "Edit as text"), 90.0)
+            let w = std.num.max(s.width - 24.0 - back - 10.0, 80.0)
             v.stack("said", ui.Box { w: .Fixed(w), h: .Fixed(line) }) { mut v =>
                 write_line(mut v, s.kind.kit.cut(file_title(k.path), look.text.hit.size, .Bold, w - 16.0), mark_at(8.0, w - 8.0, look.text.hit, rgb(c.text), .Bold))
             }
-            draw_tool("close", tr(look, "Show text"), 90.0, false, look, mut v, .Kanban { act: .Close })
+            draw_tool("close", tr(look, "Edit as text"), back, false, look, mut v, .Kanban { act: .Close })
         }
     }
     v.on_input() { move e =>

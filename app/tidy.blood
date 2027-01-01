@@ -131,7 +131,7 @@ fn State.change_all(mut s: State, what: Bulk, undo: Vec<Followed>) -> bool needs
     }
     let cause: Cause = .Bulk { what: what.clone() }
     let (done, places) = s.follow_all(cause, who, undo, mut missed)
-    let told = if !undo.is_empty() { tr(s.look, "{} is as before.", [count_of(s.look, done.len(), "note")]) } else { tr(s.look, "Changed {} in {}. Ctrl+Z takes it back.", [count_of(s.look, places, "place"), count_of(s.look, done.len(), "note")]) }
+    let told = if !undo.is_empty() { tr(s.look, "{} was restored.", [count_of(s.look, done.len(), "note")]) } else { tr(s.look, "Changed {} in {}. Press Ctrl+Z to undo.", [count_of(s.look, places, "place"), count_of(s.look, done.len(), "note")]) }
     s.notice = s.with_missed(told, missed)
     s.renamed = if undo.is_empty() && !done.is_empty() { .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk }) } else { .None }
     !done.is_empty()
@@ -201,7 +201,7 @@ fn State.merge_notes(mut s: State, from: str, into: str) -> bool needs { save.No
         return false
     }
     if !s.is_settled(from) || !s.is_settled(into) {
-        s.notice = tr(s.look, "A note has changes that are not saved yet, so nothing was merged.")
+        s.notice = tr(s.look, "Not merged: a note has unsaved changes.")
         return false
     }
     let src = match vault.read_note(s.lib.root, from) { .Ok(t) => t, .Err(why) => { s.notice = cannot_show(why, s.look); return false } }
@@ -216,24 +216,24 @@ fn State.merge_notes(mut s: State, from: str, into: str) -> bool needs { save.No
     // The text comes first. Until it is safe nothing else changes.
     let (kept, _) = s.follow_all(cause, [into.clone()], [], mut missed)
     if !missed.is_empty() {
-        s.notice = tr(s.look, "{} cannot be changed, so nothing was merged.", [file_title(into)])
+        s.notice = tr(s.look, "Not merged: {} cannot be changed.", [file_title(into)])
         return !kept.is_empty()
     }
     let (_, links) = s.follow_all(cause, who, [], mut missed)
     // Text that arrived in the meantime is not in the other note, so the file stays.
     if !(vault.read_note(s.lib.root, from) is .Ok(now) && now == src) {
-        s.notice = tr(s.look, "{} was changed in the meantime, so it is still there as well.", [file_title(from)])
+        s.notice = tr(s.look, "Merged, but {} was kept because another program changed it.", [file_title(from)])
         return true
     }
     let outcome = save.Notes.trash(from)
     if outcome is .Done { s.forget(from) } else {
-        s.say_failed(tr(s.look, "Cannot delete this note"), outcome)
+        s.say_failed(tr(s.look, "Could not delete this note"), outcome)
         return true
     }
     s.refresh(vault.list_all(s.lib.root))
     s.open(into, "", false)
     s.renamed = .None
-    s.notice = s.with_missed(tr(s.look, "{} is now a part of {}, and {} lead there. The old note is in the trash.", [file_title(from), file_title(into), count_of(s.look, links, "link")]), missed)
+    s.notice = s.with_missed(tr(s.look, "Merged {} into {} and updated {}. The old note is in the trash.", [file_title(from), file_title(into), count_of(s.look, links, "link")]), missed)
     true
 }
 
@@ -242,13 +242,13 @@ fn State.take_out(mut s: State, path: str, from: u64, to: u64, text: str, into: 
     let i = s.draft_at(path) ?? return false
     let same = s.drafts[i].doc.to_str().get_view(from, to) is .Some(now) && now == text
     if !same || s.drafts[i].needs_care() {
-        s.notice = tr(s.look, "The text was changed in the meantime, so nothing was moved.")
+        s.notice = tr(s.look, "Nothing was moved: the text was changed by another program.")
         return false
     }
     let m = index.Move.carry(s.lib.index.paths, path, into)
     let outcome = save.Notes.create(into, "${index.apply(text, m.edits(path, text))}\n")
     if !(outcome is .Done) {
-        s.say_failed(tr(s.look, "Cannot make this note"), outcome)
+        s.say_failed(tr(s.look, "Could not create this note"), outcome)
         return false
     }
     s.refresh(vault.list_all(s.lib.root))
@@ -260,7 +260,7 @@ fn State.take_out(mut s: State, path: str, from: u64, to: u64, text: str, into: 
     s.touched = true
     s.other_is_stale(path)
     if s.pane.reader.page.path == path { s.show_draft(i, true) }
-    s.notice = tr(s.look, "The text is now in the note {}.", [file_title(into)])
+    s.notice = tr(s.look, "Moved to the note {}.", [file_title(into)])
     true
 }
 
@@ -314,10 +314,10 @@ fn State.loose_ends(s: State) -> Vec<(str, str)> {
         let path = s.lib.index.paths[i].clone()
         if i >= s.lib.notes && !vault.is_picture(path) { continue }
         if i < s.lib.notes {
-            out.push((path, tr(s.look, "no note links here")))
+            out.push((path, tr(s.look, "unlinked note")))
             continue
         }
-        if !named.contains(plain_name(path)) { out.push((path, tr(s.look, "picture that no note shows"))) }
+        if !named.contains(plain_name(path)) { out.push((path, tr(s.look, "unused picture"))) }
     }
     // Pictures first: they are what is mostly thrown away.
     let pictures = [o.clone() for o in out if vault.is_picture(o.0)]

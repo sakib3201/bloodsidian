@@ -464,7 +464,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         .Wrap { sign } => s.drafts[i].wrap(sign)
         .Link => s.drafts[i].make_link()
         .Heading => s.drafts[i].step_heading()
-        .Table { act } => { if !s.drafts[i].change_table(act) { s.notice = tr(s.look, "That does not change this table.") } }
+        .Table { act } => { if !s.drafts[i].change_table(act) { s.notice = tr(s.look, "Nothing to change in this table.") } }
         .All => {
             let end = s.drafts[i].doc.len()
             s.drafts[i].go(0, false)
@@ -497,7 +497,7 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
             let src = s.drafts[i].doc.to_str()
             let front = s.drafts[i].note.front
             let same = note.read_props(src, front).get_cloned(at) is .Some(p) && p.name == name
-            if same && note.drop_prop(src, front, at) is .Some(p) { s.drafts[i].swap(p.from, p.to, p.text) } else { s.notice = tr(s.look, "The property {} changed in the meantime, so it was left alone.", ["${name}"]) }
+            if same && note.drop_prop(src, front, at) is .Some(p) { s.drafts[i].swap(p.from, p.to, p.text) } else { s.notice = tr(s.look, "{} was changed by another program, so your edit was not applied.", ["${name}"]) }
         }
         .Undo => s.drafts[i].undo()
         .Redo => s.drafts[i].redo()
@@ -505,9 +505,9 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
             let found = s.drafts[i].note.blocks.find_index() { b => b.start == start && b.marker is .Task { .. } }
             if found is .Some(b) && s.drafts[i].tick(b, s.today) { s.say_odd_rule() }
         }
-        .SetProp { at, name, text } => { if !s.drafts[i].set_prop(at, name, text) { s.notice = tr(s.look, "The property {} changed in the meantime, so it was left alone.", ["${name}"]) } }
-        .KeepValues { start, values } => { if !s.drafts[i].keep_values(start, values) { s.notice = tr(s.look, "The values cannot be saved here. A script block in a list or a quote keeps its text as it is.") } }
-        .Rewrite { start, was, text } => { if !s.drafts[i].rewrite(start, was, text) { s.notice = tr(s.look, "This block cannot be changed here. In a list or a quote it keeps its text as it is.") } }
+        .SetProp { at, name, text } => { if !s.drafts[i].set_prop(at, name, text) { s.notice = tr(s.look, "{} was changed by another program, so your edit was not applied.", ["${name}"]) } }
+        .KeepValues { start, values } => { if !s.drafts[i].keep_values(start, values) { s.notice = tr(s.look, "Values cannot be saved in a script block inside a list or quote.") } }
+        .Rewrite { start, was, text } => { if !s.drafts[i].rewrite(start, was, text) { s.notice = tr(s.look, "A block inside a list or quote cannot be changed here.") } }
         .Return { text } => s.drafts[i].return_to(text)
         .AddBlock { text } => {
             let end = s.drafts[i].doc.len()

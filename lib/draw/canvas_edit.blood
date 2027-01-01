@@ -27,7 +27,7 @@ priv fn place_values(a: Area) -> Vec<(str, str)> { [("x", whole_number(a.x)), ("
 /// The canvas after the change, and the `id` of what is new. A file that cannot be read is never changed.
 pub fn change_canvas(src: str, edit: SheetEdit) -> Result<(str, str), Trouble> {
     let text = if src.trim_view().is_empty() { "{}" } else { src.clone() }
-    let bad = Trouble { why: "This canvas cannot be read." }
+    let bad = Trouble { why: "This canvas could not be read." }
     let cards = try {
         let all = cards_of(text)?
         let _ = arrows_of(text)?

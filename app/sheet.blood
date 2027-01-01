@@ -217,7 +217,7 @@ priv fn State.follow_held(mut s: State, i: u64) {
         return
     }
     let .Some((path, part)) = s.held_path(to, s.sheet.path) else {
-        s.notice = tr(s.look, "There is no file called {} in this vault.", [to])
+        s.notice = tr(s.look, "{} was not found in this vault.", [to])
         return
     }
     if vault.is_picture(path) { return }
@@ -299,7 +299,10 @@ fn draw_sheet(s: State, b: SheetView, mut v: ui.View<Msg>) {
 priv fn draw_sheet_head(s: State, b: SheetView, mut v: ui.View<Msg>) {
     let look = s.look
     let line = look.text.hit.line
-    let (text, fit, close, change): (f32, f32, f32, f32) = (if note.is_note_file(b.path) { 64.0 } else { 0.0 }, 90.0, 74.0, if s.may_edit && can_change_sheet(b.path) { 74.0 } else { 0.0 })
+    let (text, fit, close, change): (f32, f32, f32, f32) = (
+        if note.is_note_file(b.path) { wide_for(s.kind.kit, tr(look, "Text"), 64.0) } else { 0.0 }, wide_for(s.kind.kit, tr(look, "Show all"), 90.0), wide_for(s.kind.kit, tr(look, "Close"), 74.0)
+        if s.may_edit && can_change_sheet(b.path) { wide_for(s.kind.kit, if b.changing { tr(look, "Done") } else { tr(look, "Change") }, 74.0) } else { 0.0 }
+    )
     let room = std.num.max(s.width - 24.0 - text - fit - close - change - 10.0, 60.0)
     let ground = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(look.color.ground, 0.92)) })
     v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0), style: ground }) { mut v =>

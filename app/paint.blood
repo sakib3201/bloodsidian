@@ -314,8 +314,9 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         draw_glow(r, at, look, mut v)
         draw_diff_lines(row.placed[0], b, x, y + pad + row.extra.drop, w, top, bottom, look, mut v)
         paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad + row.extra.drop, ..here }, set, kind, look, mut v)
-        draw_copy(ui.Rect { x: x + w - COPY_ROOM, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, p.copied, look, mut v)
-        draw_run(ui.Rect { x: x + w - RUN_ROOM, y: y + 2.0, w: 50.0, h: look.text.code.line }, row.block, s, r.page, mut v)
+        let (copy, run) = (copy_wide(kind.kit), run_wide(kind.kit))
+        draw_copy(ui.Rect { x: x + w - copy - 4.0, y: y + 2.0, w: copy, h: look.text.code.line }, row.block, p.copied, look, mut v)
+        draw_run(ui.Rect { x: x + w - copy - run - 8.0, y: y + 2.0, w: run, h: look.text.code.line }, row.block, s, r.page, mut v)
     } else if b.kind is .Table { cols } {
         let line = height - row.pad_bottom - sp.rule
         rule(x, line, row.cols[cols], if row.line == 0 { c.strong_rule } else { c.rule }, look, mut v)

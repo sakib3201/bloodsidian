@@ -35,9 +35,9 @@ pub fn serve_pages(asks: std.sync.Channel<str>, said: std.sync.Channel<PageSaid>
 /// `asks` is closed when the app closes; the rest of the pictures is not waited for then.
 fn fetch_page(url: str, asks: std.sync.Channel<str>) -> Result<Kept, str> needs { Web } {
     let got = match Web.get(url, PAGE_BYTES, 20) { .Ok(g) => g, .Err(why) => return .Err(why) }
-    if !got.kind.is_empty() && !got.kind.contains("html") && !got.kind.contains("xml") { return .Err("This address leads to a file and not to a page.") }
+    if !got.kind.is_empty() && !got.kind.contains("html") && !got.kind.contains("xml") { return .Err("This address is a file, not a web page.") }
     let text = match page_text(got) { .Ok(t) => t, .Err(why) => return .Err(why) }
-    let page = from_html.read_page(text, got.address) ?? return .Err("No text was found on this page. It may need a browser to show it.")
+    let page = from_html.read_page(text, got.address) ?? return .Err("No text was found on this page. It may only work in a browser.")
     let (files, size, misses) = (Vec<KeptFile>.new(), 0u64, 0u64)
     for i in 0..page.body.pictures.len() {
         if files.len() >= PICTURE_COUNT || size > PICTURES_BYTES || misses > 4 || asks.is_closed() { break }
@@ -151,7 +151,7 @@ fn put_beside(folder: str, name: str, bytes: [u8]) -> Result<str, save.Outcome> 
 /// Writes the pictures and the note, and opens it.
 fn State.keep_page(mut s: State, kept: Kept) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
     let made = save.Notes.folder(CLIPPINGS)
-    if !(made is .Done) { s.say_failed(tr(s.look, "Cannot save this page"), made); return false }
+    if !(made is .Done) { s.say_failed(tr(s.look, "Could not save this page"), made); return false }
     let name = from_html.file_name(kept.page.title, 120)
     if name.is_empty() { name = from_html.file_name(from_html.host_of(kept.page.address), 120) }
     let path = "$CLIPPINGS/$name.md"
@@ -166,8 +166,8 @@ fn State.keep_page(mut s: State, kept: Kept) -> bool needs { save.Notes, vault.F
     let text = "${page_props(kept.page, note.date_text(local_seconds(), "YYYY-MM-DD"))}${kept.page.body.with(files.view_of())}\n"
     let outcome = save.Notes.create(path, text)
     s.refresh(vault.list_all(s.lib.root))
-    if !(outcome is .Done) { s.say_failed(tr(s.look, "Cannot save this page"), outcome); return true }
+    if !(outcome is .Done) { s.say_failed(tr(s.look, "Could not save this page"), outcome); return true }
     s.open(path, "", false)
-    s.notice = tr(s.look, "The page is now a note in {}.", [CLIPPINGS.clone()])
+    s.notice = tr(s.look, "Page saved as a note in {}.", [CLIPPINGS.clone()])
     true
 }

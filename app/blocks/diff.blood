@@ -94,7 +94,7 @@ fn lay_change(c: diff_note.Change, g: Glance, width: f32, kind: Type, look: them
         }
     }
     if path.is_empty() && names.len() == 1 { path = names[0].clone() }
-    out.title = if path.is_empty() { tr(look, "Change") } else { path.clone() }
+    out.title = if path.is_empty() { tr(look, "Changes") } else { path.clone() }
     if !c.commit.is_empty() { out.title = "${out.title} in ${c.commit}" }
     let adv = kind.kit.width("0", look.text.diff.size, .Code)
     if most > 0 { out.numbers = "$most".len().to_f32() * adv + 14.0 }
@@ -126,7 +126,7 @@ priv fn lay_step(step: diff_note.Step, at: u64, d: DiffPanel, g: Glance, first_l
         let fold = hidden.find({ f => f.0 == i && !g.open.contains(fold_id(at, i)) })
         if fold is .Some(f) {
             let h = look.text.diff.line
-            out.items.push(DiffItem { y, h, fold: .Some(fold_id(at, i)), words: .Some(lay_words("${f.1 - f.0} unchanged lines", words, width - 24.0, kind)) })
+            out.items.push(DiffItem { y, h, fold: .Some(fold_id(at, i)), words: .Some(lay_words(tr(kind.kit.look, "{} unchanged lines", ["${f.1 - f.0}"]), words, width - 24.0, kind)) })
             y += h
             i = f.1
             continue
@@ -183,7 +183,7 @@ priv fn lay_step(step: diff_note.Step, at: u64, d: DiffPanel, g: Glance, first_l
         }
         i = end
     }
-    for lost in step.lost { y += out.add_comment(tr(look, "Without a line: {}", ["${lost}"]), y, width, kind, look) }
+    for lost in step.lost { y += out.add_comment(tr(look, "Comment without a matching line: {}", ["${lost}"]), y, width, kind, look) }
     out.h = y + 8.0
     out
 }
@@ -220,8 +220,8 @@ fn lay_diff(page: Page, block: u64, width: f32, pics: Pictures, kind: Type, look
     let (code, from, said, changed) = match found ?? return .Some(say_ref(title, tr(look, "Reading…"), look)) {
         .Missing { why } => return .Some(say_ref(title, why, look))
         .Same { code } => (code, r.from, "", false)
-        .Moved { code, from } => (code, from, tr(look, "Moved: it starts at line {} now", ["${from}"]), false)
-        .Changed { code } => (code, r.from, tr(look, "Changed since you wrote this"), true)
+        .Moved { code, from } => (code, from, tr(look, "Moved to line {}", ["${from}"]), false)
+        .Changed { code } => (code, r.from, tr(look, "Changed since this note was written"), true)
     }
     let old = if changed { r.code.clone() } else { code.clone() }
     let c = diff_note.compare(old, code, from)
@@ -374,7 +374,12 @@ fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mu
     let page = d.pages.get_cloned(now) ?? DiffPage {}
     let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(c.code_ground), radius: sp.corner })
     // The head: what it is, and the buttons.
-    let buttons: f32 = if d.live { if d.fresh.is_empty() || !s.may_edit { 0.0 } else { 160.0 } } else { 190.0 + if d.view is .One { 70.0 } else { 0.0 } }
+    let keep = wide_for(s.kind.kit, tr(look, "Mark as up to date"), 146.0)
+    let column = wide_for(s.kind.kit, tr(look, "Column"), 62.0)
+    let sides = wide_for(s.kind.kit, tr(look, "Split"), 56.0)
+    let one = wide_for(s.kind.kit, tr(look, "Unified"), 52.0)
+    let before = wide_for(s.kind.kit, if d.before { tr(look, "Before") } else { tr(look, "After") }, 60.0)
+    let buttons: f32 = if d.live { if d.fresh.is_empty() || !s.may_edit { 0.0 } else { keep + 14.0 } } else { column + sides + one + 20.0 + if d.view is .One { before + 10.0 } else { 0.0 } }
     // In a narrow note the file's own name says more than its folders.
     let free = at.w - buttons - if d.said.is_empty() { 76.0 } else { 110.0 }
     let whole = s.kind.kit.width(d.title, look.text.small.size, .Bold) <= free
@@ -392,14 +397,14 @@ fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mu
     let right = at.x + at.w - 6.0
     let bh = head - 8.0
     if d.live {
-        if buttons > 0.0 { draw_quiet("keep", tr(look, "Remember this code"), ui.Rect { x: right - 146.0, y: at.y + 4.0, w: 146.0, h: bh }, false, look, mut v, .Diff { row, act: .Remember }) }
+        if buttons > 0.0 { draw_quiet("keep", tr(look, "Mark as up to date"), ui.Rect { x: right - keep, y: at.y + 4.0, w: keep, h: bh }, false, look, mut v, .Diff { row, act: .Remember }) }
         return
     }
-    let x = right - 180.0
-    if d.view is .One { draw_quiet("before", if d.before { tr(look, "Before") } else { tr(look, "After") }, ui.Rect { x: x - 66.0, y: at.y + 4.0, w: 60.0, h: bh }, true, look, mut v, .Diff { row, act: .Before }) }
-    draw_quiet("column", tr(look, "Column"), ui.Rect { x, y: at.y + 4.0, w: 62.0, h: bh }, d.view is .Column, look, mut v, .Diff { row, act: .View { view: .Column } })
-    draw_quiet("sides", tr(look, "Sides"), ui.Rect { x: x + 64.0, y: at.y + 4.0, w: 56.0, h: bh }, d.view is .Sides, look, mut v, .Diff { row, act: .View { view: .Sides } })
-    draw_quiet("one", tr(look, "One"), ui.Rect { x: x + 122.0, y: at.y + 4.0, w: 52.0, h: bh }, d.view is .One, look, mut v, .Diff { row, act: .View { view: .One } })
+    let x = right - column - sides - one - 4.0
+    if d.view is .One { draw_quiet("before", if d.before { tr(look, "Before") } else { tr(look, "After") }, ui.Rect { x: x - before - 6.0, y: at.y + 4.0, w: before, h: bh }, true, look, mut v, .Diff { row, act: .Before }) }
+    draw_quiet("column", tr(look, "Column"), ui.Rect { x, y: at.y + 4.0, w: column, h: bh }, d.view is .Column, look, mut v, .Diff { row, act: .View { view: .Column } })
+    draw_quiet("sides", tr(look, "Split"), ui.Rect { x: x + column + 2.0, y: at.y + 4.0, w: sides, h: bh }, d.view is .Sides, look, mut v, .Diff { row, act: .View { view: .Sides } })
+    draw_quiet("one", tr(look, "Unified"), ui.Rect { x: x + column + sides + 4.0, y: at.y + 4.0, w: one, h: bh }, d.view is .One, look, mut v, .Diff { row, act: .View { view: .One } })
     if d.pages.len() > 1 { draw_player(PlayKey { path: d.path.clone(), nth: d.nth }, d.pages.len(), page.title, false, ui.Rect { y: at.y + head, h: head, ..at }, s, mut v) }
     for i in 0..page.items.len() {
         let it = page.items.get_view(i) ?? break

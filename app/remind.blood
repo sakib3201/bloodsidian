@@ -157,7 +157,7 @@ fn State.hear_reminder(mut s: State, a: RemindSaid) -> bool {
         // It is tried again, but said only once.
         let known = s.remind.failed
         s.remind.failed = true
-        if !known { s.notice = tr(s.look, "The desktop did not show that a task is due.") }
+        if !known { s.notice = tr(s.look, "Could not show the task reminder.") }
         return !known
     }
     s.remind.failed = false
@@ -173,5 +173,5 @@ fn State.turn_reminders(mut s: State) {
     if on { all.push(theme.Change { name: "layout.reminders", value: "on" }) }
     if s.change_look("You", all) is .Err(why) { s.notice = why; return }
     s.remind.next = 0
-    s.notice = if on { tr(s.look, "While the app runs, the desktop tells when a task is due.") } else { tr(s.look, "The desktop does not tell about tasks any more.") }
+    s.notice = if on { tr(s.look, "Task reminders on. They appear while the app is running.") } else { tr(s.look, "Task reminders off.") }
 }

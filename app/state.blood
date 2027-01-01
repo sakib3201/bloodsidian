@@ -84,8 +84,6 @@ pub enum Msg {
     QuickType { text: str }
     /// Unfinished letters of an input method.
     Compose { text: str }
-    /// The app speaks English or Bengali.
-    Language
     QuickStep { down: bool }
     QuickPick { hit: u64 }
     QuickEnter
@@ -304,10 +302,10 @@ pub struct State {
 }
 
 priv fn hint_for(root: str, entries: Vec<vault.Entry>, look: theme.Theme) -> str {
-    if root.is_empty() { return tr(look, "Choose the folder with your notes: Ctrl+Alt+O.") }
-    if entries.is_empty() { return tr(look, "There are no notes in this folder.") }
-    if !entries[0].error.is_empty() && entries[0].path.is_empty() { return tr(look, "Cannot open {}: {}.", [root.clone(), entries[0].error.clone()]) }
-    tr(look, "Choose a note on the left, or press Ctrl+O.")
+    if root.is_empty() { return tr(look, "Press Ctrl+Alt+O to choose your notes folder.") }
+    if entries.is_empty() { return tr(look, "This folder has no notes yet.") }
+    if !entries[0].error.is_empty() && entries[0].path.is_empty() { return tr(look, "Could not open {}: {}.", [root.clone(), entries[0].error.clone()]) }
+    tr(look, "Choose a note from the sidebar, or press Ctrl+O.")
 }
 
 pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32, height: f32) -> State {
@@ -332,7 +330,7 @@ fn State.note_lang(s: State) -> str {
 
 /// The writing systems of everything that may be on screen, one bit for each.
 fn State.scripts_on_show(s: State) -> u64 {
-    let seen = s.lib.scripts | (if s.look.layout.language == "bengali" { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
+    let seen = s.lib.scripts | (if s.look.layout.language == "bengali" || s.quick.on && s.quick.what is .Languages { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
     if s.other is .Some(p) { seen |= p.reader.scripts }
     if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
     if s.cards.pane is .Some(p) { seen |= p.reader.scripts }
@@ -504,7 +502,7 @@ fn State.close_tab(mut s: State) {
     if s.pane.tabs.is_empty() {
         s.pane.active = 0
         s.pane.wanted = .None
-        s.pane.reader = Reader.say(tr(s.look, "Choose a note on the left, or press Ctrl+O."))
+        s.pane.reader = Reader.say(tr(s.look, "Choose a note from the sidebar, or press Ctrl+O."))
         return
     }
     if s.pane.active == s.pane.tabs.len() { s.pane.active -= 1 }
@@ -599,8 +597,8 @@ priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault
 
 fn cannot_show(why: vault.ReadError, look: theme.Theme) -> str {
     match why {
-        .Missing { why: reason } => tr(look, "Cannot show this note: {}.", [reason.clone()])
-        .NotText => tr(look, "Cannot show this note: it is not valid text.")
+        .Missing { why: reason } => tr(look, "Could not show this note: {}.", [reason.clone()])
+        .NotText => tr(look, "Could not show this note: it is not a text file.")
     }
 }
 
@@ -810,6 +808,7 @@ fn State.search(mut s: State, text: str) {
         .Loose => .Some(s.loose_ends())
         .Themes => .Some(s.theme_rows())
         .Order => .Some(s.order_rows())
+        .Languages => .Some(s.language_rows())
         .Table => .Some(s.table_rows())
         .Tidy => .Some(s.neat_rows())
         .Searches => .Some([(q.clone(), "") for q in s.searches])
@@ -902,6 +901,12 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
         }
         .Themes => {
             s.choose_theme(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Languages => {
+            s.quick.on = false
+            s.choose_language(name)
             if s.pane.editing { cmds.focus(s.note_field()) }
             cmds
         }
@@ -1066,7 +1071,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Focus => {
             s.focus = !s.focus
             s.drawer = false
-            if s.focus && !s.pane.editing { s.notice = tr(s.look, "Only the note is shown. F11 brings the rest back.") }
+            if s.focus && !s.pane.editing { s.notice = tr(s.look, "Focus mode. Press F11 to leave it.") }
         }
         .Count => s.count_words()
         .PageLink => s.copy_page_link()
@@ -1105,7 +1110,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Motion => {
             s.pics.still = !s.pics.still
             s.touched = true
-            s.notice = if s.pics.still { tr(s.look, "Movement is off. Ctrl+Shift+M turns it on again.") } else { tr(s.look, "Movement is on.") }
+            s.notice = if s.pics.still { tr(s.look, "Animations off. Press Ctrl+Shift+M to turn them on.") } else { tr(s.look, "Animations on.") }
         }
         .Run { block } => {
             s.want_run(block)
@@ -1221,12 +1226,6 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             cmds.focus(find_field())
         }
         .QuickType { text } => s.search(text)
-        .Language => {
-            let all = s.looks.changes.clone()
-            all.retain() { c => c.name != "layout.language" }
-            all.push(theme.Change { name: "layout.language", value: if s.look.layout.language == "english" { "bengali" } else { "english" } })
-            if s.change_look("You", all) is .Err(why) { s.notice = why }
-        }
         .Compose { text } => { s.composing = text.clone() }
         .QuickStep { down } => s.quick.step(down)
         .QuickPick { hit } => return s.pick_any(hit, move cmds)

@@ -63,7 +63,7 @@ test "without versions, without a note and without writing the panel says so" {
             let s = desk("One")
             turn(mut s)
             past(mut s, .Open)
-            assert s.past.on && s.past.rows.is_empty() && past_empty(s.past, s.look).contains("no versions")
+            assert s.past.on && s.past.rows.is_empty() && past_empty(s.past, s.look).contains("No versions yet")
             past(mut s, .Enter)
             past(mut s, .Step { down: true })
             // Another panel takes its place.
@@ -71,7 +71,7 @@ test "without versions, without a note and without writing the panel says so" {
             assert !s.past.on
             s.may_edit = false
             past(mut s, .Open)
-            assert !s.past.on && s.notice.contains("reading only")
+            assert !s.past.on && s.notice.contains("read-only mode")
         }
     }
 }
@@ -104,7 +104,7 @@ test "a deleted note comes back to its folder with its last text" {
             tell(mut s, .Noted)
             tell(mut s, .Ask { question: .Delete { path: "sub/shed.md" } })
             tell(mut s, .AskEnter)
-            assert on_disk("/e/sub/shed.md") is .None && s.notice.contains("brings it back")
+            assert on_disk("/e/sub/shed.md") is .None && s.notice.contains("Press Ctrl+Z to undo")
             past(mut s, .Open)
             assert !s.past.deleted
             past(mut s, .Show { deleted: true })
@@ -115,7 +115,7 @@ test "a deleted note comes back to its folder with its last text" {
             // Nothing is left to bring back, and a file that is there is never replaced.
             past(mut s, .Open)
             past(mut s, .Show { deleted: true })
-            assert s.past.lost.is_empty() && past_empty(s.past, s.look).contains("No deleted note")
+            assert s.past.lost.is_empty() && past_empty(s.past, s.look).contains("No deleted notes")
             put("/e/.trash/n.md", "other")
             s.bring_back(save.Gone { path: "n.md", name: "", trash: "n.md", seconds: 0 })
             assert s.notice.contains("exists") && on_disk("/e/n.md") == .Some("One") && on_disk("/e/.trash/n.md") == .Some("other")

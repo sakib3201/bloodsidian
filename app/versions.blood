@@ -43,7 +43,7 @@ fn State.act_on_past(mut s: State, act: PastAct) {
         .Open => {
             let path = s.path()
             if s.in_page || !s.may_edit {
-                s.notice = if s.in_page { tr(s.look, "The app itself keeps versions of notes, not this web page.") } else { tr(s.look, "Versions are kept while notes may be changed. Bloodsidian was opened for reading only.") }
+                s.notice = if s.in_page { tr(s.look, "Version history is only available in the desktop app.") } else { tr(s.look, "No version history in read-only mode.") }
                 return
             }
             s.quick.on = false
@@ -79,7 +79,7 @@ fn State.act_on_past(mut s: State, act: PastAct) {
         .Copy => {
             if s.past.text is .Some(t) {
                 s.errands.clip = .Some(t.clone())
-                s.notice = tr(s.look, "The version was copied.")
+                s.notice = tr(s.look, "Version copied.")
             }
         }
         .Unfold { at } => {
@@ -142,7 +142,7 @@ fn State.bring_back(mut s: State, lost: save.Gone) needs { save.Notes, vault.Fil
     let path = lost.path.clone()
     let outcome = save.Notes.bring_back(lost)
     if !(outcome is .Done) {
-        s.say_failed(tr(s.look, "Cannot bring this note back"), outcome)
+        s.say_failed(tr(s.look, "Could not restore this note"), outcome)
         return
     }
     s.refresh(vault.list_all(s.lib.root))
@@ -155,26 +155,26 @@ fn State.return_to(mut s: State, path: str, text: str, label: str) needs { save.
     let i = match s.open_draft() {
         .Some(i) if s.path() == path && s.drafts[i].path == path => i
         _ => {
-            s.notice = tr(s.look, "Another note is open now, so nothing was changed.")
+            s.notice = tr(s.look, "Nothing was changed: another note is open now.")
             return
         }
     }
     if s.drafts[i].clash is .Some(_) {
-        s.notice = tr(s.look, "Choose between the two versions of this note first.")
+        s.notice = tr(s.look, "First choose which version of this note to keep.")
         return
     }
     let was = s.drafts[i].doc.to_str()
     let to = as_in(was, text)
     if was == to {
-        s.notice = tr(s.look, "The note says exactly this already.")
+        s.notice = tr(s.look, "The note already matches this version.")
         return
     }
     if save.Notes.keep(path, was) is .Failed { why } {
-        s.notice = tr(s.look, "The present text could not be kept, so nothing was changed: {}.", ["${why}"])
+        s.notice = tr(s.look, "Nothing was changed, because the current text could not be backed up: {}.", ["${why}"])
         return
     }
     s.add_op(.Return { text: to })
-    s.notice = tr(s.look, "This is the version of {} again. Ctrl+Z takes it back.", ["${label}"])
+    s.notice = tr(s.look, "Restored the version from {}. Press Ctrl+Z to undo.", ["${label}"])
 }
 
 /// Only what differs is replaced, so that the cursor stays.
@@ -239,6 +239,10 @@ fn past_time(at: i64, today: i64, look: theme.Theme = theme.Theme.dark()) -> str
     if t / 86400 == today { return tr(look, "today, {}", [time]) }
     if t / 86400 == today - 1 { return tr(look, "yesterday, {}", [time]) }
     let same_year = note.date_text(t, "YYYY") == note.date_text(std.num.max(today, 0) * 86400, "YYYY")
+    if look.layout.language != "english" {
+        // `date_text` knows only English names.
+        return "${day_in_month(look, number(t / 86400, "D"), number(t / 86400, "M"))}${if same_year { "" } else { " ${note.date_text(t, "YYYY")}" }}, $time"
+    }
     note.date_text(t, if same_year { "ddd D MMM, HH:mm" } else { "D MMM YYYY, HH:mm" })
 }
 
@@ -297,12 +301,12 @@ pub fn draw_past(s: State, p: Past, mut v: ui.View<Msg>) {
                 let known = s.open_draft() is .Some(_)
                 let x = 4.0f32
                 if known {
-                    let name = if s.past_is_slim() { tr(look, "Versions") } else { s.kind.kit.cut(tr(look, "Versions of {}", ["${file_title(s.path())}"]), small, .Body, inner - 250.0) }
+                    let name = if s.past_is_slim() { tr(look, "Versions") } else { s.kind.kit.cut(tr(look, "Version history of {}", ["${file_title(s.path())}"]), small, .Body, inner - 250.0) }
                     let wide = s.kind.kit.width(name, small, .Body) + 24.0
                     draw_quiet_on("one", name, ui.Rect { x, y: 4.0, w: wide, h }, !p.deleted, look, mut v, .Past { act: .Show { deleted: false } })
                     x += wide + 4.0
                 }
-                draw_quiet_on("gone", tr(look, "Deleted notes"), ui.Rect { x, y: 4.0, w: 112.0, h }, p.deleted, look, mut v, .Past { act: .Show { deleted: true } })
+                draw_quiet_on("gone", tr(look, "Deleted notes"), ui.Rect { x, y: 4.0, w: wide_for(s.kind.kit, tr(look, "Deleted notes"), 112.0), h }, p.deleted, look, mut v, .Past { act: .Show { deleted: true } })
             }
             if s.past_is_slim() {
                 draw_past_list(s, p, inner, mut v)
@@ -315,13 +319,15 @@ pub fn draw_past(s: State, p: Past, mut v: ui.View<Msg>) {
             }
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
                 let ready = p.text is .Some(_)
-                let hint = if !ready { "" } else if p.deleted { if s.past_is_slim() { tr(look, "Its last text") } else if p.cut { tr(look, "Only the first part is shown. Enter brings all of it back.") } else { tr(look, "The note as it was last. Enter puts it back in its folder.") } } else if p.same { tr(look, "The note says exactly this now.") } else if s.past_is_slim() { tr(look, "Changes since then") } else if p.cut { tr(look, "What changed since then. Only the first part is shown.") } else { tr(look, "What changed since then. Enter goes back to this version, and Ctrl+Z takes that back.") }
-                let room = inner - 24.0 - if ready { 180.0 } else { 0.0 }
+                let hint = if !ready { "" } else if p.deleted { if s.past_is_slim() { tr(look, "Last version") } else if p.cut { tr(look, "Only the beginning is shown. Press Enter to restore all of it.") } else { tr(look, "The last version of this note. Press Enter to restore it.") } } else if p.same { tr(look, "Same as the current note.") } else if s.past_is_slim() { tr(look, "Changes since then") } else if p.cut { tr(look, "Changes since then. Only the beginning is shown.") } else { tr(look, "Changes since then. Press Enter to restore this version. You can undo it with Ctrl+Z.") }
+                let copy = wide_for(s.kind.kit, tr(look, "Copy"), 60.0)
+                let back = wide_for(s.kind.kit, tr(look, "Restore"), 108.0)
+                let room = inner - 24.0 - if ready { copy + back + 12.0 } else { 0.0 }
                 let size = look.text.small.size
                 write_line(mut v, s.kind.kit.cut(hint, size, .Body, room), mark_at(12.0, room + 8.0, theme.TextSize { size, line }, rgb(c.muted), .Body))
                 if ready {
-                    draw_quiet_on("copy", tr(look, "Copy"), ui.Rect { x: inner - 176.0, y: 4.0, w: 60.0, h: line - 8.0 }, false, look, mut v, .Past { act: .Copy })
-                    draw_quiet_on("return", if p.deleted { tr(look, "Bring it back") } else { tr(look, "Go back to it") }, ui.Rect { x: inner - 112.0, y: 4.0, w: 108.0, h: line - 8.0 }, !p.same, look, mut v, .Past { act: .Enter })
+                    draw_quiet_on("copy", tr(look, "Copy"), ui.Rect { x: inner - back - copy - 8.0, y: 4.0, w: copy, h: line - 8.0 }, false, look, mut v, .Past { act: .Copy })
+                    draw_quiet_on("return", tr(look, "Restore"), ui.Rect { x: inner - back - 4.0, y: 4.0, w: back, h: line - 8.0 }, !p.same, look, mut v, .Past { act: .Enter })
                 }
             }
         }
@@ -353,13 +359,13 @@ priv fn draw_past_list(s: State, p: Past, w: f32, mut v: ui.View<Msg>) {
 
 /// What stands where the text would be, when there is none to show.
 priv fn past_empty(p: Past, look: theme.Theme) -> str {
-    if !p.trouble.is_empty() { return tr(look, "This cannot be shown: {}.", [p.trouble.clone()]) }
+    if !p.trouble.is_empty() { return tr(look, "Could not show this: {}.", [p.trouble.clone()]) }
     if p.listing { return "" }
-    if p.deleted && p.lost.is_empty() { return tr(look, "No deleted note was found. Notes that were changed or deleted in Bloodsidian appear here.") }
-    if !p.deleted && p.rows.is_empty() { return tr(look, "There are no versions yet. The text of a note is kept before it changes, and every five minutes while you write.") }
+    if p.deleted && p.lost.is_empty() { return tr(look, "No deleted notes. Notes you delete in Bloodsidian appear here.") }
+    if !p.deleted && p.rows.is_empty() { return tr(look, "No versions yet. A version is saved before each change, and every five minutes while you write.") }
     if p.text is .None { return "" }
-    if p.same { return tr(look, "The note says exactly this now.") }
-    if p.panel is .None { return tr(look, "This text is too long to be shown here. It can still be copied or brought back.") }
+    if p.same { return tr(look, "Same as the current note.") }
+    if p.panel is .None { return tr(look, "This text is too long to show here. You can still copy or restore it.") }
     ""
 }
 

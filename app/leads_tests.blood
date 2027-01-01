@@ -27,7 +27,7 @@ test "a command is found by a few letters and does what its key does" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         let s = library()
         go(mut s, .Offer { what: .Commands })
-        assert s.quick.on && s.quick.hits.contains("Search in all notes") && !s.quick.hits.contains("Close this tab")
+        assert s.quick.on && s.quick.hits.contains("Search in all notes") && !s.quick.hits.contains("Close tab")
         go(mut s, .QuickType { text: "grph" })
         assert s.quick.hits[0] == "Show the graph" && s.quick.sides[0] == "Ctrl+G"
         go(mut s, .QuickEnter)
