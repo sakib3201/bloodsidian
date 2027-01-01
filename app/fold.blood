@@ -189,7 +189,7 @@ fn Reader.arrow_under(r: Reader, x: f32, y: f32, gap: f32, look: theme.Theme) ->
 /// The arrows beside what can be closed. They stand left of the text, where the rows themselves cannot draw.
 fn draw_arrows(s: State, p: Pane, gap: f32, mut v: ui.View<Msg>) {
     let r = p.reader
-    if !r.message.is_empty() || p.reveal is .Some(_) { return }
+    if !r.message.is_empty() || p.reveal is .Some(_) || s.clash_in(p) is .Some(_) { return }
     let shown = r.list.shown()
     for n in shown.first..std.num.min(shown.end, r.rows.len()) {
         let at = r.arrow_at(n, gap, s.look) ?? continue

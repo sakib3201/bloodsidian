@@ -1,7 +1,9 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 434] = [
+const BN: [(str, str); 436] = [
+    ("Cancel", "থাক"),
+    ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
     ("Without a line: {}", "লাইন ছাড়া: {}"),
     ("Live code", "সরাসরি কোড"),

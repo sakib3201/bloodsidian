@@ -757,9 +757,19 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
                     write_line(mut v, s.kind.kit.cut(s.ask.lines[i], look.text.small.size, .Body, room), mark_at(12.0, room, look.text.small, rgb(c.text), .Body))
                 }
             }
-            v.stack("hint", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
-                let bad = !s.ask.trouble.is_empty()
-                write_line(mut v, if bad { tr(look, s.ask.trouble) } else { hint }, mark_at(12.0, room, look.text.small, rgb(if bad { c.removed } else { c.muted }), .Body))
+            let bad = !s.ask.trouble.is_empty()
+            draw_lines("hint", s.kind.kit.lines(if bad { tr(look, s.ask.trouble) } else { hint }, look.text.small.size, .Body, room), 12.0, room, look.text.small, if bad { c.removed } else { c.muted }, .Body, mut v)
+            // Where nothing is typed, a hand on the mouse must be able to answer too.
+            if still {
+                let yes = match q { .Run { .. } => tr(look, "Run"), .Merge { .. } => tr(look, "Put together"), _ => tr(look, "Delete") }
+                let no = tr(look, "Cancel")
+                let small = look.text.small.size
+                let (a, b) = (s.kind.kit.width(yes, small, .Body) + 32.0, s.kind.kit.width(no, small, .Body) + 32.0)
+                let high = look.text.small.line + 8.0
+                v.stack("answers", ui.Box { h: .Fixed(high + 8.0) }) { mut v =>
+                    draw_quiet_on("no", no, ui.Rect { x: room + 16.0 - a - b - 8.0, y: 8.0, w: b, h: high }, false, look, mut v, .AskClose)
+                    draw_quiet_on("yes", yes, ui.Rect { x: room + 16.0 - a, y: 8.0, w: a, h: high }, true, look, mut v, .AskEnter)
+                }
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }

@@ -325,14 +325,18 @@ pub fn draw_look(s: State, l: Looks, mut v: ui.View<Msg>) {
                         (step.what.clone(), "${tr(look, step.who)}, ${ago(step.at, l.wall, look)}")
                     }
                     let ink = if i > l.log.now { c.muted } else { c.text }
-                    write_line(mut v, s.kind.kit.cut(what, size.size, .Body, inner - 230.0), mark_at(32.0, inner - 226.0, size, rgb(ink), .Body))
-                    write_line(mut v, s.kind.kit.cut(who, look.text.small.size, .Body, 170.0), mark_to(inner - 188.0, 176.0, theme.TextSize { size: look.text.small.size, line: size.line }, rgb(c.muted), .Body, .Right))
+                    // The change gets all the room that its author leaves.
+                    let by = s.kind.kit.cut(who, look.text.small.size, .Body, 170.0)
+                    let free = inner - 32.0 - (if by.is_empty() { 8.0 } else { s.kind.kit.width(by, look.text.small.size, .Body) + 28.0 })
+                    write_line(mut v, s.kind.kit.cut(what, size.size, .Body, free - 4.0), mark_at(32.0, free, size, rgb(ink), .Body))
+                    write_line(mut v, by, mark_to(inner - 188.0, 176.0, theme.TextSize { size: look.text.small.size, line: size.line }, rgb(c.muted), .Body, .Right))
                     v.on_click(.Look { act: .Pick { row } })
                 }
             }
-            v.stack("foot", ui.Box { h: .Fixed(size.line) }) { mut v =>
+            {
                 let hint = if l.trouble.is_empty() { tr(look, "Enter goes back to a look. Ctrl+Alt+Z undoes a change, and Ctrl+Alt+0 always brings the default look.") } else { tr(look, "look.json: {}", ["${l.trouble}"]) }
-                say_in_line(s.kind.kit.cut(hint, look.text.small.size, .Body, inner - 24.0), 12.0, inner - 20.0, look.text.small, if l.trouble.is_empty() { c.muted } else { c.removed }, mut v)
+                v.stack("air", ui.Box { h: .Fixed(8.0) }) { mut _v => }
+                draw_lines("foot", s.kind.kit.lines(hint, look.text.small.size, .Body, inner - 24.0), 12.0, inner - 20.0, look.text.small, if l.trouble.is_empty() { c.muted } else { c.removed }, .Body, mut v)
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Look { act: .Step { down: dy > 0.0 } }), _ => .Pass } }

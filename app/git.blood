@@ -288,7 +288,7 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
             }
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
                 let hint = if g.busy { tr(look, "Asking git…") } else { match g.part {
-                    .Changes => if g.ticked.is_empty() { tr(look, "Click the files that belong to this commit.") } else { tr(look, "Enter commits {} of {} files. Nothing is pushed.", ["${g.ticked.len()}", "${g.items.len()}"]) }
+                    .Changes => if g.items.is_empty() { "" } else if g.ticked.is_empty() { tr(look, "Click the files that belong to this commit.") } else { tr(look, "Enter commits {} of {} files. Nothing is pushed.", ["${g.ticked.len()}", "${g.items.len()}"]) }
                     .Commits => tr(look, "Choose a commit to put it into the open note.")
                     .Files => tr(look, "Choose what to show from {}.", ["${g.id}"])
                 } }
@@ -302,7 +302,7 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
 }
 
 /// The same button on the ground of a panel.
-priv fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let c = look.color
     let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(if on { c.chosen } else { c.panel })), hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
     v.stack(key, around(at)) { mut v =>
