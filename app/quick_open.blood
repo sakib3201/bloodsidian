@@ -21,6 +21,8 @@ pub enum Offer {
     Themes
     /// How the tree is sorted, and how a folder looks in it.
     Order
+    /// Searches that were kept.
+    Searches
     Icon { path: str }
 }
 
@@ -139,6 +141,7 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
                     .Row { path } => tr(look, "What should happen with {}?", [file_title(path)]), .Dirs => tr(look, "Which folder?"), .Merge => tr(look, "Which note should take this one in?")
                     .TagNames => tr(look, "Which tag gets another name?"), .PropNames => tr(look, "Which property gets another name?"), .Loose => tr(look, "Unused pictures and notes")
                     .Spelling => tr(look, "Instead of “{}”", ["${s.spelling.spot.word}"]), .OwnWords => tr(look, "Which word is no word of yours any more?"), .Themes => tr(look, "Which theme?")
+                    .Searches => tr(look, "Which search?")
                     .Order => tr(look, "How should the notes be sorted?"), .Icon { path } => tr(look, "An icon or colour for {}", [std.path.file_name(path) ?? path.clone()]) }
                 if q.text.is_empty() { write_line(mut v, s.kind.kit.cut(empty, size.size, .Body, w - 48.0), mark_at(12.0, w - 40.0, size, rgb(c.text), .Body)) }
                 v.field("field", "", q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(q.text, empty, size.size)), style: ink }) { move text => .QuickType { text } }
@@ -153,7 +156,7 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             for i in first..std.num.min(first + ROWS, q.hits.len()) { draw_hit(s, q, i, w - 2.0 * sp.quick_pad, mut v) }
             if q.hits.is_empty() {
                 v.stack("none", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .OwnWords | .Themes | .Order | .Icon { .. } => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
+                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .Searches => tr(look, "No search was kept yet. Ctrl+Enter in the search keeps one."), .OwnWords | .Themes | .Order | .Icon { .. } => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
                 }
             }
             if q.what is .Folders || q.what is .Themes || q.what is .Icon { .. } {
@@ -179,7 +182,7 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
         let (name, folder) = match q.what {
             .Notes => (file_title(path), if q.sides[i].is_empty() { std.path.parent(path) ?? "" } else { tr(look, "also {}", ["${q.sides[i]}"]) })
             .Merge => (file_title(path), std.path.parent(path) ?? "")
-            .Commands | .Row { .. } | .Dirs | .PropNames | .Spelling | .OwnWords | .Themes | .Order | .Icon { .. } => (path, q.sides[i].clone())
+            .Commands | .Row { .. } | .Dirs | .PropNames | .Spelling | .OwnWords | .Themes | .Order | .Searches | .Icon { .. } => (path, q.sides[i].clone())
             .Loose => (if vault.is_picture(path) { path } else { file_title(path) }, q.sides[i].clone())
             .Tags | .TagNames => ("#$path", q.sides[i].clone())
             .Folders => (std.path.file_name(path) ?? path.clone(), s.places.short(std.path.parent(path) ?? ""))
@@ -216,7 +219,7 @@ fn State.offer(mut s: State, what: Offer) {
 /// Brings the box up to date while notes are read for other names and tags. True when another frame is needed.
 pub fn State.run_quick(mut s: State) -> bool needs { vault.Files } {
     if s.quick.on && s.quick.what is .Folders { return s.run_folders() }
-    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs || s.quick.what is .Spelling || s.quick.what is .OwnWords || s.quick.what is .Themes || s.quick.what is .Order || s.quick.what is .Icon { .. }) { return false }
+    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs || s.quick.what is .Spelling || s.quick.what is .OwnWords || s.quick.what is .Themes || s.quick.what is .Order || s.quick.what is .Searches || s.quick.what is .Icon { .. }) { return false }
     if s.read_books() { return true }
     if s.named == .Some(s.books.rev) { return false }
     s.sync_books()

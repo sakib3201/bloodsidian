@@ -169,7 +169,13 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 }
 
 /// Whether `path` names a note inside the vault, outside hidden folders.
-pub fn is_plain(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".md") }
+pub fn is_plain(path: str) -> bool { stays_inside(path) && note_end(path) > 0 }
+
+/// How long the end of a note's name is, or 0 when it is no note.
+fn note_end(path: str) -> u64 {
+    let low = std.text.ascii_lower_str(path)
+    if low.ends_with(".md") { 3 } else if low.ends_with(".markdown") { 9 } else { 0 }
+}
 
 /// Whether `path` names a canvas of Obsidian. One is only changed when a note it shows gets another name.
 pub fn is_plain_canvas(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".canvas") }

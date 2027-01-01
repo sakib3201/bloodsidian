@@ -59,7 +59,7 @@ pub fn World.new(move pages: Vec<PageData>, now: i64) -> World {
 /// Sets the note that asks the next question.
 pub fn World.ask_from(mut w: World, path: str) { w.here = w.pages.find_index({ p => p.path == path }) ?? w.pages.len() }
 
-fn PageData.is_note(p: PageData) -> bool { p.path.ends_with(".md") }
+fn PageData.is_note(p: PageData) -> bool { note.is_note_file(p.path) }
 
 priv fn plain_value(v: note.Value) -> Val {
     match v {

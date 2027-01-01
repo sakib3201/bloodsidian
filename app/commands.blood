@@ -33,6 +33,8 @@ fn State.commands(s: State) -> Vec<Command> {
     if !s.in_page { out.push(Command { name: tr(s.look, "Open another folder of notes"), keys: "Ctrl+Alt+O", msg: .Offer { what: .Folders } }) }
     if !s.in_page && !s.lib.root.is_empty() { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
     if !s.in_page { out.push(Command { name: if s.look.layout.spelling { tr(s.look, "Stop checking the spelling") } else { tr(s.look, "Check the spelling") }, keys: "", msg: .Spell { act: .Turn } }) }
+    if !s.in_page { out.push(Command { name: if s.look.layout.reminders { tr(s.look, "Stop telling when a task is due") } else { tr(s.look, "Tell on the desktop when a task is due") }, keys: "", msg: .Remind }) }
+    if !s.searches.is_empty() { out.push(Command { name: tr(s.look, "Searches you kept"), keys: "", msg: .Offer { what: .Searches } }) }
     if !s.spelling.own.is_empty() { out.push(Command { name: tr(s.look, "Take back a word of mine"), keys: "", msg: .Offer { what: .OwnWords } }) }
     if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
     out.push(Command { name: tr(s.look, "Unused pictures and notes"), keys: "", msg: .Offer { what: .Loose } })

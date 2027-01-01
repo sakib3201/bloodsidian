@@ -77,10 +77,13 @@ fn openable(all: vault.Listing) -> Vec<str> { [e.path.clone() for e in all.entri
 
 /// Shows a note in the window that is open, if it has this folder, or in a new one.
 priv fn show_note(root: str, path: str) needs { std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Clock, std.os.Libc, vault.Files } {
-    if bridge.place() is .Some(place) {
-        if bridge.ask(place, "show", "{\"root\":${std.json.encode(root)},\"path\":${std.json.encode(path)}}", 3000) is .Ok(_) { return }
-    }
-    open_window(root, path)
+    if !show_in_window(root, path) { open_window(root, path) }
+}
+
+/// False when no window is open that has this folder.
+fn show_in_window(root: str, path: str) -> bool needs { std.sys.Unix, std.sys.Env, std.sys.Clock, std.os.Libc } {
+    let place = bridge.place() ?? return false
+    bridge.ask(place, "show", "{\"root\":${std.json.encode(root)},\"path\":${std.json.encode(path)}}", 3000) is .Ok(_)
 }
 
 /// Answers the desktop until it is quiet. False when that was not possible.

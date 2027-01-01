@@ -51,7 +51,7 @@ priv fn arrows_of(src: str) -> Vec<Arrow> fails { std.json.Bad } {
 /// The notes that lie on a canvas, so that their text can be read.
 pub fn notes_on(src: str) -> Vec<str> {
     let cards = try { cards_of(src)? } catch { std.json.Bad { .. } => return [] }
-    [c.words.clone() for c in cards if c.kind == "file" && std.text.lower(c.words).ends_with(".md")]
+    [c.words.clone() for c in cards if c.kind == "file" && note.is_note_file(c.words)]
 }
 
 /// Every file that a sheet shows, so that nothing calls it unused.
@@ -132,7 +132,7 @@ fn read_canvas(src: str, inside: std.Map<str, str>, k: Kit) -> Result<Sheet, Tro
                 s.links.push(Held { at, to: card.words.clone() })
                 let name = std.path.file_name(card.words) ?? card.words.clone()
                 if inside.get_view(card.words) is .Some(t) {
-                    let title = name[0..name.len() - 3].clone()
+                    let title = note.bare_path(name)
                     s.drawing.add("name $id", .Label { at: Area { h: 22.0, ..inner }, text: k.cut(title, 15.0, .Bold, inner.w), size: 15.0, face: .Bold, side: .Left, ink: ink(c.link) })
                     s.drawing.note_text("text $id", t[note.front_end(t)..].clone(), Area { y: inner.y + 28.0, h: inner.h - 28.0, ..inner }, k)
                 } else {

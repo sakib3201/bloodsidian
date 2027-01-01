@@ -54,7 +54,7 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
         }
         "open_note" => {
             let path = arg(params, "path") ?? return refused("open_note needs a path.")
-            if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return refused("There is no note $path in this vault.") }
+            if s.tree.find(path) is .None || !note.is_note_file(path) { return refused("There is no note $path in this vault.") }
             s.open(path, arg(params, "heading") ?? "", false)
             .Ok("{\"opened\":${std.json.encode(path)}}")
         }
@@ -68,7 +68,7 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
         "get_backlinks" => {
             let path = arg(params, "path") ?? s.path()
             if path.is_empty() { return refused("No note is open.") }
-            if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return refused("There is no note $path in this vault.") }
+            if s.tree.find(path) is .None || !note.is_note_file(path) { return refused("There is no note $path in this vault.") }
             .Ok(s.tell_leads(path))
         }
         "replace_selection" => s.agent_replaces(params)
@@ -94,7 +94,7 @@ priv fn tell_hits(all: Vec<index.Hit>) -> str {
 /// A note of this vault as it is now, with what is not saved yet.
 priv fn State.text_at(s: State, path: str) -> Option<str> needs { vault.Files } {
     if s.may_edit && s.draft_at(path) is .Some(i) { return .Some(s.drafts[i].doc.to_str()) }
-    if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return .None }
+    if s.tree.find(path) is .None || !note.is_note_file(path) { return .None }
     match vault.read_note(s.lib.root, path) { .Ok(text) => .Some(text), .Err(_) => .None }
 }
 

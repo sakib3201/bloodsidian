@@ -21,7 +21,7 @@ pub enum Aim {
 /// The name as links compare it: in small letters, each written one way, and without `.md`.
 priv fn key_of(path: str) -> str {
     let low = fold(path, .Case)
-    if low.ends_with(".md") { low[0..low.len() - 3].clone() } else { low }
+    without_md(low)
 }
 
 priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }

@@ -18,20 +18,23 @@ pub const VERSION: str = "0.0.2"
 /// With `edit`, notes may be changed; without it the app only reads.
 /// With `check`, the app opens every note and times itself, also without a window.
 @derive(Eq, Show)
-pub struct Args { root: str = ".", note: str = "", shot: str = "", web_page: str = "", check: bool = false, bench: bool = false, edit: bool = false, still: bool = false, last: bool = false, search: bool = false, version: bool = false, plain: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, find: Option<str> = .None, at: Option<str> = .None, show: str = "", language: str = "", theme: str = "", w: f32 = 0.0, h: f32 = 0.0 }
+pub struct Args { root: str = ".", note: str = "", shot: str = "", web_page: str = "", check: bool = false, bench: bool = false, edit: bool = false, still: bool = false, last: bool = false, flat: bool = false, search: bool = false, version: bool = false, plain: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, find: Option<str> = .None, at: Option<str> = .None, show: str = "", language: str = "", theme: str = "", w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn side(text: str) -> Option<f32> {
     let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
     if n < 100 || n > 4096 { .None } else { .Some(n.to_f32()) }
 }
 
+/// `flat` is for a file that was opened by itself, and is never an option.
 /// Reads the options, or says what is wrong with them. `args` does not hold the program's name.
 pub fn read_args(args: Vec<str>) -> Result<Args, str> {
     let out = Args {}
     let i: u64 = 0
+    let given = false
     while i < args.len() {
         let name = args[i].clone()
         if !name.starts_with("--") {
+            given = true
             out.root = if name.len() > 1 && name.ends_with("/") { name[0..name.len() - 1].clone() } else { name }
             i += 1
             continue
@@ -53,6 +56,8 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
         }
         i += 2
     }
+    // The menu of apps asks for the last folder, and the program for files adds what was clicked.
+    if given { out.last = false }
     .Ok(out)
 }
 

@@ -35,7 +35,13 @@ priv fn is_sheet(name: str) -> bool {
     low.ends_with(".canvas") || low.ends_with(".excalidraw") || low.ends_with(".base")
 }
 
-priv fn is_note(name: str) -> bool { std.text.lower(name).ends_with(".md") }
+/// How long the end of a note's name is, or 0. Obsidian knows only `.md`; other programs also write `.markdown`.
+priv fn note_end(name: str) -> u64 {
+    let low = std.text.ascii_lower_str(name)
+    if low.ends_with(".md") { 3 } else if low.ends_with(".markdown") { 9 } else { 0 }
+}
+
+priv fn is_note(name: str) -> bool { note_end(name) > 0 }
 
 const PICTURES: [str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
 
@@ -113,7 +119,7 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Fi
             }
             .Nothing => continue
         }
-        let name = if kind is .Note { e.name[0..e.name.len() - 3].clone() } else { e.name.clone() }
+        let name = if kind is .Note { e.name[0..e.name.len() - note_end(e.name)].clone() } else { e.name.clone() }
         found.push(Found { key: std.text.lower(name), entry: Entry { path, name, kind, depth } })
     }
     found.sort_by { a, b => before(a, b) }

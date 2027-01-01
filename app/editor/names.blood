@@ -122,7 +122,7 @@ fn State.offer_names(mut s: State, i: u64) needs { vault.Files } {
 /// How a link in draft `i` names the note at `path`: by its short name, unless that leads to another note.
 fn State.short_name(s: State, i: u64, path: str) -> str {
     let title = file_title(path)
-    if s.lib.path_for(title, s.drafts[i].path) is .Some(p) && p == path { title } else { path[0..path.len() - 3].clone() }
+    if s.lib.path_for(title, s.drafts[i].path) is .Some(p) && p == path { title } else { note.bare_path(path) }
 }
 
 /// Puts the chosen name in the text and closes the link.
