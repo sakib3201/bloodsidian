@@ -24,7 +24,7 @@ fn State.commands(s: State) -> Vec<Command> {
         Command { name: tr(s.look, "Use the app in Bengali"), keys: "", msg: .Language }
         Command { name: tr(s.look, "Turn movement off or on"), keys: "Ctrl+Shift+M", msg: .Motion }
     ]
-    if !s.in_page { out.push(Command { name: tr(s.look, "Choose a theme"), keys: "", msg: .Offer { what: .Themes } }) }
+    out.push(Command { name: tr(s.look, "Choose a theme"), keys: "", msg: .Offer { what: .Themes } })
     if !s.in_page { out.push(Command { name: tr(s.look, "Save this look as a theme"), keys: "", msg: .Ask { question: .SaveTheme } }) }
     if !s.in_page { out.push(Command { name: tr(s.look, "Open the folder of themes"), keys: "", msg: .Look { act: .Folder } }) }
     if !s.in_page { out.push(Command { name: if s.looks.follows() { tr(s.look, "Stop following the desktop's light and dark") } else { tr(s.look, "Follow the desktop's light and dark") }, keys: "", msg: .Look { act: .Follow } }) }
