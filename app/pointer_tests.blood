@@ -1,0 +1,47 @@
+namespace bloodsidian
+
+/// Which pointers show along a line of the window, from left to right, each named once in a row.
+priv fn along(mut w: ui.Scene<Msg>, mut shell: ui.FakeShell, mut s: State, y: f32) -> str needs { vault.Files, Ruler, Board } {
+    let out: Vec<str> = []
+    let on = !s.over_arrow
+    for x in 0..240 {
+        w.input_with(mut s, .Move { x: x.to_f32() * 5.0, y }, draw, update)
+        if s.over_arrow != on {
+            // The window draws again after every change.
+            on = s.over_arrow
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        }
+        let now = match w.cursor() { .Default => "arrow", .Pointer => "hand", .Text => "text", .ResizeEW => "edge", .ResizeNS => "line" }
+        if out.is_empty() || out[out.len() - 1] != now { out.push(now.clone()) }
+    }
+    std.text.join(out, " ")
+}
+
+test "the pointer tells what a click would do" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        for writes in [true, false] {
+            let s = note_with("# Plan\n\n[home](https://example.org) and more words\n\n- [ ] a task\n\n```\ncode\n```\n")
+            s.may_edit = writes
+            step(mut s, .Top)
+            let w = ui.Scene.new<Msg>(1200.0, 800.0)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            // The arrow beside the heading, which is measured from the corner of the pane.
+            let (gap, (left, _)) = (s.note_side(), s.pane_box(false))
+            let at = s.pane.reader.arrow_at(0, gap, s.look) ?? ui.Rect { x: -99.0, y: 0.0, w: 0.0, h: 0.0 }
+            let (x, y) = (left + at.x + at.w / 2.0, s.look.space.tabs + at.y + at.h / 2.0)
+            w.input_with(mut s, .Move { x, y }, draw, update)
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            assert w.cursor() is .Pointer
+            let seen: Vec<str> = []
+            for y in 1..78 {
+                let line = along(mut w, mut shell, mut s, y.to_f32() * 10.0)
+                if !seen.contains(line) { seen.push(line) }
+            }
+            let all = std.text.join(seen, "|")
+            // Writing: words to type in, a link and a box to tick, the button over the code, and the edge of the sidebar.
+            if writes { assert all == "arrow edge arrow|arrow edge text|arrow edge text hand text|arrow edge text arrow text" } else { assert all == "arrow edge arrow|arrow edge arrow hand arrow" }
+        }
+    }
+}

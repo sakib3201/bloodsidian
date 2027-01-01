@@ -93,6 +93,7 @@ priv fn draw_choice(key: str, label: str, digit: str, look: theme.Theme, mut v: 
         let size = theme.TextSize { size: look.text.small.size, line: look.text.hit.line }
         write_line(mut v, "Ctrl+$digit", mark_to(w - 70.0, 58.0, size, rgb(c.muted), .Body, .Right))
         v.on_click(move msg)
+        v.cursor(.Default)
     }
 }
 

@@ -144,6 +144,8 @@ priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                     if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, mut v) }
                 }
                 v.on_input() { move e => note_input(s, p, e, gap) }
+                // Everything to click in a note says which pointer it wants, or it would get this one.
+                if s.clash_in(p) is .None && (s.may_edit || s.over_arrow) { v.cursor(if s.over_arrow { .Pointer } else { .Text }) }
                 if s.shows_sections() { draw_sections(s, mut v) }
             }
         }
@@ -162,6 +164,7 @@ pub fn draw_panes(s: State, mut v: ui.View<Msg>) {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: sp.grip - sp.rule, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
         }
         v.on_drag() { e => .Some(.Divide { x: e.x }) }
+        v.cursor(.ResizeEW)
         if s.right { draw_pane(s, s.pane, true, mut v) } else { draw_pane(s, o, true, mut v) }
     }
 }

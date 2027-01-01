@@ -91,7 +91,12 @@ fn note_input(s: State, p: Pane, e: ui.InputEvent, gap: f32) -> ui.Reply<Msg> {
         .Wheel { dy, .. } => .Send(.ScrollNote { dy })
         .Down { button: .Left, clicks } => if s.may_edit { .Send(.Edit { op: .Press { x: e.x - gap, y: e.y, clicks, extend: e.mods.shift } }) } else { .Pass }
         .Down { button: .Right, .. } => if s.may_edit && s.look.layout.spelling { .Send(.Spell { act: .At { x: e.x - gap, y: e.y } }) } else { .Pass }
-        .Move => if p.press.held { .Send(.Edit { op: .Drag { x: e.x - gap, y: e.y } }) } else { .Pass }
+        .Move => {
+            if p.press.held { return .Send(.Edit { op: .Drag { x: e.x - gap, y: e.y } }) }
+            let on = p.reader.arrow_under(e.x, e.y, gap, s.look) is .Some(_)
+            if on != s.over_arrow { .Send(.OverArrow { on }) } else { .Pass }
+        }
+        .Leave => if s.over_arrow { .Send(.OverArrow { on: false }) } else { .Pass }
         .Up { .. } | .Cancel => if p.press.held { .Send(.Edit { op: .Release }) } else { .Pass }
         .Blur => if s.may_edit { .Send(.Edit { op: .Save }) } else { .Pass }
         .Composing { text, .. } => if p.editing { .Send(.Compose { text: text.clone() }) } else { .Pass }

@@ -327,6 +327,7 @@ fn draw_quiet(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mu
         v.stack("on", within(at, style)) { mut v =>
             write_line(mut v, label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
             v.on_click(move msg)
+            v.cursor(.Default)
         }
     }
 }
@@ -402,7 +403,7 @@ fn draw_diff(d: DiffPanel, row: u64, at: ui.Rect, s: State, view: (f32, f32), mu
         let y = from + it.y
         if it.fold is .Some(n) && y + it.h >= view.0 && y <= view.1 {
             let spot = ui.Rect { x: at.x, y, w: at.w, h: it.h }
-            v.stack("f$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Diff { row, act: .Open { at: n } }) } }
+            v.stack("f$i", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Diff { row, act: .Open { at: n } }); v.cursor(.Pointer) } }
         }
     }
 }

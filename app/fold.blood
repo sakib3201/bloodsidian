@@ -164,7 +164,7 @@ fn State.keep_folds(mut s: State) {
 const ARROW: f32 = 16.0
 
 /// Where the arrow of row `n` stands, from the corner of the pane. `gap` is the empty side of the note.
-priv fn Reader.arrow_at(r: Reader, n: u64, gap: f32, look: theme.Theme) -> Option<ui.Rect> {
+fn Reader.arrow_at(r: Reader, n: u64, gap: f32, look: theme.Theme) -> Option<ui.Rect> {
     let row = r.rows.get_view(n) ?? return .None
     if !row.laid || !r.may_fold(row.block) { return .None }
     let b = r.page.note.blocks.get_view(row.block) ?? return .None

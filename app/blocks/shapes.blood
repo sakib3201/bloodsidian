@@ -162,6 +162,7 @@ fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v
                     _ => .Pass
                 }
             }
+            v.cursor(.Default)
         }
     }
     if edits && !is_formula {
@@ -175,6 +176,7 @@ fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v
             v.stack("on", within(spot, style)) { mut v =>
                 write_line(mut v, tr(look, "Enlarge"), mark_to(0.0, spot.w, size, rgb(look.color.muted), .Body, .Center))
                 v.on_click(.Enlarge { row })
+                v.cursor(.Default)
             }
         }
     }

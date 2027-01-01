@@ -520,7 +520,6 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let burst = vault.Burst {}
     let save_at: u64 = 0
-    let pointer = false
     let ime_at: Option<ui.Rect> = .None
     let shown = s.path()
     let open = true
@@ -633,11 +632,9 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             if spot is .Some(at) { let _ = ui.WindowHost.set_ime_cursor(sh.host_handle(), [ui.ImeCursor.at(ui.Rect { y: at.y + s.look.space.tabs, ..at }, 0, 0)]) }
         }
         if !writes { s.composing = "" }
-        if s.over != pointer {
-            pointer = s.over
-            let _ = sh.set_cursor(if pointer { .Pointer } else { .Default })
-        }
         let kind = w.step_host_with(s, mut sh, draw)
+        // Links in drawings and canvases have no part of their own, so they say it through `over`.
+        let _ = sh.set_cursor(if s.over { .Pointer } else { w.cursor() })
         if !(kind is .Idle) {
             let _ = if args.off_screen > 0 { sh.present_offscreen(mut w, kind, false) } else { sh.present(mut w, kind, w.wants_frame() || s.is_moving()) }
             frames += 1
