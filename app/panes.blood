@@ -146,7 +146,7 @@ priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                 v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v =>
                     draw_agent_marks(s, p, gap, mut v)
                     draw_arrows(s, p, gap, mut v)
-                    if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, mut v) }
+                    if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, std.num.max(w - 2.0 * gap, 120.0), mut v) }
                 }
                 v.on_input() { move e => note_input(s, p, e, gap) }
                 // Everything to click in a note says which pointer it wants, or it would get this one.

@@ -61,6 +61,9 @@ pub enum Msg {
     Tab { at: u64 }
     NextTab { back: bool }
     CloseTab
+    CloseTabAt { at: u64 }
+    /// Makes the text of notes larger (1), smaller (-1) or as large as usual (0).
+    TextSize { by: i64 }
     /// Brings back the tab that was closed last.
     Reopen
     /// Keeps the open note in the list above the tree, or takes it out.
@@ -389,7 +392,7 @@ pub fn State.note_view(s: State) -> f32 { std.num.max(s.height - s.look.space.ta
 /// Roughly how wide a tab's title is.
 pub fn State.title_width(s: State, title: str) -> f32 { rich.plain_width(title, .Body, s.kind.kit.adv) * s.look.text.tab.size }
 
-priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap - s.marks_height(), 0.0) }
+priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap - s.marks_height() - s.foot_height(), 0.0) }
 
 fn State.fit_tree(mut s: State) {
     let view = s.tree_view()
@@ -491,6 +494,19 @@ fn State.close_tab(mut s: State) {
     }
     if s.pane.active == s.pane.tabs.len() { s.pane.active -= 1 }
     s.want_active()
+}
+
+/// Closes a tab with the mouse, also one that is not open now.
+priv fn State.close_tab_at(mut s: State, at: u64) {
+    if at == s.pane.active { s.close_tab(); return }
+    if at >= s.pane.tabs.len() { return }
+    try {
+        let gone = s.pane.tabs.remove(at)?
+        s.closed.push(gone.path.clone())
+    } catch { std.NotFound { .. } => return }
+    if s.closed.len() > 30 { s.closed = s.closed.slice(1, s.closed.len()) }
+    if at < s.pane.active { s.pane.active -= 1 }
+    s.touched = true
 }
 
 priv fn State.follow_link(mut s: State, row: u64, cell: u64, mark: u64, tab: bool) {
@@ -1139,6 +1155,8 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if n > 1 { s.switch_to((s.pane.active + if back { n - 1 } else { 1 }) % n) }
         }
         .CloseTab => s.close_tab()
+        .CloseTabAt { at } => s.close_tab_at(at)
+        .TextSize { by } => s.size_text(by)
         .Reopen => s.reopen()
         .Bookmark => s.bookmark()
         .OpenMark { at, tab } => {
@@ -1515,6 +1533,12 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     s.key(mut v, .Tab, ctrl, .NextTab { back: false })
     s.key(mut v, .Tab, ctrl_shift, .NextTab { back: true })
     s.key(mut v, .Char { ch: 'w' }, ctrl, .CloseTab)
+    // On many keyboards the plus needs Shift, and without it the same key writes an equals sign.
+    s.key(mut v, .Char { ch: '+' }, ctrl, .TextSize { by: 1 })
+    s.key(mut v, .Char { ch: '+' }, ctrl_shift, .TextSize { by: 1 })
+    s.key(mut v, .Char { ch: '=' }, ctrl, .TextSize { by: 1 })
+    s.key(mut v, .Char { ch: '-' }, ctrl, .TextSize { by: -1 })
+    s.key(mut v, .Char { ch: '0' }, ctrl, .TextSize { by: 0 })
     s.key(mut v, .Char { ch: 't' }, ctrl_shift, .Reopen)
     s.key(mut v, .Char { ch: 'T' }, ctrl_shift, .Reopen)
     s.key(mut v, .Char { ch: 'k' }, ctrl_shift, .Bookmark)
@@ -1552,6 +1576,7 @@ priv fn draw_sidebar(s: State, side: f32, mut v: ui.View<Msg>) {
         if !s.marks.is_empty() { draw_marks(s, inside, mut v) }
         let here = s.path()
         draw_tree(s.tree, s.folder_marks, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
+        draw_foot(s, inside, mut v)
     }
     v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
 }
@@ -1580,6 +1605,10 @@ priv fn draw_edge(s: State, mut v: ui.View<Msg>) {
     v.on_drag() { e => .Some(.Edge { x: e.x }) }
     v.cursor(.ResizeEW)
 }
+
+/// What the window is drawn into. Keys and things to click share its room, which grows only with what is drawn. Keys that find no room
+/// do nothing, and nothing says so, so it starts with more than the app ever needs.
+pub fn new_scene(w: f32, h: f32) -> ui.Scene<Msg> { ui.Scene.open<Msg>(512, w, h) }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     if s.only_line {

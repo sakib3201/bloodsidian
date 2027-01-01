@@ -74,7 +74,7 @@ and `bloodsidian-update` do that by themselves.
 - `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
 - **Sort** above the tree orders notes by name or by when they were changed. Right click a folder to give it an icon, an emoji or a colour. Both are kept
   outside of the vault.
-- Bookmarks above the tree (`Ctrl+Shift+K`), closed tabs that come back (`Ctrl+Shift+T`), and tabs by number (`Ctrl+1` to `Ctrl+9`).
+- Bookmarks above the tree (`Ctrl+Shift+K`), tabs that close with their × or the middle mouse button and come back with `Ctrl+Shift+T`, and tabs by number (`Ctrl+1` to `Ctrl+9`).
 - Built for long notes: full-width text, quiet dark and light themes, fast layout and smooth scrolling.
 - The window is native and GPU-drawn. Nothing is rendered in a browser.
 
@@ -310,6 +310,7 @@ text("In", years, "years")
 |---|---|
 | `Ctrl+O` | Open a note by part of its name |
 | `Ctrl+,` | Settings and keyboard shortcuts |
+| `Ctrl++`, `Ctrl+-`, `Ctrl+0`, or `Ctrl` with the wheel | Larger text, smaller text, text as large as usual |
 | `Ctrl+Alt+O` | Open another folder of notes |
 | `Alt+Left`, `Alt+Right` | Back and forward |
 | `Ctrl+Shift+A` | Add a line to today's note |

@@ -221,6 +221,7 @@ fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over
             v.on_input() { move e =>
                 match e.kind {
                     .Down { button: .Left, .. } => .Take
+                    .Down { button: .Middle, .. } => .Send(.Follow { row, cell, mark: m.to_u64(), tab: true })
                     .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) {
                         .Send(.Follow { row, cell, mark: m.to_u64(), tab: e.mods.cmd })
                     } else { .Take }
@@ -448,13 +449,16 @@ fn draw_agent_marks(s: State, p: Pane, gap: f32, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn draw_reader(s: State, p: Pane, mut v: ui.View<Msg>) {
+/// `w` is the room for a message in place of the note.
+pub fn draw_reader(s: State, p: Pane, w: f32, mut v: ui.View<Msg>) {
     let look = s.look
     let r = p.reader
     if !r.message.is_empty() {
         v.stack("message", ui.Box { h: .Fill }) { mut v =>
-            let mark = mark_at(0.0, std.num.max(p.reader.width, 300.0), look.text.body, rgb(look.color.muted), .Body)
-            write_line(mut v, r.message, ui.PaintText { at: ui.Rect { y: look.space.note_top + r.head, ..mark.at }, ..mark })
+            let size = look.text.body
+            let mark = mark_at(0.0, w, size, rgb(look.color.muted), .Body)
+            let lines = s.kind.kit.lines(r.message, size.size, .Body, w - 4.0)
+            for i in 0..lines.len() { write_line(mut v, lines[i], ui.PaintText { at: ui.Rect { y: look.space.note_top + r.head + i.to_f32() * size.line, ..mark.at }, ..mark }) }
             draw_props(s, r, 0.0, mut v)
         }
         return

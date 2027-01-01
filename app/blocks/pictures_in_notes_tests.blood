@@ -27,7 +27,7 @@ test "a note shows its pictures, and the code of what cannot be drawn" {
         assert text.plain == "Line 1: Diagrams of the type “erDiagram” cannot be drawn yet."
         assert r.rows[last - 1].extra.formulas[0].any() { f => f is .Some(_) }
         // Every shape is painted: the layers hold them all.
-        let w = ui.Scene.new<Msg>(1200.0, 1600.0)
+        let w = new_scene(1200.0, 1600.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
     }
@@ -36,7 +36,7 @@ test "a note shows its pictures, and the code of what cannot be drawn" {
 test "a click enlarges a picture, Escape closes it, and the pointer is told numbers" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
         let s = open_drawn(false)
-        let w = ui.Scene.new<Msg>(1200.0, 1600.0)
+        let w = new_scene(1200.0, 1600.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let row = row_with(s, "chart")

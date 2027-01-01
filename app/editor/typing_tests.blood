@@ -185,7 +185,7 @@ test "keys and clicks reach the note through the window" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         let s = desk(NOTE)
         turn(mut s)
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let (x, y) = spot_of(mut s, "Second")
@@ -312,7 +312,7 @@ test "a click on a task's box changes one letter" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         let s = desk(NOTE)
         turn(mut s)
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let (x, y) = spot_of(mut s, "task")

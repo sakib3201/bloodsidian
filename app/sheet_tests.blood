@@ -43,7 +43,7 @@ test "a canvas opens over the notes, leads to them, and is never changed" {
         s.open("Bad.canvas", "", false)
         let _ = s.run_sheet()
         assert s.sheet.trouble == "This canvas cannot be read."
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
     }

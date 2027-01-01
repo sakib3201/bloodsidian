@@ -131,7 +131,7 @@ test "the wheel scrolls the note over links and over a player too" {
         s.open("plan.md", "", false)
         beat(mut s)
         s.prepare()
-        let w = ui.Scene.new<Msg>(1400.0, 800.0)
+        let w = new_scene(1400.0, 800.0)
         let shell = ui.FakeShell {}
         let stuck: str = ""
         for y in 4..40 {

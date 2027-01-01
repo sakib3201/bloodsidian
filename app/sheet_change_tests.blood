@@ -104,7 +104,7 @@ test "words are written on a card, and no word is lost" {
         settle(mut s)
         assert s.sheet.writing.len() == 1 && s.sheet.focus
         write_words(mut s, "Grün ক")
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         // Another program changes another card meanwhile.
@@ -146,7 +146,7 @@ test "a canvas is made, filled with a note, and only looked at without leave to 
 test "a canvas is changed through the window, with the mouse and the keyboard" {
     provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
         let s = plan_open()
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let k = s.sheet.scale
@@ -221,7 +221,7 @@ test "a drawing is made with pen, shapes and arrows" {
         send(mut s, .SheetTool { tool: .Back })
         settle(mut s)
         assert drawing() == before
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
     } }

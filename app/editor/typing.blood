@@ -96,7 +96,8 @@ fn note_input(s: State, p: Pane, e: ui.InputEvent, gap: f32) -> ui.Reply<Msg> {
     if s.clash_in(p) is .Some(_) { return .Pass }
     if e.kind is .Down { button: .Left, .. } && p.reader.arrow_under(e.x, e.y, gap, s.look) is .Some(block) { return .Send(.FoldPart { act: .Part { block } }) }
     match e.kind {
-        .Wheel { dy, .. } => .Send(.ScrollNote { dy })
+        // A touchpad sends many small steps, which would change the size far too quickly.
+        .Wheel { dy, precise, .. } => if (e.mods.cmd || e.mods.ctrl) && dy != 0.0 { if precise { .Take } else { .Send(.TextSize { by: if dy > 0.0 { -1 } else { 1 } }) } } else { .Send(.ScrollNote { dy }) }
         .Down { button: .Left, clicks } => if s.may_edit { .Send(.Edit { op: .Press { x: e.x - gap, y: e.y, clicks, extend: e.mods.shift } }) } else { .Pass }
         .Down { button: .Right, .. } => if s.may_edit && s.look.layout.spelling { .Send(.Spell { act: .At { x: e.x - gap, y: e.y } }) } else { .Pass }
         .Move => {
