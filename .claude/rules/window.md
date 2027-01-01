@@ -46,7 +46,7 @@ paths:
 - **Input methods:** the window loop tells the input method where the cursor of a note is, after a frame is shown, and tells it again when the window gets the keyboard back.
   `State.composing` holds unfinished letters. The protocol comes from `tools/wayland/` through `tools/cc.sh`. Run `just try-typing` after changing this or the loop.
 - **Web pages as notes:** `lib/from_html` makes Markdown from HTML (`read_page` finds the article, `convert` takes everything) and touches neither files nor network.
-  `app/clipper.blood` asks `curl` on a thread of its own, only for an address that the user typed, and writes through `save.Notes`. Pictures come by their first bytes, never from a computer at home.
+  `app/clipper.blood` asks `curl` on a thread of its own, only for an address that the user typed, and writes through `save.Notes`. Pictures come by their first bytes, never from a computer at home: `follow` looks at each new address before it asks.
   Try it without a window: `bloodsidian COPY --save-page ADDRESS`. `--show savepage`.
 - **Notes of other apps:** `lib/bring` turns the files of an export into notes and touches no disk; `bring.app_of` says which app it was. `app/bringing.blood` reads the export and writes through
   `save.Notes` on a thread of its own, always into a folder that it just made (`new_folder`). What cannot be taken along goes into `left`, never silently away. `--show import`, `COPY --import EXPORT`.

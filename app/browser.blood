@@ -196,8 +196,8 @@ priv fn ask_hunspell(args: Vec<str>, text: str) -> Option<std.sys.Output> needs 
     } catch { std.sys.IoError { .. } => .None }
 }
 
-/// What came for an address. `address` is where the page was in the end, and `kind` what the server calls it.
-pub struct Got { bytes: Vec<u8>, address: str, kind: str }
+/// What came for an address, and what the server calls it. `next` is where it is instead, when the server says so: nothing goes there by itself.
+pub struct Got { bytes: Vec<u8>, address: str, kind: str, next: str = "" }
 
 pub service Web {
     fn get(url: str, most: u64, seconds: u64) -> Result<Got, str>
@@ -209,9 +209,9 @@ pub layer Web.Curl: Web needs { std.sys.Process } {
     fn get(url: str, most: u64, seconds: u64) -> Result<Got, str> {
         if !is_web(url) { return .Err("The address must start with https:// or http://.") }
         let c = std.sys.command("curl")
-        // No settings of the user's own, no cookies, and no other protocol, not even after a redirect.
-        for a in ["-q", "-sSL", "--compressed", "--proto", "=http,https", "--proto-redir", "=http,https", "--max-redirs", "10", "--max-time", "$seconds", "--max-filesize", "$most"
-            "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)", "-H", "Accept: text/html,image/*,*/*;q=0.8", "-w", "%{stderr}\n%{http_code}\n%{content_type}\n%{url_effective}", "--", url.clone()] { std.sys.arg(mut c, a) }
+        // No settings of the user's own, no cookies, and no other protocol. `follow` goes on to other addresses.
+        for a in ["-q", "-sS", "--compressed", "--proto", "=http,https", "--max-time", "$seconds", "--max-filesize", "$most"
+            "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)", "-H", "Accept: text/html,image/*,*/*;q=0.8", "-w", "%{stderr}\n%{http_code}\n%{content_type}\n%{redirect_url}\n%{url_effective}", "--", url.clone()] { std.sys.arg(mut c, a) }
         std.sys.timeout(mut c, (seconds + 3) * 1_000_000_000)
         let out = try { std.sys.run_bytes(c, most)? } catch { std.sys.IoError { .. } => return .Err("Saving web pages needs the program curl. Install it and try again.") }
         if out.timed_out { return .Err("The page took too long to load. Try again.") }
@@ -221,10 +221,12 @@ pub layer Web.Curl: Web needs { std.sys.Process } {
             return .Err(if out.status is .Code { code: 28 } { "The page took too long to load. Try again." } else if out.status is .Code { code: 63 } { "This page is too large to save." } else if out.status is .Code { code: 6 } { "This address was not found. Check it and try again." } else { "Could not reach the page. Check your connection." })
         }
         let n = said.len()
-        if n < 3 { return .Err("Could not reach the page. Check your connection.") }
-        let code = said[n - 3].trim()
+        if n < 4 { return .Err("Could not reach the page. Check your connection.") }
+        let code = said[n - 4].trim()
+        let next = said[n - 2].trim()
+        if code.starts_with("3") && is_web(next) { return .Ok(Got { bytes: [], address: url.clone(), kind: "", next }) }
         if !code.starts_with("2") { return .Err("The server answered with $code.") }
-        .Ok(Got { bytes: out.stdout.clone(), address: said[n - 1].trim(), kind: std.text.lower(said[n - 2].trim()) })
+        .Ok(Got { bytes: out.stdout.clone(), address: said[n - 1].trim(), kind: std.text.lower(said[n - 3].trim()) })
     }
     fn letters(bytes: Vec<u8>, from: str) -> Result<str, str> {
         let c = std.sys.command("iconv")

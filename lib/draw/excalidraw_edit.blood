@@ -342,24 +342,44 @@ priv fn change_elements(src: str, edit: SheetEdit, k: Kit) -> Result<(str, str, 
     .Ok((patched(src, out), id, said))
 }
 
+/// The number at the end of a line of the list, such as `^abcdefgh`.
+priv fn number_at(src: str, from: u64, stop: u64) -> Option<str> {
+    if stop < from + 9 || src.byte(stop - 9) != '^' || !src.is_char_boundary(stop - 8) { return .None }
+    .Some(src[stop - 8..stop].clone())
+}
+
+/// Where the list of words that begins at `from` ends. A text in it may say `# so` in a line of its own, so the last number before the drawing counts,
+/// and only behind it what looks like the next part of the note.
+priv fn list_end(src: str, from: u64) -> u64 {
+    let most = if drawing_place(src) is .Some((fence, _, _, _)) && fence >= from { fence } else { src.len() }
+    let (last, at) = (from, from)
+    while at < most {
+        let stop = std.num.min(find(src, "\n", at) ?? most, most)
+        if number_at(src, at, stop) is .Some(_) { last = stop }
+        at = stop + 1
+    }
+    let end = most
+    for sign in ["\n%%", "\n## ", "\n# ", "\n```"] { if find(src, sign, if last > from { last } else { from - 1 }) is .Some(n) && n + 1 < end { end = n + 1 } }
+    end
+}
+
 /// The list of words in a note of the plugin: what changed, was added or is gone.
 priv fn change_word_list(src: str, said: Vec<(str, Option<str>)>) -> str {
     let out = src.clone()
     for (id, words) in said {
         let head = find(out, "## Text Elements\n", 0) ?? return out
         let from = head + 17
-        let end = out.len()
-        for stop in ["\n%%", "\n## ", "\n# ", "\n```"] { if find(out, stop, from - 1) is .Some(n) && n + 1 < end { end = n + 1 } }
+        let end = list_end(out, from)
         // Each text goes up to the line that ends with its number, and the empty lines behind it.
         let (a, b) = (end, end)
         let (begin, at) = (from, from)
         while at < end {
             let stop = std.num.min(find(out, "\n", at) ?? end, end)
-            let marked = stop >= at + 9 && out.byte(stop - 9) == '^'
             let after = std.num.min(std.text.skip_bytes(out, stop, |c| -> bool { c == '\n' }), end)
-            if marked && out.is_char_boundary(stop - 8) && out[stop - 8..stop].clone() == id { a = begin; b = after; break }
-            at = if marked { after } else { stop + 1 }
-            if marked { begin = after }
+            let own = number_at(out, at, stop)
+            if own is .Some(n) && n == id { a = begin; b = after; break }
+            at = if own is .Some(_) { after } else { stop + 1 }
+            if own is .Some(_) { begin = after }
         }
         let entry = if words is .Some(t) && !t.is_empty() { "$t ^$id\n\n" } else { "" }
         out = "${out[0..a]}$entry${out[b..]}"

@@ -18,6 +18,12 @@ test "formulas that carry no TeX are written from their MathML" {
     assert without_site("News | The Blog", "blog.the.org", "") == "News" && without_site("A | B", "x.org", "") == "A | B" && without_site("A - My Site", "x.org", "My Site") == "A"
 }
 
+test "a formula in many others is read in a moment" {
+    let t = "<mi>x</mi>"
+    for _ in 0..40 { t = "<mrow><msup>$t<mn>2</mn></msup></mrow>" }
+    assert md("<p><math>$t</math></p>").count("^{2}") == 40
+}
+
 test "words of a page never turn into signs, and scripts never into words" {
     assert md("<p>2 * 3 * 4 a_b _c_ [x] #tag <span>&lt;b&gt;</span></p><p>- no list</p><p>1. no list</p><p># no</p>") == "2 \\* 3 \\* 4 a_b \\_c\\_ \\[x] \\#tag \\<b>\n\n\\- no list\n\n1\\. no list\n\n\\# no"
     assert md("<p>a<script>alert(1)</script><style>p{}</style><a href='javascript:alert(1)'>b</a><span hidden>c</span></p>") == "ab"

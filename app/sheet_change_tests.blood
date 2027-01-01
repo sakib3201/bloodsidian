@@ -254,3 +254,18 @@ test "words are written in a drawing, and empty ones leave nothing" {
         assert s.sheet.sheet.parts.len() == 2 && s.sheet.sheet.parts[1].words == "round" && drawing().contains("round ^")
     } }
 }
+
+test "a line of words in a drawing can be pulled smaller, a card of a canvas only to its least" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        for (drawn, low, high) in [(true, 8.0f32, 25.0f32), (false, 40.0, 41.0)] {
+            let s = if drawn { drawing_open() } else { plan_open() }
+            s.sheet.chosen = ["x"]
+            s.sheet.was_at = draw.Area { x: 0.0, y: 0.0, w: 200.0, h: 25.0 }
+            s.sheet.grab = .Corner { n: 2 }
+            s.sheet.from = draw.Pt { x: 500.0, y: 500.0 }
+            s.sheet.now = draw.Pt { x: 500.0, y: 500.0 - 12.0 * s.sheet.scale }
+            let .Some(.Size { at, .. }) = s.pulled() else { assert false; return }
+            assert at.h >= low && at.h < high && at.w >= 190.0
+        }
+    } }
+}

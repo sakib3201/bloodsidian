@@ -39,22 +39,12 @@ pub struct Item { title: str, place: str = "", time: Option<(i64, i64)> = .None,
 
 // Days.
 
-priv fn part(day: i64, sign: str) -> i64 { std.num.parse_i64(note.date_text(day * DAY, sign)) ?? 1 }
-
 priv fn weekday(day: i64) -> i64 { ((day + 4) % 7 + 7) % 7 }
-
-priv fn first_of(y: i64, m: i64) -> i64 { note.day_of("${pad(y, 4)}-${pad(m, 2)}-01") ?? LAST }
-
-priv fn pad(n: i64, wide: u64) -> str {
-    let t = "$n"
-    while t.len() < wide { t = "0$t" }
-    t
-}
 
 /// Year, month, day of the month, and how long that month is.
 priv fn parts(day: i64) -> (i64, i64, i64, i64) {
-    let (y, m, d) = (part(day, "YYYY"), part(day, "M"), part(day, "D"))
-    (y, m, d, if m == 12 { 31 } else { first_of(y, m + 1) - first_of(y, m) })
+    let (y, m, d) = note.date_of(day)
+    (y, m, d, note.month_days(y, m))
 }
 
 // Reading.
@@ -280,6 +270,13 @@ priv fn Agenda.settle(mut a: Agenda) {
     }
 }
 
+/// Whether the rule means day `d` of a month with `long` days, where `w` is its day of the week. Rules for each day only look at the date.
+priv fn Rule.may(r: Rule, d: i64, w: i64, long: i64) -> bool {
+    if !r.dates.is_empty() && !r.dates.any({ x => x == d || x < 0 && long + x + 1 == d }) { return false }
+    let (nth, from_end) = ((d - 1) / 7 + 1, -((long - d) / 7 + 1))
+    r.days.is_empty() || r.often is .Daily || r.days.any({ x => x.day == w && (x.nth == 0 || x.nth == nth || x.nth == from_end) })
+}
+
 /// Whether a row that began on `first` is on `day`, without what was taken out.
 priv fn falls_on(r: Rule, first: i64, day: i64) -> bool {
     if day < first || day > r.last { return false }
@@ -291,25 +288,22 @@ priv fn falls_on(r: Rule, first: i64, day: i64) -> bool {
         let start = first - (weekday(first) - r.week + 7) % 7
         if ((day - start) / 7) % every != 0 { return false }
         if r.days.is_empty() { if w != weekday(first) { return false } } else if !r.days.any({ d => d.day == w }) { return false }
-        return r.months.is_empty() || r.months.contains(part(day, "M"))
+        return r.months.is_empty() || r.months.contains(note.date_of(day).1)
     }
     if r.often is .Daily && r.days.is_empty() && r.months.is_empty() && r.dates.is_empty() { return true }
     if !r.days.is_empty() && !r.days.any({ d => d.day == w }) { return false }
     let (y, m, d, long) = parts(day)
     if !r.months.is_empty() && !r.months.contains(m) { return false }
-    if !r.dates.is_empty() && !r.dates.any({ x => x == d || x < 0 && long + x + 1 == d }) { return false }
-    if r.often is .Daily { return true }
+    if r.often is .Daily { return r.dates.is_empty() || r.may(d, 0, long) }
     let (fy, fm, fd, _) = parts(first)
     if r.often is .Yearly {
         if (y - fy) % every != 0 || (r.months.is_empty() && m != fm) { return false }
     } else if ((y - fy) * 12 + m - fm) % every != 0 { return false }
     if r.days.is_empty() && r.dates.is_empty() { return d == fd }
-    if r.days.is_empty() { return true }
-    let nth = (d - 1) / 7 + 1
-    let from_end = -((long - d) / 7 + 1)
-    if !r.days.any({ x => x.day == w && (x.nth == 0 || x.nth == nth || x.nth == from_end) }) { return false }
+    if !r.may(d, w, long) { return false }
     if r.places.is_empty() { return true }
-    let all: Vec<i64> = [x for x in 1..long + 1 if r.days.any({ g => g.day == weekday(day - d + x) })]
+    // Which one of all that the rule means in this month.
+    let all: Vec<i64> = [x for x in 1..long + 1 if r.may(x, weekday(day - d + x), long)]
     let at = (all.find_index() { x => x == d } ?? return false).to_i64()
     r.places.any({ p => p == at + 1 || p == at - all.len().to_i64() })
 }

@@ -67,3 +67,35 @@ test "the bar comes for words, and not for code or several paragraphs" {
         assert d.takes_bar() == want
     }
 }
+
+test "words like nan and inf are sorted as words" {
+    let src = "| a |\n|---|\n| nan |\n| 3 |\n| inf |\n| 1 |\n| nan |\n| 2 |"
+    assert after_act(src, "3", [.SortUp]).replace("¦", "") == "| a |\n|---|\n| 1 |\n| 2 |\n| 3 |\n| inf |\n| nan |\n| nan |"
+}
+
+/// The words of every line, in order of the alphabet, without the numbers of lists.
+priv fn words_of_lines(src: str) -> Vec<str> {
+    let out = [l.trim().replace("1. ", "").replace("2. ", "").replace("3. ", "") for l in src.split("\n") if !l.trim_view().is_empty()]
+    out.sort()
+    out
+}
+
+test "moving lines around loses none, and can be taken back" (seed: u64) {
+    let d = std.rand.seeded(seed)
+    let lines = ["# ü", "## two", "text ক", "", "", "- a", "  - 🌱 b", "- [ ] c", "1. d", "2. e", "3. f", "> q", "| x | y |", "|---|---|", "| 1 | 2 |", "```", "more"]
+    for _ in 0..40 {
+        let src = std.text.join([lines[d.below(lines.len())].clone() for _ in 0..d.below(14) + 1], if d.below(4) == 0 { "\r\n" } else { "\n" })
+        let n = Draft.new("n.md", src)
+        for _ in 0..6 {
+            let at = d.below(n.doc.len() + 1)
+            while !n.doc.to_str().is_char_boundary(at) { at -= 1 }
+            n.go(at, false)
+            n.move_lines(d.below(2) == 0)
+            let now = n.doc.to_str()
+            if words_of_lines(now) != words_of_lines(src) { let _ = dbg((src.clone(), now)); assert false; return }
+            assert n.sel.caret <= n.doc.len() && n.doc.to_str().is_char_boundary(n.sel.caret)
+        }
+        for _ in 0..8 { let _ = n.undo() }
+        assert n.doc.to_str() == src
+    }
+}

@@ -251,7 +251,8 @@ priv fn many_tests(t: str, level: u64, deep: u64, today: i64, mut all: Vec<Test>
         let (from, i) = (0u64, 0u64)
         while i < s.len() {
             if s.byte(i) == '(' { i = (closing(s, i) ?? fail oops("A bracket is not closed.")) + 1; continue }
-            if s[i..].starts_with(word) && (i == 0 || s.byte(i - 1) == ' ' || s.byte(i - 1) == ')') && (i + word.len() == s.len() || s.byte(i + word.len()) == ' ' || s.byte(i + word.len()) == '(') {
+            // A letter of another script may be longer than a byte.
+            if s.is_char_boundary(i) && s[i..].starts_with(word) && (i == 0 || s.byte(i - 1) == ' ' || s.byte(i - 1) == ')') && (i + word.len() == s.len() || s.byte(i + word.len()) == ' ' || s.byte(i + word.len()) == '(') {
                 parts.push(s[from..i].clone())
                 i += word.len()
                 from = i

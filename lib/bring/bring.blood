@@ -170,8 +170,11 @@ priv fn relink_line(t: str, dir: str, places: Map<str, str>, table: bool) -> str
             // A link of an app that is left behind says only its words.
             if target.starts_with("evernote:") || target.starts_with(HERE) {
                 out.push(t[from..if shown { i - 1 } else { i }])
-                out.push(label)
-                from = stop + 1
+                // A picture or another link in the words is looked at by itself.
+                out.push(if label.contains("](") { relink_line(label, dir, places, table) } else { label })
+                i = stop + 1
+                from = i
+                continue
             }
             i = if label.contains("](") { i + 1 } else { stop + 1 }
             continue

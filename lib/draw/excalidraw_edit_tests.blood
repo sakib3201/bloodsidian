@@ -120,3 +120,13 @@ test "any chain of changes leaves a drawing that can be read" (seed: u64) {
         }
     }
 }
+
+test "a text that looks like a heading does not end the list of words" {
+    let k = a_kit()
+    let json = "{\"elements\":[{\"id\":\"abcd1234\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":50,\"height\":25,\"text\":\"Plan\",\"fontSize\":20}]}"
+    let src = "---\nexcalidraw-plugin: parsed\n---\n## Text Elements\nPlan\n# Next\n%%\n## So ^abcd1234\n\nother ^wxyz1234\n\n## Embedded Files\nf: [[a.png]]\n\n%%\n## Drawing\n```json\n$json\n```\n%%"
+    let .Ok((words, _)) = change_sheet("a.excalidraw.md", src, .Words { id: "abcd1234", text: "New" }, k) else { assert false; return }
+    assert words.contains("## Text Elements\nNew ^abcd1234\n\nother ^wxyz1234\n\n## Embedded") && !words.contains("# Next")
+    let .Ok((less, _)) = change_sheet("a.excalidraw.md", src, .Drop { ids: ["abcd1234"] }, k) else { assert false; return }
+    assert less.contains("## Text Elements\nother ^wxyz1234\n\n## Embedded")
+}

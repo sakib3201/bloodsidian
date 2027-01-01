@@ -34,7 +34,7 @@ pub fn serve_pages(asks: std.sync.Channel<str>, said: std.sync.Channel<PageSaid>
 
 /// `asks` is closed when the app closes; the rest of the pictures is not waited for then.
 fn fetch_page(url: str, asks: std.sync.Channel<str>) -> Result<Kept, str> needs { Web } {
-    let got = match Web.get(url, PAGE_BYTES, 20) { .Ok(g) => g, .Err(why) => return .Err(why) }
+    let got = match follow(url, PAGE_BYTES, 20, is_home(from_html.host_of(url))) { .Ok(g) => g, .Err(why) => return .Err(why) }
     if !got.kind.is_empty() && !got.kind.contains("html") && !got.kind.contains("xml") { return .Err("This address is a file, not a web page.") }
     let text = match page_text(got) { .Ok(t) => t, .Err(why) => return .Err(why) }
     let page = from_html.read_page(text, got.address) ?? return .Err("No text was found on this page. It may only work in a browser.")
@@ -43,9 +43,9 @@ fn fetch_page(url: str, asks: std.sync.Channel<str>) -> Result<Kept, str> needs 
         if files.len() >= PICTURE_COUNT || size > PICTURES_BYTES || misses > 4 || asks.is_closed() { break }
         let at = page.body.pictures[i].url.clone()
         let bytes: Vec<u8> = if at.starts_with("data:") { data_bytes(at) ?? continue } else {
-            // A page on the web has no business with the computers at home.
-            if is_home(from_html.host_of(at)) && !is_home(from_html.host_of(got.address)) { continue }
-            match Web.get(at, PICTURE_BYTES, 10) { .Ok(g) => g.bytes.clone(), .Err(_) => { misses += 1; continue } }
+            let home = is_home(from_html.host_of(got.address))
+            if is_home(from_html.host_of(at)) && !home { continue }
+            match follow(at, PICTURE_BYTES, 10, home) { .Ok(g) => g.bytes.clone(), .Err(_) => { misses += 1; continue } }
         }
         let end = picture_end(bytes.view_of()) ?? continue
         size += bytes.len()
@@ -54,9 +54,32 @@ fn fetch_page(url: str, asks: std.sync.Channel<str>) -> Result<Kept, str> needs 
     .Ok(Kept { page, files: move files })
 }
 
+priv fn is_digits(t: str) -> bool {
+    for i in 0..t.len() { if !std.text.is_ascii_digit(t.byte(i)) { return false } }
+    true
+}
+
+/// What is at an address, also when it is said to be somewhere else. A page on the web has no business with the computers at home, so
+/// each new address is looked at before it is asked.
+priv fn follow(url: str, most: u64, seconds: u64, home: bool) -> Result<Got, str> needs { Web } {
+    let at = url.clone()
+    for _ in 0..8 {
+        if !home && is_home(from_html.host_of(at)) { break }
+        let got = match Web.get(at, most, seconds) { .Ok(g) => g, .Err(why) => return .Err(why) }
+        if got.next.is_empty() { return .Ok(got) }
+        at = got.next.clone()
+    }
+    .Err("Could not reach the page. Check your connection.")
+}
+
 /// Whether the host is this computer, or one in the same house.
 fn is_home(host: str) -> bool {
     let h = if host.starts_with("[") { host.clone() } else { host.split(":")[0].clone() }
+    if h.ends_with(".") { h = h[0..h.len() - 1].clone() }
+    // `0x7f.1` and `0177.0.0.1` are numbers of computers too, in ways that no honest page writes them.
+    let parts = h.split(".")
+    let last = parts[parts.len() - 1].clone()
+    if h.contains("%") || last.starts_with("0x") || (!last.is_empty() && is_digits(last) && (parts.len() != 4 || parts.any({ p => p.len() > 1 && p.starts_with("0") }))) { return true }
     if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".lan") || h.ends_with(".internal") || h.ends_with(".home") || h.starts_with("[") || !h.contains(".") { return true }
     if h.starts_with("127.") || h.starts_with("10.") || h.starts_with("192.168.") || h.starts_with("169.254.") || h.starts_with("0.") { return true }
     if h.starts_with("172.") { let n = std.text.parse_u64(h.split(".")[1]) ?? 0; return n >= 16 && n < 32 }

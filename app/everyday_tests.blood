@@ -34,6 +34,10 @@ test "a copy of a note never takes the place of another note" {
         tell(mut s, .CopyNote { path: "sub/a.md" })
         assert on_disk("/e/sub/a 3.md") == .Some("text ü\n") && on_disk("/e/sub/a 2.md") == .Some("other\n") && on_disk("/e/sub/a.md") == .Some("text ü\n")
         assert s.path() == "sub/a 3.md"
+        put("/e/Plan.Excalidraw.md", "x")
+        s.refresh(vault.list_all(s.lib.root))
+        tell(mut s, .CopyNote { path: "Plan.Excalidraw.md" })
+        assert on_disk("/e/Plan 2.Excalidraw.md") == .Some("x")
         tell(mut s, .CopyLink { path: "sub/a.md" })
         assert s.errands.clip == .Some("[[a]]")
         tell(mut s, .ShowPlace { path: "sub/a.md" })

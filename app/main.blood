@@ -594,6 +594,8 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, Pdf, std.sy
         let bell = fork { serve_reminders(root, desk, line.dues, line.reminded) }
         let ear = fork { hear_agents(socket, calls, replies) }
         run_loop(mut s, mut sh, args, name, from, jobs, done, changes, saves, saved_ones, scripts, shown, calls, replies, line)
+        // First of all: what is typed must not wait for git or for a page from the web.
+        finish_saving(mut s, saves, saved_ones)
         line.stops.close()
         line.runs.close()
         line.gits.close()
@@ -613,7 +615,6 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, Pdf, std.sy
         replies.close()
         calls.close()
         ear.join_ok()
-        finish_saving(mut s, saves, saved_ones)
         saves.close()
         writer.join_ok()
         // Half an export would be worse than waiting a moment.

@@ -2,7 +2,10 @@
 namespace note
 
 /// Days since 1970 as year, month and day.
-priv fn date_of(days: i64) -> (i64, i64, i64) {
+pub fn date_of(days: i64) -> (i64, i64, i64)
+    requires days >= -719468
+    ensures { r => r.1 >= 1 && r.1 <= 12 && r.2 >= 1 && r.2 <= 31 }
+{
     // Counting years from March puts the leap day last.
     let z = days + 719468
     let era = z / 146097

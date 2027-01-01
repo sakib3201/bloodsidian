@@ -98,17 +98,23 @@ fn JsonList.set(l: JsonList, id: str, values: Vec<(str, str)>, mut out: Vec<Patc
     let n = l.ids.find_index() { x => x == id } ?? return
     let bits = bits_of(l.src, l.items[n].0) ?? return
     let more = ""
+    let gone = [false for _ in bits]
     for (name, value) in values {
         if bit_named(bits, name) is .Some(i) {
-            if !value.is_empty() { out.push(Patch { from: bits[i].from, to: bits[i].to, text: value.clone() }); continue }
-            // The comma goes with it.
-            let (from, to) = if i + 1 < bits.len() { (bits[i].start, bits[i + 1].start) } else if i > 0 { (bits[i - 1].to, bits[i].to) } else { (bits[i].start, bits[i].to) }
-            out.push(Patch { from, to, text: "" })
-        } else if !value.is_empty() { more.push("${if bits.is_empty() && more.is_empty() { "" } else { "," }}\"$name\":$value") }
+            if value.is_empty() { gone[i] = true } else { out.push(Patch { from: bits[i].from, to: bits[i].to, text: value.clone() }) }
+        } else if !value.is_empty() { more.push(",\"$name\":$value") }
+    }
+    // The comma goes with a field: the one behind it, or the one in front when nothing stays behind it.
+    let last: Option<u64> = .None
+    for i in 0..gone.len() { if !gone[i] { last = .Some(i) } }
+    for i in 0..gone.len() {
+        if !gone[i] { continue }
+        let (from, to) = if last is .Some(k) && i > k { (bits[i - 1].to, bits[i].to) } else if i + 1 < bits.len() { (bits[i].start, bits[i + 1].start) } else { (bits[i].start, bits[i].to) }
+        out.push(Patch { from, to, text: "" })
     }
     if more.is_empty() { return }
     let end = if bits.is_empty() { l.items[n].0 + 1 } else { bits[bits.len() - 1].to }
-    out.push(Patch { from: end, to: end, text: more })
+    out.push(Patch { from: end, to: end, text: if last is .None { more[1..].clone() } else { more } })
 }
 
 /// Takes things out of the list.

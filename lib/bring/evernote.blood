@@ -2,7 +2,7 @@
 namespace bring
 
 priv struct Thing { mime: str = "", name: str = "", data: str = "" }
-priv struct Raw { title: str = "", body: str = "", created: str = "", updated: str = "", author: str = "", source: str = "", tags: Vec<str> = [], things: Vec<Thing> = [] }
+priv struct Raw { title: str = "", body: str = "", created: str = "", updated: str = "", author: str = "", source: str = "", tags: Vec<str> = [], things: Vec<Thing> = [], tasks: Vec<str> = [] }
 
 /// "20260102T030405Z" in seconds from 1970, or 0.
 fn read_stamp(t: str) -> i64 {
@@ -22,6 +22,8 @@ priv fn read_enex(bytes: [u8]) -> (Vec<Raw>, bool) {
     s.push(bytes)
     s.finish()
     let (now, thing, words, deep) = (Raw {}, Thing {}, "", Vec<str>.new())
+    // A task of the note, which has a title of its own.
+    let (task, done) = ("", false)
     loop {
         let step = try { s.next()? } catch { xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } | xml.Error.WrongState { .. } => return (out, false) }
         let .Token { token } = step else { return (out, deep.is_empty()) }
@@ -30,6 +32,7 @@ priv fn read_enex(bytes: [u8]) -> (Vec<Raw>, bool) {
                 let name = std.text.from_utf8_lossy(token.local(s.buffer()))
                 if name == "note" { now = Raw {} }
                 if name == "resource" { thing = Thing {} }
+                if name == "task" { task = ""; done = false }
                 words = ""
                 deep.push(name)
             }
@@ -41,11 +44,14 @@ priv fn read_enex(bytes: [u8]) -> (Vec<Raw>, bool) {
                 // What stands in CDATA is literal.
                 let text = if words.starts_with("\u{1}") || words.trim_view().starts_with("\u{1}") { words.replace("\u{1}", "").trim() } else if name == "data" { words.clone() } else { xml.decode(std.bytes.of_str(words).view_of()).trim() }
                 let inside = deep.contains("resource")
+                let in_task = deep.contains("task")
                 match name {
-                    "title" => if !inside { now.title = text }
+                    "title" => if in_task { task = text } else if !inside { now.title = text }
+                    "taskStatus" => { done = text == "completed" }
+                    "task" => if !task.is_empty() { now.tasks.push("- [${if done { "x" } else { " " }}] ${task.replace("\n", " ")}") }
                     "content" => { now.body = text }
-                    "created" => if !inside { now.created = text }
-                    "updated" => if !inside { now.updated = text }
+                    "created" => if !inside && !in_task { now.created = text }
+                    "updated" => if !inside && !in_task { now.updated = text }
                     "tag" => now.tags.push(text)
                     "author" => { now.author = text }
                     "source-url" => if !inside { now.source = text }
@@ -116,7 +122,7 @@ fn read_evernote(all: Vec<Entry>, root: str, zone: i64) -> Brought {
             let here = [files.get_cloned(p.url.strip_prefix("hash:") ?? "") for p in made.pictures]
             if notes[i].body.contains("<en-crypt") { out.left.push("${notes[i].title}: text that is locked with a password.") }
             let lead = props([("created", moment(read_stamp(notes[i].created), zone)), ("updated", moment(read_stamp(notes[i].updated), zone)), ("author", if notes[i].author.is_empty() { "" } else { from_html.quoted(notes[i].author) }), ("source", if notes[i].source.is_empty() { "" } else { from_html.quoted(notes[i].source) }), ("tags", tag_list(notes[i].tags))])
-            out.pages.push(Page { path: paths[i].clone(), text: "$lead${relink(made.with(here.view_of()), "", places)}\n" })
+            out.pages.push(Page { path: paths[i].clone(), text: "$lead${relink(made.with(here.view_of()), "", places)}\n${if notes[i].tasks.is_empty() { "" } else { "\n${std.text.join(notes[i].tasks, "\n")}\n" }}" })
         }
     }
     out

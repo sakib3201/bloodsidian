@@ -42,7 +42,7 @@ pub fn State.run_ask(mut s: State) -> bool needs { vault.Files } {
     s.ask.counted = typed
     s.sync_books()
     let m = match q {
-        .Rename { path } => index.Move.new(s.lib.index.paths, path, match path_from(s.ask.text) { .Ok(t) => t, .Err(_) => path.clone() })
+        .Rename { path } => index.Move.new(s.lib.index.paths, path, match path_for(path, s.ask.text) { .Ok(t) => t, .Err(_) => path.clone() })
         .RenameFolder { path } => index.Move.folder(s.lib.index.paths, path, match folder_from(s.ask.text) { .Ok(t) => t, .Err(_) => path.clone() })
         .Merge { from, into } => index.Move.merge(s.lib.index.paths, from, into) ?? return false
         _ => {

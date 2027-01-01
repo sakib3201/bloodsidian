@@ -64,3 +64,12 @@ test "texts are found and filled" {
     assert fill("{} of {}", ["1", "{}"]) == "1 of {}"
     assert fill("no parts", []) == "no parts"
 }
+
+/// A line that stands twice would hide the second one, and a language may be missing in `find`.
+test "every text of every language is found" {
+    let seen: u64 = 0
+    for (language, table) in [("bengali", BN), ("spanish", ES), ("french", FR), ("portuguese", PT), ("indonesian", ID), ("russian", RU), ("german", DE)] {
+        for i in 0..table.len() { if find(language, table[i].0) != table[i].1 { let _ = dbg("$language: ${table[i].0}"); assert false } else { seen += 1 } }
+    }
+    assert seen == 7 * BN.len()
+}

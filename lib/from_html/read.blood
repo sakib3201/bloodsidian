@@ -97,7 +97,10 @@ priv fn is_day(t: str) -> bool {
 
 pub fn host_of(url: str) -> str {
     let rest = url.split("://").get_cloned(1) ?? return ""
-    let host = std.text.lower(rest.split("/")[0].split("?")[0])
+    let host = std.text.lower(rest.split("/")[0].split("?")[0].split("#")[0])
+    // `name@host`: what is asked is the host.
+    let names = host.split("@")
+    host = names[names.len() - 1].clone()
     host.strip_prefix("www.") ?? host
 }
 
