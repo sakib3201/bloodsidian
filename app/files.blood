@@ -40,6 +40,7 @@ pub enum Question {
     SaveTheme
     /// The address of a web page that should become a note.
     SavePage
+    Import
 }
 
 /// How many notes the folder has, with those in the folders below it.
@@ -131,7 +132,7 @@ fn State.ask(mut s: State, q: Question) {
         text: match q {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => note.bare_path(path)
-            .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme | .SavePage => ""
+            .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme | .SavePage | .Import => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
             .RenameFolder { path } => path.clone()
             .WebPage { path } => "~/Downloads/${file_title(path)}.html"
@@ -232,6 +233,17 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
                 }
             }
             .None => "Type the address of a page, such as https://example.org/page."
+        }
+        .Import => match typed_path(s.ask.text, s.places.home) {
+            .Some(from) => {
+                if s.errands.bringing { "Other notes are still on their way." } else {
+                    s.errands.bring = .Some(BringAsk { from, zone: s.zone })
+                    s.errands.bringing = true
+                    s.notice = tr(s.look, "Reading the notes…")
+                    ""
+                }
+            }
+            .None => "Type the whole path of the export, such as ~/Downloads/Export.zip."
         }
         .SaveTheme => s.name_theme(s.ask.text.trim())
         .FindAll => {
@@ -357,6 +369,9 @@ priv fn local_seconds() -> i64 needs { std.sys.Clock } {
     let shift = try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => 0 }
     t.ns / 1_000_000_000 + shift
 }
+
+/// How far the clock here is ahead of that of the world.
+fn zone_seconds() -> i64 needs { std.sys.Clock } { local_seconds() - std.sys.Clock.wall().ns / 1_000_000_000 }
 
 /// Looks at the clock in the room.
 fn State.tell_time(mut s: State) needs { std.sys.Clock } {
@@ -813,7 +828,8 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .Merge { from, into } => (tr(look, "Put {} at the end of {}?", [file_title(from), file_title(into)]), match s.ask.links { .Some((links, _)) => tr(look, "Enter does it. {} will lead there, and the old note goes to the trash.", [count_of(look, links, "link")]), .None => tr(look, "Looking for links to this note…") })
         .TakeOut { .. } => (tr(look, "Move the chosen text to a new note"), tr(look, "Enter makes the note and leaves a link to it here."))
         .WebPage { .. } => (tr(look, "Save this note as a web page"), tr(look, "Enter saves it. No file is replaced."))
-        .SavePage => (tr(look, "Save a web page as a note"), tr(look, "Enter gets the page and its pictures. Only its text is kept, in the folder Clippings."))
+        .SavePage => (tr(look, "Save a web page as a note"), tr(look, "Enter puts the article and its pictures into the folder Clippings, without menus and advertisements."))
+        .Import => (tr(look, "Bring notes from another app"), tr(look, "Type where the export lies: a ZIP of Notion or Google Keep, .enex of Evernote, .jex of Joplin, or a folder. All of it goes into a new folder."))
         .SaveTheme => (tr(look, "Save this look as a theme"), tr(look, "Enter saves its colours, sizes and space under this name."))
         .FindAll => (tr(look, "Which words should change in all notes?"), tr(look, "Enter goes on. Nothing changes yet."))
         .ReplaceAll { find } => (tr(look, "What should “{}” become?", [find.clone()]), s.bulk_hint())
@@ -838,7 +854,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
                 if !still {
-                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), .Value { .. } => tr(look, "No value"), .SavePage => tr(look, "Address"), _ => tr(look, "Name") }
+                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), .Value { .. } => tr(look, "No value"), .SavePage => tr(look, "Address"), .Import => "~/Downloads/Export.zip", _ => tr(look, "Name") }
                     v.field("field", empty, s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(s.ask.text, empty, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)

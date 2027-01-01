@@ -1,0 +1,21 @@
+/// Names and values that come from a page or from another app.
+namespace from_html
+
+/// A title as a file's name: without the signs that links or other systems refuse, and not too long.
+pub fn file_name(title: str, most: u64) -> str {
+    let out = title.clone()
+    for sign in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]", "\n", "\t", "\r", "\0"] { out = out.replace(sign, if sign == ":" { " -" } else if sign == "/" || sign == "|" { "-" } else { " " }) }
+    while out.contains("  ") { out = out.replace("  ", " ") }
+    out = out.trim()
+    while out.starts_with(".") { out = out[1..].trim() }
+    if out.len() > most {
+        let end = most
+        while !out.is_char_boundary(end) { end -= 1 }
+        out = out[0..end].trim()
+    }
+    while out.ends_with(".") { out = out[0..out.len() - 1].trim() }
+    out
+}
+
+/// A value of a property, in quotes.
+pub fn quoted(t: str) -> str { "\"${t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")}\"" }

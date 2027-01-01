@@ -252,6 +252,9 @@ text("In", years, "years")
 - `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
 - `Ctrl+P`, then "Save a web page as a note", takes an address and keeps the article as Markdown with its pictures, code, tables and formulas, in the folder `Clippings`. Menus and
   advertisements are left out. It needs `curl`, and pages that only a browser can build are refused. `bloodsidian FOLDER --save-page ADDRESS` does the same without a window.
+- `Ctrl+P`, then "Bring notes from another app", reads the export of another app and puts it into a new folder: a ZIP of Notion (Markdown and CSV), `.enex` files of Evernote, `.jex` of Joplin,
+  a Google Takeout with Keep, or any folder or ZIP of Markdown and HTML. Links between the notes, pictures, files, tags, dates and tasks come along, and a database of Notion becomes properties and a table.
+  A note says what had to be left out. `bloodsidian FOLDER --import EXPORT` does the same without a window.
 - `Ctrl+P`, then "Save this note as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
   From a terminal: `bloodsidian FOLDER --note "Name.md" --web-page out.html`.
 - Templates fill in `{{date}}` and `{{title}}`, and also the dates and the title written for the Templater plugin, such as `<% tp.date.now("YYYY-MM-DD", 7) %>`.

@@ -1,4 +1,4 @@
-/// The command line, also `--version`: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --web-page out.html | --save-page ADDRESS | --check | --bench] [--size 1200x800] [--no-motion] [--plain-look]`.
+/// The command line, also `--version`: `bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --web-page out.html | --save-page ADDRESS | --import EXPORT | --check | --bench] [--size 1200x800] [--no-motion] [--plain-look]`.
 /// A picture may also show the section list, with `--sections`, quick open, with `--quick TEXT`,
 /// the search in all notes, with `--find TEXT`, two sides or the properties, with `--show split|props`,
 /// a picture as large as the window, with `--show large`, what the pointer is told about one, with `--show told`,
@@ -16,10 +16,11 @@ pub const VERSION: str = "0.0.2"
 /// With `last`, the folder that was open last is opened, or the app asks for one. Desktop menus start it so.
 /// With `search`, the search of the desktop is answered; the desktop starts the app so (`app/finder.blood`).
 /// With `save_page`, the web page at that address becomes a note, and no window opens.
+/// With `bring`, the notes in that export are brought into the folder, and no window opens.
 /// With `edit`, notes may be changed; without it the app only reads.
 /// With `check`, the app opens every note and times itself, also without a window.
 @derive(Eq, Show)
-pub struct Args { root: str = ".", note: str = "", shot: str = "", web_page: str = "", save_page: str = "", check: bool = false, bench: bool = false, edit: bool = false, still: bool = false, last: bool = false, flat: bool = false, line: bool = false, search: bool = false, version: bool = false, plain: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, find: Option<str> = .None, at: Option<str> = .None, show: str = "", language: str = "", theme: str = "", w: f32 = 0.0, h: f32 = 0.0 }
+pub struct Args { root: str = ".", note: str = "", shot: str = "", web_page: str = "", save_page: str = "", bring: str = "", check: bool = false, bench: bool = false, edit: bool = false, still: bool = false, last: bool = false, flat: bool = false, line: bool = false, search: bool = false, version: bool = false, plain: bool = false, off_screen: u64 = 0, torture: bool = false, sections: bool = false, quick: Option<str> = .None, find: Option<str> = .None, at: Option<str> = .None, show: str = "", language: str = "", theme: str = "", w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn side(text: str) -> Option<f32> {
     let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
@@ -45,9 +46,9 @@ pub fn read_args(args: Vec<str>) -> Result<Args, str> {
             i += 1
             continue
         }
-        if name != "--shot" && name != "--web-page" && name != "--save-page" && name != "--size" && name != "--note" && name != "--quick" && name != "--find" && name != "--at" && name != "--show" && name != "--off-screen" && name != "--language" && name != "--theme" { return .Err("unknown option $name") }
+        if name != "--shot" && name != "--web-page" && name != "--save-page" && name != "--import" && name != "--size" && name != "--note" && name != "--quick" && name != "--find" && name != "--at" && name != "--show" && name != "--off-screen" && name != "--language" && name != "--theme" { return .Err("unknown option $name") }
         let .Some(value) = args.get_cloned(i + 1) else { return .Err("$name needs a value") }
-        if name == "--shot" { out.shot = value } else if name == "--web-page" { out.web_page = value } else if name == "--save-page" { out.save_page = value } else if name == "--note" { out.note = value } else if name == "--quick" { out.quick = .Some(value) } else if name == "--find" { out.find = .Some(value) } else if name == "--show" { out.show = value } else if name == "--at" { out.at = .Some(value) } else if name == "--language" { out.language = value } else if name == "--theme" { out.theme = value } else if name == "--off-screen" { out.off_screen = seconds(value) } else {
+        if name == "--shot" { out.shot = value } else if name == "--web-page" { out.web_page = value } else if name == "--save-page" { out.save_page = value } else if name == "--import" { out.bring = value } else if name == "--note" { out.note = value } else if name == "--quick" { out.quick = .Some(value) } else if name == "--find" { out.find = .Some(value) } else if name == "--show" { out.show = value } else if name == "--at" { out.at = .Some(value) } else if name == "--language" { out.language = value } else if name == "--theme" { out.theme = value } else if name == "--off-screen" { out.off_screen = seconds(value) } else {
             let parts = value.split("x")
             if parts.len() != 2 { return .Err("--size needs a value such as 1200x800") }
             let .Some(w) = side(parts[0]) else { return .Err("--size takes sides from 100 to 4096") }

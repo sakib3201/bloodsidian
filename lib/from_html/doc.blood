@@ -7,6 +7,9 @@ pub struct Picture { url: str, alt: str }
 @derive(Eq, Show, std.Default)
 pub struct Made { text: str = "", pictures: Vec<Picture> = [] }
 
+/// Stands instead of a picture's words for a file of another kind. `clean` keeps it out of them.
+const FILE: str = "\u{1}file"
+
 /// Stands on both sides of a picture's number. No page can hold it, since `clean` takes it out.
 const MARK: str = "\u{1}"
 
@@ -20,7 +23,7 @@ pub fn Made.with(m: Made, files: [Option<str>]) -> str {
         let n = std.text.parse_u64(part) ?? continue
         if n >= m.pictures.len() { continue }
         let p = m.pictures[n].clone()
-        if n < files.len && files[n] is .Some(f) { out.push("![[$f]]") } else if p.url.starts_with("http") { out.push("![${p.alt}](${p.url})") } else { out.push(p.alt) }
+        if n < files.len && files[n] is .Some(f) { out.push(if p.alt == FILE { "[[$f]]" } else { "![[$f]]" }) } else if p.url.starts_with("http") { out.push("![${p.alt}](${p.url})") } else if p.alt != FILE { out.push(p.alt) }
     }
     out
 }
@@ -111,7 +114,7 @@ fn Doc.address(d: Doc, href: str) -> Option<str> {
     let t = href.trim()
     if t.is_empty() || t.starts_with("#") { return .None }
     let low = std.text.lower(t)
-    if low.starts_with("mailto:") || low.starts_with("tel:") { return .Some(t) }
+    if low.starts_with("mailto:") || low.starts_with("tel:") || low.starts_with("evernote:") { return .Some(t) }
     let full = if low.starts_with("http://") || low.starts_with("https://") { t } else {
         let u = std.url.resolve(d.base, t) ?? return .None
         u.text.clone()

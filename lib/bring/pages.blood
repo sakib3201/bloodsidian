@@ -1,0 +1,235 @@
+/// Folders of Markdown, HTML and CSV files: what Notion exports, and any other app that writes such files.
+namespace bring
+
+/// A table of a CSV file: lines of cells. Cells in quotes may hold commas, lines and doubled quotes.
+fn read_csv(text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let line: Vec<str> = []
+    let (cell, from, quoted, i) = ("", 0u64, false, 0u64)
+    let t = (text.strip_prefix("\u{feff}") ?? text).clone()
+    while i < t.len() {
+        let c = t.byte(i)
+        if quoted {
+            if c == '"' {
+                cell.push(t[from..i])
+                if i + 1 < t.len() && t.byte(i + 1) == '"' { from = i + 1; i += 2; continue }
+                quoted = false
+                from = i + 1
+            }
+        } else if c == '"' && from == i && cell.is_empty() {
+            quoted = true
+            from = i + 1
+        } else if c == ',' || c == '\n' {
+            cell.push(t[from..i])
+            line.push((cell.strip_suffix("\r") ?? cell).clone())
+            cell = ""
+            from = i + 1
+            if c == '\n' {
+                out.push(line.clone())
+                line = []
+            }
+        }
+        i += 1
+    }
+    if from < t.len() { cell.push(t[from..]) }
+    if !cell.is_empty() || !line.is_empty() {
+        line.push(cell)
+        out.push(line)
+    }
+    out
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// "May 2, 2026 3:04 PM" as the properties of a note want it. Nothing when this is no date.
+fn read_day(t: str) -> Option<str> {
+    let w = t.trim().split(" ")
+    if w.len() != 3 && w.len() != 5 { return .None }
+    let m: u64 = 0
+    for i in 0..12 { if MONTHS[i] == w[0] { m = i + 1 } }
+    let d = std.text.parse_u64(w[1].strip_suffix(",") ?? return .None) ?? return .None
+    let y = std.text.parse_u64(w[2]) ?? return .None
+    if m == 0 || d == 0 || d > 31 || y < 1000 || y > 9999 { return .None }
+    let day = "$y-${two(m)}-${two(d)}"
+    if w.len() == 3 { return .Some(day) }
+    let clock = w[3].split(":")
+    if clock.len() != 2 { return .None }
+    let (h, min) = (std.text.parse_u64(clock[0]) ?? return .None, std.text.parse_u64(clock[1]) ?? return .None)
+    if h > 23 || min > 59 { return .None }
+    if w[4] == "PM" && h < 12 { h += 12 } else if w[4] == "AM" && h == 12 { h = 0 }
+    .Some("${day}T${two(h)}:${two(min)}:00")
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The value of a property as a note writes it.
+fn value_of(name: str, t: str) -> str {
+    let v = t.trim()
+    if v.is_empty() { return "" }
+    if read_day(v) is .Some(day) { return day }
+    if v == "Yes" { return "true" }
+    if v == "No" { return "false" }
+    if std.text.lower(name) == "tags" { return tag_list(v.split(",")) }
+    if v.len() < 16 && std.text.skip_bytes(v, if v.starts_with("-") { 1 } else { 0 }, |c| -> bool { (c >= '0' && c <= '9') || c == '.' }) == v.len() && v.byte(v.len() - 1) != '.' && v != "-" && v.count(".") < 2 && !v.starts_with(".") && !(v.starts_with("0") && v.len() > 1 && !v.starts_with("0.")) { return v }
+    from_html.quoted(v)
+}
+
+/// A page's path without the numbers that Notion adds to each name.
+priv fn clean_folder(path: str) -> str {
+    let out: Vec<str> = []
+    for p in (std.path.parent(path) ?? "").split("/") {
+        if p.is_empty() { continue }
+        let name = from_html.file_name(without_id(p), 120)
+        if !name.is_empty() { out.push(name) }
+    }
+    std.text.join(out, "/")
+}
+
+priv fn without_id(name: str) -> str {
+    if id_in(name) is .None { return name.clone() }
+    let plain = (name.strip_suffix("_all") ?? name).clone()
+    plain[0..plain.len() - 32].trim()
+}
+
+/// Folders that only hold everything, such as the name of the export, are left out.
+priv fn shared_lead(all: Vec<Entry>) -> u64 {
+    let lead: Option<Vec<str>> = .None
+    for e in all {
+        let parts = e.path.split("/")
+        let _ = parts.pop() ?? ""
+        lead = match lead { .None => .Some(parts), .Some(l) => {
+            let n: u64 = 0
+            while n < l.len() && n < parts.len() && l[n] == parts[n] { n += 1 }
+            .Some(l[0..n].to_vec())
+        } }
+    }
+    let n: u64 = 0
+    for p in lead ?? [] { if id_in(p) is .Some(_) { break }; n += p.len() + 1 }
+    n
+}
+
+fn read_pages(all: Vec<Entry>, root: str, app: str) -> Brought {
+    let out = Brought { app: app.clone() }
+    let (names, places): (Names, Map<str, str>) = (Names {}, std.Map.new())
+    let lead = shared_lead(all)
+    // The columns of each database, by the folder in which its pages lie, and the notes by their titles there.
+    let (cols, tables, titled): (Map<str, Vec<str>>, Map<str, str>, Map<str, str>) = (std.Map.new(), std.Map.new(), std.Map.new())
+    for e in all {
+        let (stem, end) = cut_name(e.path)
+        if std.text.lower(end) != ".csv" { continue }
+        let folder = e.path[0..e.path.len() - end.len()].clone()
+        folder = (folder.strip_suffix("_all") ?? folder).clone()
+        let whole = stem.ends_with("_all")
+        // The file with all columns counts more than the one that shows a view.
+        if whole || !tables.contains(folder) { tables.insert(folder, e.path.clone()) }
+    }
+    let kinds: Vec<str> = []
+    for e in all {
+        let (stem, end) = cut_name(e.path)
+        let low = std.text.lower(end)
+        let name = std.path.file_name(e.path) ?? ""
+        let hidden = name.starts_with(".") || e.path.contains("__MACOSX/") || name == "Thumbs.db" || name == "desktop.ini"
+        let kind = if hidden || e.path.len() < lead { "" } else if low == ".md" || low == ".markdown" { "md" } else if low == ".html" || low == ".htm" { "html" } else if low == ".csv" {
+            let folder = e.path[0..e.path.len() - end.len()].clone()
+            folder = (folder.strip_suffix("_all") ?? folder).clone()
+            if tables.get_cloned(folder) is .Some(p) && p == e.path { "csv" } else { "" }
+        } else { "file" }
+        kinds.push(kind.clone())
+        if kind.is_empty() { continue }
+        let inner = clean_folder(e.path[lead..])
+        let folder = "$root${if inner.is_empty() { "" } else { "/$inner" }}"
+        let to = names.take(folder, without_id(stem), if kind == "file" { low } else { ".md" })
+        places.insert(e.path.clone(), to.clone())
+        if id_in(e.path) is .Some(id) && kind != "file" { places.insert("id:$id", to.clone()) }
+        if kind == "csv" {
+            let base = e.path[0..e.path.len() - end.len()].clone()
+            base = (base.strip_suffix("_all") ?? base).clone()
+            // Links name the file of the view.
+            places.insert("$base.csv", to.clone())
+            let rows = read_csv(std.text.from_utf8_lossy(e.bytes.view_of()))
+            if !rows.is_empty() { cols.insert(base, rows[0].clone()) }
+        }
+        if kind == "md" {
+            let first = std.text.from_utf8_lossy(e.bytes[0..std.num.min<u64>(e.bytes.len(), 2000)]).lines().get_cloned(0) ?? ""
+            if first.starts_with("# ") { titled.insert("${std.path.parent(e.path) ?? ""}\n${first[2..].trim()}", to.clone()) }
+        }
+    }
+    for i in 0..all.len() {
+        let kind = kinds[i].clone()
+        if kind.is_empty() { continue }
+        let path = all[i].path.clone()
+        let to = places.get_cloned(path) ?? continue
+        if kind == "file" { out.files.push(Entry { path: to, bytes: all[i].bytes.clone() }); continue }
+        let text = std.text.from_utf8_lossy(all[i].bytes.view_of()).replace("\r\n", "\n")
+        let dir = std.path.parent(path) ?? ""
+        let made = match kind {
+            "csv" => table_note(read_csv(text), "${path[0..path.len() - (if path.ends_with("_all.csv") { 8 } else { 4 })]}", titled, dir, places)
+            "html" => {
+                let base = HERE.clone()
+                for p in dir.split("/") { if !p.is_empty() { std.url.encode_component(mut base, p); base.push("/") } }
+                relink(from_html.convert(text, base).with([]), "", places)
+            }
+            _ => if app == "Notion" { relink(notion_page(text, std.path.file_name(to) ?? "", cols.get_cloned(dir) ?? []), dir, places) } else { relink(text, dir, places) }
+        }
+        out.pages.push(Page { path: to, text: made })
+    }
+    out
+}
+
+/// A page of Notion: its title is the note's name, and the lines under it are its properties when it lies in a database.
+priv fn notion_page(text: str, name: str, cols: Vec<str>) -> str {
+    let lines = text.split("\n")
+    let i: u64 = 0
+    let all: Vec<(str, str)> = []
+    if !lines.is_empty() && lines[0].starts_with("# ") {
+        let title = lines[0][2..].trim()
+        if "${from_html.file_name(title, 120)}.md" != name { all.push(("title", from_html.quoted(title))) }
+        i = 1
+        while i < lines.len() && lines[i].trim_view().is_empty() { i += 1 }
+    }
+    while i < lines.len() && !cols.is_empty() {
+        let colon = lines[i].find(": ") ?? break
+        let key = lines[i][0..colon].clone()
+        if !cols.contains(key) { break }
+        let name = prop_name(key)
+        if !name.is_empty() { all.push((name, value_of(key, lines[i][colon + 2..]))) }
+        i += 1
+    }
+    while i < lines.len() && lines[i].trim_view().is_empty() { i += 1 }
+    let out: Vec<str> = []
+    let boxed = false
+    while i < lines.len() {
+        let l = lines[i].clone()
+        i += 1
+        if l.trim_view() == "<aside>" { boxed = true; out.push("> [!note]"); continue }
+        if l.trim_view() == "</aside>" { boxed = false; continue }
+        out.push(if boxed { if l.is_empty() { ">" } else { "> $l" } } else { l })
+    }
+    "${props(all)}${std.text.join(out, "\n").trim_end()}\n"
+}
+
+/// A name that a property may have.
+priv fn prop_name(t: str) -> str {
+    let out = t.trim()
+    for sign in [":", "#", "\"", "'", "[", "]", "{", "}", ",", "&", "*", "!", "|", ">", "%", "@", "`", "\n"] { out = out.replace(sign, "") }
+    let clean = out.trim()
+    if clean.starts_with("-") || clean.starts_with("?") { clean[1..].trim() } else { clean }
+}
+
+/// A database as a table. Its first column leads to the pages.
+priv fn table_note(rows: Vec<Vec<str>>, folder: str, titled: Map<str, str>, dir: str, places: Map<str, str>) -> str {
+    if rows.is_empty() { return "" }
+    let wide = rows[0].len()
+    let out: Vec<str> = []
+    for r in 0..rows.len() {
+        let line = "|"
+        for c in 0..wide {
+            let words = (rows[r].get_cloned(c) ?? "").trim().replace("\n", " ").replace("|", "\\|")
+            if c == 0 && r > 0 && titled.get_cloned("$folder\n${rows[r][0].trim()}") is .Some(to) { words = "[[${to.strip_suffix(".md") ?? to}\\|$words]]" }
+            line.push(" $words |")
+        }
+        out.push(line)
+        if r == 0 { out.push("|${std.text.repeat(" --- |", wide)}") }
+    }
+    "${relink(std.text.join(out, "\n"), dir, places)}\n"
+}

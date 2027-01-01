@@ -1,0 +1,227 @@
+/// Notes of other apps as Markdown, and what came with them.
+namespace bring
+
+@derive(Eq, Show)
+pub struct Page { path: str, text: str }
+
+/// `left` says what could not be taken along, and why. `app` is the name of the app, as people know it.
+@derive(Eq, Show)
+pub struct Brought { app: str, pages: Vec<Page> = [], files: Vec<Entry> = [], left: Vec<str> = [] }
+
+/// The files of an export, also those in archives inside it. A file that is no archive is the only one.
+pub fn unpack(name: str, move bytes: Vec<u8>) -> Vec<Entry> fails { Broken } {
+    let left = MOST
+    let b = bytes.view_of()
+    if is_tar(b) { return untar(b)? }
+    if !is_zip(b) { return [Entry { path: name.clone(), bytes: move bytes }] }
+    let out: Vec<Entry> = []
+    for e in move unzip(b, mut left)? {
+        // Notion puts large exports in several archives inside one.
+        if is_zip(e.bytes.view_of()) && std.text.lower(e.path).ends_with(".zip") { for inner in move unzip(e.bytes.view_of(), mut left)? { out.push(move inner) } } else { out.push(move e) }
+    }
+    out
+}
+
+/// Which app made these files. Empty when that cannot be told.
+pub fn app_of(all: Vec<Entry>) -> str {
+    let (joplin, notion, keep, notes) = (0u64, 0u64, 0u64, 0u64)
+    for e in all {
+        let low = std.text.lower(e.path)
+        let name = std.path.file_name(low) ?? ""
+        if name.ends_with(".enex") { return "Evernote" }
+        if name.ends_with(".md") || name.ends_with(".markdown") || name.ends_with(".html") || name.ends_with(".csv") { notes += 1 }
+        if name.len() == 35 && is_id(name[0..32]) && name.ends_with(".md") { joplin += 1 } else if id_in(name) is .Some(_) { notion += 1 }
+        if name.ends_with(".json") && std.text.from_utf8_lossy(e.bytes.view_of()).contains("\"userEditedTimestampUsec\"") { keep += 1 }
+    }
+    if joplin > 0 { "Joplin" } else if keep > 0 { "Google Keep" } else if notion > 0 { "Notion" } else if notes > 0 { "Notes" } else { "" }
+}
+
+/// Makes notes of everything. `root` is the vault's folder they will lie in, and `zone` the seconds that the clock here is ahead.
+pub fn read(all: Vec<Entry>, root: str, zone: i64) -> Brought {
+    match app_of(all) {
+        "Evernote" => read_evernote(all, root, zone)
+        "Joplin" => read_joplin(all, root, zone)
+        "Google Keep" => read_keep(all, root, zone)
+        "Notion" => read_pages(all, root, "Notion")
+        "" => Brought { app: "" }
+        _ => read_pages(all, root, "Notes")
+    }
+}
+
+/// Gives every note and file a name of its own. Letters count as the same when large, as on other systems.
+struct Names { used: Map<str, bool> = std.Map.new() }
+
+fn Names.take(mut n: Names, folder: str, stem: str, end: str) -> str {
+    let clean = from_html.file_name(stem, 120)
+    if clean.is_empty() { clean = "Untitled" }
+    // The end comes from the export too, and may hold anything.
+    let tail = if end.len() > 1 { from_html.file_name(end[1..], 12).replace(" ", "") } else { "" }
+    if !tail.is_empty() { tail = ".$tail" }
+    for i in 1..100000 {
+        let path = "${if folder.is_empty() { "" } else { "$folder/" }}$clean${if i == 1 { "" } else { " $i" }}$tail"
+        let key = std.text.lower(path)
+        if n.used.contains(key) { continue }
+        n.used.insert(key, true)
+        return path
+    }
+    "$folder/$clean$tail"
+}
+
+/// A file with its name cut into the stem and the end with its dot.
+fn cut_name(path: str) -> (str, str) {
+    let name = std.path.file_name(path) ?? path.clone()
+    let dot = name.rfind(".") ?? name.len()
+    if dot == 0 || name.len() - dot > 12 { (name, "") } else { (name[0..dot].clone(), name[dot..].clone()) }
+}
+
+priv fn is_id(t: str) -> bool {
+    if t.len() != 32 { return false }
+    for i in 0..32 { let c = t.byte(i); if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    true
+}
+
+/// The long number that Notion puts at the end of each name, or of a page's address.
+fn id_in(name: str) -> Option<str> {
+    let (stem, _) = cut_name(name)
+    let plain = (stem.strip_suffix("_all") ?? stem).clone()
+    if plain.len() < 32 || !plain.is_char_boundary(plain.len() - 32) { return .None }
+    let id = plain[plain.len() - 32..].clone()
+    if is_id(id) { .Some(id) } else { .None }
+}
+
+/// Properties above a note. Values are written as they are given, so words come quoted.
+fn props(all: Vec<(str, str)>) -> str {
+    let out = ""
+    for (k, v) in all { if !v.is_empty() { out.push("$k: $v\n") } }
+    if out.is_empty() { "" } else { "---\n$out---\n\n" }
+}
+
+/// Tags as a property. A tag has no spaces.
+fn tag_list(all: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for t in all {
+        let clean = t.trim().replace(" ", "-")
+        for c in ["#", ",", "[", "]", "\"", "'", ":", "{", "}", "(", ")", "&", "!", "?", ".", "*"] { clean = clean.replace(c, "") }
+        if !clean.is_empty() && !out.contains(clean) { out.push(clean) }
+    }
+    if out.is_empty() { "" } else { "[${std.text.join(["\"$t\"" for t in out], ", ")}]" }
+}
+
+/// A moment as properties say it: day and time.
+fn moment(seconds: i64, zone: i64) -> str { if seconds <= 0 { "" } else { note.date_text(seconds + zone, "YYYY-MM-DDTHH:mm:ss") } }
+
+/// The days from 1970 to a date.
+fn days_to(y: i64, m: i64, d: i64) -> i64 {
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let yoe = yy - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// Where links of an export lead: `places` has the old paths, the new ones are the vault's. Code stays as it is.
+fn relink(text: str, dir: str, places: Map<str, str>) -> str {
+    let out: Vec<str> = []
+    let fence = ""
+    for line in text.split("\n") {
+        let t = line.trim_start()
+        if fence.is_empty() && (t.starts_with("```") || t.starts_with("~~~")) { fence = t[0..3].clone() } else if !fence.is_empty() && t.starts_with(fence) { fence = "" } else if fence.is_empty() && line.contains("](") {
+            out.push(relink_line(line, dir, places, t.starts_with("|")))
+            continue
+        }
+        out.push(line.clone())
+    }
+    std.text.join(out, "\n")
+}
+
+/// The place of the sign that closes the one at `from`.
+priv fn closing(t: str, from: u64, open: u8, close: u8) -> Option<u64> {
+    let deep: u64 = 0
+    let i = from
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == open { deep += 1 } else if c == close {
+            deep -= 1
+            if deep == 0 { return .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn relink_line(t: str, dir: str, places: Map<str, str>, table: bool) -> str {
+    let out = ""
+    let (i, from, code) = (0u64, 0u64, false)
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '`' { code = !code }
+        if c == '\\' { i += 2; continue }
+        if c != '[' || code { i += 1; continue }
+        let end = closing(t, i, '[', ']') ?? { i += 1; continue }
+        if end + 1 >= t.len() || t.byte(end + 1) != '(' { i += 1; continue }
+        let stop = closing(t, end + 1, '(', ')') ?? { i += 1; continue }
+        let label = t[i + 1..end].clone()
+        let target = t[end + 2..stop].trim()
+        if target.starts_with("<") && target.ends_with(">") { target = target[1..target.len() - 1].clone() }
+        let shown = i > 0 && t.byte(i - 1) == '!'
+        let (to, part) = place_of(target, label, dir, places)
+        if to.is_empty() {
+            // A link of an app that is left behind says only its words.
+            if target.starts_with("evernote:") || target.starts_with(HERE) {
+                out.push(t[from..if shown { i - 1 } else { i }])
+                out.push(label)
+                from = stop + 1
+            }
+            i = if label.contains("](") { i + 1 } else { stop + 1 }
+            continue
+        }
+        out.push(t[from..if shown { i - 1 } else { i }])
+        let bare = to.strip_suffix(".md") ?? to
+        let words = label.replace("|", "-").replace("[", "").replace("]", "").replace("\\", "")
+        let bar = if table { "\\|" } else { "|" }
+        let same = words.is_empty() || words == bare || words == (std.path.file_name(to) ?? "")
+        out.push("${if shown && is_picture(to) { "!" } else { "" }}[[$bare$part${if same || (shown && is_picture(to)) { "" } else { "$bar$words" }}]]")
+        i = stop + 1
+        from = i
+    }
+    out.push(t[from..])
+    out
+}
+
+fn is_picture(path: str) -> bool {
+    let low = std.text.lower(path)
+    for end in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"] { if low.ends_with(end) { return true } }
+    false
+}
+
+/// Stands for the export's own folder in addresses of its pages in HTML. No such host can exist.
+const HERE: str = "https://export.invalid/"
+
+/// The new path for a link's target and the part behind `#`, or nothing.
+priv fn place_of(target: str, label: str, dir: str, places: Map<str, str>) -> (str, str) {
+    if target.starts_with("evernote:") { return (places.get_cloned("title:$label") ?? "", "") }
+    let inside = target.starts_with(HERE)
+    let plain = ""
+    std.enc.push_percent_decode_lossy(mut plain, if inside { target[HERE.len()..] } else { target })
+    let part = ""
+    let hash = plain.rfind("#") ?? plain.len()
+    if hash < plain.len() {
+        part = "#${plain[hash + 1..]}"
+        plain = plain[0..hash].clone()
+    }
+    if places.get_cloned(plain) is .Some(p) { return (p, if p.ends_with(".md") { part } else { "" }) }
+    if target.contains("://") && !inside {
+        // A link to another page of the same workspace, by its address on the web.
+        if !target.contains("notion.so/") && !target.contains("notion.site/") { return ("", "") }
+        let id = id_in((plain.split("?"))[0]) ?? return ("", "")
+        return (places.get_cloned("id:$id") ?? "", "")
+    }
+    let out: Vec<str> = []
+    let whole = if inside || dir.is_empty() { plain } else { "$dir/$plain" }
+    for p in whole.split("/") { if p == ".." { let _ = out.pop() ?? "" } else if p != "." && !p.is_empty() { out.push(p.clone()) } }
+    (places.get_cloned(std.text.join(out, "/")) ?? "", if part.len() > 1 && !id_like(part) { part } else { "" })
+}
+
+/// Notion and others name parts by numbers, which no heading has.
+priv fn id_like(part: str) -> bool { part.len() == 33 && is_id(part[1..]) }

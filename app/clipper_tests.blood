@@ -47,7 +47,7 @@ test "a web page becomes a note with its pictures, and a second one gets its own
 
 test "only addresses of the web are asked for, and names are safe for files" {
     assert web_address(" example.org/a ") is .Some("https://example.org/a") && web_address("file:///etc/passwd") is .None && web_address("http://x y") is .None && web_address("beans") is .None
-    assert file_name_for("../a/b: [c] #d|e?", 99) == "-a-b - c d-e" && file_name_for("কখগ", 4) == "ক" && file_name_for("...", 9) == ""
+    assert from_html.file_name("../a/b: [c] #d|e?", 99) == "-a-b - c d-e" && from_html.file_name("কখগ", 4) == "ক" && from_html.file_name("...", 9) == ""
     for h in ["localhost", "127.0.0.1", "192.168.0.1", "10.1.1.1", "172.20.1.1", "printer", "[::1]", "nas.local"] { assert is_home(h) }
     for h in ["example.org", "172.1.2.3", "8.8.8.8", "localhost.org"] { assert !is_home(h) }
     assert charset_in("text/html; charset=\"shift_jis\"") == "shift_jis" && charset_in("text/html") == ""

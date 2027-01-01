@@ -168,7 +168,7 @@ fn Doc.inline(d: Doc, id: u64, mut pics: Vec<Picture>, at: Place) -> str {
         "q" => "“${d.within(id, mut pics, at)}”"
         "input" => if !d.in_item(id) { "" } else if d.tree.has_attr(id, "checked") { "[x] " } else { "[ ] " }
         "en-todo" => if d.attr(id, "checked") == "true" { "- [x] " } else { "- [ ] " }
-        "en-media" => if d.attr(id, "type").starts_with("image/") { put_picture(mut pics, Picture { url: "hash:${d.attr(id, "hash")}", alt: "" }) } else { put_picture(mut pics, Picture { url: "hash:${d.attr(id, "hash")}", alt: "file" }) }
+        "en-media" => if d.attr(id, "type").starts_with("image/") { put_picture(mut pics, Picture { url: "hash:${d.attr(id, "hash")}", alt: "" }) } else { put_picture(mut pics, Picture { url: "hash:${d.attr(id, "hash")}", alt: FILE }) }
         "img" => match d.picture(id) { .Some(p) => put_picture(mut pics, p), .None => "" }
         "iframe" | "video" | "audio" => {
             let src = d.attr(id, "src").clone()
@@ -184,6 +184,17 @@ fn Doc.inline(d: Doc, id: u64, mut pics: Vec<Picture>, at: Place) -> str {
                 .Some(url) => "${if words.starts_with(" ") { " " } else { "" }}[$core]($url)${if words.ends_with(" ") { " " } else { "" }}"
                 .None => words
             }
+        }
+        // What is locked there is no text.
+        "en-crypt" => "(locked in Evernote)"
+        "span" | "font" => {
+            let style = std.text.lower(d.attr(id, "style")).replace(" ", "")
+            let words = d.within(id, mut pics, at)
+            if style.is_empty() { return words }
+            if style.contains("line-through") { words = wrap("~~", words) }
+            if style.contains("font-style:italic") { words = wrap("*", words) }
+            if style.contains("font-weight:bold") || style.contains("font-weight:700") { words = wrap("**", words) }
+            if style.contains("en-highlight") || style.contains("background-color:rgb(255,250,165)") { wrap("==", words) } else { words }
         }
         _ => d.within(id, mut pics, at)
     }
@@ -229,6 +240,8 @@ fn Doc.pieces(d: Doc, id: u64, mut pics: Vec<Picture>) -> Vec<Piece> {
 priv fn Doc.block(d: Doc, id: u64, mut pics: Vec<Picture>) -> Vec<Piece> {
     if d.tex(id) is .Some((t, _)) { return [Piece { text: "$$$$\n$t\n$$$$" }] }
     let tag = d.tag(id)
+    // Evernote marks its code this way.
+    if tag == "div" && d.attr(id, "style").contains("-en-codeblock") { return [Piece { text: d.code(id) }] }
     let text: str = match tag {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
             let words = d.inline(id, mut pics, Place { flat: true }).trim()
@@ -281,6 +294,7 @@ priv fn Doc.list(d: Doc, id: u64, mut pics: Vec<Picture>) -> str {
         }
         let text = d.item_text(c, mut pics)
         if text.is_empty() { continue }
+        if d.attr(id, "style").contains("--en-todo:") { text = "${if d.attr(c, "style").replace(" ", "").contains("--en-checked:true") { "[x]" } else { "[ ]" }} $text" }
         out.push(item(text, if ordered { "$n. " } else { "- " }))
         n += 1
     }

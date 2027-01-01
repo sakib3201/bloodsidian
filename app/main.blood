@@ -331,6 +331,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         "folder" => s.ask(.RenameFolder { path: s.tree.entries[0].path.clone() })
         "savetheme" => s.ask(.SaveTheme)
         "savepage" => s.ask(.SavePage)
+        "import" => s.ask(.Import)
         "webpage" => s.ask(.WebPage { path: s.path() })
         "quickline" => s.ask(.QuickLine)
         "merge" => s.ask(.Merge { from: s.path(), into: s.lib.index.paths[0].clone() })
@@ -382,6 +383,26 @@ priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Env, st
         }
         .Err(why) => {
             std.sys.Stdio.eprintln("bloodsidian: could not save $at: $why")
+            false
+        }
+    }
+}
+
+/// `--import`: brings the notes of another app and says where they are.
+priv fn bring_notes(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let .Some(folder) = state_folder(args.root) else {
+        std.sys.Stdio.eprintln("bloodsidian: there is no folder for backups")
+        return false
+    }
+    let from = if args.bring.starts_with("/") { args.bring.clone() } else { "${std.sys.Env.var_non_empty("PWD") ?? "."}/${args.bring}" }
+    let got = provide { save.Notes.Disk(args.root, "$folder/backup/${state.name_for(args.root)}") } { bring_in(BringAsk { from, zone: zone_seconds() }) }
+    match got {
+        .Ok(c) => {
+            std.sys.Stdio.eprintln("bloodsidian: ${c.notes} notes and ${c.files} files from ${c.app} are in the folder ${c.root}${if c.left > 0 { ", ${c.left} were left out: see ${c.first}" } else { "" }}")
+            true
+        }
+        .Err(why) => {
+            std.sys.Stdio.eprintln("bloodsidian: $why")
             false
         }
     }
@@ -527,7 +548,7 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
         webs: std.sync.Channel.unbounded<GraphJob>(), placed: std.sync.Channel.unbounded<GraphDone>()
         clips: std.sync.Channel.unbounded<ClipAsk>(), clipped: std.sync.Channel.unbounded<ClipSaid>(), spells: std.sync.Channel.unbounded<SpellJob>(), spelt: std.sync.Channel.unbounded<SpellSaid>()
         dues: std.sync.Channel.unbounded<RemindAsk>(), reminded: std.sync.Channel.unbounded<RemindSaid>()
-        pages: std.sync.Channel.unbounded<str>(), page_ends: std.sync.Channel.unbounded<PageSaid>()
+        pages: std.sync.Channel.unbounded<str>(), page_ends: std.sync.Channel.unbounded<PageSaid>(), brings: std.sync.Channel.unbounded<BringAsk>(), brought: std.sync.Channel.unbounded<BringSaid>(),
         gits: std.sync.Channel.unbounded<GitJob>(), said: std.sync.Channel.unbounded<GitSaid>()
     }
     // Checks run without a window, and must not take the socket of an app that is open.
@@ -546,6 +567,7 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
         let clerk = fork { serve_git(line.gits, line.said) }
         let paster = fork { provide { Clip.WlPaste } { serve_clip(line.clips, line.clipped) } }
         let getter = fork { provide { Web.Curl } { serve_pages(line.pages, line.page_ends) } }
+        let bringer = fork { serve_bringing(line.brings, line.brought) }
         let speller = fork { provide { Speller.Hunspell } { serve_spelling(line.spells, line.spelt) } }
         let bell = fork { serve_reminders(root, desk, line.dues, line.reminded) }
         let ear = fork { hear_agents(socket, calls, replies) }
@@ -555,6 +577,7 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
         line.gits.close()
         line.clips.close()
         line.pages.close()
+        line.brings.close()
         line.spells.close()
         line.dues.close()
         line.webs.close()
@@ -571,6 +594,8 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
         finish_saving(mut s, saves, saved_ones)
         saves.close()
         writer.join_ok()
+        // Half an export would be worse than waiting a moment.
+        bringer.join_ok()
         scripts.close()
         player.join_ok()
         jobs.close()
@@ -592,6 +617,8 @@ priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pro
     line.clips.release()
     line.pages.release()
     line.page_ends.release()
+    line.brings.release()
+    line.brought.release()
     line.clipped.release()
     line.spells.release()
     line.dues.release()
@@ -615,6 +642,8 @@ priv struct Workers {
     clips: std.sync.Channel<ClipAsk>
     pages: std.sync.Channel<str>
     page_ends: std.sync.Channel<PageSaid>
+    brings: std.sync.Channel<BringAsk>
+    brought: std.sync.Channel<BringSaid>
     clipped: std.sync.Channel<ClipSaid>
     dues: std.sync.Channel<RemindAsk>
     reminded: std.sync.Channel<RemindSaid>
@@ -690,6 +719,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
             s.hear_page(move a)
             w.invalidate()
         }
+        while line.brought.try_recv() is .Ok(a) {
+            s.hear_bringing(move a)
+            w.invalidate()
+        }
         while line.spelt.try_recv() is .Ok(a) {
             s.hear_spelling(a)
             w.invalidate()
@@ -746,6 +779,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if s.errands.page is .Some(url) {
             let _ = line.pages.send(url.clone())
             s.errands.page = .None
+        }
+        if s.errands.bring is .Some(ask) {
+            let _ = line.brings.send(ask.clone())
+            s.errands.bring = .None
         }
         for job in s.spelling.jobs { let _ = line.spells.send(job.clone()) }
         s.spelling.jobs = []
@@ -919,7 +956,7 @@ priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pr
 }
 
 /// Makes a web page or a picture.
-priv fn make_one(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } { if !args.save_page.is_empty() { save_page(args) } else if args.web_page.is_empty() { take_shot(args) } else { save_web_page(args) } }
+priv fn make_one(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } { if !args.bring.is_empty() { bring_notes(args) } else if !args.save_page.is_empty() { save_page(args) } else if args.web_page.is_empty() { take_shot(args) } else { save_web_page(args) } }
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
@@ -946,7 +983,7 @@ pub fn main() -> u8 {
                 args.find_file(known_folders())
                 was_file = args.root != typed
             }
-            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() || !args.save_page.is_empty() || !args.shot.is_empty() { if args.flat { provide { vault.Files.Flat(args.root) } { make_one(args) } } else { make_one(args) } } else {
+            if args.check { check_vault(args) } else if args.bench { bench_vault(args) } else if !args.web_page.is_empty() || !args.save_page.is_empty() || !args.bring.is_empty() || !args.shot.is_empty() { if args.flat { provide { vault.Files.Flat(args.root) } { make_one(args) } } else { make_one(args) } } else {
                 if args.last { args.root = last_folder() }
                 // Without a folder there is nothing to write into, so the window asks for one.
                 if args.line && args.root.is_empty() { args.line = false }
@@ -964,7 +1001,7 @@ pub fn main() -> u8 {
                 went
             }
         }
-        if !ok && args.web_page.is_empty() && args.save_page.is_empty() { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
+        if !ok && args.web_page.is_empty() && args.save_page.is_empty() && args.bring.is_empty() { std.sys.Stdio.eprintln("bloodsidian: could not draw ${if args.shot.is_empty() { "a window" } else { args.shot.clone() }}") }
         if ok { 0 } else { 1 }
     }
 }

@@ -162,7 +162,7 @@ pub enum Msg {
 pub struct Goal { path: str, part: str = "", spot: Option<state.Spot> = .None, found: Option<(u64, u64)> = .None }
 
 /// Things that only the window loop can do.
-pub struct Errands { url: str = "", folder: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None, page: Option<str> = .None, waits: bool = false }
+pub struct Errands { url: str = "", folder: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None, page: Option<str> = .None, waits: bool = false, bring: Option<BringAsk> = .None, bringing: bool = false }
 
 pub struct State {
     lib: Library

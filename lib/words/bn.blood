@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 621] = [
+const BN: [(str, str); 639] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -607,7 +607,7 @@ const BN: [(str, str); 621] = [
     ("all of the paragraph", "পুরো অনুচ্ছেদের"),
     ("only those you touch", "শুধু যেগুলো ছুঁয়েছেন"),
     ("Save a web page as a note", "একটি ওয়েব পাতা নোট হিসেবে রাখুন"),
-    ("Enter gets the page and its pictures. Only its text is kept, in the folder Clippings.", "Enter পাতা ও তার ছবি আনে। শুধু লেখাটুকু Clippings ফোল্ডারে রাখা হয়।"),
+    ("Enter puts the article and its pictures into the folder Clippings, without menus and advertisements.", "Enter চাপলে লেখা ও ছবি Clippings ফোল্ডারে যাবে, মেনু ও বিজ্ঞাপন ছাড়া।"),
     ("Getting the page…", "পাতা আনা হচ্ছে…"),
     ("Another page is still on its way.", "আরেকটি পাতা এখনো আসছে।"),
     ("Type the address of a page, such as https://example.org/page.", "একটি পাতার ঠিকানা লিখুন, যেমন https://example.org/page।"),
@@ -623,4 +623,22 @@ const BN: [(str, str); 621] = [
     ("This address leads to a file and not to a page.", "এই ঠিকানা কোনো পাতায় নয়, একটি ফাইলে যায়।"),
     ("No text was found on this page. It may need a browser to show it.", "এই পাতায় কোনো লেখা পাওয়া যায়নি। হয়তো এটি দেখাতে ব্রাউজার লাগে।"),
     ("Address", "ঠিকানা"),
+    ("Bring notes from another app", "অন্য অ্যাপ থেকে নোট আনুন"),
+    ("Type where the export lies: a ZIP of Notion or Google Keep, .enex of Evernote, .jex of Joplin, or a folder. All of it goes into a new folder.", "এক্সপোর্টটি কোথায় আছে লিখুন: Notion বা Google Keep-এর ZIP, Evernote-এর .enex, Joplin-এর .jex, অথবা একটি ফোল্ডার। সবকিছু একটি নতুন ফোল্ডারে যাবে।"),
+    ("Reading the notes…", "নোটগুলো পড়া হচ্ছে…"),
+    ("Other notes are still on their way.", "অন্য নোট এখনও আসছে।"),
+    ("Type the whole path of the export, such as ~/Downloads/Export.zip.", "এক্সপোর্টের পুরো পথ লিখুন, যেমন ~/Downloads/Export.zip।"),
+    ("{} from {} are in the folder {}.", "{} এসেছে {} থেকে, ফোল্ডার {}-এ আছে।"),
+    ("{} from {} are in the folder {}. This note says what was left out.", "{} এসেছে {} থেকে, ফোল্ডার {}-এ আছে। কী বাদ পড়েছে তা এই নোটে আছে।"),
+    ("No notes were found there. Notion, Evernote, Joplin, Google Keep, Markdown and HTML can be read.", "সেখানে কোনো নোট পাওয়া যায়নি। Notion, Evernote, Joplin, Google Keep, Markdown ও HTML পড়া যায়।"),
+    ("The notes cannot be written into this vault.", "এই ভল্টে নোটগুলো লেখা যাচ্ছে না।"),
+    ("This export is too large.", "এই এক্সপোর্টটি খুব বড়।"),
+    ("There is no such file or folder.", "এমন কোনো ফাইল বা ফোল্ডার নেই।"),
+    ("The export cannot be read.", "এক্সপোর্টটি পড়া যাচ্ছে না।"),
+    ("This is no ZIP file.", "এটি ZIP ফাইল নয়।"),
+    ("The ZIP file is not complete.", "ZIP ফাইলটি অসম্পূর্ণ।"),
+    ("The ZIP file has a password.", "ZIP ফাইলটিতে পাসওয়ার্ড আছে।"),
+    ("A file in the ZIP file is damaged.", "ZIP ফাইলের একটি ফাইল নষ্ট।"),
+    ("This ZIP file is packed in a way that cannot be read.", "এই ZIP ফাইল যেভাবে প্যাক করা, তা পড়া যায় না।"),
+    ("The file is not complete.", "ফাইলটি অসম্পূর্ণ।"),
 ]
