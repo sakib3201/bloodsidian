@@ -66,6 +66,9 @@ fn State.commands(s: State) -> Vec<Command> {
     if here.is_empty() || s.pane.reader.page.path != here { return out }
     out.push(s.cmd("What links to this note", "Ctrl+Shift+B", .Backlinks))
     out.push(Command { id: "Take this note out of the bookmarks", name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: s.keys_for("Take this note out of the bookmarks", "Ctrl+Shift+K"), usual: "Ctrl+Shift+K", msg: .Bookmark })
+    if s.may_edit && note.is_note_file(here) { out.push(s.cmd("Make a copy of this note", "", .CopyNote { path: here.clone() })) }
+    out.push(s.cmd("Copy a link to this note", "", .CopyLink { path: here.clone() }))
+    if !s.in_page { out.push(s.cmd("Show in the file manager", "", .ShowPlace { path: here.clone() })) }
     out.push(s.cmd("Older versions of this note", "Ctrl+Shift+Y", .Past { act: .Open }))
     out.push(s.cmd("Close or open this part", "Ctrl+.", .FoldPart { act: .Here }))
     out.push(s.cmd("Close all parts under headings", "", .FoldPart { act: .Close }))
@@ -120,13 +123,18 @@ fn State.row_commands(s: State, path: str) -> Vec<Command> {
             out.push(Command { name: tr(s.look, "Delete this folder"), keys: "", msg: .Ask { question: .DeleteFolder { path: path.clone() } } })
         }
         out.push(Command { name: tr(s.look, "An icon or colour for this folder"), keys: "", msg: .Offer { what: .Icon { path: path.clone() } } })
+        if !s.in_page { out.push(Command { name: tr(s.look, "Show in the file manager"), keys: "", msg: .ShowPlace { path: path.clone() } }) }
         return out
     }
     out.push(Command { name: tr(s.look, "Open in a new tab"), keys: "", msg: .OpenPath { path: path.clone(), tab: true } })
     if s.may_edit && !(e.kind is .Sheet) {
         out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "", msg: .Ask { question: .Rename { path: path.clone() } } })
-        out.push(Command { name: tr(s.look, "Delete this note"), keys: "", msg: .Ask { question: .Delete { path: path.clone() } } })
+        if note.is_note_file(path) { out.push(Command { name: tr(s.look, "Make a copy of this note"), keys: "", msg: .CopyNote { path: path.clone() } }) }
     }
+    out.push(Command { name: tr(s.look, "Copy a link to this note"), keys: "", msg: .CopyLink { path: path.clone() } })
+    if !s.in_page { out.push(Command { name: tr(s.look, "Show in the file manager"), keys: "", msg: .ShowPlace { path: path.clone() } }) }
+    // What takes something away stands last.
+    if s.may_edit && !(e.kind is .Sheet) { out.push(Command { name: tr(s.look, "Delete this note"), keys: "", msg: .Ask { question: .Delete { path: path.clone() } } }) }
     out
 }
 

@@ -1,0 +1,220 @@
+/// Small comforts: undo after deleting, commands used last, a copy of a note, a note from a search that found nothing, and the bars that scroll.
+namespace bloodsidian
+
+/// So many commands that were used last stand on top.
+const USED_SHOWN: u64 = 4
+const USED_KEPT: u64 = 12
+
+/// What is said about a deleted note.
+fn State.gone_words(s: State, path: str) -> str { if s.in_page { tr(s.look, "{} was deleted.", [file_title(path)]) } else { tr(s.look, "{} was deleted. Ctrl+Z brings it back.", [file_title(path)]) } }
+
+/// Whether the message at the bottom is about a note that was just deleted. It can come back as long as the message is there.
+fn State.may_revive(s: State) -> bool { !s.lost.is_empty() && !s.in_page && s.notice == s.gone_words(s.lost) }
+
+/// Brings back the note that was deleted last.
+fn State.revive(mut s: State, path: str) needs { save.Notes, vault.Files } {
+    let all = match save.Notes.gone() {
+        .Ok(a) => a
+        .Err(why) => {
+            s.notice = "${tr(s.look, "Cannot bring this note back")}: $why."
+            return
+        }
+    }
+    for g in all {
+        if g.path == path {
+            s.bring_back(g)
+            return
+        }
+    }
+    s.notice = tr(s.look, "This note is not in the trash any more.")
+}
+
+/// Keeps in mind that a command was used.
+fn State.used_command(mut s: State, c: Command) {
+    let id = if c.id.is_empty() { c.name.clone() } else { c.id.clone() }
+    let all: Vec<str> = [id.clone()]
+    for u in s.used { if u != id && all.len() < USED_KEPT { all.push(u.clone()) } }
+    s.used = move all
+    s.touched = true
+}
+
+/// The commands used last that work now, with their keys.
+fn State.used_rows(s: State, all: [Command]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for u in s.used {
+        if out.len() == USED_SHOWN { break }
+        for c in all { if c.id == u || c.id.is_empty() && c.name == u { out.push((c.name.clone(), c.keys.clone())) } }
+    }
+    out
+}
+
+/// The name as links write it: short when that is enough to find the note.
+fn State.link_to(s: State, path: str) -> str {
+    let (bare, name) = (note.bare_path(path), file_title(path))
+    let short = if note.is_note_file(path) { name } else { std.path.file_name(path) ?? path.clone() }
+    if s.lib.path_for(short, "") is .Some(p) && p == path { "[[$short]]" } else if note.is_note_file(path) { "[[$bare]]" } else { "[[$path]]" }
+}
+
+fn State.copy_link(mut s: State, path: str) {
+    s.errands.clip = .Some(s.link_to(path))
+    s.notice = tr(s.look, "A link to {} was copied.", [file_title(path)])
+}
+
+/// Shows the folder of a note, or a folder itself, in the program for files.
+fn State.show_place(mut s: State, path: str) {
+    if s.in_page { return }
+    let .Some(i) = s.tree.find(path) else { return }
+    let at = if s.tree.entries[i].kind is .Folder { path.clone() } else { std.path.parent(path) ?? "" }
+    s.errands.folder = if at.is_empty() { s.lib.root.clone() } else { "${s.lib.root}/$at" }
+}
+
+/// Makes a copy beside the note, with a number behind its name, and opens it. What is not saved yet is in the copy too.
+fn State.copy_note(mut s: State, path: str) -> bool needs { save.Notes, vault.Files } {
+    let text = if s.draft_at(path) is .Some(i) { s.drafts[i].doc.to_str() } else { match vault.read_note(s.lib.root, path) {
+        .Ok(t) => t
+        .Err(why) => {
+            s.notice = "${tr(s.look, "Cannot read this note")}: $why."
+            return false
+        }
+    } }
+    let bare = note.bare_path(path)
+    let end = path[bare.len()..path.len()].clone()
+    let n: u64 = 2
+    while s.tree.find("$bare $n$end") is .Some(_) { n += 1 }
+    let to = "$bare $n$end"
+    let outcome = save.Notes.create(to, text)
+    if !(outcome is .Done) {
+        s.say_failed(tr(s.look, "Cannot make this note"), outcome)
+        return false
+    }
+    s.refresh(vault.list_all(s.lib.root))
+    s.open(to, "", false)
+    s.notice = tr(s.look, "This is a copy of {}.", [file_title(path)])
+    true
+}
+
+/// The name for a new note when nothing was found, or nothing when the words cannot be a name.
+fn State.new_name(s: State) -> str {
+    if !s.may_edit { return "" }
+    let typed = if s.quick.on {
+        if !(s.quick.what is .Notes) || !s.quick.hits.is_empty() { return "" }
+        s.quick.text.trim()
+    } else if s.find.on {
+        if !s.find.for_words() || !s.find.hits.is_empty() || !s.find.unread.is_empty() || s.find.check { return "" }
+        s.find.text.trim()
+    } else { return "" }
+    // A word to leave out, or more than fits in the name of a file.
+    if typed.starts_with("-") || typed.contains(" -") || typed.len() > 200 { return "" }
+    let .Ok(path) = path_from(typed) else { return "" }
+    if s.tree.find(path) is .Some(_) { "" } else { typed }
+}
+
+/// The row that stands in place of results, and makes a note.
+fn draw_make(s: State, name: str, w: f32, line: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.chosen)) })
+    v.stack("make", ui.Box { h: .Fixed(line), style }) { mut v =>
+        let size = theme.TextSize { size: look.text.hit.size, line }
+        write_line(mut v, s.kind.kit.cut(tr(look, "Make the note “{}”", [name.clone()]), size.size, .Body, w - 28.0), mark_at(12.0, w - 24.0, size, rgb(look.color.text), .Body))
+        v.on_click(.NewNamed)
+    }
+}
+
+/// What a bar scrolls.
+@derive(Copy, Eq, Show)
+pub enum Rail { Note, Tree }
+
+/// How much there is, where the view starts in it, and how much it shows, in points.
+@derive(Copy)
+struct Long { top: f32, view: f32, all: f32 }
+
+/// How thin a bar is, how wide the strip is that can be held, and how short a bar may get.
+const RAIL: f32 = 4.0
+const RAIL_STRIP: f32 = 12.0
+const RAIL_LEAST: f32 = 32.0
+
+/// Where the bar starts on a track, and how long it is. Nothing when everything is on show.
+fn Long.bar(l: Long, track: f32) -> Option<(f32, f32)> {
+    if l.all <= l.view + 1.0 || l.view <= 0.0 || track < 2.0 * RAIL_LEAST { return .None }
+    let long = std.num.clamp(track * l.view / l.all, RAIL_LEAST, track)
+    .Some(((track - long) * std.num.clamp(l.top / (l.all - l.view), 0.0, 1.0), long))
+}
+
+/// Paints a bar at the right end of a list. `at` is the place of the list.
+fn paint_bar(l: Long, at: ui.Rect, ink: ui.Color, mut v: ui.View<Msg>) {
+    let .Some((from, long)) = l.bar(at.h) else { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: at.x + at.w - RAIL, y: at.y + from, w: RAIL, h: long }, fill: ink, radius: RAIL / 2.0 })
+}
+
+/// A list that shows `shown` of `count` rows from `first` on.
+fn rows_long(first: u64, shown: u64, count: u64) -> Long { Long { top: first.to_f32(), view: shown.to_f32(), all: count.to_f32() } }
+
+fn long_of(l: ui.VList) -> Long { Long { top: ui.engine.points(l.offset()), view: ui.engine.points(l.view), all: ui.engine.points(l.rows.total()) } }
+
+/// The place of the strip for the open note's bar on one side of the window.
+fn State.note_track(s: State, right: bool) -> ui.Rect {
+    let (x, w) = s.pane_box(right)
+    let list = if s.shows_sections() { s.look.space.sections } else { 0.0 }
+    ui.Rect { x: x + w - list - RAIL_STRIP, y: s.look.space.tabs + 4.0, w: RAIL_STRIP, h: std.num.max(s.height - s.look.space.tabs - 8.0, 0.0) }
+}
+
+/// The same for the file list. In the drawer it counts from the left side of the drawer.
+fn State.tree_track(s: State) -> ui.Rect {
+    let sp = s.look.space
+    let h = s.tree_view()
+    let y = s.height - sp.sidebar_pad - s.foot_height() - h
+    let side = if s.drawer { std.num.min(sp.sidebar + sp.grip, s.width - sp.slim_rest) } else { s.side_width() - sp.grip }
+    let from = if s.look.layout.sidebar_right && !s.drawer { s.width - side } else { 0.0 }
+    ui.Rect { x: from + side - RAIL_STRIP, y, w: RAIL_STRIP, h }
+}
+
+priv fn draw_rail(key: str, l: Long, at: ui.Rect, rail: Rail, look: theme.Theme, mut v: ui.View<Msg>) {
+    let .Some((from, long)) = l.bar(at.h) else { return }
+    v.stack(key, around(at)) { mut v =>
+        let over = v.hover_within(v.scope_id().child("strip"))
+        v.stack("strip", within(at, ui.StyleId.none())) { mut v =>
+            let wide = if over { RAIL * 2.0 } else { RAIL }
+            let ink = if over { look.color.muted } else { look.color.strong_rule }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: RAIL_STRIP - wide - 2.0, y: from, w: wide, h: long }, fill: rgb(ink), radius: wide / 2.0 })
+        }
+        v.on_drag() { e => match e.kind { .Start => .Some(.Rail { rail, y: e.y, start: true }), .Move => .Some(.Rail { rail, y: e.y, start: false }), _ => .None } }
+        v.cursor(.Default)
+    }
+}
+
+/// The bar of the note on each side.
+fn draw_note_rails(s: State, mut v: ui.View<Msg>) {
+    for right in [false, true] {
+        if right && s.other is .None { break }
+        let here = s.other is .None || s.right == right
+        v.scope(if right { "rail2" } else { "rail1" }, { move msg => Msg.At { right, msg: std.Box.new(move msg) } }) { mut v =>
+            if here {
+                if s.pane.reader.message.is_empty() && s.clash_in(s.pane) is .None { draw_rail("bar", long_of(s.pane.reader.list), s.note_track(right), .Note, s.look, mut v) }
+            } else if s.other is .Some(o) {
+                if o.reader.message.is_empty() && s.clash_in(o) is .None { draw_rail("bar", long_of(o.reader.list), s.note_track(right), .Note, s.look, mut v) }
+            }
+        }
+    }
+}
+
+fn draw_tree_rail(s: State, mut v: ui.View<Msg>) { draw_rail("treebar", long_of(s.tree.list), s.tree_track(), .Tree, s.look, mut v) }
+
+/// The bar was taken, or pulled to `y`. Beside the bar, it jumps there.
+fn State.pull_rail(mut s: State, rail: Rail, y: f32, start: bool) {
+    let (l, at) = match rail { .Note => (long_of(s.pane.reader.list), s.note_track(s.right)), .Tree => (long_of(s.tree.list), s.tree_track()) }
+    let .Some((from, long)) = l.bar(at.h) else { return }
+    if start { s.grip = if y >= at.y + from && y <= at.y + from + long { y - at.y - from } else { long / 2.0 } }
+    let share = std.num.clamp((y - at.y - s.grip) / std.num.max(at.h - long, 1.0), 0.0, 1.0)
+    let to = ui.engine.units(share * (l.all - l.view))
+    match rail {
+        .Note => {
+            s.touched = true
+            s.pane.pointed = .None
+            let _ = s.pane.reader.list.scroll_to(to)
+        }
+        .Tree => {
+            s.tree.opened = .None
+            let _ = s.tree.list.scroll_to(to)
+        }
+    }
+}

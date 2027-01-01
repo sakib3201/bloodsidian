@@ -304,6 +304,7 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            paint_bar(rows_long(f.top, s.find_rows(), f.rows.len()), ui.Rect { x: 0.0, y: sp.quick_pad + look.text.field.line, w: w - 2.0, h: s.find_rows().to_f32() * look.text.found.line }, rgb(c.strong_rule), mut v)
             let ink = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
             let size = look.text.field
             let h = size.size * 1.5
@@ -325,6 +326,8 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
                 }
             }
             for i in f.top..std.num.min(f.top + s.find_rows(), f.rows.len()) { draw_found(s, f, i, inner, mut v) }
+            let name = s.new_name()
+            if !name.is_empty() { draw_make(s, name, inner, look.text.hit.line, mut v) }
             draw_lines("say", s.kind.kit.lines(s.say_found(f), look.text.small.size, .Body, inner - 28.0), 12.0, inner - 24.0, look.text.small, c.muted, .Body, mut v)
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.FindScroll { dy }), _ => .Pass } }
@@ -336,7 +339,8 @@ priv fn State.say_found(s: State, f: Find) -> str {
     let said = f.summary(s.look)
     if !f.for_words() { return said }
     if index.read_query(f.text).is_empty() { return if s.searches.is_empty() { said } else { "$said ${tr(s.look, "Tab shows the searches you kept.")}" } }
-    if f.hits.is_empty() && !f.unread.is_empty() { return said }
+    // A search that finds nothing is not worth keeping.
+    if f.hits.is_empty() && (!f.unread.is_empty() || !s.searches.contains(f.text.trim())) { return said }
     "$said ${if s.searches.contains(f.text.trim()) { tr(s.look, "You kept this search. Ctrl+Enter drops it.") } else { tr(s.look, "Ctrl+Enter keeps this search.") }}"
 }
 
@@ -390,7 +394,7 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
             if f.tasks.on && line.day is .Some(d) {
                 let ink = if !f.tasks.done && d < s.today { c.removed } else { c.muted }
                 let room = day_room(s.find_width())
-                write_line(mut v, if room < 150.0 { note.day_text(d) } else { day_label(look, d) }, mark_to(w - room, room - 12.0, small, rgb(ink), .Body, .Right))
+                write_line(mut v, if near_day(look, d, s.today) is .Some(word) { word } else if room < 150.0 { note.day_text(d) } else { day_label(look, d, s.today) }, mark_to(w - room, room - 12.0, small, rgb(ink), .Body, .Right))
             }
             if f.placed[i] is .Some(p) {
                 let x: f32 = 66.0

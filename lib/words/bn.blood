@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 681] = [
+const BN: [(str, str); 691] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -108,7 +108,7 @@ const BN: [(str, str); 681] = [
     ("This note has changes that are not saved yet, so it was not deleted.", "এই নোটের কিছু পরিবর্তন এখনও সংরক্ষণ হয়নি, তাই এটি মোছা হয়নি।"),
     ("{} was deleted.", "{} মোছা হয়েছে।"),
     ("The folder {} was deleted.", "{} ফোল্ডারটি মোছা হয়েছে।"),
-    ("{} was deleted. Ctrl+Shift+Y and then Deleted notes brings it back.", "{} মোছা হয়েছে। ফেরত আনতে Ctrl+Shift+Y, তারপর মোছা নোট।"),
+    ("{} was deleted. Ctrl+Z brings it back.", "{} মোছা হয়েছে। Ctrl+Z ফেরত আনে।"),
     ("Cannot delete this note", "নোটটি মোছা যাচ্ছে না"),
     ("Cannot write this note", "নোটটি লেখা যাচ্ছে না"),
     ("Your version is now the note {}.", "আপনার সংস্করণ এখন {} নামের নোট।"),
@@ -683,4 +683,14 @@ const BN: [(str, str); 681] = [
     ("Larger text", "লেখা বড় করুন"),
     ("Smaller text", "লেখা ছোট করুন"),
     ("Text as large as usual", "লেখা স্বাভাবিক মাপে"),
+    ("This note is not in the trash any more.", "এই নোটটি আর ট্র্যাশে নেই।"),
+    ("A link to {} was copied.", "{}-এর লিংক কপি হয়েছে।"),
+    ("Cannot read this note", "এই নোট পড়া যাচ্ছে না"),
+    ("This is a copy of {}.", "এটি {}-এর কপি।"),
+    ("Make the note “{}”", "“{}” নোট তৈরি করুন"),
+    ("Make a copy of this note", "এই নোটের কপি তৈরি করুন"),
+    ("Copy a link to this note", "এই নোটের লিংক কপি করুন"),
+    ("Show in the file manager", "ফাইল ম্যানেজারে দেখান"),
+    ("Yesterday", "গতকাল"),
+    ("Tomorrow", "আগামীকাল"),
 ]

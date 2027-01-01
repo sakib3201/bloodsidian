@@ -209,8 +209,11 @@ pub fn draw_notice(s: State, text: str, mut v: ui.View<Msg>) {
     v.stack("notice", around(at)) { mut v =>
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
         v.stack("box", within(at, style)) { mut v =>
-            write_line(mut v, text, mark_at(12.0, w - 24.0, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
+            let undo = if s.may_revive() { s.kind.kit.width(tr(look, "Undo"), look.text.small.size, .Body) + 24.0 } else { 0.0 }
+            let room = w - 24.0 - undo
+            write_line(mut v, if undo > 0.0 { s.kind.kit.cut(text, look.text.section.size, .Body, room - 4.0) } else { text }, mark_at(12.0, room, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
             v.on_click(.Noted)
+            if undo > 0.0 { draw_quiet_on("undo", tr(look, "Undo"), ui.Rect { x: w - undo - 6.0, y: 4.0, w: undo, h: size.line - 8.0 }, true, look, mut v, .Revive) }
         }
     }
 }
