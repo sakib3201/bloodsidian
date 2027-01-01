@@ -43,6 +43,7 @@ pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
                 v.stack("on", within(row, style)) { mut v =>
                     write_line(mut v, "+  ${tr(look, "Add a property")}", mark_at(0.0, row.w, look.text.found, rgb(c.muted), .Body))
                     v.on_click(.Ask { question: .NewProperty })
+                    v.cursor(.Default)
                 }
             }
         }
@@ -52,6 +53,7 @@ pub fn draw_props(s: State, r: Reader, y: f32, mut v: ui.View<Msg>) {
         v.stack("on", within(at, style)) { mut v =>
             write_line(mut v, label, mark_at(0.0, w, theme.TextSize { size: look.text.small.size, line: BUTTON }, rgb(c.muted), .Body))
             if n == 0 { v.on_click(.Ask { question: .NewProperty }) } else { v.on_click(.Props) }
+            v.cursor(.Default)
         }
     }
 }
@@ -103,6 +105,7 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
             if may {
                 if p.value is .YesNo { on } { v.on_click(.Edit { op: .SetProp { at: i, name: p.name.clone(), text: if on { "false" } else { "true" } } }) }
                 else { v.on_click(.Ask { question: .Property { at: i, name: p.name.clone() } }) }
+                v.cursor(.Default)
             }
         }
     }
@@ -113,6 +116,7 @@ priv fn draw_prop(s: State, p: note.Prop, i: u64, at: ui.Rect, mut v: ui.View<Ms
             v.stack("on", within(place, quiet)) { mut v =>
                 write_line(mut v, "×", mark_at(9.0, DROP, size, rgb(c.muted), .Body))
                 v.on_click(.Edit { op: .DropProp { at: i, name: p.name.clone() } })
+                v.cursor(.Default)
             }
         }
     }

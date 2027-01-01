@@ -16,6 +16,8 @@ pub enum Msg {
     Edge { x: f32 }
     /// A link was clicked. `cell` is 0 for a block's own text, or one more than the table cell.
     Follow { row: u64, cell: u64, mark: u64, tab: bool }
+    /// The pointer is over an arrow that folds a part, or left it.
+    OverArrow { on: bool }
     /// The pointer is over a link, or left it.
     Over { at: Option<LinkSpot> }
     /// The small view of the note behind a link.
@@ -195,6 +197,8 @@ pub struct State {
     /// The sidebar's width once it was dragged; until then the look decides.
     side: Option<f32> = .None
     over: bool = false
+    /// Whether it is over an arrow that folds a part.
+    over_arrow: bool = false
     /// Something worth saving has changed.
     touched: bool = false
     /// Whether notes may be changed at all.
@@ -885,6 +889,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Over { at } => s.rest_on(at)
         .Peek { act } => s.act_on_peek(act)
         .FoldPart { act } => s.fold(act)
+        .OverArrow { on } => { s.over_arrow = on }
         .Focus => {
             s.focus = !s.focus
             s.drawer = false
@@ -1392,6 +1397,7 @@ priv fn draw_edge(s: State, mut v: ui.View<Msg>) {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: if s.look.layout.sidebar_right { 0.0 } else { sp.grip - sp.rule }, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
     }
     v.on_drag() { e => .Some(.Edge { x: e.x }) }
+    v.cursor(.ResizeEW)
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {

@@ -435,6 +435,7 @@ priv fn draw_push(key: str, label: str, at: ui.Rect, chosen: bool, look: theme.T
         v.stack("on", within(at, style)) { mut v =>
             write_line(mut v, label, mark_to(4.0, at.w - 8.0, size, rgb(if chosen { c.on_blue } else { c.text }), .Body, .Center))
             v.on_click(move msg)
+            v.cursor(.Default)
         }
     }
 }
@@ -461,6 +462,7 @@ priv fn draw_slider(row: u64, item: u64, at: ui.Rect, share: f32, held: bool, lo
                 _ => .Pass
             }
         }
+        v.cursor(.Default)
     }
 }
 
@@ -559,6 +561,7 @@ fn draw_panel(p: Panel, row: u64, at: ui.Rect, b: note.Block, s: State, pane: Pa
             v.stack("on", within(spot, style)) { mut v =>
                 write_line(mut v, tr(look, "Save as default"), mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: spot.h }, rgb(c.muted), .Body, .Center))
                 v.on_click(.KeepValues { row })
+                v.cursor(.Default)
             }
         }
     }

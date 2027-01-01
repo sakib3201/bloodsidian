@@ -228,6 +228,7 @@ fn draw_player(key: PlayKey, count: u64, title: str, closes: bool, at: ui.Rect, 
                 _ => .Pass
             }
         }
+        v.cursor(.Default)
     }
     if closes { draw_quiet("$name-close", "Close", ui.Rect { x: at.x + at.w - 60.0, y: at.y + 4.0, w: 54.0, h }, false, look, mut v, .Play { key: key.clone(), count, act: .Close }) }
 }

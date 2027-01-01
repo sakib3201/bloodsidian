@@ -230,6 +230,7 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
                     _ => .Pass
                 }
             }
+            v.cursor(.Pointer)
         }
     }
 }
@@ -350,7 +351,7 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         let start = b.start
         let spot = ui.Rect { x: if starts_right(b) { x + w } else { (if b.kind is .Title && b.group is .Some(own) { r.spans[own].left } else { x }) - sp.list_indent }, y, w: sp.list_indent, h: look.text.body.line }
         v.stack("task", around(spot)) { mut v =>
-            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }) }
+            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }); v.cursor(.Pointer) }
         }
     }
 }
@@ -366,6 +367,7 @@ priv fn draw_copy(at: ui.Rect, block: u64, copied: Option<u64>, look: theme.Them
         v.stack("on", within(at, style)) { mut v =>
             write_line(mut v, if done { tr(look, "Copied") } else { tr(look, "Copy") }, mark_to(0.0, at.w, size, rgb(if done { c.text } else { c.muted }), .Body, .Center))
             v.on_click(.Copy { block })
+            v.cursor(.Default)
         }
     }
 }
@@ -395,6 +397,7 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
         v.stack("fold", around(spot)) { mut v =>
             v.stack("on", within(spot, ui.StyleId.none())) { mut v =>
                 v.on_click(.Fold { group: g })
+                v.cursor(.Pointer)
             }
         }
     }
