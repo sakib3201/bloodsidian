@@ -10,7 +10,7 @@ namespace bloodsidian
 pub struct HeldNote { path: str, text: str }
 
 @derive(Eq, Show, std.Json)
-pub struct HeldVault { notes: Vec<HeldNote> = [], folders: Vec<str> = [], open: str = "", saved: Option<state.Saved> = .None, reads: bool = false }
+pub struct HeldVault { notes: Vec<HeldNote> = [], folders: Vec<str> = [], open: str = "", saved: Option<state.Saved> = .None, reads: bool = false, look: str = "" }
 
 /// The vault in memory, and what waits for the page.
 struct Store {
@@ -307,6 +307,15 @@ fn web_ready(mut s: State, store: u64, now: u64) -> bool {
         if s.run_kanban() { news = true }
         if s.run_sheet() { news = true }
         if s.run_queries() { news = true }
+        // There is no folder of themes here, only the ones the app brings along. The page keeps the look with the notes.
+        if s.row_to_try() != s.looks.trying {
+            s.try_theme()
+            news = true
+        }
+        if s.looks.unsaved {
+            s.looks.unsaved = false
+            s.touched = true
+        }
         for job in s.pics.script_jobs() {
             s.script_done(run_script(ScriptJob { path: job.path.clone(), nth: job.nth, src: job.src.clone(), values: job.values.clone(), steps: .Some(SCRIPT_STEPS) }))
             news = true
@@ -388,6 +397,7 @@ pub fn open_vault(handle: u64, wall_ns: i64, zone: i64, data: [u8]) -> bool {
     w.store = std.hot.box_new<Store>(move st)
     provide { HeldNotes(w.store) } { w.app.refresh(vault.list_all(ROOT)) }
     if held.saved is .Some(saved) { w.app.restore(saved) }
+    if theme.read_changes(held.look) is .Ok(changes) { let _ = w.app.wear(changes, held.look) }
     // On a phone the notes are only read: writing there needs more than this app has.
     w.app.may_edit = !held.reads
     if w.app.pane.tabs.is_empty() && w.app.tree.find(held.open) is .Some(_) { w.app.open(held.open, "", false) }
@@ -437,6 +447,7 @@ pub fn tell(handle: u64, what: u32) -> u32 {
     defer { std.hot.box_put<Web>(handle, move w) }
     let saved = w.app.to_save()
     let title = file_title(w.app.path())
+    let look = w.app.looks.text.clone()
     let blocks = if what == 4 { told_note(w.app) } else { [] }
     let .Some(st) = std.hot.try_box_take<Store>(w.store) else { return 0u32 }
     defer { std.hot.box_put<Store>(w.store, move st) }
@@ -446,7 +457,7 @@ pub fn tell(handle: u64, what: u32) -> u32 {
             w.app.touched = false
             let paths = [p.clone() for p in st.notes.keys()]
             paths.sort()
-            std.json.encode(HeldVault { notes: [HeldNote { path: p.clone(), text: st.notes.get_cloned(p) ?? "" } for p in paths], folders: st.folders.clone(), saved: .Some(saved) })
+            std.json.encode(HeldVault { notes: [HeldNote { path: p.clone(), text: st.notes.get_cloned(p) ?? "" } for p in paths], folders: st.folders.clone(), saved: .Some(saved), look })
         }
         1 => std.mem.replace(mut st.url, "")
         2 => {
