@@ -1,0 +1,45 @@
+namespace note
+
+/// The line as it is drawn with the cursor at the sign `|` in it, or without one.
+priv fn calm(line: str) -> str {
+    let at: Option<u64> = .None
+    for i in 0..line.len() { if line.byte(i) == '|' && !line.contains("||") { at = .Some(i) } }
+    let src = line.replace("|", "")
+    calm_line(src, 0, false, true, at).0.plain
+}
+
+test "only the signs that the cursor touches are seen" {
+    assert calm("a **b** and *c* `d`") == "a b and c d"
+    assert calm("a |**b** and *c*") == "a **b** and c"
+    assert calm("a **b**| and *c*") == "a **b** and c"
+    assert calm("a **b** |and *c*") == "a b and c"
+    assert calm("## Title") == "Title" && calm("## Ti|tle") == "Title" && calm("## |Title") == "## Title" && calm("|## Title") == "## Title"
+    assert calm("- [ ] do [[Note]] and [web](https://x.org)") == "- [ ] do Note and web"
+    assert calm("![[pic.png]] ![a](b.png) 2 * 3 * 4") == "![[pic.png]] ![a](b.png) 2 * 3 * 4"
+    assert calm("**a *b|* c** ~~x~~ ==y==") == "**a *b* c** x y"
+    assert calm("\t**ক** ü") == "    ক ü"
+    assert calm_line("[[a|b]] x", 0, false, true, .None).0.plain == "b x" && calm_line("**a**", 0, true, true, .None).0.plain == "**a**"
+    assert calm_line("**a** b", 0, false, false, .None).0.plain == "**a** b"
+    let (t, places) = calm_line("a **ü** b", 10, false, true, .None)
+    assert t.plain == "a ü b" && places == [10, 11, 14, 15, 18, 19, 20] && t.marks.len() == 1 && t.marks[0].style.bold && t.marks[0].start == 2 && t.marks[0].end == 4
+}
+
+test "a hidden sign never hides a place of the cursor, whatever the line says" (seed: u64) {
+    let d = std.rand.seeded(seed)
+    let parts: [str; 20] = ["**", "*", "_", "`", "[[", "]]", "[", "](", ")", "~~", "==", "|", "ü", "ক", "a", " ", "\t", "# ", "\\", "%%"]
+    for _ in 0..300 {
+        let line: str = ""
+        for _ in 0..d.below(14) { line.push(parts[d.below(20)]) }
+        let spot = d.below(line.len() + 1)
+        while !line.is_char_boundary(spot) { spot -= 1 }
+        let (t, places) = calm_line(line, 0, false, true, .Some(spot))
+        assert places.len() == t.plain.len() + 1 && places[places.len() - 1] == line.len()
+        // The places rise, each letter is that of the file, and the cursor has one.
+        for i in 0..t.plain.len() {
+            assert places[i] <= places[i + 1]
+            assert line.byte(places[i]) == t.plain.byte(i) || line.byte(places[i]) == '\t'
+        }
+        assert places.contains(spot)
+        for m in t.marks { assert m.start < m.end && m.end <= t.plain.len() && t.plain.is_char_boundary(m.start) && t.plain.is_char_boundary(m.end) }
+    }
+}

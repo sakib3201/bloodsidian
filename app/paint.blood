@@ -276,16 +276,16 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         if code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: height - y - row.pad_bottom }, fill: rgb(c.code_ground), radius: sp.corner }) }
         draw_glow(r, at, look, mut v)
         let line_y = y + pad
-        let lines = b.text.plain.split("\n")
+        let from: u64 = 0
         for i in 0..row.placed.len() {
             let q = row.placed.get_view(i) ?? break
             if line_y > bottom { break }
             if line_y + q.height() >= top {
-                let part = lines.get_view(i) ?? break
-                let (words, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
-                paint_runs(q, note.Text { plain: words, marks: note.mark_raw(words, code) }, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
+                let (words, _) = b.raw_at(from)
+                paint_runs(q, words, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
             }
             line_y += q.height()
+            from = note.next_line(b.text.plain, from)
         }
     } else if row.extra.diff is .Some(q) {
         draw_diff(q, at, ui.Rect { x, y, w, h: q.h }, s, (top, bottom), mut v)

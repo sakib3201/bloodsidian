@@ -91,6 +91,7 @@ pub fn settings() -> Vec<Setting> {
         Setting { name: "layout.sidebar_side", kind: .Words { all: ["left", "right"], many: false }, about: "on which side the sidebar is" }
         Setting { name: "layout.language", kind: .Words { all: ["english", "bengali"], many: false }, about: "the language of the app itself" }
         Setting { name: "layout.spelling", kind: .Words { all: ["off", "on"], many: false }, about: "whether wrong words in notes are marked; needs hunspell" }
+        Setting { name: "layout.signs", kind: .Words { all: ["touched", "all"], many: false }, about: "which Markdown signs of the paragraph with the cursor are seen: only those it touches, or all" }
         Setting { name: "layout.reminders", kind: .Words { all: ["off", "on"], many: false }, about: "whether the desktop tells when a task is due, while the app runs" }
         Setting { name: "layout.hide", kind: .Words { all: [h.clone() for h in HIDEABLE], many: true }, about: "buttons that are not shown; their keys still work" }
     ]
@@ -189,6 +190,7 @@ pub fn Theme.value(t: Theme, name: str) -> str {
         "motion.time" => plain(t.motion.gentle)
         "layout.sidebar_side" => if t.layout.sidebar_right { "right" } else { "left" }
         "layout.language" => t.layout.language.clone()
+        "layout.signs" => if t.layout.all_signs { "all" } else { "touched" }
         "layout.reminders" => if t.layout.reminders { "on" } else { "off" }
         "layout.spelling" => if t.layout.spelling { "on" } else { "off" }
         "layout.hide" => std.text.join(t.layout.hidden, ", ")
@@ -297,7 +299,7 @@ priv fn Theme.put(mut t: Theme, c: Change) -> Option<str> {
                 if !words.contains(w) { return .Some("${c.name} knows these words: ${std.text.join(words, ", ")}. It does not know $w.") }
                 if !picked.contains(w) { picked.push(w) }
             }
-            if many { t.layout.hidden = move picked } else if picked.len() == 1 { if c.name == "layout.language" { t.layout.language = picked[0].clone() } else if c.name == "layout.spelling" { t.layout.spelling = picked[0] == "on" } else if c.name == "layout.reminders" { t.layout.reminders = picked[0] == "on" } else { t.layout.sidebar_right = picked[0] == "right" } } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
+            if many { t.layout.hidden = move picked } else if picked.len() == 1 { if c.name == "layout.language" { t.layout.language = picked[0].clone() } else if c.name == "layout.spelling" { t.layout.spelling = picked[0] == "on" } else if c.name == "layout.signs" { t.layout.all_signs = picked[0] == "all" } else if c.name == "layout.reminders" { t.layout.reminders = picked[0] == "on" } else { t.layout.sidebar_right = picked[0] == "right" } } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
         }
     }
     .None

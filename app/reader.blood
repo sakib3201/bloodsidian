@@ -255,6 +255,13 @@ fn Reader.retype(mut r: Reader, n: note.Note, raw: RawPart, was: (u64, u64), sin
     true
 }
 
+/// The cursor moved within the raw part, and other signs are open now: only that row is laid out again.
+fn Reader.respot(mut r: Reader, spot: Option<u64>) {
+    let block = r.page.note.blocks.find_index({ b => b.kind is .Raw { .. } }) ?? return
+    r.page.note.blocks[block].spot = spot
+    for i in 0..r.rows.len() { if r.rows[i].block == block { r.rows[i].laid = false } }
+}
+
 /// Whether a folded callout hides this block. Its own title stays on show.
 priv fn Reader.hidden(r: Reader, b: note.Block) -> bool {
     let at = b.group
@@ -598,13 +605,14 @@ priv fn lay_raw(b: note.Block, room: f32, mut known: std.Map<str, rich.Placed>, 
     let width = std.num.max(room, 80.0) - 2.0 * pad
     let out = Laid { height: 2.0 * pad }
     if known.len() > 20000 { known = std.Map.new() }
+    let from: u64 = 0
     for part in b.text.plain.split("\n") {
-        let (line, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
-        let key = "${set.size.size} $width $line"
-        if !known.contains(key) {
-            let text = note.Text { plain: line, marks: note.mark_raw(line, set.code) }
-            known.insert(key.clone(), place(text, set, width, kind))
-        }
+        let line = part.strip_suffix("\r") ?? part
+        // The line with the cursor also depends on the signs that are open.
+        let open = match b.spot { .Some(at) => if at >= from && at <= from + line.len() { "+${note.opened_at(line, at - from)}" } else { "+0" }, .None => "" }
+        let key = "${set.size.size} $width$open $line"
+        if !known.contains(key) { known.insert(key.clone(), place(b.raw_at(from).0, set, width, kind)) }
+        from += part.len() + 1
         let p = known.get_cloned(key) ?? continue
         out.height += p.height()
         out.placed.push(move p)

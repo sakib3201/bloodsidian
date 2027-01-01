@@ -84,9 +84,9 @@ pub layer Board.Window(host: u64): Board needs { ui.WindowHost } {
     fn write(text: str) { let _ = ui.engine.host_clipboard_write(host, text) }
 }
 
-/// Which text and which raw part the reader shows.
+/// Which text and which raw part the reader shows, and which signs are open in it.
 @derive(Copy, Eq)
-pub struct Shown { rev: Option<u64> = .None, raw: Option<(u64, u64)> = .None }
+pub struct Shown { rev: Option<u64> = .None, raw: Option<(u64, u64)> = .None, open: u64 = 0 }
 
 @derive(Copy)
 pub struct Press { held: bool = false, x: f32 = 0.0, y: f32 = 0.0, moved: bool = false }
@@ -253,15 +253,33 @@ fn State.hear_disk(mut s: State, calm: bool) -> bool needs { vault.Files } {
     true
 }
 
+/// Where signs are open, counted from the start of the raw part, and which ones they are. While text is chosen, that is where the choice began, so
+/// that nothing moves under the mouse.
+priv fn State.calm_spot(s: State, i: u64, raw: Option<(u64, u64)>) -> (Option<u64>, u64) {
+    let .Some((from, to)) = raw else { return (.None, 0) }
+    if s.look.layout.all_signs { return (.None, 0) }
+    let at = std.num.clamp(if s.drafts[i].has_selection() { s.drafts[i].sel.anchor } else { s.drafts[i].sel.caret }, from, to)
+    let src = s.drafts[i].text()
+    let (a, b) = note.line_around(src, at)
+    let n = note.opened_at(src[a..b], at - a)
+    (.Some(at - from), if n == 0 { 0 } else { n * 1000003 + a + 1 })
+}
+
 /// Brings the reader up to date with the draft. `always` also when the text is the same.
 fn State.show_draft(mut s: State, i: u64, always: bool) needs { vault.Files } {
     let raw: Option<(u64, u64)> = if s.pane.editing { .Some(s.drafts[i].raw_range()) } else { .None }
-    let want = Shown { rev: .Some(s.drafts[i].doc.rev()), raw }
+    let (spot, open) = s.calm_spot(i, raw)
+    let want = Shown { rev: .Some(s.drafts[i].doc.rev()), raw, open }
     if want == s.pane.shown && !always { return }
+    if !always && want.rev == s.pane.shown.rev && want.raw == s.pane.shown.raw {
+        s.pane.shown = want
+        s.pane.reader.respot(spot)
+        return
+    }
     // A place that was searched for is only known in the text it was found in.
     if want.rev != s.pane.shown.rev { s.pane.found = .None }
     if !always && raw is .Some((from, to)) && s.pane.shown.raw is .Some(was) && s.drafts[i].since is .Some(since) && s.pane.shown.rev == .Some(since.rev) && s.pane.reader.page.path == s.drafts[i].path {
-        let part = RawPart { from, to, text: s.drafts[i].text()[from..to].clone() }
+        let part = RawPart { from, to, text: s.drafts[i].text()[from..to].clone(), spot }
         if s.pane.reader.retype(s.drafts[i].note, part, was, since, s.look) {
             s.pane.shown = want
             s.drafts[i].since = .Some(Since { rev: s.drafts[i].doc.rev() })
@@ -271,7 +289,7 @@ fn State.show_draft(mut s: State, i: u64, always: bool) needs { vault.Files } {
     s.drafts[i].since = .Some(Since { rev: s.drafts[i].doc.rev() })
     let props: Vec<note.Prop> = if s.drafts[i].note.front == 0 { [] } else { note.read_props(s.drafts[i].doc.to_str(), s.drafts[i].note.front) }
     s.pane.shown = want
-    let part: Option<RawPart> = match raw { .Some((from, to)) => .Some(RawPart { from, to, text: s.drafts[i].text()[from..to].clone() }), .None => .None }
+    let part: Option<RawPart> = match raw { .Some((from, to)) => .Some(RawPart { from, to, text: s.drafts[i].text()[from..to].clone(), spot }), .None => .None }
     let page = make_page(s.drafts[i].note, s.drafts[i].path, s.lib, part, mut s.inside)
     let view = s.note_view()
     if page.note.blocks.is_empty() {
@@ -400,7 +418,9 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         .NoNames => ()
         .Press { x, y, clicks, extend } => {
             s.lay_draft(i)
-            let at = s.byte_under(i, x, y)
+            // The first click may have opened signs, which moves the words. The next ones mean the same word.
+            let still = clicks > 1 && s.pane.editing && std.f32.abs(x - s.pane.press.x) < STILL && std.f32.abs(y - s.pane.press.y) < STILL
+            let at = if still { std.num.min(s.drafts[i].sel.anchor, s.drafts[i].sel.caret) } else { s.byte_under(i, x, y) }
             s.pane.press = Press { held: s.pane.press.held, x, y }
             let more = extend && s.pane.editing
             s.pane.editing = true

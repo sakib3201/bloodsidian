@@ -5,7 +5,7 @@ namespace bloodsidian
 pub enum PrefPart { Look, Keys }
 
 @derive(Copy, Eq, Show)
-pub enum Pref { Theme, Follow, Language, Size, Line, Width, Tree, Side, Spelling, Reminders, Movement, AgentsRead, AgentsSearch, AgentsMake }
+pub enum Pref { Theme, Follow, Language, Size, Line, Width, Tree, Side, Signs, Spelling, Reminders, Movement, AgentsRead, AgentsSearch, AgentsMake }
 
 pub struct Prefs {
     on: bool = false
@@ -107,7 +107,7 @@ fn State.draw_own_keys(s: State, mut v: ui.View<Msg>) {
 // The rows.
 
 fn State.prefs_shown(s: State) -> Vec<Pref> {
-    let all: Vec<Pref> = [.Theme, .Follow, .Language, .Size, .Line, .Width, .Tree, .Side, .Spelling, .Reminders, .Movement, .AgentsRead, .AgentsSearch, .AgentsMake]
+    let all: Vec<Pref> = [.Theme, .Follow, .Language, .Size, .Line, .Width, .Tree, .Side, .Signs, .Spelling, .Reminders, .Movement, .AgentsRead, .AgentsSearch, .AgentsMake]
     // A web page has no desktop around it.
     if s.in_page { all.retain() { p => !(p is .Follow | .Spelling | .Reminders | .AgentsRead | .AgentsSearch | .AgentsMake) } }
     all
@@ -184,6 +184,7 @@ fn State.pref_row(s: State, p: Pref) -> (str, str, bool) {
         .Width => (tr(look, "Longest lines"), if look.layout.line_width == 0.0 { tr(look, "no limit") } else { whole(look.layout.line_width) }, true)
         .Tree => (tr(look, "Size of the file list"), whole(look.text.sidebar.size), true)
         .Side => (tr(look, "Side of the file list"), if look.layout.sidebar_right { tr(look, "right") } else { tr(look, "left") }, false)
+        .Signs => (tr(look, "Markdown signs where you write"), if look.layout.all_signs { tr(look, "all of the paragraph") } else { tr(look, "only those you touch") }, false)
         .Spelling => (tr(look, "Check the spelling"), on_off(look.layout.spelling, look), false)
         .Reminders => (tr(look, "Tell on the desktop when a task is due"), on_off(look.layout.reminders, look), false)
         .Movement => (tr(look, "Movement"), on_off(!s.pics.still, look), false)
@@ -242,6 +243,7 @@ fn State.act_on_prefs(mut s: State, act: PrefAct) {
                 .Line => s.step_number("line.body", s.look.text.body.line, if up { 1.0 } else { -1.0 }, 16.0, 60.0)
                 .Width => s.step_width(up)
                 .Tree => s.step_number("size.sidebar", s.look.text.sidebar.size, if up { 1.0 } else { -1.0 }, 11.0, 18.0)
+                .Signs => s.change_one([("layout.signs", if s.look.layout.all_signs { "" } else { "all" })])
                 .Side => s.change_one([("layout.sidebar_side", if s.look.layout.sidebar_right { "" } else { "right" })])
                 _ => ()
             }
@@ -255,7 +257,7 @@ fn State.act_on_prefs(mut s: State, act: PrefAct) {
                 return
             }
             match s.prefs_shown()[row] {
-                .Side => s.act_on_prefs(.Turn { row, up: true })
+                .Side | .Signs => s.act_on_prefs(.Turn { row, up: true })
                 .AgentsRead => { s.prefs.agents.read = !s.prefs.agents.read; s.prefs.agents_unsaved = true }
                 .AgentsSearch => { s.prefs.agents.search = !s.prefs.agents.search; s.prefs.agents_unsaved = true }
                 .AgentsMake => { s.prefs.agents.make = !s.prefs.agents.make; s.prefs.agents_unsaved = true }

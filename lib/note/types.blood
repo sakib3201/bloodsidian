@@ -74,6 +74,9 @@ pub struct Block {
     id: str = ""
     /// The innermost quote, callout or embedded note the block is in.
     group: Option<u64> = .None
+    /// For a block of the kind `Raw` in calm editing: where the cursor is, counted from the start of the block. Signs that it does not touch are
+    /// hidden. Without it, all signs are there.
+    spot: Option<u64> = .None
     /// The piece of the note the block belongs to.
     piece: u64 = 0
 }
