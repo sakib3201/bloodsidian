@@ -16,9 +16,11 @@ version)
     new=${2:-}
     [[ $new =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "a version looks like 0.2.0"
     [ "$new" != "$version" ] && [ "$(printf '%s\n%s\n' "$version" "$new" | sort -V | tail -n 1)" = "$new" ] || stop "$new is not newer than $version"
-    sed -i "0,/version: \"$version\"/s//version: \"$new\"/" app/package.blood
-    sed -i "s/VERSION: str = \"$version\"/VERSION: str = \"$new\"/" app/args.blood
-    grep -q "VERSION: str = \"$new\"" app/args.blood || stop "app/args.blood did not have $version in it"
+    for f in app/package.blood mcp/package.blood app/args.blood mcp/main.blood; do
+        grep -qF "\"$version\"" "$f" || stop "$f does not have $version in it, so nothing was changed"
+    done
+    sed -i "0,/version: \"$version\"/s//version: \"$new\"/" app/package.blood mcp/package.blood
+    sed -i "s/VERSION: str = \"$version\"/VERSION: str = \"$new\"/" app/args.blood mcp/main.blood
     echo "The app is now $new. Write what is new into docs/releases/$new.md, and commit both." ;;
 prepare)
     [ -z "$(git status --porcelain)" ] || stop "there are changes that are not committed"
