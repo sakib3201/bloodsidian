@@ -71,7 +71,8 @@ build (needs Rust and takes a few minutes).
 
 ## Build and run
 
-Always use the `just` recipes: they set `BLOOD_CC` to the `.toolchain/bin/clang` wrapper. A plain
+Always use the `just` recipes: they set `BLOOD_CC` to `tools/cc.sh`, which calls the `.toolchain/bin/clang` wrapper and adds the
+Wayland protocol for input methods from `tools/wayland/`, which Blood leaves out. A plain
 `blood build` fails without that variable.
 
 ```sh
@@ -139,6 +140,7 @@ Other tools that run without a window:
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
 | `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
 | `just try-systems [IMAGE...]` | Runs `dist/get.sh` on other Linux systems in containers: installs, draws a note and removes it. |
+| `just try-typing` | Types Japanese and Korean with a pretended input method, in a KWin without a screen. Needs `kwin_wayland`; opens no window. |
 | `just try-desktop` | Lets a pretended desktop turn light and dark on a D-Bus of its own, and sees whether the look follows. Opens no window. |
 | `just try-search` | Asks `bloodsidian --answer-search` what KDE's search would ask, on a D-Bus of its own. Opens no window. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
@@ -221,7 +223,7 @@ For the full repository rules (agent workflow, the write boundary, vendoring and
 
 - **`run 'just setup' first` / `.toolchain` missing:** run `just setup`. Run it again after moving the repo.
 - **`could not start clang`:** make sure Clang 19+ is installed and found, or set `BLOODSIDIAN_CLANG`.
-- **A plain `blood build` fails:** use `just build`; it sets `BLOOD_CC` to the `.toolchain` wrapper.
+- **A plain `blood build` fails:** use `just build`; it sets `BLOOD_CC` to `tools/cc.sh`.
 - **`libwayland-client.so` or other library not found:** install the runtime packages (for example
   `sudo dnf install libwayland-client libxcb libxkbcommon freetype harfbuzz fontconfig dbus-libs`), then run
   `just setup` again.

@@ -4,7 +4,7 @@
 # Nothing is sent anywhere.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$root"
-export BLOOD_CC="$root/.toolchain/bin/clang"
+export BLOOD_CC="$root/tools/cc.sh"
 # For every x86-64 computer, not only for one like this.
 export BLOOD_CPU=generic
 if [ -n "${SIGN_KEY:-}" ]; then
@@ -31,6 +31,8 @@ cp "$root/.toolchain/lib/libwgpu_native.so" "$app/lib/"
 cp -r assets/fonts "$app/assets/"
 cp LICENSE "$app/LICENSES/Bloodsidian.txt"
 cp pkg/LICENSE "$app/LICENSES/Blood.txt"
+# The copyright that stands at the top of the protocol.
+sed -n '/^ \* Copyright/,/^ \*\//p' tools/wayland/third_party/text-input-unstable-v3-protocol.c | sed 's/^ \*\/\{0,1\} \{0,1\}//' > "$app/LICENSES/text-input.txt"
 cp packaging/wgpu-native-LICENSE.txt "$app/LICENSES/wgpu-native.txt"
 cp packaging/bloodsidian-update "$app/bin/"
 [ -z "${SIGN_KEY:-}" ] || gpg --armor --export "$SIGN_KEY" > "$app/release-key.asc"

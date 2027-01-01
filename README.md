@@ -97,6 +97,7 @@ and `bloodsidian-update` do that by themselves.
 ### Languages
 
 - Notes can be written in any script: Bengali, Hindi, Arabic, Hebrew, Chinese, Japanese, Thai and many more, also mixed in one line.
+- Input methods for Chinese, Japanese, Korean and others work on Wayland: unfinished letters stand at the cursor and are never saved. On X11 they do not work yet.
   Arabic and Hebrew run from right to left. The fonts come from your computer (Noto fonts cover nearly everything), and the app says when
   one is missing.
 - The app itself speaks English and Bengali: `Ctrl+P`, then "Use the app in Bengali".
