@@ -101,6 +101,8 @@ pub enum Msg {
     /// Hides everything but the note, or brings it back.
     Focus
     /// Says how long the note is.
+    /// Copy a link to the page of a PDF.
+    PageLink
     Count
     OpenPath { path: str, tab: bool }
     /// The search in all notes.
@@ -353,6 +355,10 @@ fn State.note_side(s: State) -> f32 { s.side_in(s.right) }
 
 /// The empty space beside a note, on one side of the window. Lines that may not grow longer leave more of it.
 fn State.side_in(s: State, right: bool) -> f32 {
+    if vault.is_pdf(if right == s.right { s.path() } else { s.other_path() }) {
+        let most = s.pane_box(right).1 - if s.shows_sections() { s.look.space.sections } else { 0.0 }
+        return std.num.max(s.look.space.side_slim, ((most - PAGE_WIDEST) / 2.0).floor())
+    }
     let least = if s.is_slim() { s.look.space.side_slim } else if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side }
     let most = s.look.layout.line_width
     if most == 0.0 { return least }
@@ -519,8 +525,14 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
     if s.pane.reader.page.path != goal.path { s.pane.reveal = .None }
     // A jump inside the open note needs no reading.
     if s.pane.reader.page.path != goal.path || !s.pane.reader.message.is_empty() { s.read_into_reader(goal.path, view) }
-    if !s.pane.reader.message.is_empty() { return true }
-    if goal.found is .Some((from, to)) { s.show_found(from, to) } else if !goal.part.is_empty() {
+    if !s.pane.reader.message.is_empty() {
+        if vault.is_pdf(goal.path) { s.pane.waits = .Some(goal.clone()) }
+        return true
+    }
+    if goal.found is .Some((from, to)) { s.show_found(from, to) } else if vault.is_pdf(goal.path) && !goal.part.is_empty() {
+        let at = std.num.min(page_of_part(goal.part), s.pane.reader.page.note.blocks.len()) - 1
+        s.pane.reader.goal = .Some(s.pane.reader.spot_at(at, s.look))
+    } else if !goal.part.is_empty() {
         if s.pane.reader.page.note.find_part(goal.part) is .Some((block, _)) { s.pane.reader.goal = .Some(s.pane.reader.spot_at(block, s.look)) }
         else { let _ = s.pane.reader.list.scroll_to(0) }
     } else if goal.spot is .Some(spot) {
@@ -539,7 +551,7 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
 
 priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault.Files } {
     // A base is only looked at, so it never gets a draft.
-    if s.may_edit && !is_base(path) { s.read_draft(path, view) } else {
+    if vault.is_pdf(path) { s.open_pdf(path, view) } else if s.may_edit && !is_base(path) { s.read_draft(path, view) } else {
         s.pane.reader = match vault.read_note(s.lib.root, path) {
             .Ok(src) => {
                 let r = Reader.open(read_page(src, path, s.lib), view, s.look, s.shut.get_cloned(path) ?? [])
@@ -640,12 +652,15 @@ fn State.refresh_side(mut s: State, hint: str, only: Option<Vec<str>>) needs { v
     let was_shown = s.pane.reader.message.is_empty()
     let path = s.path()
     let view = s.note_view()
-    if was_shown && s.pane.reader.page.path == path && !is_base(path) && s.read_again(path, view) {
+    if was_shown && s.pane.reader.page.path == path && !is_read_only(path) && s.read_again(path, view) {
         s.pane.reader.goal = .Some(spot.find_in(s.pane.reader.prints))
         return
     }
     s.read_into_reader(path, view)
-    if !s.pane.reader.message.is_empty() { return }
+    if !s.pane.reader.message.is_empty() {
+        if vault.is_pdf(path) && was_shown { s.pane.waits = .Some(Goal { path: path.clone(), spot: .Some(spot) }) }
+        return
+    }
     if !was_shown { spot = s.readings.get_cloned(path) ?? state.Spot {} }
     if s.pane.reader.folded.len() == folded.len() {
         for g in 0..folded.len() { if folded[g] != s.pane.reader.folded[g] { s.pane.reader.fold(g, view, s.look) } }
@@ -1003,6 +1018,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.focus && !s.pane.editing { s.notice = tr(s.look, "Only the note is shown. F11 brings the rest back.") }
         }
         .Count => s.count_words()
+        .PageLink => s.copy_page_link()
         .Fold { group } => s.pane.reader.fold(group, view, s.look)
         .Copy { block } => {
             if block < s.pane.reader.page.note.blocks.len() {

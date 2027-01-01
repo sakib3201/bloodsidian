@@ -211,7 +211,7 @@ priv fn tell_memory() needs { std.sys.Fs, std.sys.Stdio } {
     for line in status.lines() { if line.starts_with("VmHWM") { say("memory at most, after opening all notes: ${line[6..line.len()].trim()}") } }
 }
 
-pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.WindowHost, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
+pub fn check_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.WindowHost, Pdf, std.sys.Fs, std.sys.Stdio, vault.Files, std.os.Libc } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }

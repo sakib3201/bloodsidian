@@ -39,11 +39,11 @@ test "copied files go beside the notes, and nothing is replaced" {
             s.add_op(.Begin)
             reach_round(mut s)
             let ask = ClipAsk { path: "n.md", right: false, text: "/x/a.pdf" }
-            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Files { all: [CopiedFile { from: "/x/a.pdf", bytes: blob("new") }, CopiedFile { from: "/x/p[1].png", bytes: blob("pic") }, CopiedFile { from: "/r/own.md", bytes: blob("own") }] }) })
+            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Files { all: [CopiedFile { from: "/x/a.pdf", bytes: blob("new") }, CopiedFile { from: "/x/p[1].png", bytes: blob("pic") }, CopiedFile { from: "/r/own.md", bytes: blob("own") }, CopiedFile { from: "/x/z.zip", bytes: blob("zip") }] }) })
             reach_round(mut s)
             assert std.sys.Fs.read_text("/r/files/a.pdf")? == "old" && std.sys.Fs.read_text("/r/files/a 2.pdf")? == "new" && std.sys.Fs.read_text("/r/files/p(1).png")? == "pic"
             let i = s.draft_at("n.md") ?? 99
-            assert s.drafts[i].doc.to_str().contains("[[files/a 2.pdf]]\n![[p(1).png]]\n[[own]]")
+            assert s.drafts[i].doc.to_str().contains("[[a 2.pdf]]\n![[p(1).png]]\n[[own]]\n[[files/z.zip]]")
             // A path that was only text is pasted as text, also when the other program did not answer.
             s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Nothing) })
             s.hear_clip(ClipSaid { ask, got: .Err("gone") })

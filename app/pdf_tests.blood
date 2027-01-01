@@ -1,0 +1,82 @@
+namespace bloodsidian
+
+/// Three pages, the second lying on its side, and no more than two drawn.
+layer Pdf.Made: Pdf {
+    fn sizes(file: str) -> Result<Vec<(f32, f32)>, str> { if file.ends_with("bad.pdf") { .Err("it is locked with a password") } else { .Ok(read_sizes("Pages: 3\nPage    1 size:  600 x 800 pts (x)\nPage    1 rot:   0\nPage    2 size:  600 x 800 pts\nPage    2 rot:   90\nPage    3 size:  600.5 x 800 pts\n")) } }
+    fn draw(file: str, page: u64) -> Result<Raster, str> { if page > 3 { .Err("there is no such page") } else { .Ok(Raster { w: 1, h: 1, pixels: [0, 0, 0, 255], full_w: 1500, full_h: 2000 }) } }
+}
+
+/// Brings what the app asked for, as the window does, but without a graphics card.
+priv fn fetch(mut s: State) needs { vault.Files } {
+    for path in s.next_pictures() {
+        let d = provide { Pdf.Made } { load_picture("/p", path) }
+        if vault.is_pdf(path) { s.pics.papers.insert(path.clone(), if d.sizes.is_empty() { .Bad { why: if d.result is .Err(w) { w.clone() } else { "" } } } else { .Open { sizes: d.sizes.clone() } }) }
+        s.picture_changed(path)
+    }
+}
+
+test "a PDF opens in a tab, links lead to its pages, and nothing is ever written to it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/p/links.md", "[[book.pdf#page=3]]\n\n![[book.pdf#page=2|100]]\n")
+        put("/p/sub/book.pdf", "%PDF")
+        put("/p/bad.pdf", "%PDF")
+        let s = asking()
+        s.refresh(vault.list_all("/p"))
+        s.open("sub/book.pdf", "page=3", false)
+        let _ = s.load()
+        assert s.pane.reader.message.starts_with("Loading") && s.pics.jobs.len() == 1
+        fetch(mut s)
+        let _ = s.load()
+        s.prepare()
+        assert s.pane.reader.message.is_empty() && s.pane.reader.rows.len() == 3 && s.open_draft() is .None
+        assert s.pdf_page_now() is .Some(n) && n == 3
+        s.copy_page_link()
+        assert s.errands.clip is .Some("[[book.pdf#page=3]]")
+        // A page that lies on its side is lower than the others.
+        s.pane.reader.goal = .Some(s.pane.reader.spot_at(0, s.look))
+        s.prepare()
+        assert s.pdf_page_now() is .Some(1) && s.pane.reader.rows[0].tall > s.pane.reader.rows[0].room
+        s.add_op(.Type { text: "x" })
+        s.run_ops()
+        assert std.sys.Fs.read_text("/p/sub/book.pdf")? == "%PDF" && s.take_saves(true).is_empty()
+        s.open("bad.pdf", "", true)
+        let _ = s.load()
+        fetch(mut s)
+        let _ = s.load()
+        assert s.pane.reader.page.note.blocks[0].text.plain.contains("password") && s.pdf_page_now() is .None
+        s.open("links.md", "", true)
+        let _ = s.load()
+        s.run_ops()
+        s.prepare()
+        let b = s.pane.reader.page.note.blocks
+        assert b[1].target == "sub/book.pdf#page=2" && b[1].info == "100" && b[2].text.plain == "book.pdf, 2"
+    }
+}
+
+test "only pages near the view are drawn, two at a time" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/p/a.pdf", "%PDF")
+        let s = asking()
+        s.refresh(vault.list_all("/p"))
+        s.pics.papers.insert("a.pdf", .Open { sizes: [(600.0, 800.0) for _ in 0..400u64] })
+        s.open("a.pdf", "", false)
+        let _ = s.load()
+        s.prepare()
+        let first = s.next_pictures()
+        assert first.len() <= 2 && first[0] == "a.pdf#page=1" && s.pics.drawing == first.len()
+        s.pics.drawing = 2
+        s.open("a.pdf", "page=200", false)
+        let _ = s.load()
+        s.prepare()
+        assert s.next_pictures().is_empty() && s.pics.jobs.any({ p => p == "a.pdf#page=200" })
+        s.pics.drawing = 0
+        assert s.next_pictures()[0].starts_with("a.pdf#page=") && s.pictures().len() < 12
+    }
+}
+
+test "names of pages and pictures from Poppler are read, and rubbish is refused" {
+    assert page_in("a/B.PDF#page=12") is .Some((f, n)) && f == "a/B.PDF" && n == 12 && page_in("a.pdf") is .None && page_in("a.pdf#page=x") is .None && page_in("ক.pdf#page=1") is .Some(_)
+    assert page_of_part("page=4&zoom=2") == 4 && page_of_part("x") == 1 && page_of_part("page=0") == 1
+    assert read_ppm(std.bytes.of_str("P6\n1 1\n255\nabc").view_of()) is .Some(r) && r.pixels[2] == 'c' && r.pixels[3] == 255
+    for bad in ["", "P6", "P6\n9 9\n255\nabc", "P5\n1 1\n255\nabc", "P6\n99999999 1\n255\nabcabcabc"] { assert read_ppm(std.bytes.of_str(bad).view_of()) is .None }
+}

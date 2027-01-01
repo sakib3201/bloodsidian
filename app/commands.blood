@@ -51,6 +51,13 @@ fn State.commands(s: State) -> Vec<Command> {
         out.push(s.cmd("Rename a property everywhere", "", .Offer { what: .PropNames }))
     }
     let here = s.path()
+    if vault.is_pdf(here) {
+        if s.pdf_page_now() is .Some(_) { out.push(s.cmd("Copy a link to this page", "", .PageLink)) }
+        out.push(s.cmd("What links to this note", "Ctrl+Shift+B", .Backlinks))
+        out.push(s.cmd("Only the note, or everything again", "F11", .Focus))
+        out.push(s.cmd("Close this tab", "Ctrl+W", .CloseTab))
+        return out
+    }
     if here.is_empty() || s.pane.reader.page.path != here { return out }
     out.push(s.cmd("What links to this note", "Ctrl+Shift+B", .Backlinks))
     out.push(Command { id: "Take this note out of the bookmarks", name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: s.keys_for("Take this note out of the bookmarks", "Ctrl+Shift+K"), usual: "Ctrl+Shift+K", msg: .Bookmark })

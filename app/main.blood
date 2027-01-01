@@ -92,7 +92,7 @@ priv fn hear_agents(place: Option<str>, calls: std.sync.Channel<bridge.Call>, re
 }
 
 /// Decodes the wanted pictures at once. For pictures and checks, which have no window loop.
-fn load_pictures_now(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, vault.Files, std.sys.Clock } {
+fn load_pictures_now(mut s: State, mut sh: ui.Window) needs { ui.WindowHost, Pdf, vault.Files, std.sys.Clock } {
     let jobs: Vec<str> = []
     std.mem.swap(mut jobs, mut s.pics.jobs)
     for path in jobs {
@@ -358,7 +358,7 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
 
 /// Draws the app once, off screen, and writes a PNG.
 /// `--web-page`: writes the note as a web page and says where it is.
-priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
+priv fn save_web_page(args: Args) -> bool needs { ui.WindowHost, Pdf, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }
@@ -409,7 +409,7 @@ priv fn bring_notes(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, std.
 }
 
 /// `--save-page`: makes a note from a web page and says where it is.
-priv fn save_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
+priv fn save_page(args: Args) -> bool needs { ui.WindowHost, Pdf, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let .Some(url) = web_address(args.save_page) else {
         std.sys.Stdio.eprintln("bloodsidian: ${args.save_page} is not the address of a web page")
         return false
@@ -441,7 +441,7 @@ priv fn save_page(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
     true
 }
 
-priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
+priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, Pdf, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Stdio, vault.Files } {
     let saved = sized(args, state.Saved {})
     let sh = ui.Window.open(saved.width, saved.height, "Bloodsidian", .Dark, .Headless { scale: .Scale1x })
     if !sh.is_open() { return false }
@@ -505,7 +505,7 @@ const REST_AFTER_NS: u64 = 2_000_000_000
 const TRIM_AFTER_NS: u64 = 10_000_000_000
 
 /// Runs on its own thread: decodes one picture after another until the channel closes.
-priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, root: str) needs { vault.Files } {
+priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Decoded>, root: str) needs { vault.Files, Pdf } {
     loop {
         let path = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
         if done.send(load_picture(root, path)) is .Err(_) { return }
@@ -516,7 +516,7 @@ priv fn decode_pictures(jobs: std.sync.Channel<str>, done: std.sync.Channel<Deco
 const FIRST_SHADE_MS: u64 = 250
 
 /// Runs the app until it is closed, or until another folder was chosen, which it returns.
-priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
+priv fn run_window(args: Args) -> (bool, str) needs { ui.WindowHost, Pdf, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, state.Shelf, state.LookFile, save.Notes, Browser, Heap } {
     // A folder that is only listed for one of its files keeps its tabs apart from those of the whole folder.
     let name = state.name_for(if args.flat { "${args.root}/*" } else { args.root })
     // The small window for one line opens no notes and remembers nothing.
@@ -687,7 +687,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         while changes.try_recv() is .Ok(path) { burst.add(path, now) }
         if burst.is_due(now) {
             let paths = burst.take()
-            for path in paths { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } }
+            for path in paths { if vault.is_picture(path) { s.pics.drop_one(path, mut sh) } else if vault.is_pdf(path) { s.pics.drop_paper(path, mut sh) } }
             s.heard(paths)
             refreshes += 1
             s.take_in(paths)
@@ -757,8 +757,8 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
                 let _ = sh.set_title(if shown.is_empty() { "Bloodsidian" } else { "${file_title(shown)} – Bloodsidian" })
             }
         }
-        for path in s.pics.jobs { let _ = jobs.send(path.clone()) }
-        s.pics.jobs = []
+        s.drop_far_pages(mut sh)
+        for path in s.next_pictures() { let _ = jobs.send(path.clone()) }
         let runs = s.pics.script_jobs()
         for job in move runs { let _ = scripts.send(move job) }
         let starts: Vec<runner.Job> = []
@@ -928,7 +928,7 @@ fn last_folder() -> str needs { std.sys.Env, std.sys.Fs, vault.Files } {
 }
 
 /// Runs the window on one folder, with what it may write. Returns the next folder, if one was chosen.
-priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } {
+priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, Pdf, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } {
     let a = args.clone()
     // Nothing below the folder is seen when it is flat, so the app may keep its own files there.
     let inside = if args.flat { "" } else { args.root.clone() }
@@ -956,7 +956,7 @@ priv fn open_folder(args: Args) -> (bool, str) needs { ui.WindowHost, std.sys.Pr
 }
 
 /// Makes a web page or a picture.
-priv fn make_one(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } { if !args.bring.is_empty() { bring_notes(args) } else if !args.save_page.is_empty() { save_page(args) } else if args.web_page.is_empty() { take_shot(args) } else { save_web_page(args) } }
+priv fn make_one(args: Args) -> bool needs { ui.WindowHost, Pdf, std.sys.Process, std.sys.Unix, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, vault.Files, Browser, Heap } { if !args.bring.is_empty() { bring_notes(args) } else if !args.save_page.is_empty() { save_page(args) } else if args.web_page.is_empty() { take_shot(args) } else { save_web_page(args) } }
 
 /// Exit codes: 0 done, 1 could not draw, 2 bad options.
 pub fn main() -> u8 {
@@ -976,7 +976,7 @@ pub fn main() -> u8 {
         if args.search { return if provide { vault.Files.Disk } { serve_search() } { 0 } else { 1 } }
         skip_empty_emoji()
         let was_file = false
-        let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop } {
+        let ok = provide { ui.WindowHost, vault.Files.Disk, Browser.Desktop, Pdf.Poppler } {
             if !args.last {
                 args.root = vault.real_path(args.root)
                 let typed = args.root.clone()

@@ -17,6 +17,7 @@ For the product overview and feature tour, see [../README.md](../README.md).
 - The runtime libraries `libwayland-client`, `libxcb`, `libxkbcommon`, `freetype`, `harfbuzz`, `fontconfig` and
   `dbus-libs`. The `*-devel` headers are fetched by `just setup`; the runtime libraries must already be
   installed, because the app links against them.
+- Optional: `poppler-utils`, for PDFs.
 - Optional: `hunspell` and its word lists, for spell check. `DICPATH` names another folder with lists.
 - Optional: `wl-paste` (from `wl-clipboard`) for pasting pictures into notes with Ctrl+V.
 

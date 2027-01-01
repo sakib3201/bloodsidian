@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 639] = [
+const BN: [(str, str); 647] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -641,4 +641,12 @@ const BN: [(str, str); 639] = [
     ("A file in the ZIP file is damaged.", "ZIP ফাইলের একটি ফাইল নষ্ট।"),
     ("This ZIP file is packed in a way that cannot be read.", "এই ZIP ফাইল যেভাবে প্যাক করা, তা পড়া যায় না।"),
     ("The file is not complete.", "ফাইলটি অসম্পূর্ণ।"),
+    ("Copy a link to this page", "এই পৃষ্ঠার লিংক কপি করুন"),
+    ("A link to page {} was copied.", "পৃষ্ঠা {}-এর লিংক কপি হয়েছে।"),
+    ("this needs the programs of Poppler (poppler-utils), which could not be started", "এর জন্য Poppler-এর প্রোগ্রাম (poppler-utils) লাগে, যা চালু করা যায়নি"),
+    ("it took too long", "এতে খুব বেশি সময় লেগেছে"),
+    ("it is locked with a password", "এটি পাসওয়ার্ড দিয়ে বন্ধ"),
+    ("the file is damaged or of an unknown kind", "ফাইলটি নষ্ট বা অজানা ধরনের"),
+    ("there is no such page", "এমন কোনো পৃষ্ঠা নেই"),
+    ("Words inside a PDF cannot be searched yet.", "PDF-এর ভেতরের লেখা এখনও খোঁজা যায় না।"),
 ]
