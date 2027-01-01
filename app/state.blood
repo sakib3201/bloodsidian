@@ -1439,7 +1439,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         if !s.composing.is_empty() && s.pane.editing && !s.has_panel() { draw_composing(s, mut v) }
-        if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
+        if s.names.on && !s.names.list.hits.is_empty() && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
         if s.peek.pane is .Some(p) && !s.has_panel() { draw_peek(s, p, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.kanban.on { draw_kanban(s, s.kanban, mut v) }

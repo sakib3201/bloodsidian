@@ -140,7 +140,7 @@ test "a slash in a task offers dates, also in words of another language" {
             s.today = note.day_of("2026-12-31") ?? 0
             step(mut s, .Edit { op: .Type { text: "/" } })
             s.today = note.day_of("2026-12-31") ?? 0
-            assert s.names.on && s.names.slash
+            assert s.names.on && s.names.kind is .Piece
             step(mut s, .Edit { op: .Type { text: "শুক্রবার" } })
             assert s.names.on && s.names.list.hits[0].contains("Fri, 1 January 2027")
             step(mut s, .Edit { op: .PutName { hit: 0 } })

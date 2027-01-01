@@ -218,5 +218,6 @@ pub fn State.run_quick(mut s: State) -> bool needs { vault.Files } {
         s.search(text)
         if chosen < s.quick.hits.len() { s.quick.chosen = chosen }
     }
+    s.more_tags()
     true
 }

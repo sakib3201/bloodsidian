@@ -100,7 +100,7 @@ test "a slash at the start of a line offers what can be inserted" {
             step(mut s, .Edit { op: .Enter })
             step(mut s, .Edit { op: .Enter })
             step(mut s, .Edit { op: .Type { text: "/" } })
-            assert s.names.on && s.names.slash && s.names.list.hits.len() > 10
+            assert s.names.on && s.names.kind is .Piece && s.names.list.hits.len() > 10
             step(mut s, .Edit { op: .Type { text: "tab" } })
             assert s.names.list.hits.get_cloned(0) == .Some("Table")
             step(mut s, .Edit { op: .PutName { hit: 0 } })
@@ -114,7 +114,7 @@ test "a slash at the start of a line offers what can be inserted" {
             step(mut s, .Edit { op: .Erase { back: true, word: true } })
             step(mut s, .Edit { op: .Type { text: "link" } })
             step(mut s, .Edit { op: .PutName { hit: 0 } })
-            assert s.names.on && !s.names.slash && s.names.list.hits == ["other.md"]
+            assert s.names.on && s.names.kind is .Note && s.names.list.hits == ["other.md"]
         }
     }
 }
