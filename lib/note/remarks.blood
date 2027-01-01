@@ -7,8 +7,16 @@ const VEIL: u8 = 2
 
 /// Whether a change may reach further than the pieces beside it: remarks, footnotes and definitions of links do.
 /// It is asked after every key, so it looks for all four signs at once, sixteen bytes at a time.
-pub fn reaches_far(src: view str) -> bool {
+pub fn reaches_far(src: view str) -> bool { has_far_sign(src) }
+
+/// The same after the change `c` of a text where none of these signs stood: a new one can only be where the change was.
+pub fn reaches_far_after(src: view str, c: Change) -> bool {
     let bytes: [u8] = src
+    // The longest sign has four letters, and one of them is new, or two that stood apart now meet.
+    has_far_sign(bytes[c.at - std.num.min(c.at, 3)..std.num.min(c.at + c.inserted + 3, bytes.len)])
+}
+
+priv fn has_far_sign(bytes: [u8]) -> bool {
     let at: u64 = 0
     while at + 17 <= bytes.len {
         let a = std.simd.u8x16.load_slice(bytes, at)

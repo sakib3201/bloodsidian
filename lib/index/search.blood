@@ -213,23 +213,19 @@ priv fn line_at(d: Doc, at: u64, q: Query) -> HitLine {
 }
 
 /// Whether `q` matches the note: if so, how often, and whether all words are in its name.
-priv fn Doc.count(d: Doc, q: Query) -> Option<(u64, bool)> {
+fn Doc.count(d: Doc, q: Query) -> Option<(u64, bool)> {
     for p in q.paths { if !d.low_path.contains(p) { return .None } }
     for t in q.tags { if !has_tag(d, t) { return .None } }
     let name = std.path.file_name(d.low_path) ?? d.low_path.clone()
     let named = !q.words.is_empty()
+    let total: u64 = 0
     for w in q.words {
         let in_name = name.contains(w)
         if !in_name { named = false }
-        if !in_name && seek(d.low, w, 0) is .None { return .None }
-    }
-    let total: u64 = 0
-    for w in q.words {
-        let i: u64 = 0
-        while total < COUNT_MAX && next_match(d.low, w, i) is .Some(m) {
-            total += 1
-            i = m + w.len()
-        }
+        // Once there are enough, it only matters whether the word is there.
+        let n = count_up_to(d.low, w, std.num.max(COUNT_MAX - total, 1))
+        if n == 0 && !in_name { return .None }
+        total = std.num.min(total + n, COUNT_MAX)
     }
     .Some((total, named))
 }
@@ -259,17 +255,36 @@ priv fn Doc.show(d: Doc, q: Query, total: u64, named: bool) -> Hit {
 }
 
 @derive(Copy)
-priv struct Found { doc: u64, total: u64, named: bool }
+struct Found { doc: u64, total: u64, named: bool }
 
 /// The best notes first: those with the words in their name, then those with most matches.
 pub fn Books.search(l: Books, q: Query) -> Vec<Hit> {
     if q.is_empty() { return [] }
     // Most notes that match are never shown, so their lines are only put together for the best ones.
     let found: Vec<Found> = []
-    for i in 0..l.docs.len() { if l.docs[i].count(q) is .Some((total, named)) { found.push(Found { doc: i, total, named }) } }
-    found.sort_by { a, b =>
-        if a.named != b.named { if a.named { std.Ordering.Less } else { std.Ordering.Greater } }
-        else if a.total != b.total { std.Ord.cmp(b.total, a.total) } else { std.Ord.cmp(l.docs[a.doc].path, l.docs[b.doc].path) }
+    for i in 0..l.docs.len() {
+        let (total, named) = l.docs[i].count(q) ?? continue
+        l.keep_best(mut found, Found { doc: i, total, named })
     }
-    [l.docs[f.doc].show(q, f.total, f.named) for f in found[0..std.num.min(found.len(), NOTES_MAX)]]
+    [l.docs[f.doc].show(q, f.total, f.named) for f in found]
+}
+
+/// Whether `a` stands above `b` in the results.
+priv fn Books.is_better(l: Books, a: Found, b: Found) -> bool {
+    if a.named != b.named { a.named } else if a.total != b.total { a.total > b.total } else { l.docs[a.doc].path < l.docs[b.doc].path }
+}
+
+/// Puts `f` in its place among the best notes so far. Most notes are behind the last of them, and are left out after one look.
+priv fn Books.keep_best(l: Books, mut best: Vec<Found>, f: Found) {
+    if best.len() == NOTES_MAX {
+        if !l.is_better(f, best[NOTES_MAX - 1]) { return }
+        best.truncate(NOTES_MAX - 1)
+    }
+    let at = best.len()
+    best.push(f)
+    while at > 0 && l.is_better(f, best[at - 1]) {
+        best[at] = best[at - 1]
+        at -= 1
+    }
+    best[at] = f
 }

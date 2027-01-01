@@ -260,15 +260,15 @@ pub struct State {
     kind: Type
 }
 
-priv fn hint_for(root: str, all: vault.Listing, look: theme.Theme) -> str {
+priv fn hint_for(root: str, entries: Vec<vault.Entry>, look: theme.Theme) -> str {
     if root.is_empty() { return tr(look, "Choose the folder with your notes: Ctrl+Alt+O.") }
-    if all.entries.is_empty() { return tr(look, "There are no notes in this folder.") }
-    if !all.entries[0].error.is_empty() && all.entries[0].path.is_empty() { return tr(look, "Cannot open {}: {}.", [root.clone(), all.entries[0].error.clone()]) }
+    if entries.is_empty() { return tr(look, "There are no notes in this folder.") }
+    if !entries[0].error.is_empty() && entries[0].path.is_empty() { return tr(look, "Cannot open {}: {}.", [root.clone(), entries[0].error.clone()]) }
     tr(look, "Choose a note on the left, or press Ctrl+O.")
 }
 
 pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32, height: f32) -> State {
-    let hint = hint_for(root, all, theme.Theme.dark())
+    let hint = hint_for(root, all.entries, theme.Theme.dark())
     let lib = Library.new(root, all)
     let title = std.path.file_name(root) ?? root.clone()
     let s = State { lib: move lib, title, tree: Tree.new(move all.entries), pane: Pane { reader: Reader.say(hint) }, kind: move kind, width, height }
@@ -529,26 +529,44 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     let folders = s.tree.open_folders()
     let top = s.tree.list.offset()
     let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
-    let hint = hint_for(s.lib.root, all, s.look)
+    let hint = hint_for(s.lib.root, all.entries, s.look)
     let answers: std.Map<str, Answered> = std.Map.new()
     std.mem.swap(mut answers, mut s.lib.answers)
     s.lib = Library.new(s.lib.root, all)
     s.lib.answers = move answers
+    s.tree = Tree.new(move all.entries)
+    s.tree.set_open(folders)
+    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
+    s.fit_tree()
+    let _ = s.tree.list.scroll_to(top)
+    s.look_again(hint, .None)
+}
+
+/// Takes in that the files at `paths` changed. When all of them were there before and still are, such as after saving a note, the tree and
+/// the names that links lead to stay as they are, and the vault is not listed again.
+pub fn State.take_in(mut s: State, paths: Vec<str>) needs { vault.Files } {
+    // Many changes at once, or too many to name.
+    let few = paths.len() <= 8 && !paths.any({ p => p.is_empty() })
+    for p in paths {
+        if few && s.lib.index.paths.contains(p) && vault.is_still_there(s.lib.root, p) { continue }
+        s.refresh(vault.list_all(s.lib.root))
+        return
+    }
+    s.look_again(hint_for(s.lib.root, s.tree.entries, s.look), .Some(paths.clone()))
+}
+
+/// Shows what the files say now. `only` names the files that changed when no name came or went.
+priv fn State.look_again(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     s.inside = Inside {}
     s.find.check = true
     s.here.stale = true
     s.sheet.stale = true
     s.named = .None
     s.vault = vault.read_settings(s.lib.root)
-    s.tree = Tree.new(move all.entries)
-    s.tree.set_open(folders)
-    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
-    s.fit_tree()
-    let _ = s.tree.list.scroll_to(top)
-    s.refresh_side(hint)
+    s.refresh_side(hint, only)
     if s.other is .Some(_) {
         s.flip()
-        s.refresh_side(hint)
+        s.refresh_side(hint, only)
         s.flip()
     }
 }
@@ -565,13 +583,16 @@ priv fn State.read_again(mut s: State, path: str, view: f32) -> bool needs { vau
     true
 }
 
-fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
+fn State.refresh_side(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     if s.pane.tabs.is_empty() {
         s.pane.reader = Reader.say(hint)
         return
     }
     if s.pane.wanted is .Some(_) { return }
-    if s.may_edit && s.hear_disk() { return }
+    // A page that shows nothing of other files stays as it is while only those change.
+    let calm = only is .Some(_) && s.pane.reader.message.is_empty() && s.pane.reader.page.path == s.path() && s.pane.reader.page.stands_alone()
+    if s.may_edit && s.hear_disk(calm) { return }
+    if calm && only is .Some(paths) && !paths.contains(s.path()) { return }
     let spot = s.pane.reader.spot()
     let folded = s.pane.reader.folded.clone()
     let was_shown = s.pane.reader.message.is_empty()

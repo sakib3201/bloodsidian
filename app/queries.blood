@@ -159,6 +159,6 @@ pub fn State.run_queries(mut s: State) -> bool needs { vault.Files, Ruler } {
 /// Makes the page of this side again with the answers that are there now.
 priv fn State.show_answers(mut s: State) needs { vault.Files, Ruler } {
     if s.pane.reader.page.asks.is_empty() { return }
-    if s.open_draft() is .Some(i) { s.show_draft(i, true) } else { s.refresh_side("") }
+    if s.open_draft() is .Some(i) { s.show_draft(i, true) } else { s.refresh_side("", .None) }
     s.prepare()
 }

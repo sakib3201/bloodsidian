@@ -56,15 +56,38 @@ fn Note.take_all_lines(mut n: Note, src: str) {
 @derive(Copy, Eq, Show)
 pub struct Change { at: u64, deleted: u64, inserted: u64 }
 
+/// Two changes, one after the other, as one: it covers both, and whatever stands between them.
+pub fn Change.then(c: Change, next: Change) -> Change {
+    // Both in places of the text between them.
+    let from = std.num.min(c.at, next.at)
+    let to = std.num.max(c.at + c.inserted, next.at + next.deleted)
+    Change { at: from, deleted: to - from - c.inserted + c.deleted, inserted: to - from - next.deleted + next.inserted }
+}
+
+/// The blocks from `from` up to `to` may say something new. All others only moved along, and none came or went.
+@derive(Copy, Eq, Show)
+pub struct Touched { from: u64, to: u64 }
+
+/// The blocks of both, and those between them.
+pub fn Touched.with(t: Touched, o: Touched) -> Touched {
+    if t.from >= t.to { o } else if o.from >= o.to { t } else { Touched { from: std.num.min(t.from, o.from), to: std.num.max(t.to, o.to) } }
+}
+
 /// Moves a place behind the change to where it is now.
 priv fn shifted(at: u64, c: Change) -> u64 { at + c.inserted - c.deleted }
 
 /// Reads the note again after `c`. `src` is the new text, and `n` must be what the old text was read as. Only the
-/// pieces around the change are read; the rest is kept. The result is what `read` gives.
-pub fn Note.reread(mut n: Note, src: str, c: Change, defined: bool) {
+/// pieces around the change are read; the rest is kept. The result is what `read` gives. Returns which blocks are new when
+/// the note still has the same number of them, or nothing when more than that changed.
+pub fn Note.reread(mut n: Note, src: view str, c: Change, defined: bool) -> Option<Touched> { n.reread_from(src, c, defined || reaches_far(src)) }
+
+/// The same for who knows already whether the text reaches far, before the change or after it.
+pub fn Note.reread_from(mut n: Note, src: view str, c: Change, far: bool) -> Option<Touched> {
+    let touched: Option<Touched> = .None
     // A change can join blocks, so look a little further before reading it all.
-    for more in 0..4 { if n.reread_near(src, c, defined, more) { return } }
+    for more in 0..4 { if n.reread_near(src, c, far, more, mut touched) { return touched } }
     n = read(src)
+    .None
 }
 
 /// Takes everything from `at` on out of `v`, without copying it.
@@ -76,9 +99,9 @@ priv fn cut_tail<T>(mut v: Vec<T>, at: u64) -> Vec<T> {
 }
 
 /// Reads the pieces around the change and `more` after them. False, and nothing done, when it may reach further.
-priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool, more: u64) -> bool {
+priv fn Note.reread_near(mut n: Note, src: view str, c: Change, far: bool, more: u64, mut touched: Option<Touched>) -> bool {
     // A definition may change any link in the note, a remark hide any part of it, and the frontmatter where the note starts.
-    if defined || reaches_far(src) || c.at < n.front + 4 || (n.front == 0 && src.starts_with("---")) || n.pieces.is_empty() { return false }
+    if far || c.at < n.front + 4 || (n.front == 0 && src.starts_with("---")) || n.pieces.is_empty() { return false }
     // Begin one piece before the change, because the two may join.
     let from: u64 = 0
     while from + 1 < n.pieces.len() && n.pieces[from + 1].start <= c.at { from += 1 }
@@ -105,15 +128,28 @@ priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool, more: 
     // Most keys change the text of a block and neither add nor remove one. Then everything else stays where it is.
     if part.blocks.len() == block_to - block_from && part.groups.len() == group_to - group_from && part.pieces.len() == to - from {
         let at = block_from
+        let seen = Touched { from: block_to, to: block_from }
         for b in move part.blocks {
             b.piece += from
             if b.group is .Some(g) { b.group = .Some(g + group_from) }
+            // A block behind the change is the same when it only moved along, and one before it when it did not even move.
+            let behind = n.blocks[at].start >= c.at + c.deleted
+            if behind {
+                n.blocks[at].start = shifted(n.blocks[at].start, c)
+                n.blocks[at].end = shifted(n.blocks[at].end, c)
+            }
+            if !(behind || n.blocks[at].end <= c.at) || b != n.blocks[at] {
+                seen.from = std.num.min(seen.from, at)
+                seen.to = at + 1
+            }
             n.blocks[at] = move b
             at += 1
         }
+        let same_groups = true
         at = group_from
         for g in move part.groups {
             if g.parent is .Some(p) { g.parent = .Some(p + group_from) }
+            if g != n.groups[at] { same_groups = false }
             n.groups[at] = move g
             at += 1
         }
@@ -126,6 +162,7 @@ priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool, more: 
             n.pieces[i].start = shifted(n.pieces[i].start, c)
             n.pieces[i].end = shifted(n.pieces[i].end, c)
         }
+        if same_groups { touched = .Some(seen) }
         return true
     }
     // What comes after keeps its content and gets new numbers.

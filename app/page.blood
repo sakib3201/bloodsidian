@@ -40,6 +40,9 @@ pub fn Page.path_of(p: Page, block: u64) -> str {
     p.path.clone()
 }
 
+/// Whether everything on the page comes from its own note: no other note, canvas, code or answer stands in it.
+pub fn Page.stands_alone(p: Page) -> bool { p.sources.is_empty() && p.asks.is_empty() && !p.note.blocks.any({ b => b.kind is .Code && (b.info == SHEET || b.info == "base" || is_ref(b) || is_diff(b)) }) }
+
 /// Whether a link to `name` in the note `from` leads somewhere.
 priv fn Inside.leads(mut i: Inside, name: str, from: str, lib: Library) -> bool {
     if name.is_empty() { return true }
@@ -224,29 +227,44 @@ priv fn Page.put_foot(mut p: Page, move b: note.Block, number: u64) {
     try { p.note.blocks.insert(at, move b)? } catch { std.NotFound { .. } => return }
 }
 
+/// The blocks that the raw part stands for. Both are the same when it stands between two blocks.
+priv fn blocks_under(n: note.Note, r: RawPart) -> (u64, u64) {
+    for p in 0..n.pieces.len() {
+        if n.pieces[p].start < r.from { continue }
+        let from = n.pieces[p].block
+        if n.pieces[p].start > r.to { return (from, from) }
+        return (from, if p + 1 < n.pieces.len() { n.pieces[p + 1].block } else { n.blocks.len() })
+    }
+    (n.blocks.len(), n.blocks.len())
+}
+
+/// Brings a page up to date after typing in its raw part, without making it anew. `was` is the raw part it shows, and `since` what
+/// changed in the text since then. Gives the block that is new, or nothing, and then the page is as it was. Anything unusual
+/// is left to `make_page`, and the result is the same as from there.
+pub fn Page.retype(mut p: Page, n: note.Note, raw: RawPart, was: (u64, u64), since: Since) -> Option<u64> {
+    let (.Some(c), .Some(t)) = (since.change, since.touched) else { return .None }
+    // What is shown inside the page, footnotes and answers have places of their own.
+    if !p.sources.is_empty() || !p.asks.is_empty() || !n.feet.is_empty() || p.note.groups.len() != n.groups.len() || p.note.front != n.front { return .None }
+    // Everything happened inside the raw part, and that is still the same piece.
+    if c.at < was.0 || c.at + c.deleted > was.1 || raw.from != was.0 || raw.to + c.deleted != was.1 + c.inserted { return .None }
+    let (from, to) = blocks_under(n, raw)
+    if from >= to || (t.from < t.to && (t.from < from || t.to > to)) || p.note.blocks.len() + to - from != n.blocks.len() + 1 { return .None }
+    let b = raw_block(n, raw, .Some(from), to - from)
+    if !(p.note.blocks[from].kind is .Raw { .. }) || p.note.blocks[from].kind != b.kind { return .None }
+    p.note.blocks[from] = move b
+    for i in from + 1..p.note.blocks.len() {
+        p.note.blocks[i].start = p.note.blocks[i].start + c.inserted - c.deleted
+        p.note.blocks[i].end = p.note.blocks[i].end + c.inserted - c.deleted
+    }
+    .Some(from)
+}
+
 /// Makes the page for a note that was read before.
 pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mut inside: Inside) -> Page needs { vault.Files } {
     let page = Page { path: path.clone(), note: note.Note { groups: n.groups.clone(), front: n.front } }
     let waiting = raw is .Some(_)
     // The blocks that the raw part stands for.
-    let (from, to) = (0u64, 0u64)
-    if raw is .Some(r) {
-        from = n.blocks.len()
-        for p in 0..n.pieces.len() {
-            let last = if p + 1 < n.pieces.len() { n.pieces[p + 1].block } else { n.blocks.len() }
-            if n.pieces[p].start >= r.from && n.pieces[p].start <= r.to {
-                from = n.pieces[p].block
-                to = last
-                break
-            }
-            if n.pieces[p].start > r.to {
-                from = n.pieces[p].block
-                to = from
-                break
-            }
-        }
-        if from == n.blocks.len() { to = from }
-    }
+    let (from, to) = if raw is .Some(r) { blocks_under(n, r) } else { (0u64, 0u64) }
     for i in 0..=n.blocks.len() {
         if waiting && i == from && raw is .Some(r) {
             waiting = false
