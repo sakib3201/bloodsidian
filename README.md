@@ -68,7 +68,7 @@ and `bloodsidian-update` do that by themselves.
 ### A calm place to read
 
 - Opens an existing Obsidian vault in place, with the same files, links, folders and properties Obsidian sees.
-- Tabs, back and forward history, quick open, a resizable sidebar that one click hides, a section list, two side-by-side panes and
+- Tabs, back and forward history, quick open, a resizable sidebar that one click hides, an outline, two side-by-side panes and
   remembered reading positions.
 - `Ctrl+P` runs any command by a few letters of its name, with those you used last on top. `Ctrl+T` lists all tags. A note is also found by its `aliases`.
 - `Ctrl+Shift+B` shows which notes link to the open one, and which only name it. Rest the pointer on a link to read the note behind it.
@@ -100,7 +100,8 @@ and `bloodsidian-update` do that by themselves.
 - Input methods for Chinese, Japanese, Korean and others work on Wayland: unfinished letters stand at the cursor and are never saved. On X11 they do not work yet.
   Arabic and Hebrew run from right to left. The fonts come from your computer (Noto fonts cover nearly everything), and the app says when
   one is missing.
-- The app itself speaks English and Bengali: `Ctrl+P`, then "Use the app in Bengali".
+- The app itself speaks English, Bengali, Spanish, French, Brazilian Portuguese, Indonesian, Russian and German. It starts in the language of your computer;
+  `Ctrl+P`, then "Change the app language", chooses another. The translations marked "new translation" have not been read by a native speaker yet.
 
 ### Diagrams, charts and math
 
@@ -183,7 +184,7 @@ text("In", years, "years")
   pasted pictures (via `wl-paste`). Headings and named blocks are offered after `[[Note#`, and the vault's tags after `#`.
 - Chosen words get a small bar with bold, italic, highlight, link and heading. `layout.hide` with `bar` takes it away.
 - "Table" above the table you write in adds, moves, sorts and takes out columns and rows.
-- "Tidy this note" in `Ctrl+P` lists blanks at the end of lines, double empty lines, headings without air, mixed list signs and wrong numbers. Put them right one by
+- "Tidy up this note" in `Ctrl+P` lists blanks at the end of lines, double empty lines, headings without air, mixed list signs and wrong numbers. Put them right one by
   one or all at once; what the note shows stays the same.
 - `Ctrl+Shift+A` adds a line to today's note while another note stays open. Start with `[]` for a task.
 - `bloodsidian --quick-note` opens a small window for one line, which goes to today's note of the folder you used last. Give it a key in your desktop's settings: in KDE the
@@ -221,14 +222,14 @@ text("In", years, "years")
 ### Tasks, days and boards
 
 - `Ctrl+J` lists the open tasks of all notes. Type to narrow them down, click a box or press `Ctrl+Enter` to tick one, and `Tab` shows those that are done.
-- "Tell on the desktop when a task is due" in `Ctrl+P` shows a message of the desktop on the day of a task, or at the minute in
+- "Task reminders" in `Ctrl+P` shows a message of the desktop on the day of a task, or at the minute in
   `⏰ 2027-01-31 14:30` or `(@2027-01-31 14:30)`. It is off at first, and works only while the app runs.
 - Tasks can have dates in the way of Obsidian's Tasks plugin: `📅` due, `⏳` planned, `🛫` start, or `[due:: 2027-01-31]`. The list sorts them into overdue, today, the next 7 days and later.
 - Type `/` behind a space in a task to add a date or a rule. Days can be words such as `tomorrow`, `friday` or `in 3 days`, in English, Bengali, German, Spanish and French.
 - A task with `🔁 every week` leaves the next one above it when you tick it. Bloodsidian writes the day it was done as `✅ 2027-01-31`.
 - `Ctrl+Shift+J` shows a month. Days with a note have a dot; a click opens the note of a day or a week, and `Enter` makes one.
 - **Events:** put a calendar file (`.ics`) anywhere in the vault. Days with something have a short line, the events of the chosen day stand under the month,
-  and those of a daily note stand beside it under Sections. Repeated events and time zones count. The file is only read.
+  and those of a daily note stand beside it in the outline. Repeated events and time zones count. The file is only read.
 - **Flashcards:** `Ctrl+Alt+J` asks the questions in notes with the tag `#flashcards`. `Question::Answer` on a line is a card, `:::` asks it both ways, a line with only `?`
   stands between a long question and its answer, and `==marked words==` become gaps. `Space` shows the answer, and `1`, `2`, `3` say how hard it was. When a card comes next
   is written in the note the way the Spaced Repetition plugin for Obsidian does it, so both can be used in turns.
@@ -252,17 +253,17 @@ text("In", years, "years")
 
 - The small arrow beside a heading or list item closes the part under it, and `Ctrl+.` does the same. The file never changes.
 - `Tab` goes to the next cell of a table and adds a row after the last one. `/` at the start of a line lists what can be inserted.
-- Spell check is off until you choose "Check the spelling" in `Ctrl+P`. It marks wrong words on show, in several languages in one note, with the word
+- Spell check is off until you choose "Spell check" in `Ctrl+P`. It marks wrong words on show, in several languages in one note, with the word
   lists of the program `hunspell` (`hunspell-en`, `hunspell-bn` and so on). `F7` or a right click offers other words, or keeps yours.
 - `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
-- PDFs open in a tab, also beside a note. `[[Book.pdf#page=3]]` leads to a page, `![[Book.pdf#page=3]]` shows it in a note, and `Ctrl+P`, then "Copy a link to this page", makes such a link.
+- PDFs open in a tab, also beside a note. `[[Book.pdf#page=3]]` leads to a page, `![[Book.pdf#page=3]]` shows it in a note, and `Ctrl+P`, then "Copy link to this page", makes such a link.
   They are only looked at, and words inside them are not searched yet. It needs the programs of Poppler (`poppler-utils`), which most Linux desktops have.
 - `Ctrl+P`, then "Save a web page as a note", takes an address and keeps the article as Markdown with its pictures, code, tables and formulas, in the folder `Clippings`. Menus and
   advertisements are left out. It needs `curl`, and pages that only a browser can build are refused. `bloodsidian FOLDER --save-page ADDRESS` does the same without a window.
-- `Ctrl+P`, then "Bring notes from another app", reads the export of another app and puts it into a new folder: a ZIP of Notion (Markdown and CSV), `.enex` files of Evernote, `.jex` of Joplin,
+- `Ctrl+P`, then "Import notes from another app", reads the export of another app and puts it into a new folder: a ZIP of Notion (Markdown and CSV), `.enex` files of Evernote, `.jex` of Joplin,
   a Google Takeout with Keep, or any folder or ZIP of Markdown and HTML. Links between the notes, pictures, files, tags, dates and tasks come along, and a database of Notion becomes properties and a table.
   A note says what had to be left out. `bloodsidian FOLDER --import EXPORT` does the same without a window.
-- `Ctrl+P`, then "Save this note as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
+- `Ctrl+P`, then "Export as a web page", writes one file with pictures, diagrams and formulas inside. It has no scripts and loads nothing.
   From a terminal: `bloodsidian FOLDER --note "Name.md" --web-page out.html`.
 - Templates fill in `{{date}}` and `{{title}}`, and also the dates and the title written for the Templater plugin, such as `<% tp.date.now("YYYY-MM-DD", 7) %>`.
   Its programs are not run.
@@ -287,15 +288,16 @@ text("In", years, "years")
 
 ### Make it yours
 
-- `Ctrl+,` opens the settings: theme, language, size of the text, height and length of lines, the file list, spell check, reminders and movement.
+- `Ctrl+,` opens the settings: theme, language, text size, line spacing and width, the sidebar, spell check, task reminders and animations. A line at the bottom
+  explains the chosen one.
 - `Tab` there shows the keyboard shortcuts. `Enter` on a command and then the new keys changes them; `Backspace` brings back the usual ones. Keys that writing needs stay as they are.
 - Colours, sizes and layout live in `~/.config/bloodsidian/look.json` as named settings, and apply as soon as the file
   is saved. `lib/theme/settings.blood` lists every setting.
 - **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, Blood, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
   puts the old look back. A theme of your own is a file such as `~/.config/bloodsidian/themes/Dusk.json` with the settings for colours, charts, sizes and space, and changes
   apply as soon as it is saved. Your own sizes and layout stay on top of any theme; colours you changed go, and `Ctrl+Alt+Z` brings them back.
-  "Save this look as a theme" makes such a file from what you see, and "Open the folder of themes" is where you copy one to a friend or put theirs.
-- **Light and dark:** with "Follow the desktop's light and dark" the app has one theme for each and changes with the desktop. Choosing a theme then
+  "Save appearance as a theme" makes such a file from what you see, and "Open the themes folder" is where you copy one to a friend or put theirs.
+- **Light and dark:** with "Match the system's light or dark mode" the app has one theme for each and changes with the desktop. Choosing a theme then
   changes the one you see. This needs a desktop with the usual portal, such as KDE Plasma or GNOME.
 - The [demo](https://bloodsidian.pages.dev/demo/?note=Make%20it%20yours) has the themes that come with the app too.
 - Unreadable looks and damaged files are refused; the last good look stays. `--plain-look` starts without the file.
@@ -319,7 +321,7 @@ text("In", years, "years")
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W` | Next tab, previous tab, close tab |
 | `Ctrl+click` | Open a link or note in a new tab |
 | `Ctrl+\` | Show or hide the sidebar, like the button beside the tabs |
-| `Ctrl+Shift+O` | Show or hide the list of sections |
+| `Ctrl+Shift+O` | Show or hide the outline |
 | `Ctrl+Shift+P` | Show or hide properties at the top of notes |
 | `Ctrl+Shift+\`, `Alt+1`, `Alt+2` | Open a second side; go to the left or right side |
 | `Ctrl+F`, `Ctrl+Shift+F` | Find in the open note; search all notes |

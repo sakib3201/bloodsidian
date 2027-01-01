@@ -11,7 +11,7 @@ pub struct Themed { name: str, text: str, changes: Vec<theme.Change> = [], why: 
 /// Reads a file again, and keeps what was good when it is damaged now.
 priv fn Themed.read(mut t: Themed, text: str) {
     t.text = text.clone()
-    let read: Result<Vec<theme.Change>, str> = if text.len() > LOOK_LARGEST { .Err("The file is too large.") } else { theme.read_theme(text) }
+    let read: Result<Vec<theme.Change>, str> = if text.len() > LOOK_LARGEST { .Err("This file is too large.") } else { theme.read_theme(text) }
     match read {
         .Ok(l) => {
             t.changes = l
@@ -52,7 +52,14 @@ priv fn Looks.settings_of(l: Looks, name: str) -> Result<Vec<theme.Change>, str>
 
 /// The look with these changes on top of the theme they name.
 fn Looks.dressed(l: Looks, changes: Vec<theme.Change>) -> Result<theme.Theme, str> {
-    match l.settings_of(theme_in(changes, l.light)) { .Ok(base) => theme.with_changes(changes, base), .Err(why) => .Err(why) }
+    match l.settings_of(theme_in(changes, l.light)) {
+        .Ok(base) => {
+            // Until somebody chooses a language, the app speaks that of the computer.
+            if !l.home.is_empty() { base.push(theme.Change { name: "layout.language", value: l.home.clone() }) }
+            theme.with_changes(changes, base)
+        }
+        .Err(why) => .Err(why)
+    }
 }
 
 /// The same for what is worn already. Of two themes, one's own colours may fit only one, and then the other goes without them.
@@ -106,7 +113,7 @@ fn State.turn_following(mut s: State) {
         s.looks.with_themes([theme.Change { name: theme.LIGHT_THEME, value: light }, theme.Change { name: theme.DARK_THEME, value: dark }])
     } else { s.looks.with_themes(if now == OWN_THEME { [] } else { [theme.Change { name: theme.THEME, value: now }] }) }
     match s.change_look("You", all) {
-        .Ok(_) => { s.notice = if on { tr(s.look, "{} with a light desktop, {} with a dark one. Choose a theme to change the one you see.", [shown_theme(all, true), shown_theme(all, false)]) } else { tr(s.look, "The app does not follow the desktop any more.") } }
+        .Ok(_) => { s.notice = if on { tr(s.look, "Light mode uses {}, dark mode uses {}. To change one, switch to that mode and choose a theme.", [shown_theme(all, true), shown_theme(all, false)]) } else { tr(s.look, "The theme no longer changes with the system.") } }
         .Err(why) => { s.notice = why }
     }
 }
@@ -131,7 +138,7 @@ fn State.hear_shade(mut s: State, light: bool) -> bool {
 fn State.name_theme(mut s: State, name: str) -> str {
     if name.is_empty() { return "Type a name." }
     if !state.is_theme_name(name) { return "This name cannot be used." }
-    if name == OWN_THEME || theme.built_in_names().contains(name) || s.looks.themes.any({ t => index.fold(t.name, .Case) == index.fold(name, .Case) }) { return "There is already a theme with this name." }
+    if name == OWN_THEME || theme.built_in_names().contains(name) || s.looks.themes.any({ t => index.fold(t.name, .Case) == index.fold(name, .Case) }) { return "A theme with this name already exists." }
     let base = match s.looks.settings_of(theme_in(s.looks.changes, s.looks.light)) { .Ok(l) => l, .Err(_) => [] }
     let mine = [c.clone() for c in s.looks.changes if !c.names_theme() && !c.name.starts_with("layout.")]
     let all = theme.merge(base, mine)
@@ -149,14 +156,14 @@ fn State.write_theme(mut s: State) needs { state.LookFile } {
         let at: Option<str> = try { Option.Some(state.LookFile.themes_folder()?) } catch { std.sys.IoError { .. } => .None }
         match at {
             .Some(path) if !path.is_empty() => { s.errands.folder = path }
-            _ => { s.notice = tr(s.look, "The folder of themes cannot be made.") }
+            _ => { s.notice = tr(s.look, "Could not create the themes folder.") }
         }
     }
     let .Some((name, text)) = s.looks.save.clone() else { return }
     let done: Option<bool> = try { Option.Some(state.LookFile.save_theme(name, text)?) } catch { std.sys.IoError { .. } => .None }
     if done == .Some(true) { return }
     s.looks.save = .None
-    s.notice = if done is .None { tr(s.look, "The theme cannot be saved.") } else { tr(s.look, "There is already a theme with this name.") }
+    s.notice = if done is .None { tr(s.look, "Could not save the theme.") } else { tr(s.look, "A theme with this name already exists.") }
 }
 
 /// Wears the theme that was just written. It looks the same, and its settings lie in its own file from now on.
@@ -165,7 +172,7 @@ fn State.wear_saved(mut s: State) {
     s.looks.save = .None
     let all = [c.clone() for c in s.looks.with_theme(name) if c.names_theme() || c.name.starts_with("layout.")]
     match s.change_look("You", all) {
-        .Ok(_) => { s.notice = tr(s.look, "Saved as the theme {}. Its file is in the folder of themes.", [name]) }
+        .Ok(_) => { s.notice = tr(s.look, "Theme {} saved. You can find its file in the themes folder.", [name]) }
         .Err(why) => { s.notice = why }
     }
 }
@@ -175,7 +182,7 @@ fn State.theme_rows(s: State) -> Vec<(str, str)> {
     let now = theme_in(s.looks.changes, s.looks.light)
     let out: Vec<(str, str)> = [(OWN_THEME, if now.is_empty() { tr(s.look, "in use") } else { "" })]
     for name in theme.built_in_names() { if !s.looks.themes.any({ t => t.name == name }) { out.push((name.clone(), if name == now { tr(s.look, "in use") } else { "" })) } }
-    for t in s.looks.themes { if t.name != OWN_THEME { out.push((t.name.clone(), if !t.why.is_empty() { tr(s.look, "cannot be used") } else if t.name == now { tr(s.look, "in use") } else { "" })) } }
+    for t in s.looks.themes { if t.name != OWN_THEME { out.push((t.name.clone(), if !t.why.is_empty() { tr(s.look, "not usable") } else if t.name == now { tr(s.look, "in use") } else { "" })) } }
     out
 }
 
@@ -213,7 +220,7 @@ fn State.choose_theme(mut s: State, name: str) {
     let all = s.looks.with_theme(name)
     match s.change_look("You", all) {
         .Ok(_) => {
-            s.notice = if !s.looks.follows() { tr(s.look, "This is the theme {} now. Ctrl+Alt+Z brings back the look before.", [name.clone()]) } else if s.looks.light { tr(s.look, "This is the theme for a light desktop now: {}", [name.clone()]) } else { tr(s.look, "This is the theme for a dark desktop now: {}", [name.clone()]) }
+            s.notice = if !s.looks.follows() { tr(s.look, "Theme {} applied. Press Ctrl+Alt+Z to undo.", [name.clone()]) } else if s.looks.light { tr(s.look, "Theme for light mode: {}", [name.clone()]) } else { tr(s.look, "Theme for dark mode: {}", [name.clone()]) }
         }
         .Err(why) => { s.notice = why }
     }
@@ -232,7 +239,7 @@ fn State.read_themes(mut s: State) needs { state.LookFile } {
         let text: Option<str> = try { Option.Some(state.LookFile.theme(name)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
         match text {
             .Some(text) => t.read(text)
-            .None => { t.why = "The file cannot be read." }
+            .None => { t.why = "This file could not be read." }
         }
         // The one that is worn is compared below, so that a change in it is put on.
         if name == now && old.find({ o => o.name == name }) is .Some(o) { s.looks.themes.push(Themed { name: name.clone(), text: o.text.clone(), changes: o.changes.clone(), why: o.why.clone() }) } else { s.looks.themes.push(move t) }
@@ -259,7 +266,7 @@ fn State.follow_theme(mut s: State) needs { state.LookFile } {
             s.looks.themes[i].why = why
         }
     }
-    if !s.looks.themes[i].why.is_empty() { s.notice = tr(s.look, "{}: {} The look stays as it was.", ["themes/$name.json", s.looks.themes[i].why.clone()]) }
+    if !s.looks.themes[i].why.is_empty() { s.notice = tr(s.look, "{}: {} Nothing was changed.", ["themes/$name.json", s.looks.themes[i].why.clone()]) }
 }
 
 /// Wears a theme of the app, or the one in a file anywhere on disk, for a picture. False when it cannot be used, and `notice` says why.
@@ -273,7 +280,7 @@ fn State.wear_file(mut s: State, path: str) -> bool needs { std.sys.Fs } {
     let t = Themed { name: name.clone(), text: "" }
     match try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None } {
         .Some(text) => t.read(text)
-        .None => { t.why = "The file cannot be read." }
+        .None => { t.why = "This file could not be read." }
     }
     s.looks.themes = [move t]
     s.choose_theme(name)

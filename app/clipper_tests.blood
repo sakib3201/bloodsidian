@@ -40,7 +40,7 @@ test "a web page becomes a note with its pictures, and a second one gets its own
             assert std.sys.Fs.read_text("/p/Clippings/Beans - a guide-1 2.md")?.contains("![[Clippings/files/b c 2.png]]")
             assert s.path() == "Clippings/Beans - a guide-1 2.md" && !s.errands.waits
             s.hear_page(PageSaid { got: fetched("https://a.org/file.zip") })
-            assert s.jobs.is_empty() && s.notice.contains("leads to a file")
+            assert s.jobs.is_empty() && s.notice.contains("is a file, not a web page")
         }
     }
 }

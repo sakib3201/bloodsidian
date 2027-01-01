@@ -30,27 +30,27 @@ pub fn is_zip(b: [u8]) -> bool { b.len > 22 && b[0] == 'P' && b[1] == 'K' && b[2
 
 /// The files in a ZIP. `left` counts what one export may still unpack.
 pub fn unzip(b: [u8], mut left: u64) -> Vec<Entry> fails { Broken } {
-    if b.len < 22 { fail Broken { why: "This is no ZIP file." } }
+    if b.len < 22 { fail Broken { why: "This is not a ZIP file." } }
     // The list of files is found from the end.
     let end = b.len - 22
     while at32(b, end) != 101010256 {
-        if end == 0 || b.len - end > 65600 { fail Broken { why: "The ZIP file is not complete." } }
+        if end == 0 || b.len - end > 65600 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
         end -= 1
     }
     let (count, at) = (at16(b, end + 10), at32(b, end + 16))
     // Large archives keep these numbers in a second place.
     if (count == 65535 || at == 4294967295) && end >= 20 && at32(b, end - 20) == 117853008 {
         let far = at32(b, end - 12)
-        if far + 56 > b.len || at32(b, far) != 101075792 { fail Broken { why: "The ZIP file is not complete." } }
+        if far + 56 > b.len || at32(b, far) != 101075792 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
         count = at32(b, far + 32)
         at = at32(b, far + 48)
     }
     let out: Vec<Entry> = []
     for _ in 0..count {
-        if at + 46 > b.len || at32(b, at) != 33639248 { fail Broken { why: "The ZIP file is not complete." } }
+        if at + 46 > b.len || at32(b, at) != 33639248 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
         let (flags, way, packed, size, name_len) = (at16(b, at + 8), at16(b, at + 10), at32(b, at + 20), at32(b, at + 24), at16(b, at + 28))
         let (extra_len, note_len, place) = (at16(b, at + 30), at16(b, at + 32), at32(b, at + 42))
-        if at + 46 + name_len + extra_len > b.len { fail Broken { why: "The ZIP file is not complete." } }
+        if at + 46 + name_len + extra_len > b.len { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
         let raw = b[at + 46..at + 46 + name_len]
         // Without the sign for UTF-8 the name may be in an older set, but most programs forget the sign.
         let name = try { std.text.from_utf8_slice(raw)? } catch { std.Malformed { .. } => std.text.from_windows_1252(raw) }
@@ -68,15 +68,15 @@ pub fn unzip(b: [u8], mut left: u64) -> Vec<Entry> fails { Broken } {
         }
         at += 46 + name_len + extra_len + note_len
         if name.ends_with("/") || name.ends_with("\\") { continue }
-        if flags % 2 == 1 { fail Broken { why: "The ZIP file has a password." } }
+        if flags % 2 == 1 { fail Broken { why: "The ZIP file has a password. Unpack it first." } }
         let path = safe_path(name) ?? continue
-        if place + 30 > b.len || at32(b, place) != 67324752 { fail Broken { why: "The ZIP file is not complete." } }
+        if place + 30 > b.len || at32(b, place) != 67324752 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
         let from = place + 30 + at16(b, place + 26) + at16(b, place + 28)
-        if from + packed > b.len { fail Broken { why: "The ZIP file is not complete." } }
+        if from + packed > b.len { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
         if size > left || out.len() >= MOST_FILES { fail Broken { why: "This export is too large." } }
         left -= size
         let body = b[from..from + packed]
-        let bytes = if way == 0 { body.to_vec() } else if way == 8 { try { std.compress.deflate.inflate_raw(body, size)? } catch { std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated | std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch | std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary => fail Broken { why: "A file in the ZIP file is damaged." } } } else { fail Broken { why: "This ZIP file is packed in a way that cannot be read." } }
+        let bytes = if way == 0 { body.to_vec() } else if way == 8 { try { std.compress.deflate.inflate_raw(body, size)? } catch { std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated | std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch | std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary => fail Broken { why: "A file in the ZIP file is damaged." } } } else { fail Broken { why: "This kind of ZIP file is not supported. Unpack it first." } }
         out.push(Entry { path, bytes: move bytes })
     }
     out
@@ -103,7 +103,7 @@ pub fn untar(b: [u8]) -> Vec<Entry> fails { Broken } {
     while at + 512 <= b.len && b[at] != 0 {
         let size = octal(b, at + 124, 12)
         let kind = b[at + 156]
-        if at + 512 + size > b.len { fail Broken { why: "The file is not complete." } }
+        if at + 512 + size > b.len { fail Broken { why: "The file is incomplete." } }
         let body = b[at + 512..at + 512 + size]
         let lead = field(b, at + 345, 155)
         let name = if !long.is_empty() { long.clone() } else if lead.is_empty() { field(b, at, 100) } else { "$lead/${field(b, at, 100)}" }

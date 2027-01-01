@@ -23,7 +23,7 @@ test "a canvas has its cards, notes, pictures and arrows" {
     assert [h.to.clone() for h in s.pictures] == ["pic.png"] && [h.to.clone() for h in s.links] == ["Beds/South.md", "pic.png", "https://example.org"]
     assert s.drawing.shapes.all({ x => let a = x.form.reach(); a.x >= 0.0 && a.y >= 0.0 && a.right() <= s.drawing.w && a.bottom() <= s.drawing.h })
     assert notes_on(src) == ["Beds/South.md"]
-    assert why_not("a.canvas", "") == "This canvas is empty." && why_not("a.canvas", "{\"nodes\": [").contains("cannot be read") && why_not("a.canvas", "[]") != "" && why_not("a.md", "x") != ""
+    assert why_not("a.canvas", "") == "This canvas is empty." && why_not("a.canvas", "{\"nodes\": [").contains("could not be read") && why_not("a.canvas", "[]") != "" && why_not("a.md", "x") != ""
 }
 
 test "a drawing is read from its file, its note, and packed" {

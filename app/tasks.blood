@@ -22,7 +22,7 @@ fn span_of(day: Option<i64>, today: i64) -> u64 {
 }
 
 fn span_name(look: theme.Theme, span: u64) -> str {
-    match span { 0 => tr(look, "Overdue"), 1 => tr(look, "Today"), 2 => tr(look, "The next 7 days"), 3 => tr(look, "Later"), _ => "" }
+    match span { 0 => tr(look, "Overdue"), 1 => tr(look, "Today"), 2 => tr(look, "Next 7 days"), 3 => tr(look, "Later"), _ => "" }
 }
 
 /// The days around today as people say them.
@@ -34,7 +34,7 @@ fn near_day(look: theme.Theme, day: i64, today: i64) -> Option<str> {
 fn day_label(look: theme.Theme, day: i64, today: i64) -> str {
     let (year, month, d) = day_parts(day)
     let (now, _, _) = day_parts(today)
-    let text = "${tr(look, DAY_NAMES[((day + 4) % 7).to_u64()])}, $d ${tr(look, MONTH_NAMES[(month - 1).to_u64()])}"
+    let text = "${tr(look, DAY_NAMES[((day + 4) % 7).to_u64()])}, ${day_in_month(look, d, month)}"
     if year == now { text } else { "$text $year" }
 }
 
@@ -105,7 +105,7 @@ fn State.tick_at(mut s: State, path: str, src: str, at: u64) {
     s.jobs.push(.TickTask { path: path.clone(), tick: .Tick { at, line: src[from..to].clone(), sign, today: s.today } })
 }
 
-fn State.say_odd_rule(mut s: State) { s.notice = tr(s.look, "The rule for repeating was not understood, so there is no next task. Write it as in: every 2 weeks on Friday.") }
+fn State.say_odd_rule(mut s: State) { s.notice = tr(s.look, "The repeat rule was not understood, so no next task was added. Example: every 2 weeks on Friday.") }
 
 /// The change that ticks a task. The line may have moved since, but then there must be only one like it.
 fn tick_edits(src: str, at: u64, line: str, sign: u8, today: i64 = 0) -> Vec<index.Edit> {
@@ -134,7 +134,7 @@ fn tick_edits(src: str, at: u64, line: str, sign: u8, today: i64 = 0) -> Vec<ind
 }
 
 /// Ticks a task in its file, or in its draft when it has one. True when a file changed.
-fn State.tick_task(mut s: State, path: str, tick: Bulk) -> bool needs { save.Notes, vault.Files } { s.change_note(path, tick, tr(s.look, "This task changed in the meantime, so it was left alone.")) }
+fn State.tick_task(mut s: State, path: str, tick: Bulk) -> bool needs { save.Notes, vault.Files } { s.change_note(path, tick, tr(s.look, "This task was changed by another program, so nothing was done.")) }
 
 /// The same for any change to one note. `late` is said when nothing fits any more.
 fn State.change_note(mut s: State, path: str, tick: Bulk, late: str) -> bool needs { save.Notes, vault.Files } {

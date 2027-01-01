@@ -47,7 +47,7 @@ priv fn write_row(s: State, text: str, x: f32, w: f32, h: f32, ink: ui.Color, al
     }
 }
 
-fn State.pref_rows(s: State) -> u64 { std.num.clamp(((s.height * 0.92 - 130.0) / s.pref_line()).floor(), 4.0, 14.0).to_u64() }
+fn State.pref_rows(s: State) -> u64 { std.num.clamp(((s.height * 0.92 - 130.0) / s.pref_line()).floor(), 4.0, 15.0).to_u64() }
 
 // Keys as words.
 
@@ -86,11 +86,11 @@ const KEPT_KEYS: [str; 18] = ["Ctrl+A", "Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+Z", 
 
 /// Why a command cannot have these keys.
 fn State.keys_trouble(s: State, id: str, keys: str) -> Option<str> {
-    let .Some((key, m)) = keys_from(keys) else { return .Some(tr(s.look, "These keys cannot be used. Take a letter or sign with Ctrl or Alt, or F1 to F12.")) }
-    if !m.cmd && !m.opt && !(key is .F { .. }) { return .Some(tr(s.look, "Without Ctrl or Alt this key writes a letter.")) }
+    let .Some((key, m)) = keys_from(keys) else { return .Some(tr(s.look, "These keys cannot be used. Try Ctrl or Alt with another key, or F1 to F12.")) }
+    if !m.cmd && !m.opt && !(key is .F { .. }) { return .Some(tr(s.look, "This key types a letter. Add Ctrl or Alt.")) }
     let digit = key is .Char { ch } && ch >= '0' && ch <= '9' && m.cmd && !m.opt && !m.shift
-    if KEPT_KEYS.any({ k => k == keys }) || digit { return .Some(tr(s.look, "{} is needed for something that always works.", [keys.clone()])) }
-    for c in s.commands() { if c.id != id && !c.id.is_empty() && c.keys == keys { return .Some(tr(s.look, "{} belongs to “{}”. Give that one other keys first.", [keys.clone(), c.name.clone()])) } }
+    if KEPT_KEYS.any({ k => k == keys }) || digit { return .Some(tr(s.look, "{} is reserved by the app.", [keys.clone()])) }
+    for c in s.commands() { if c.id != id && !c.id.is_empty() && c.keys == keys { return .Some(tr(s.look, "{} is already used by “{}”. Change that shortcut first.", [keys.clone(), c.name.clone()])) } }
     .None
 }
 
@@ -204,21 +204,54 @@ fn State.pref_row(s: State, p: Pref) -> (str, str, bool) {
     let look = s.look
     match p {
         .Theme => (tr(look, "Theme"), shown_theme(s.looks.changes, s.looks.light), false)
-        .Follow => (tr(look, "Follow the desktop's light and dark"), on_off(s.looks.follows(), look), false)
-        .Language => (tr(look, "Language of the app"), if look.layout.language == "bengali" { "বাংলা" } else { "English" }, false)
-        .Size => (tr(look, "Size of the text"), whole(look.text.body.size), true)
-        .Line => (tr(look, "Height of a line"), whole(look.text.body.line), true)
-        .Width => (tr(look, "Longest lines"), if look.layout.line_width == 0.0 { tr(look, "no limit") } else { whole(look.layout.line_width) }, true)
-        .Tree => (tr(look, "Size of the file list"), whole(look.text.sidebar.size), true)
-        .Side => (tr(look, "Side of the file list"), if look.layout.sidebar_right { tr(look, "right") } else { tr(look, "left") }, false)
-        .Signs => (tr(look, "Markdown signs where you write"), if look.layout.all_signs { tr(look, "all of the paragraph") } else { tr(look, "only those you touch") }, false)
-        .Spelling => (tr(look, "Check the spelling"), on_off(look.layout.spelling, look), false)
-        .Reminders => (tr(look, "Tell on the desktop when a task is due"), on_off(look.layout.reminders, look), false)
-        .Movement => (tr(look, "Movement"), on_off(!s.pics.still, look), false)
-        .AgentsRead => (tr(look, "Agents may read other notes"), on_off(s.prefs.agents.read, look), false)
-        .AgentsSearch => (tr(look, "Agents may search all notes"), on_off(s.prefs.agents.search, look), false)
-        .AgentsMake => (tr(look, "Agents may make new notes"), on_off(s.prefs.agents.make, look), false)
+        .Follow => (tr(look, "Match the system's light or dark mode"), on_off(s.looks.follows(), look), false)
+        .Language => (tr(look, "App language"), words.own_name(look.layout.language), false)
+        .Size => (tr(look, "Text size"), whole(look.text.body.size), true)
+        .Line => (tr(look, "Line spacing"), whole(look.text.body.line), true)
+        .Width => (tr(look, "Maximum line width"), if look.layout.line_width == 0.0 { tr(look, "no limit") } else { whole(look.layout.line_width) }, true)
+        .Tree => (tr(look, "File list text size"), whole(look.text.sidebar.size), true)
+        .Side => (tr(look, "Sidebar position"), if look.layout.sidebar_right { tr(look, "right") } else { tr(look, "left") }, false)
+        .Signs => (tr(look, "Show Markdown symbols"), if look.layout.all_signs { tr(look, "in the whole paragraph") } else { tr(look, "only at the cursor") }, false)
+        .Spelling => (tr(look, "Spell check"), on_off(look.layout.spelling, look), false)
+        .Reminders => (tr(look, "Task reminders"), on_off(look.layout.reminders, look), false)
+        .Movement => (tr(look, "Animations"), on_off(!s.pics.still, look), false)
+        .AgentsRead => (tr(look, "Agents can read other notes"), on_off(s.prefs.agents.read, look), false)
+        .AgentsSearch => (tr(look, "Agents can search all notes"), on_off(s.prefs.agents.search, look), false)
+        .AgentsMake => (tr(look, "Agents can create notes"), on_off(s.prefs.agents.make, look), false)
     }
+}
+
+/// What a setting does, in one line under the list.
+fn State.pref_hint(s: State, p: Pref) -> str {
+    let look = s.look
+    match p {
+        .Theme => tr(look, "Changes the colours of the whole app. Ctrl+Shift+L shows what you changed.")
+        .Follow => tr(look, "Switches between a light and a dark theme when your system does.")
+        .Language => tr(look, "Only changes the app. Your notes stay as they are.")
+        .Size => tr(look, "Size of the text in your notes. You can also use Ctrl++ and Ctrl+-.")
+        .Line => tr(look, "Space between the lines in your notes.")
+        .Width => tr(look, "Keeps lines short in wide windows, so that they are easier to read.")
+        .Tree => tr(look, "Size of the names in the sidebar.")
+        .Side => tr(look, "Puts the sidebar on the left or on the right.")
+        .Signs => tr(look, "Shows signs such as ** and # while you edit a paragraph.")
+        .Spelling => tr(look, "Underlines misspelled words. Needs the program hunspell.")
+        .Reminders => tr(look, "Shows a notification when a task is due, while the app is running.")
+        .Movement => tr(look, "Smooth movement when things open, close or change.")
+        .AgentsRead => tr(look, "Lets connected AI agents read notes that are not open.")
+        .AgentsSearch => tr(look, "Lets connected AI agents search the text of all notes.")
+        .AgentsMake => tr(look, "Lets connected AI agents add new notes to your vault.")
+    }
+}
+
+/// The hint of the chosen setting. It always takes the room of the longest one, so that the box does not change its height.
+priv fn State.pref_hint_lines(s: State, w: f32) -> Vec<str> {
+    let size = s.look.text.small.size
+    let all = s.prefs_shown()
+    let most: u64 = 1
+    for p in all { most = std.num.max(most, s.kind.kit.lines(s.pref_hint(p), size, .Body, w).len()) }
+    let out = if s.prefs.chosen < all.len() { s.kind.kit.lines(s.pref_hint(all[s.prefs.chosen]), size, .Body, w) } else { [] }
+    while out.len() < most { out.push("") }
+    out
 }
 
 /// The message that a row of the first part sends besides changing a number.
@@ -226,7 +259,7 @@ fn State.pref_msg(s: State, p: Pref) -> Option<Msg> {
     match p {
         .Theme => .Some(.Offer { what: .Themes })
         .Follow => .Some(.Look { act: .Follow })
-        .Language => .Some(.Language)
+        .Language => .Some(.Offer { what: .Languages })
         .Spelling => .Some(.Spell { act: .Turn })
         .Reminders => .Some(.Remind)
         .Movement => .Some(.Motion)
@@ -311,7 +344,7 @@ fn State.act_on_prefs(mut s: State, act: PrefAct) {
             if row >= all.len() { return }
             let (name, usual) = (all[row].id.clone(), all[row].usual.clone())
             if s.prefs.keys.any({ k => k.id != name && k.keys == usual }) {
-                s.prefs.trouble = tr(s.look, "{} belongs to another command now.", [usual])
+                s.prefs.trouble = tr(s.look, "{} is now used by another command.", [usual])
                 return
             }
             s.prefs.keys.retain() { k => k.id != name }
@@ -369,8 +402,9 @@ pub fn draw_prefs(s: State, p: Prefs, mut v: ui.View<Msg>) {
                 let all = s.key_rows()
                 for i in p.first..std.num.min(p.first + s.pref_rows(), n) { draw_key_row(s, all[i], i, inner, mut v) }
             }
-            let hint = if !p.trouble.is_empty() { p.trouble.clone() } else if !p.waits.is_empty() { tr(look, "Press the new keys for “{}”. Escape leaves it as it is.", [tr(look, p.waits)]) } else if p.part is .Look { tr(look, "The arrow keys choose and change. Ctrl+Shift+L lists what you changed in the look.") } else { tr(look, "Enter takes new keys, and Backspace goes back to the usual ones.") }
-            draw_lines("hint", s.kind.kit.lines(hint, look.text.small.size, .Body, inner - 24.0), 12.0, inner - 20.0, look.text.small, if p.trouble.is_empty() { c.muted } else { c.removed }, .Body, mut v)
+            let hint = if !p.trouble.is_empty() { p.trouble.clone() } else if !p.waits.is_empty() { tr(look, "Press the new shortcut for “{}”. Escape cancels.", [tr(look, p.waits)]) } else if p.part is .Look { "" } else { tr(look, "Press Enter to change a shortcut, Backspace to reset it.") }
+            let lines = if hint.is_empty() { s.pref_hint_lines(inner - 24.0) } else { s.kind.kit.lines(hint, look.text.small.size, .Body, inner - 24.0) }
+            draw_lines("hint", lines, 12.0, inner - 20.0, look.text.small, if p.trouble.is_empty() { c.muted } else { c.removed }, .Body, mut v)
         }
         v.on_input() { move e => match e.kind {
             .Down { .. } => .Take
@@ -413,7 +447,7 @@ priv fn draw_key_row(s: State, k: Command, i: u64, w: f32, mut v: ui.View<Msg>) 
     let style = pref_style(s, i, mut v)
     let own = k.keys != k.usual
     v.stack("k$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
-        let back = tr(look, "Usual")
+        let back = tr(look, "Reset")
         let bw = if own { s.kind.kit.width(back, look.text.small.size, .Body) + 16.0 } else { 0.0 }
         let keys = if s.prefs.waits == k.id { "…" } else if k.keys.is_empty() { "–" } else { k.keys.clone() }
         let kw = s.kind.kit.width(keys, look.text.small.size, .Body) + 8.0

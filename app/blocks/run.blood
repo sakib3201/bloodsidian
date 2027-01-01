@@ -152,11 +152,11 @@ fn run_output(page: Page, block: u64, pics: Pictures, look: theme.Theme) -> Opti
     let r = pics.ran.get_view(i) ?? return .None
     let how = match r.end {
         .None => tr(look, "Running…")
-        .Some(.Done { code }) => if code == 0 { tr(look, "Done") } else { tr(look, "Ended with error {}", ["$code"]) }
+        .Some(.Done { code }) => if code == 0 { tr(look, "Done") } else { tr(look, "Failed with exit code {}", ["$code"]) }
         .Some(.Stopped) => tr(look, "Stopped")
         .Some(.TooLong) => tr(look, "Stopped after one minute")
-        .Some(.TooMuch) => tr(look, "Stopped, because it printed too much")
-        .Some(.Broken { why }) => tr(look, "Did not work: {}", ["$why"])
+        .Some(.TooMuch) => tr(look, "Stopped: too much output")
+        .Some(.Broken { why }) => tr(look, "Failed: {}", ["$why"])
     }
     .Some((if r.cut { tr(look, "{}. Only the last lines are shown.", [how]) } else { how }, r.text.trim_end().clone()))
 }

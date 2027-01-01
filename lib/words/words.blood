@@ -1,12 +1,47 @@
 namespace words
 
-/// The languages the app speaks, as the look's setting names them.
-pub const LANGUAGES: [str; 2] = ["english", "bengali"]
+/// A language of the app: its name in the settings, its own name, its code, and whether nobody who speaks it has read the texts yet.
+pub struct Language { id: str, own: str, code: str, fresh: bool }
+
+pub const LANGUAGES: [Language; 8] = [
+    Language { id: "english", own: "English", code: "en", fresh: false }
+    Language { id: "bengali", own: "বাংলা", code: "bn", fresh: true }
+    Language { id: "spanish", own: "Español", code: "es", fresh: true }
+    Language { id: "french", own: "Français", code: "fr", fresh: true }
+    Language { id: "portuguese", own: "Português (Brasil)", code: "pt", fresh: true }
+    Language { id: "indonesian", own: "Bahasa Indonesia", code: "id", fresh: true }
+    Language { id: "russian", own: "Русский", code: "ru", fresh: true }
+    Language { id: "german", own: "Deutsch", code: "de", fresh: true }
+]
+
+/// The name of a language as its speakers write it.
+pub fn own_name(id: str) -> str {
+    for l in LANGUAGES { if l.id == id { return l.own.clone() } }
+    id.clone()
+}
+
+/// The language for a code such as `pt-BR`, or nothing.
+pub fn by_code(code: str) -> str {
+    for l in LANGUAGES { if code == l.code || code.starts_with("${l.code}-") { return l.id.clone() } }
+    ""
+}
 
 /// The text in `language`. `english` is its name as well, so a text without a translation stays readable.
 pub fn find(language: str, english: str) -> str {
-    if language != "bengali" { return english.clone() }
-    for i in 0..BN.len() { if BN[i].0 == english { return BN[i].1.clone() } }
+    match language {
+        "bengali" => look_up(BN, english)
+        "spanish" => look_up(ES, english)
+        "french" => look_up(FR, english)
+        "portuguese" => look_up(PT, english)
+        "indonesian" => look_up(ID, english)
+        "russian" => look_up(RU, english)
+        "german" => look_up(DE, english)
+        _ => english.clone()
+    }
+}
+
+priv fn look_up(table: [(str, str)], english: str) -> str {
+    for i in 0..table.len() { if table[i].0 == english { return table[i].1.clone() } }
     english.clone()
 }
 
@@ -24,6 +59,7 @@ pub fn fill(text: str, parts: Vec<str>) -> str {
 
 test "texts are found and filled" {
     assert find("english", "Undo") == "Undo" && find("bengali", "Undo") == "ফিরিয়ে নিন"
+    assert own_name("german") == "Deutsch" && by_code("pt-BR") == "portuguese" && by_code("de") == "german" && by_code("den").is_empty() && by_code("").is_empty()
     assert find("bengali", "Not in the table") == "Not in the table"
     assert fill("{} of {}", ["1", "{}"]) == "1 of {}"
     assert fill("no parts", []) == "no parts"

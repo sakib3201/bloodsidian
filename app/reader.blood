@@ -49,9 +49,9 @@ pub struct Extra {
     drop: f32 = 0.0
 }
 
-/// How far from the right side the buttons of a code block begin: Copy alone, and with Run beside it.
-const COPY_ROOM: f32 = 60.0
-const RUN_ROOM: f32 = 114.0
+/// How wide the buttons in the corner of a code block are: Copy, and Run beside it.
+fn copy_wide(kit: draw.Kit) -> f32 { std.num.max(wide_for(kit, tr(kit.look, "Copy"), 56.0), wide_for(kit, tr(kit.look, "Copied"), 56.0)) }
+fn run_wide(kit: draw.Kit) -> f32 { std.num.max(wide_for(kit, tr(kit.look, "Run"), 50.0), wide_for(kit, tr(kit.look, "Stop"), 50.0)) }
 
 /// Where a group is: its sides, and its first and last row on show.
 @derive(Copy)
@@ -519,7 +519,7 @@ priv struct Laid { placed: Vec<rich.Placed> = [], cols: Vec<f32> = [], height: f
 /// What stands in for a picture that is not there.
 fn picture_note(b: note.Block, pics: Pictures, look: theme.Theme) -> str {
     match pics.items.get_view(b.target) {
-        .Some(.Bad { why }) => tr(look, "Cannot show {}: {}.", [b.target.clone(), why.clone()])
+        .Some(.Bad { why }) => tr(look, "Could not show {}: {}.", [b.target.clone(), why.clone()])
         _ => tr(look, "Loading {}…", [b.target.clone()])
     }
 }
@@ -561,7 +561,7 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
             let reach: f32 = 0.0
             let (_, end) = p.runs_between(0, 1)
             for i in 0..end { reach = std.num.max(reach, p.runs[i].x + p.runs[i].w) }
-            if reach > width - pad - (if can_run(b) { RUN_ROOM } else { COPY_ROOM }) { out.extra.drop = look.text.code.line }
+            if reach > width - pad - (copy_wide(kind.kit) + 4.0 + if can_run(b) { run_wide(kind.kit) + 4.0 } else { 0.0 }) { out.extra.drop = look.text.code.line }
         }
         out.height = p.height() + 2.0 * pad + out.extra.drop
         out.placed.push(move p)

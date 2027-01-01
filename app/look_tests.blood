@@ -60,7 +60,7 @@ test "an agent changes the look, one key undoes it, and the list outlives the ap
         let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
         assert later.look == theme.Theme.dark()
         let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
-        assert later.notice.contains("no change")
+        assert later.notice.contains("No appearance change")
         // Any look in the list can be chosen again.
         let _ = update(mut later, .Look { act: .Pick { row: 0 } }, ui.Cmds.new<Msg>())
         tend(mut later)

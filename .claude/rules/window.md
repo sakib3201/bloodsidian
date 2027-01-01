@@ -36,9 +36,10 @@ paths:
 - **Long hints:** `draw_lines` with `Kit.lines` shows text that needs more than one line. Never cut off what someone must read before they choose.
 - **The empty text of a field:** in quick open and the search the app paints it with `write_line` under a field without a ground, since a field has one font and cannot mix scripts.
 - **Buttons over code:** `Extra.drop` moves code down when its first line would reach them. Whatever finds a place in a code block must add it.
-- **Words on screen:** every text of the app goes through `tr(look, "English text", [parts])`; its Bengali line is in `lib/words/bn.blood`, and
-  `tools/words.py` (part of `just check`) says what is missing. Never put anything from a note or a file name through it. Agents and the terminal
-  get English. `--language bengali` draws a picture that way.
+- **Words on screen:** every text of the app goes through `tr(look, "English text", [parts])`; each language has a table in `lib/words/` (`bn`, `de`, `es`, `fr`, `id`, `pt`, `ru`), and
+  `tools/words.py` (part of `just check`) says what is missing. A new language also needs a line in `words.LANGUAGES`, in `words.find` and in `layout.language`. Until somebody
+  chooses, `Looks.home` gives the language of the computer. Never put anything from a note or a file name through it. Agents and the terminal
+  get English. `--language german` draws a picture that way; German and Russian are the longest. `--show languages` draws the list.
 - **Every script:** paint text with `write_line`, never `v.paint_text`, or other scripts show as empty squares. A text box takes `field_font`.
   Whatever may come on screen counts in `State.scripts_on_show`, so that `ready` loads its font.
 - Look at a picture after every visible change: `just shot out.png "Every block.md" --size 1200x800`, and 390x780 for phones.

@@ -106,7 +106,7 @@ fn State.drop_row(mut s: State, row: Option<u64>, onto: Option<str>) {
     let name = std.path.file_name(e.path) ?? return
     let to = if folder.is_empty() { name.clone() } else { "$folder/$name" }
     if s.tree.find(to) is .Some(_) {
-        s.notice = tr(s.look, "There is already something called {} in that folder.", [name])
+        s.notice = tr(s.look, "{} already exists in that folder.", [name])
         return
     }
     s.jobs.push(if e.kind is .Folder { .MoveFolder { from: e.path.clone(), to, undo: [] } } else { .Rename { from: e.path.clone(), to, undo: [] } })

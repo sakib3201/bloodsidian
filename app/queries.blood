@@ -236,7 +236,7 @@ pub fn State.run_queries(mut s: State) -> bool needs { vault.Files, Ruler } {
         let name = if q.file.is_empty() { if q.kind is .Tasks { tr(s.look, "Tasks") } else { tr(s.look, "Query") } } else { std.path.file_name(q.file) ?? q.file.clone() }
         let answer = match made {
             .Ok(a) => Answered { ask: q.clone(), title: tr(s.look, "{} · results: {}", ["$name", "${a.count}"]), note: with_cards(note.read(a.mark), a.grids), tasks: a.tasks.clone(), grids: a.grids.clone() }
-            .Err(why) => Answered { ask: q.clone(), title: tr(s.look, "{} cannot be answered", ["$name"]), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: why.text() } }] } }
+            .Err(why) => Answered { ask: q.clone(), title: tr(s.look, "{} could not be answered", ["$name"]), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: why.text() } }] } }
         }
         if !(s.lib.answers.get_view(key) is .Some(old) && old.same(answer)) { news = true }
         answers.insert(key, move answer)
@@ -259,9 +259,9 @@ priv fn said_only(q: Asking, title: str, why: str) -> Answered { Answered { ask:
 /// The notes that a block with the word `query` finds, each with its lines. The note that asks always has the words, so it is left out.
 priv fn State.answer_search_block(s: State, q: Asking) -> Answered {
     let name = tr(s.look, "Search for {}", ["${q.text.replace("\n", " ").trim()}"])
-    if index.unknown_in(q.text) is .Some(part) { return said_only(q, tr(s.look, "{} cannot be answered", ["$name"]), tr(s.look, "This part of the search is not known here: {}", ["$part"])) }
+    if index.unknown_in(q.text) is .Some(part) { return said_only(q, tr(s.look, "{} could not be answered", ["$name"]), tr(s.look, "This part of the search is not supported: {}", ["$part"])) }
     let want = index.read_query(q.text)
-    if want.is_empty() { return said_only(q, tr(s.look, "{} cannot be answered", ["$name"]), tr(s.look, "Nothing was found.")) }
+    if want.is_empty() { return said_only(q, tr(s.look, "{} could not be answered", ["$name"]), tr(s.look, "No results.")) }
     let hits = s.books.search(want)
     hits.retain() { h => h.path != q.from }
     let out = note.Note {}

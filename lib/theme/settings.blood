@@ -89,7 +89,7 @@ pub fn settings() -> Vec<Setting> {
         number("layout.note_side", 16.0, 200.0, "the empty space left and right of a note")
         number("motion.time", 0.0, 0.5, "how long movements take, in seconds")
         Setting { name: "layout.sidebar_side", kind: .Words { all: ["left", "right"], many: false }, about: "on which side the sidebar is" }
-        Setting { name: "layout.language", kind: .Words { all: ["english", "bengali"], many: false }, about: "the language of the app itself" }
+        Setting { name: "layout.language", kind: .Words { all: ["english", "bengali", "spanish", "french", "portuguese", "indonesian", "russian", "german"], many: false }, about: "the language of the app itself" }
         Setting { name: "layout.spelling", kind: .Words { all: ["off", "on"], many: false }, about: "whether wrong words in notes are marked; needs hunspell" }
         Setting { name: "layout.signs", kind: .Words { all: ["touched", "all"], many: false }, about: "which Markdown signs of the paragraph with the cursor are seen: only those it touches, or all" }
         Setting { name: "layout.reminders", kind: .Words { all: ["off", "on"], many: false }, about: "whether the desktop tells when a task is due, while the app runs" }

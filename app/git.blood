@@ -93,7 +93,7 @@ fn State.act_on_git(mut s: State, act: GitAct) {
     match act {
         .Open => {
             if s.in_page {
-                s.notice = tr(s.look, "Git works in the app itself, not in a web page.")
+                s.notice = tr(s.look, "Git is only available in the desktop app.")
                 return
             }
             s.quick.on = false
@@ -133,7 +133,7 @@ fn State.act_on_git(mut s: State, act: GitAct) {
         }
         .Go { way } => {
             if s.git.busy { return }
-            if !s.may_edit && !(way is .Fetch) { s.git.trouble = tr(s.look, "Bloodsidian was opened for reading only."); return }
+            if !s.may_edit && !(way is .Fetch) { s.git.trouble = tr(s.look, "Bloodsidian is in read-only mode."); return }
             // Git changes files, so nothing that was typed may be on its way to them.
             if way is .Pull && s.drafts.any({ d => d.is_dirty() || d.needs_care() }) {
                 s.save_soon()
@@ -144,10 +144,10 @@ fn State.act_on_git(mut s: State, act: GitAct) {
         }
         .Commit => {
             if s.git.busy { return }
-            if !s.may_edit { s.git.trouble = tr(s.look, "Bloodsidian was opened for reading only."); return }
+            if !s.may_edit { s.git.trouble = tr(s.look, "Bloodsidian is in read-only mode."); return }
             let items = [i.clone() for i in s.git.items if s.git.ticked.contains(i.path)]
-            if items.is_empty() { s.git.trouble = tr(s.look, "Tick at least one file."); return }
-            if s.git.message.trim().is_empty() { s.git.trouble = tr(s.look, "Say what changed."); return }
+            if items.is_empty() { s.git.trouble = tr(s.look, "Select at least one file."); return }
+            if s.git.message.trim().is_empty() { s.git.trouble = tr(s.look, "Write a commit message."); return }
             for i in items {
                 if s.draft_at(i.path) is .Some(d) && (s.drafts[d].is_dirty() || s.drafts[d].needs_care()) {
                     s.save_soon()
@@ -200,7 +200,7 @@ pub fn State.hear_git(mut s: State, move said: GitSaid) {
             s.git.ticked.retain() { p => known.contains(p) }
         }
         .Went { way } => {
-            s.git.went = match way { .Fetch => tr(s.look, "Looked for news."), .Pull => tr(s.look, "Everything is here."), .Push => tr(s.look, "Everything is sent.") }
+            s.git.went = match way { .Fetch => tr(s.look, "Fetched."), .Pull => tr(s.look, "Pulled. You are up to date."), .Push => tr(s.look, "Pushed.") }
             s.git.ask(.Status { root: s.lib.root.clone() })
         }
         .Done { id } => {
@@ -219,12 +219,12 @@ pub fn State.hear_git(mut s: State, move said: GitSaid) {
         }
         .Patch { id, file, text } => {
             if text.len() > MOST_PATCH {
-                s.git.trouble = tr(s.look, "This change is too large for a note. Choose one file.")
+                s.git.trouble = tr(s.look, "This change is too large for a note. Choose a single file.")
                 return
             }
             s.git.on = false
             if !s.may_edit || s.path().is_empty() {
-                s.notice = tr(s.look, "Open a note for writing first. Then the change can be put into it.")
+                s.notice = tr(s.look, "Open a note first, then insert the change into it.")
                 return
             }
             s.add_op(.AddBlock { text: patch_block(id, file, text) })
@@ -291,18 +291,20 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
             let line = look.text.hit.line
             v.stack("head", ui.Box { h: .Fixed(line) }) { mut v =>
                 let changes = g.part is .Changes
-                draw_quiet_on("changes", tr(look, "Changed files"), ui.Rect { x: 4.0, y: 4.0, w: 112.0, h: line - 8.0 }, changes, look, mut v, .Git { act: .Show { part: .Changes } })
-                draw_quiet_on("commits", tr(look, "Commits"), ui.Rect { x: 120.0, y: 4.0, w: 80.0, h: line - 8.0 }, !changes, look, mut v, .Git { act: .Show { part: .Commits } })
+                let first = wide_for(s.kind.kit, tr(look, "Changed files"), 112.0)
+                let second = wide_for(s.kind.kit, tr(look, "Commits"), 80.0)
+                draw_quiet_on("changes", tr(look, "Changed files"), ui.Rect { x: 4.0, y: 4.0, w: first, h: line - 8.0 }, changes, look, mut v, .Git { act: .Show { part: .Changes } })
+                draw_quiet_on("commits", tr(look, "Commits"), ui.Rect { x: first + 8.0, y: 4.0, w: second, h: line - 8.0 }, !changes, look, mut v, .Git { act: .Show { part: .Commits } })
                 if !changes && s.folders.len() > 1 {
                     let name = std.path.file_name(s.git_root()) ?? ""
-                    let wide = std.num.clamp(inner - 212.0, 60.0, 196.0)
+                    let wide = std.num.clamp(inner - first - second - 20.0, 60.0, 196.0)
                     draw_quiet_on("folder", s.kind.kit.cut(tr(look, "In {}", ["${name}"]), look.text.small.size, .Body, wide - 12.0), ui.Rect { x: inner - wide - 4.0, y: 4.0, w: wide, h: line - 8.0 }, false, look, mut v, .Git { act: .Folder })
                 }
                 if changes && !g.items.is_empty() { draw_quiet_on("all", if g.ticked.len() == g.items.len() { tr(look, "None") } else { tr(look, "All") }, ui.Rect { x: inner - 64.0, y: 4.0, w: 60.0, h: line - 8.0 }, false, look, mut v, .Git { act: .All }) }
             }
             for i in g.first..std.num.min(g.first + GIT_ROWS, g.rows()) { draw_git_row(g, i, inner, look, s.kind, mut v) }
             if g.rows() == 0 && !g.busy && g.trouble.is_empty() {
-                v.stack("none", ui.Box { h: .Fixed(line) }) { mut v => say_in_line(if g.part is .Changes { tr(look, "Nothing changed since the last commit.") } else { tr(look, "There are no commits.") }, 12.0, inner, look.text.hit, c.muted, mut v) }
+                v.stack("none", ui.Box { h: .Fixed(line) }) { mut v => say_in_line(if g.part is .Changes { tr(look, "No changes since the last commit.") } else { tr(look, "No commits yet.") }, 12.0, inner, look.text.hit, c.muted, mut v) }
             }
             if g.part is .Changes && g.far is .Some(f) { draw_far(g, f, inner, s.kind, look, mut v) }
             if g.part is .Changes {
@@ -310,16 +312,16 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
                 let size = look.text.field
                 let h = size.size * 1.5
                 v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                    v.field("field", tr(look, "What changed?"), g.message, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(g.message, tr(look, "What changed?"), size.size)), style: ink }) { move text => .Git { act: .Say { text } } }
+                    v.field("field", tr(look, "Commit message"), g.message, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(g.message, tr(look, "Commit message"), size.size)), style: ink }) { move text => .Git { act: .Say { text } } }
                     v.on_key(.Enter, ui.Mods {}, .Git { act: .Enter })
                     v.on_key(.Escape, ui.Mods {}, .Git { act: .Close })
                 }
             }
             let small = look.text.small
-            let hint = if g.busy { tr(look, "Asking git…") } else { match g.part {
-                .Changes => if g.items.is_empty() { g.went.clone() } else if g.ticked.is_empty() && !g.went.is_empty() { g.went.clone() } else if g.ticked.is_empty() { tr(look, "Click the files that belong to this commit.") } else { tr(look, "Enter commits {} of {} files. Nothing is pushed.", ["${g.ticked.len()}", "${g.items.len()}"]) }
-                .Commits => tr(look, "Choose a commit to put it into the open note.")
-                .Files => tr(look, "Choose what to show from {}.", ["${g.id}"])
+            let hint = if g.busy { tr(look, "Loading…") } else { match g.part {
+                .Changes => if g.items.is_empty() { g.went.clone() } else if g.ticked.is_empty() && !g.went.is_empty() { g.went.clone() } else if g.ticked.is_empty() { tr(look, "Select the files to commit.") } else { tr(look, "Press Enter to commit {} of {} files. This does not push.", ["${g.ticked.len()}", "${g.items.len()}"]) }
+                .Commits => tr(look, "Choose a commit to insert into the open note.")
+                .Files => tr(look, "Choose which files of {} to insert.", ["${g.id}"])
             } }
             let free = inner - if g.part is .Changes { 130.0 } else { 24.0 }
             let said = s.kind.kit.lines(if g.trouble.is_empty() { hint } else { g.trouble }, small.size, .Body, free)
@@ -344,6 +346,9 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
 }
 
 /// The same button on the ground of a panel.
+/// How wide a small button must be for its text, which is longer in some languages. Never less than `least`.
+fn wide_for(kit: draw.Kit, label: str, least: f32) -> f32 { std.num.max(kit.width(label, kit.look.text.small.size, .Body) + 20.0, least) }
+
 fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     let c = look.color
     let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(if on { c.chosen } else { c.panel })), hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
@@ -369,7 +374,7 @@ priv fn draw_far(g: Git, f: repo.Far, inner: f32, kind: Type, look: theme.Theme,
             x -= w + 4.0
             spots.push(w)
         }
-        let what = if !f.known { tr(look, "{}: not sent yet", [f.branch.clone()]) } else if f.ahead + f.behind == 0 { tr(look, "{}: the same as {}", [f.branch.clone(), f.remote.clone()]) } else { tr(look, "{}: {} to get, {} to send", [f.branch.clone(), "${f.behind}", "${f.ahead}"]) }
+        let what = if !f.known { tr(look, "{}: not pushed yet", [f.branch.clone()]) } else if f.ahead + f.behind == 0 { tr(look, "{}: up to date with {}", [f.branch.clone(), f.remote.clone()]) } else { tr(look, "{}: {} to pull, {} to push", [f.branch.clone(), "${f.behind}", "${f.ahead}"]) }
         write_line(mut v, kind.kit.cut(what, size.size, .Body, x - 16.0), mark_at(12.0, x - 12.0, theme.TextSize { size: size.size, line }, rgb(c.muted), .Body))
         for k in 0..acts.len() {
             draw_quiet_on("g$k", acts[k].0, ui.Rect { x: x + 4.0, y: 4.0, w: spots[k], h: line - 8.0 }, acts[k].2, look, mut v, .Git { act: .Go { way: acts[k].1 } })

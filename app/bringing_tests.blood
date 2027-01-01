@@ -18,7 +18,7 @@ test "an export becomes notes in a folder of its own, and never changes what is 
             s.ask.text = "~/My notes.enex"
             assert s.answer() && s.errands.bring is .Some(ask) && ask.from == "/home/My notes.enex" && s.errands.bringing
             s.hear_bringing(BringSaid { got: bring_in(BringAsk { from: "/home/My notes.enex", zone: 0 }) })
-            assert !s.errands.bringing && s.path() == "Evernote 2/What was left out.md" && s.notice.starts_with("1 note from Evernote are in the folder Evernote 2.")
+            assert !s.errands.bringing && s.path() == "Evernote 2/What was left out.md" && s.notice.starts_with("Imported 1 note from Evernote into the folder Evernote 2.")
             assert std.sys.Fs.read_text("/p/Evernote 2/My notes/A.md")? == "hi (locked in Evernote)\n" && std.sys.Fs.read_text("/p/Evernote 2/My notes/files/A.png")? == "abc"
             assert std.sys.Fs.read_text("/p/Evernote/mine.md")? == "mine" && !std.sys.Fs.exists("/p/Evernote/My notes")?
             let .Ok(came) = bring_in(BringAsk { from: "/home/plain", zone: 0 }) else { assert false; return }

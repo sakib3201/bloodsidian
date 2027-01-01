@@ -166,10 +166,11 @@ fn draw_picture(d: draw.Drawing, row: u64, at: ui.Rect, s: State, p: Pane, mut v
         }
     }
     if edits && !is_formula {
+        let big = wide_for(s.kind.kit, tr(look, "Enlarge"), 72.0)
         // Beside the picture, or on its corner when it fills the note.
         let room = if p.reader.rows.get_view(row) is .Some(r) { r.room } else { at.w }
-        let x = if at.w + 80.0 <= room { at.w + 8.0 } else { std.num.max(at.w - 72.0, 0.0) }
-        let spot = ui.Rect { x: at.x + x, y: at.y, w: 72.0, h: 26.0 }
+        let x = if at.w + big + 8.0 <= room { at.w + 8.0 } else { std.num.max(at.w - big, 0.0) }
+        let spot = ui.Rect { x: at.x + x, y: at.y, w: big, h: 26.0 }
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.ground)), hover_bg: .Some(rgb(look.color.panel)) })
         let size = theme.TextSize { size: look.text.small.size, line: spot.h }
         v.stack("enlarge", around(spot)) { mut v =>

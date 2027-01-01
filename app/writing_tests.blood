@@ -65,7 +65,7 @@ test "a new name goes into all links, and one step takes everything back" {
             assert s.path() == "n.md" && said("/e/sub/New name.md") == "(gone)"
             assert said("/e/sub/a.md") == "---\nup: \"[[n]]\"\n---\nSee [[n]] and [n](../n.md#x)."
             assert said("/e/b.md").contains("`[[n]]` [[n|the note]]") && said("/e/n.md").ends_with("[[n]]")
-            assert s.renamed is .None && s.notice.contains("again")
+            assert s.renamed is .None && s.notice.contains("links were restored")
         }
     }
 }
@@ -141,7 +141,7 @@ test "when the app only reads, words can be found but not replaced" {
             round(mut s, .Here { act: .All })
             assert s.ops.is_empty() && said("/e/n.md").starts_with("One")
             round(mut s, .Diary { week: false })
-            assert s.path() == "n.md" && s.notice.contains("reading only")
+            assert s.path() == "n.md" && s.notice.contains("this vault is read-only")
         }
     }
 }

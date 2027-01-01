@@ -117,16 +117,16 @@ fn State.neat_rows(s: State) -> Vec<(str, str)> {
     out
 }
 
-priv fn State.neat_all(s: State, n: u64) -> str { tr(s.look, "All of it: {}", [count_of(s.look, n, "change")]) }
+priv fn State.neat_all(s: State, n: u64) -> str { tr(s.look, "Fix everything: {}", [count_of(s.look, n, "change")]) }
 
 priv fn neat_name(look: theme.Theme, n: note.Neat) -> str {
     let what = match n.kind {
-        .Spaces => tr(look, "blanks at the end")
-        .Blanks => tr(look, "several empty lines")
-        .Heading => tr(look, "an empty line around the heading")
-        .Title => tr(look, "blanks before the heading's words")
-        .Sign => tr(look, "- in front of the list item")
-        .Number => tr(look, "the right number")
+        .Spaces => tr(look, "spaces at the end of a line")
+        .Blanks => tr(look, "several empty lines in a row")
+        .Heading => tr(look, "missing empty line around a heading")
+        .Title => tr(look, "extra spaces in a heading")
+        .Sign => tr(look, "mixed list markers")
+        .Number => tr(look, "wrong list number")
     }
     "${n.line} · $what"
 }

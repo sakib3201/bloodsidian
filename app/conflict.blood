@@ -67,11 +67,13 @@ pub fn draw_conflict(s: State, p: Pane, c: Clash, mut v: ui.View<Msg>) {
     let half = (w - look.space.sidebar_pad) / 2.0
     let gap = look.space.sidebar_pad
     // Every choice must be seen, so in a narrow window they stand below each other.
-    let share = std.num.min((w - 2.0 * gap) / 3.0, CHOICE)
-    let slim = share < 176.0
+    let least: f32 = 176.0
+    for t in [tr(look, "Keep mine"), if gone { tr(look, "Discard mine") } else { tr(look, "Use the other version") }, tr(look, "Keep both")] { least = std.num.max(least, s.kind.kit.width(t, look.text.hit.size, .Body) + 86.0) }
+    let share = std.num.min((w - 2.0 * gap) / 3.0, std.num.max(CHOICE, least))
+    let slim = share < least
     let high = look.text.hit.line
     let title = if gone { tr(look, "Another program deleted this note") } else { tr(look, "Another program changed this note") }
-    let why = tr(look, "You typed in it at the same time. Nothing is saved until you choose. The other version is kept as a backup.")
+    let why = tr(look, "You have unsaved changes too. Choose which version to keep. The other one is backed up.")
     let count: f32 = if gone { 2.0 } else { 3.0 }
     v.col("conflict", ui.Box { h: .Fill, pad: ui.Insets { top: look.space.note_top } }) { mut v =>
         draw_lines("title", s.kind.kit.lines(title, look.text.heading3.size, .Bold, w), 0.0, w, look.text.heading3, look.color.text, .Bold, mut v)
@@ -84,7 +86,7 @@ pub fn draw_conflict(s: State, p: Pane, c: Clash, mut v: ui.View<Msg>) {
         }
         v.row("sides", ui.Box { h: .Fill, gap: look.space.sidebar_pad }) { mut v =>
             draw_side("a", tr(look, "Yours"), mine, half, look.color.added, look.color.added_ground, s.kind.kit, look, mut v)
-            if !gone { draw_side("b", tr(look, "The other"), theirs, half, look.color.link, look.color.chosen, s.kind.kit, look, mut v) }
+            if !gone { draw_side("b", tr(look, "Other version"), theirs, half, look.color.link, look.color.chosen, s.kind.kit, look, mut v) }
         }
     }
 }
@@ -94,8 +96,8 @@ const CHOICE: f32 = 190.0
 
 priv fn draw_choices(gone: bool, w: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     draw_choice("mine", tr(look, "Keep mine"), "1", w, look, mut v, .Settle { choice: .Mine })
-    draw_choice("theirs", if gone { tr(look, "Let it go") } else { tr(look, "Use the other") }, "2", w, look, mut v, .Settle { choice: .Theirs })
-    if !gone { draw_choice("both", tr(look, "Keep both notes"), "3", w, look, mut v, .Settle { choice: .Both }) }
+    draw_choice("theirs", if gone { tr(look, "Discard mine") } else { tr(look, "Use the other version") }, "2", w, look, mut v, .Settle { choice: .Theirs })
+    if !gone { draw_choice("both", tr(look, "Keep both"), "3", w, look, mut v, .Settle { choice: .Both }) }
 }
 
 /// Text that needed several lines, each in its place.

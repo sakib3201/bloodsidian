@@ -196,7 +196,7 @@ test "a conflict in a note that is no longer open is told" {
             put("/e/n.md", "Theirs")
             s.open("other.md", "", false)
             tell(mut s, .Edit { op: .Release })
-            assert s.path() == "other.md" && s.message().contains("Another program changed n")
+            assert s.path() == "other.md" && s.message().contains("n was also changed by another program")
             s.open("n.md", "", false)
             tell(mut s, .Edit { op: .Release })
             assert s.open_clash() is .Some(_) && draft_text(s) == "Mine One" && s.message().is_empty()

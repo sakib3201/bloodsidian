@@ -165,7 +165,7 @@ fn State.write_grade(mut s: State, path: str, what: Bulk) -> bool needs { save.N
     let cause: Cause = .Bulk { what: what.clone() }
     let (done, _) = s.follow_all(cause, [path.clone()], [], mut missed)
     if done.is_empty() {
-        s.notice = tr(s.look, "A card in {} changed in the meantime, so its answer was not kept.", [file_title(path)])
+        s.notice = tr(s.look, "A card in {} was changed by another program, so your answer was not saved.", [file_title(path)])
         return false
     }
     s.renamed = .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk })
@@ -266,7 +266,7 @@ pub fn draw_cards(s: State, k: Cards, mut v: ui.View<Msg>) {
                 write_line(mut v, count, mark_to(inner * 0.62, inner * 0.38 - 4.0, theme.TextSize { size: small.size, line }, rgb(c.muted), .Body, .Right))
             }
             if k.stale { draw_lines("wait", [tr(look, "Reading the notes…")], 4.0, inner, small, c.muted, .Body, mut v) } else if k.decks.is_empty() {
-                let help = tr(look, "No cards yet. Put the tag #flashcards in a note. Then each line such as Question::Answer is a card, and so is a question, a line with only ?, and its answer below. In a sentence, ==marked words== become gaps.")
+                let help = tr(look, "No cards yet. Add the tag #flashcards to a note and write lines such as Question::Answer. For longer cards, put a line with only ? between the question and its answer. In a sentence, ==marked words== become gaps.")
                 draw_lines("help", s.kind.kit.lines(help, small.size, .Body, inner - 8.0), 4.0, inner, small, c.muted, .Body, mut v)
             } else if !k.asks {
                 let first = if k.chosen >= DECK_ROWS { k.chosen + 1 - DECK_ROWS } else { 0 }
@@ -282,7 +282,7 @@ pub fn draw_cards(s: State, k: Cards, mut v: ui.View<Msg>) {
                     }
                 }
             } else if left == 0 {
-                let said = if k.done == 0 { tr(look, "Nothing is due here today.") } else if k.done == 1 { tr(look, "Done for today. You answered 1 card.") } else { tr(look, "Done for today. You answered {} cards.", ["${k.done}"]) }
+                let said = if k.done == 0 { tr(look, "Nothing to study here today.") } else if k.done == 1 { tr(look, "Done for today. You studied 1 card.") } else { tr(look, "Done for today. You studied {} cards.", ["${k.done}"]) }
                 draw_lines("end", s.kind.kit.lines(said, head.size, .Body, inner - 8.0), 4.0, inner, head, c.text, .Body, mut v)
             } else if k.pane is .Some(p) {
                 let high = std.num.clamp(ui.engine.points(p.reader.list.rows.total()), line * 3.0, most)
@@ -293,7 +293,7 @@ pub fn draw_cards(s: State, k: Cards, mut v: ui.View<Msg>) {
                 let third = ((inner - 16.0) / 3.0).floor()
                 let tall = line * 1.5
                 v.stack("choices", ui.Box { h: .Fixed(tall) }) { mut v =>
-                    if !k.turned { draw_quiet_on("turn", tr(look, "Show the answer"), ui.Rect { x: 0.0, y: 0.0, w: inner, h: tall }, true, look, mut v, .Cards { act: .Turn }) } else {
+                    if !k.turned { draw_quiet_on("turn", tr(look, "Show answer"), ui.Rect { x: 0.0, y: 0.0, w: inner, h: tall }, true, look, mut v, .Cards { act: .Turn }) } else {
                         let all: [(str, note.Recall); 3] = [(tr(look, "Hard"), .Hard), (tr(look, "Good"), .Good), (tr(look, "Easy"), .Easy)]
                         for i in 0..3 {
                             let (label, how) = (all[i].0.clone(), all[i].1)
@@ -308,8 +308,8 @@ pub fn draw_cards(s: State, k: Cards, mut v: ui.View<Msg>) {
                     let size = theme.TextSize { size: small.size, line }
                     if k.asks && left > 0 {
                         write_line(mut v, s.kind.kit.cut(file_title(k.waiting[0].path), size.size, .Body, inner - 130.0), mark_at(4.0, inner - 124.0, theme.TextSize { size: small.size, line: line + 8.0 }, rgb(c.muted), .Body))
-                        draw_quiet_on("note", tr(look, "Open the note"), ui.Rect { x: inner - 120.0, y: 0.0, w: 120.0, h: line }, false, look, mut v, .Cards { act: .Note })
-                    } else { write_line(mut v, tr(look, "Enter goes on, Escape closes."), mark_at(4.0, inner, size, rgb(c.muted), .Body)) }
+                        draw_quiet_on("note", tr(look, "Open note"), ui.Rect { x: inner - 120.0, y: 0.0, w: 120.0, h: line }, false, look, mut v, .Cards { act: .Note })
+                    } else { write_line(mut v, tr(look, "Press Enter to continue, Escape to close."), mark_at(4.0, inner, size, rgb(c.muted), .Body)) }
                 }
             }
         }

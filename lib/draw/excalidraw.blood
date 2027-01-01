@@ -162,7 +162,7 @@ priv fn triangles(points: Vec<Pt>) -> Vec<Tri> {
 fn read_excalidraw(src: str, files: std.Map<str, str>, k: Kit) -> Result<Sheet, Trouble> {
     let c = k.look.color
     let dark = !is_light(ink(c.ground))
-    let all = try { elements_of(src, dark)? } catch { _ => return .Err(Trouble { why: "This drawing cannot be read." }) }
+    let all = try { elements_of(src, dark)? } catch { _ => return .Err(Trouble { why: "This drawing could not be read." }) }
     if all.is_empty() { return .Err(Trouble { why: "This drawing is empty." }) }
     let s = Sheet { parts: parts_of(all) }
     for i in 0..all.len() {

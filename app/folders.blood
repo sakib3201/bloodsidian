@@ -85,7 +85,7 @@ fn State.go_to_folder(mut s: State, path: str) {
     s.quick.on = false
     if path == s.lib.root { return }
     if s.drafts.any({ d => !d.trouble.is_empty() || d.clash is .Some(_) }) {
-        s.notice = tr(s.look, "A note here is not saved yet, so this folder stays open.")
+        s.notice = tr(s.look, "This vault stays open, because a note is not saved yet.")
         return
     }
     s.places.next = path.clone()

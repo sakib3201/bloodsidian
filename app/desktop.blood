@@ -29,7 +29,7 @@ fn Desktop.tend(mut d: Desktop, mut s: State, now: u64, ms: u64 = 0) -> bool nee
         let shade = m.shade(line.asked()) ?? continue
         d.heard = true
         match shade {
-            .Unknown => { s.notice = tr(s.look, "The desktop does not say whether it is light or dark.") }
+            .Unknown => { s.notice = tr(s.look, "Your system does not report a light or dark mode.") }
             _ => { if s.hear_shade(shade is .Light) { changed = true } }
         }
     }

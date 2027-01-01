@@ -55,7 +55,7 @@ fn State.open_pdf(mut s: State, path: str, view: f32) {
     s.pane.reader = match s.pics.papers.get_view(path) {
         .Some(.Open { sizes }) => Reader.open(pdf_page(path, sizes.len()), view, s.look)
         // As a paragraph, so that all of it can be read in a small window.
-        .Some(.Bad { why }) => Reader.open(Page { path: path.clone(), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: tr(s.look, "Cannot show {}: {}.", [path.clone(), tr(s.look, why.clone())]) } }] } }, view, s.look)
+        .Some(.Bad { why }) => Reader.open(Page { path: path.clone(), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: tr(s.look, "Could not show {}: {}.", [path.clone(), tr(s.look, why.clone())]) } }] } }, view, s.look)
         _ => Reader.say(tr(s.look, "Loading {}…", [path.clone()]))
     }
     s.pane.waits = .None
@@ -92,7 +92,7 @@ fn State.copy_page_link(mut s: State) {
     let (path, name) = (s.path(), std.path.file_name(s.path()) ?? "")
     let short = if s.lib.path_for(name, "") is .Some(p) && p == path { name } else { path }
     s.errands.clip = .Some("[[${page_name(short, page)}]]")
-    s.notice = tr(s.look, "A link to page {} was copied.", ["$page"])
+    s.notice = tr(s.look, "Link to page {} copied.", ["$page"])
 }
 
 /// The pictures of pages near what the reader shows.

@@ -10,6 +10,8 @@ fn start(args: Args, saved: state.Saved, mut sh: ui.Window) -> State needs { ui.
     s.places.home = std.sys.Env.var_non_empty("HOME") ?? ""
     s.vault = vault.read_settings(args.root)
     s.home_lang = home_language(std.sys.Env.var_non_empty("LC_ALL") ?? std.sys.Env.var_non_empty("LC_CTYPE") ?? std.sys.Env.var_non_empty("LANG") ?? "")
+    s.looks.home = words.by_code(s.home_lang)
+    let _ = s.wear([], "")
     s.folders = coderef.folders(args.root, std.sys.Env.var_non_empty("HOME") ?? "")
     s.restore(saved)
     if !args.note.is_empty() {
@@ -37,7 +39,7 @@ fn ready(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, vault.F
         s.dress_again()
         if s.kind.lacks.len() > s.told_lacks {
             s.told_lacks = s.kind.lacks.len()
-            s.notice = tr(s.look, "No font for {} was found on this computer.", ["${s.kind.lacks[s.told_lacks - 1]}"])
+            s.notice = tr(s.look, "No font for {} is installed. Install one, such as Noto, to see this text.", ["${s.kind.lacks[s.told_lacks - 1]}"])
         }
         let _ = lay_out(mut s, sh)
         loaded = true
@@ -230,10 +232,10 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
             return
         }
         "foldermarks" => for (path, icon, color) in [("attachments", "camera", 3u64), ("Projects", "work", 2), ("Shelf", "📚", 0), ("Templates", "", 1)] { s.folder_marks.push(state.FolderMark { path: path.clone(), icon: icon.clone(), color }) }
-        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "themes" | "rowmenu" | "order" | "icon" | "searches" | "table" | "tidy" => {
+        "palette" | "tags" | "links" | "peek" | "folders" | "loose" | "themes" | "rowmenu" | "order" | "languages" | "icon" | "searches" | "table" | "tidy" => {
             if name == "links" {
                 let _ = update(mut s, .Backlinks, ui.Cmds.new<Msg>())
-            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "themes" => .Themes, "order" => .Order, "searches" => .Searches, "table" => .Table, "tidy" => .Tidy, "icon" => .Icon { path: s.tree.entries[0].path.clone() }, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
+            } else if name == "peek" { s.rest_on_first() } else { s.offer(match name { "tags" => .Tags, "folders" => .Folders, "loose" => .Loose, "themes" => .Themes, "order" => .Order, "languages" => .Languages, "searches" => .Searches, "table" => .Table, "tidy" => .Tidy, "icon" => .Icon { path: s.tree.entries[0].path.clone() }, "rowmenu" => .Row { path: s.tree.entries[0].path.clone() }, _ => .Commands }) }
             s.now += 2_000_000_000
             return
         }
@@ -809,15 +811,15 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         s.spelling.jobs = []
         if s.spelling.unsaved {
             s.spelling.unsaved = false
-            if !state.save_words(s.spelling.own) { s.notice = tr(s.look, "Your own words cannot be saved. They stay until the app closes.") }
+            if !state.save_words(s.spelling.own) { s.notice = tr(s.look, "Could not save your dictionary. New words will be lost when you close the app.") }
         }
         if s.prefs.unsaved {
             s.prefs.unsaved = false
-            if !state.save_keys(s.prefs.keys) { s.notice = tr(s.look, "Your keys cannot be saved. They stay until the app closes.") }
+            if !state.save_keys(s.prefs.keys) { s.notice = tr(s.look, "Could not save your shortcuts. They will be lost when you close the app.") }
         }
         if s.prefs.agents_unsaved {
             s.prefs.agents_unsaved = false
-            if !state.save_agents(s.prefs.agents) { s.notice = tr(s.look, "What agents may do cannot be saved. It stays until the app closes.") }
+            if !state.save_agents(s.prefs.agents) { s.notice = tr(s.look, "Could not save the agent permissions. They will be lost when you close the app.") }
         }
         if !args.line { s.tend_reminders() }
         for a in s.remind.asks { let _ = line.dues.send(a.clone()) }
