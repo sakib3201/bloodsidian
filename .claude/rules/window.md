@@ -45,6 +45,10 @@ paths:
 - **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and
   `State.diary_path` find daily and weekly notes. `app/kanban.blood` draws a board from its own places (`card_rect`, `card_at`), so mouse and picture agree;
   `lib/note/board.blood` changes its text. `run_kanban` is in both window loops. `--show tasks|calendar|board`.
+- **Flashcards:** `lib/note/cards.blood` finds cards and writes the plugin's remark (`plan_edit`), `app/cards.blood` asks them. An answer goes through `follow_all` as `Bulk.Recall`.
+  `--show cards|card|answer`.
+- **Events:** `lib/agenda` reads `.ics` files, and counts what it cannot follow (`odd`) instead of guessing. `app/events.blood` works out the month on show and the day of the open
+  note, in `run_events`. `--show events|beside`.
 - **Order and icons:** `app/order.blood` sorts the tree (`State.order`; the list of paths for links keeps its own order), draws folder icons and adds the quick line to today's
   note through `follow_all`. `--show order|icon|foldermarks|quickline`.
 - **Reminders:** `app/remind.blood` reads due tasks on a thread of its own, only with `layout.reminders` on, and `lib/bus/tell.blood` sends the message. `Saved.reminded` says up to

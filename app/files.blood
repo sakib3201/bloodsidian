@@ -87,6 +87,7 @@ pub enum FileJob {
     TrashFile { path: str }
     /// Ticks one task of the list.
     TickTask { path: str, tick: Bulk }
+    GradeCard { path: str, what: Bulk }
     /// Finds out which day it is, for the calendar.
     Today
     /// Opens the note of another day, or of its week, and makes it if there is none.
@@ -467,7 +468,8 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
             // The clock's time, on the day in question.
             .DiaryOn { day, week } => { if s.open_diary(week, day * 86400 + local_seconds() % 86400) { changed = true } }
             .Today => {
-                s.calendar.today = local_seconds() / 86400
+                s.tell_time()
+                s.calendar.today = s.today
                 s.calendar.day = s.calendar.today
             }
             .AddLine { text } => { if s.add_line(text, local_seconds()) { changed = true } }
@@ -476,6 +478,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 changed = true
             }
             .TickTask { path, tick } => { if s.tick_task(path, tick) { changed = true } }
+            .GradeCard { path, what } => { if s.write_grade(path, what) { changed = true } }
             .CopyIn { path, right, files } => { if s.copy_in(path, right, files) { changed = true } }
             .Picture { path, right, bytes } => { if s.add_picture(path, right, bytes) { changed = true } }
             .Trash { path } => {

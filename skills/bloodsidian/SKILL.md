@@ -22,6 +22,10 @@ Change as little as possible, and leave the user's words as they are. Never edit
 `get_backlinks` tells which notes link to a note, and which only name it: use it for "where do I mention this?" and before
 you suggest links.
 
+`search_notes` looks through the whole vault, and `make_note` makes a new note. The user turns each of them on in the settings
+(`Ctrl+,`), and can turn off reading other notes too. When an answer says that something is not allowed, tell the user and stop:
+do not read or write the files yourself instead.
+
 ## What a note can show
 
 - Mermaid blocks: flowcharts, pie, xychart and quadrant charts.

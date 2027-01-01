@@ -5,7 +5,7 @@ namespace bloodsidian
 pub enum PrefPart { Look, Keys }
 
 @derive(Copy, Eq, Show)
-pub enum Pref { Theme, Follow, Language, Size, Line, Width, Tree, Side, Spelling, Reminders, Movement }
+pub enum Pref { Theme, Follow, Language, Size, Line, Width, Tree, Side, Spelling, Reminders, Movement, AgentsRead, AgentsSearch, AgentsMake }
 
 pub struct Prefs {
     on: bool = false
@@ -19,12 +19,15 @@ pub struct Prefs {
     /// The keys that the user chose, and whether they are still to be written down.
     keys: Vec<state.OwnKeys> = []
     unsaved: bool = false
+    agents: state.AgentsMay = state.AgentsMay {}
+    agents_unsaved: bool = false
 }
 
 @derive(Eq, Show)
 pub enum PrefAct { Open, Close, Show { part: PrefPart }, Step { down: bool }, Wheel { down: bool }, Turn { row: u64, up: bool }, TurnHere { up: bool }, Enter, Pick { row: u64 }, Caught { keys: str }, Usual { row: u64 } }
 
-const PREF_ROWS: u64 = 11
+/// How many rows fit in the window.
+fn State.pref_rows(s: State) -> u64 { std.num.clamp(((s.height * 0.92 - 130.0) / s.look.text.hit.line).floor(), 4.0, 14.0).to_u64() }
 
 // Keys as words.
 
@@ -104,9 +107,9 @@ fn State.draw_own_keys(s: State, mut v: ui.View<Msg>) {
 // The rows.
 
 fn State.prefs_shown(s: State) -> Vec<Pref> {
-    let all: Vec<Pref> = [.Theme, .Follow, .Language, .Size, .Line, .Width, .Tree, .Side, .Spelling, .Reminders, .Movement]
+    let all: Vec<Pref> = [.Theme, .Follow, .Language, .Size, .Line, .Width, .Tree, .Side, .Spelling, .Reminders, .Movement, .AgentsRead, .AgentsSearch, .AgentsMake]
     // A web page has no desktop around it.
-    if s.in_page { all.retain() { p => !(p is .Follow | .Spelling | .Reminders) } }
+    if s.in_page { all.retain() { p => !(p is .Follow | .Spelling | .Reminders | .AgentsRead | .AgentsSearch | .AgentsMake) } }
     all
 }
 
@@ -184,6 +187,9 @@ fn State.pref_row(s: State, p: Pref) -> (str, str, bool) {
         .Spelling => (tr(look, "Check the spelling"), on_off(look.layout.spelling, look), false)
         .Reminders => (tr(look, "Tell on the desktop when a task is due"), on_off(look.layout.reminders, look), false)
         .Movement => (tr(look, "Movement"), on_off(!s.pics.still, look), false)
+        .AgentsRead => (tr(look, "Agents may read other notes"), on_off(s.prefs.agents.read, look), false)
+        .AgentsSearch => (tr(look, "Agents may search all notes"), on_off(s.prefs.agents.search, look), false)
+        .AgentsMake => (tr(look, "Agents may make new notes"), on_off(s.prefs.agents.make, look), false)
     }
 }
 
@@ -224,9 +230,9 @@ fn State.act_on_prefs(mut s: State, act: PrefAct) {
             if n == 0 { return }
             s.prefs.chosen = (std.num.min(s.prefs.chosen, n - 1) + if down { 1 } else { n - 1 }) % n
             if s.prefs.chosen < s.prefs.first { s.prefs.first = s.prefs.chosen }
-            if s.prefs.chosen >= s.prefs.first + PREF_ROWS { s.prefs.first = s.prefs.chosen + 1 - PREF_ROWS }
+            if s.prefs.chosen >= s.prefs.first + s.pref_rows() { s.prefs.first = s.prefs.chosen + 1 - s.pref_rows() }
         }
-        .Wheel { down } => { if down { if s.prefs.first + PREF_ROWS < n { s.prefs.first += 1 } } else if s.prefs.first > 0 { s.prefs.first -= 1 } }
+        .Wheel { down } => { if down { if s.prefs.first + s.pref_rows() < n { s.prefs.first += 1 } } else if s.prefs.first > 0 { s.prefs.first -= 1 } }
         .TurnHere { up } => s.act_on_prefs(.Turn { row: s.prefs.chosen, up })
         .Turn { row, up } => {
             if !(s.prefs.part is .Look) || row >= n { return }
@@ -244,7 +250,17 @@ fn State.act_on_prefs(mut s: State, act: PrefAct) {
         .Pick { row } => {
             if row >= n { return }
             s.prefs.chosen = row
-            if s.prefs.part is .Keys { s.prefs.waits = s.key_rows()[row].id.clone() } else if s.prefs_shown()[row] is .Side { s.act_on_prefs(.Turn { row, up: true }) }
+            if s.prefs.part is .Keys {
+                s.prefs.waits = s.key_rows()[row].id.clone()
+                return
+            }
+            match s.prefs_shown()[row] {
+                .Side => s.act_on_prefs(.Turn { row, up: true })
+                .AgentsRead => { s.prefs.agents.read = !s.prefs.agents.read; s.prefs.agents_unsaved = true }
+                .AgentsSearch => { s.prefs.agents.search = !s.prefs.agents.search; s.prefs.agents_unsaved = true }
+                .AgentsMake => { s.prefs.agents.make = !s.prefs.agents.make; s.prefs.agents_unsaved = true }
+                _ => ()
+            }
         }
         .Caught { keys } => {
             let id = s.prefs.waits.clone()
@@ -318,10 +334,10 @@ pub fn draw_prefs(s: State, p: Prefs, mut v: ui.View<Msg>) {
             }
             if p.part is .Look {
                 let all = s.prefs_shown()
-                for i in p.first..std.num.min(p.first + PREF_ROWS, n) { draw_pref(s, all[i], i, inner, mut v) }
+                for i in p.first..std.num.min(p.first + s.pref_rows(), n) { draw_pref(s, all[i], i, inner, mut v) }
             } else {
                 let all = s.key_rows()
-                for i in p.first..std.num.min(p.first + PREF_ROWS, n) { draw_key_row(s, all[i], i, inner, mut v) }
+                for i in p.first..std.num.min(p.first + s.pref_rows(), n) { draw_key_row(s, all[i], i, inner, mut v) }
             }
             let hint = if !p.trouble.is_empty() { p.trouble.clone() } else if !p.waits.is_empty() { tr(look, "Press the new keys for “{}”. Escape leaves it as it is.", [tr(look, p.waits)]) } else if p.part is .Look { tr(look, "The arrow keys choose and change. Ctrl+Shift+L lists what you changed in the look.") } else { tr(look, "Enter takes new keys, and Backspace goes back to the usual ones.") }
             draw_lines("hint", s.kind.kit.lines(hint, look.text.small.size, .Body, inner - 24.0), 12.0, inner - 20.0, look.text.small, if p.trouble.is_empty() { c.muted } else { c.removed }, .Body, mut v)

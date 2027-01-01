@@ -221,6 +221,11 @@ text("In", years, "years")
 - Type `/` behind a space in a task to add a date or a rule. Days can be words such as `tomorrow`, `friday` or `in 3 days`, in English, Bengali, German, Spanish and French.
 - A task with `🔁 every week` leaves the next one above it when you tick it. Bloodsidian writes the day it was done as `✅ 2027-01-31`.
 - `Ctrl+Shift+J` shows a month. Days with a note have a dot; a click opens the note of a day or a week, and `Enter` makes one.
+- **Events:** put a calendar file (`.ics`) anywhere in the vault. Days with something have a short line, the events of the chosen day stand under the month,
+  and those of a daily note stand beside it under Sections. Repeated events and time zones count. The file is only read.
+- **Flashcards:** `Ctrl+Alt+J` asks the questions in notes with the tag `#flashcards`. `Question::Answer` on a line is a card, `:::` asks it both ways, a line with only `?`
+  stands between a long question and its answer, and `==marked words==` become gaps. `Space` shows the answer, and `1`, `2`, `3` say how hard it was. When a card comes next
+  is written in the note the way the Spaced Repetition plugin for Obsidian does it, so both can be used in turns.
 - `Ctrl+Shift+E` shows a note as a board: headings with `##` are columns, and the list items under them are cards. Pull a card with the mouse or move it
   with `Ctrl` and the arrows, tick it with `Space`, add one with `Ctrl+N`. The file stays plain Markdown and works with the Kanban plugin of Obsidian.
 
@@ -259,6 +264,7 @@ text("In", years, "years")
   `bin/bloodsidian-mcp`.
 - A thin blue line marks what an agent wrote, and `Ctrl+Z` takes it back. Each change names the note version it was
   made for; agents cannot change a note that is not open or run code blocks.
+- The settings (`Ctrl+,`) say whether agents may read other notes, search all notes, and make new ones. Searching and making are off until you turn them on.
 - How to connect one to the installed app: [Agents](https://bloodsidian.pages.dev/docs/agents/) in the documentation. With the app built from source:
   [skills/bloodsidian/README.md](skills/bloodsidian/README.md).
 
@@ -308,6 +314,7 @@ text("In", years, "years")
 | `Ctrl+N`, `F2`, `Delete` | New note, rename or move, delete (Delete only while not writing) |
 | `Ctrl+J` | All tasks |
 | `Ctrl+Shift+J` | Calendar |
+| `Ctrl+Alt+J` | Flashcards |
 | `Ctrl+Shift+E` | The note as a board, or as text |
 | `Ctrl+.` | Close or open the part under a heading |
 | `F11` | Only the note, or everything again |

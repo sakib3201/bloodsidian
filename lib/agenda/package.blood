@@ -1,0 +1,7 @@
+/// Reads calendar files (`.ics`) and says what happens on a day. It touches no files.
+Package {
+    name: "agenda"
+    version: "0.1.0"
+    deps: [Dep { name: "note" }]
+    caps: []
+}

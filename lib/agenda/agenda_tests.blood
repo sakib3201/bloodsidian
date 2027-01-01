@@ -1,0 +1,76 @@
+namespace agenda
+
+priv fn cal(events: str) -> Agenda { read(std.bytes.of_str("BEGIN:VCALENDAR\r\n${events.replace("\n", "\r\n")}\r\nEND:VCALENDAR\r\n").view_of()) }
+
+priv fn one(more: str) -> Agenda { cal("BEGIN:VEVENT\nUID:1\nSUMMARY:A\n$more\nEND:VEVENT") }
+
+priv fn on(a: Agenda, date: str, room: i64) -> Vec<str> {
+    [match i.time { .Some((x, y)) => "${i.title} ${x / 60}-${y / 60}${if i.zone.is_empty() { "" } else { " ${i.zone}" }}", .None => i.title.clone() } for i in a.on(note.day_of(date) ?? 0, room)]
+}
+
+/// The days of a span that have something, as dates without the year.
+priv fn days(a: Agenda, from: str, count: i64) -> str {
+    let first = note.day_of(from) ?? 0
+    std.text.join([note.date_text(d * 86400, "MM-DD") for d in first..first + count if !a.on(d, 0).is_empty()], " ")
+}
+
+test "times, whole days and long ones" {
+    assert on(one("DTSTART:20270105T143000\nDTEND:20270105T150000"), "2027-01-05", 3600) == ["A 870-900"]
+    assert on(one("DTSTART:20270105T233000Z\nDURATION:PT1H"), "2027-01-06", 3600) == ["A 30-90"] && on(one("DTSTART:20270105T233000Z\nDURATION:PT1H"), "2027-01-05", 3600).is_empty()
+    let trip = one("DTSTART;VALUE=DATE:20270105\nDTEND;VALUE=DATE:20270108")
+    assert days(trip, "2027-01-01", 15) == "01-05 01-06 01-07"
+    let night = one("DTSTART:20270105T220000\nDTEND:20270107T020000")
+    assert on(night, "2027-01-05", 0) == ["A 1320-1440"] && on(night, "2027-01-06", 0) == ["A"] && on(night, "2027-01-07", 0) == ["A 0-120"]
+    assert on(one("DTSTART:20270105T230000\nDTEND:20270106T000000"), "2027-01-06", 0).is_empty() && on(one("DTSTART:20270106T000000"), "2027-01-06", 0) == ["A 0-0"]
+    assert on(one("DTSTART;VALUE=DATE:20270105\nSTATUS:CANCELLED"), "2027-01-05", 0).is_empty()
+}
+
+test "text that is folded, in quotes or in other scripts" {
+    let bytes: Vec<u8> = []
+    for b in std.bytes.of_str("BEGIN:VEVENT\r\nSUMMARY;X=\"a:b;c\":Tea\\, ").view_of() { bytes.push(b) }
+    // The letter is cut in two.
+    for b in [224u8, 166, 13, 10, 32, 149] { bytes.push(b) }
+    for b in std.bytes.of_str(" \\\\n\\; x\r\nLOCATION:Room\\n2\r\nDTSTART:20270105T100000\r\nEND:VEVENT").view_of() { bytes.push(b) }
+    let i = read(bytes.view_of()).on(note.day_of("2027-01-05") ?? 0, 0)
+    assert i.len() == 1 && i[0].title == "Tea, ক \\n; x" && i[0].place == "Room 2"
+}
+
+test "what repeats" {
+    let at = "DTSTART:20270104T090000\nRRULE:"
+    assert days(one("${at}FREQ=DAILY;INTERVAL=3;COUNT=3"), "2027-01-01", 60) == "01-04 01-07 01-10"
+    assert days(one("${at}FREQ=WEEKLY;BYDAY=MO,TH;INTERVAL=2;UNTIL=20270121T090000Z"), "2027-01-01", 60) == "01-04 01-07 01-18 01-21"
+    assert days(one("${at}FREQ=WEEKLY;UNTIL=20270118"), "2027-01-01", 60) == "01-04 01-11 01-18"
+    assert days(one("${at}FREQ=MONTHLY;BYDAY=1MO"), "2027-01-01", 100) == "01-04 02-01 03-01 04-05"
+    assert days(one("${at}FREQ=MONTHLY;BYDAY=-1FR;COUNT=3"), "2027-01-01", 100) == "01-04 01-29 02-26"
+    assert days(one("${at}FREQ=MONTHLY;BYMONTHDAY=-1"), "2027-01-01", 100) == "01-04 01-31 02-28 03-31"
+    assert days(one("${at}FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"), "2027-01-01", 100) == "01-04 01-29 02-26 03-31"
+    assert days(one("DTSTART;VALUE=DATE:20200131\nRRULE:FREQ=MONTHLY"), "2027-01-01", 100) == "01-31 03-31"
+    assert days(one("DTSTART;VALUE=DATE:20200229\nRRULE:FREQ=YEARLY"), "2027-01-01", 430) == "02-29"
+    assert days(one("DTSTART:20270104T090000\nRRULE:FREQ=DAILY;COUNT=5\nEXDATE:20270105T090000,20270107T090000\nRDATE:20270120T100000"), "2027-01-01", 60) == "01-04 01-06 01-08 01-20"
+    // What is not known is counted, and never guessed.
+    let odd = one("${at}FREQ=YEARLY;BYWEEKNO=20")
+    assert odd.odd_ones() == 1 && days(odd, "2027-01-01", 400) == "01-04"
+    for bad in ["", "FREQ=SECONDLY", "FREQ=DAILY;INTERVAL=0", "FREQ=WEEKLY;BYDAY=XX", "FREQ=DAILY;COUNT=99999999999999999999", "FREQ=MONTHLY;BYDAY=ক"] { let _ = days(one("$at$bad"), "2027-01-01", 40) }
+}
+
+test "one of a row that was moved stands only in its new place" {
+    let a = cal("BEGIN:VEVENT\nUID:7\nSUMMARY:Club\nDTSTART:20270104T090000Z\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:7\nSUMMARY:Club late\nRECURRENCE-ID:20270111T090000Z\nDTSTART:20270112T090000Z\nEND:VEVENT")
+    assert days(a, "2027-01-01", 40) == "01-04 01-12 01-18" && on(a, "2027-01-12", 0) == ["Club late 540-540"]
+}
+
+test "zones of the file count, and unknown ones are named" {
+    let zone = "BEGIN:VTIMEZONE\nTZID:Berlin\nBEGIN:DAYLIGHT\nDTSTART:19810329T020000\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nEND:DAYLIGHT\nBEGIN:STANDARD\nDTSTART:19961027T030000\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\nTZOFFSETFROM:+0200\nTZOFFSETTO:+0100\nEND:STANDARD\nEND:VTIMEZONE\n"
+    let a = cal("${zone}BEGIN:VEVENT\nUID:1\nSUMMARY:A\nDTSTART;TZID=Berlin:20270104T090000\nRRULE:FREQ=MONTHLY\nEND:VEVENT")
+    // In Dhaka, six hours ahead of the world: five hours later in winter, four in summer.
+    assert on(a, "2027-01-04", 21600) == ["A 840-840"] && on(a, "2027-07-04", 21600) == ["A 780-780"]
+    assert on(one("DTSTART;TZID=Mars/Base:20270104T090000"), "2027-01-04", 21600) == ["A 540-540 Mars/Base"]
+}
+
+test "nonsense is no calendar" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let words = ["BEGIN:VEVENT", "END:VEVENT", "DTSTART:2027", "DTSTART:20270104T0900", "RRULE:FREQ=", ":", ";;:", "ক", "END:", "BEGIN:VTIMEZONE", "TZID:x", "DTSTART;TZID=x:20270104T090000", "EXDATE:,", "DURATION:P"]
+    let t: str = ""
+    for _ in 0..60 { t.push("${words[r.below(words.len())]}\n") }
+    let a = read(std.bytes.of_str(t).view_of())
+    for d in 20820i64..20830 { assert a.on(d, 0).len() <= 60 }
+}

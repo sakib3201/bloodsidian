@@ -11,9 +11,9 @@ pub enum EntryKind {
 @derive(Eq, Show)
 pub struct Entry { path: str, name: str, kind: EntryKind, depth: u64 = 0, error: str = "" }
 
-/// What a vault holds: the tree's rows, and the paths of the pictures.
+/// What a vault holds: the tree's rows, and the paths of the pictures and calendar files.
 @derive(Eq, Show)
-pub struct Listing { entries: Vec<Entry> = [], pictures: Vec<str> = [] }
+pub struct Listing { entries: Vec<Entry> = [], pictures: Vec<str> = [], calendars: Vec<str> = [] }
 
 /// Why a note cannot be shown.
 @derive(Eq, Show)
@@ -69,13 +69,13 @@ priv fn before(a: Found, b: Found) -> std.Ordering {
 }
 
 @derive(Copy, Eq)
-priv enum What { Nothing, Folder, Note, Sheet, Picture }
+priv enum What { Nothing, Folder, Note, Sheet, Picture, Calendar }
 
 /// What the vault shows for one name in a folder. Hidden ones and other files are nothing.
 priv fn what_is(root: str, path: str, e: std.sys.DirEntry) -> What needs { Files } {
     if e.name.starts_with(".") { return .Nothing }
     if e.kind is .Dir { return if is_picture(e.name) { .Nothing } else { .Folder } }
-    let kind: What = if is_picture(e.name) { .Picture } else if is_note(e.name) { .Note } else if is_sheet(e.name) { .Sheet } else { .Nothing }
+    let kind: What = if is_picture(e.name) { .Picture } else if is_note(e.name) { .Note } else if is_sheet(e.name) { .Sheet } else if std.text.lower(e.name).ends_with(".ics") { .Calendar } else { .Nothing }
     match e.kind {
         .File => kind
         // Linked folders are left out: they could lead round in a circle.
@@ -117,6 +117,10 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Fi
                 all.pictures.push(path)
                 continue
             }
+            .Calendar => {
+                all.calendars.push(path)
+                continue
+            }
             .Nothing => continue
         }
         let name = if kind is .Note { e.name[0..e.name.len() - note_end(e.name)].clone() } else { e.name.clone() }
@@ -149,6 +153,13 @@ pub fn read_picture(root: str, path: str) -> Result<std.bytes.Bytes, str> needs 
     try { .Ok(Files.read_small("$root/$path", PICTURE_BYTES)?) } catch {
         std.sys.IoError { kind, .. } => .Err(if kind is .NotFound || kind is .Denied || kind is .NotPermitted { say_why(kind) } else { "the file is too large or cannot be read" })
     }
+}
+
+/// A calendar file. Larger ones than this are left alone.
+const CALENDAR_BYTES: u64 = 32_000_000
+
+pub fn read_calendar(root: str, path: str) -> Result<std.bytes.Bytes, str> needs { Files } {
+    try { .Ok(Files.read_small("$root/$path", CALENDAR_BYTES)?) } catch { std.sys.IoError { kind, .. } => .Err(say_why(kind)) }
 }
 
 /// When the note was changed, in seconds since 1970. 0 when nobody knows.

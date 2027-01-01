@@ -1,0 +1,37 @@
+/// Calendar files in the vault, in the calendar and beside daily notes.
+namespace bloodsidian
+
+priv fn ics(day: str, name: str) -> str { "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:$name\r\nDTSTART;VALUE=DATE:$day\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n" }
+
+test "events show under the month and beside the note of their day" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/t/2027-01-05.md", "# A day\n")
+        put("/t/Other.md", "x")
+        put("/t/plans/Work.ICS", ics("20270105", "Fair"))
+        put("/t/plans/b.ics", ics("20270107", "Tea"))
+        put("/t/.hidden/c.ics", ics("20270105", "No"))
+        let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+        let s = State.new("/t", vault.list_all("/t"), move kind, 1400.0, 800.0)
+        let day = note.day_of("2027-01-05") ?? 0
+        assert s.lib.calendars == ["plans/Work.ICS", "plans/b.ics"] && !s.run_events()
+        s.sections = true
+        s.open("2027-01-05.md", "", false)
+        let _ = s.load()
+        s.prepare()
+        assert s.run_events() && s.events.day == .Some(day) && s.events_on(day) == 1 && !s.run_events()
+        s.open("Other.md", "", false)
+        let _ = s.load()
+        s.prepare()
+        let _ = s.run_events()
+        assert s.events.day is .None
+        s.act_on_calendar(.Open)
+        s.calendar.day = day
+        assert s.run_events() && s.events_on(day) == 1 && s.events_on(day + 2) == 1 && s.events_on(day + 1) == 0
+        // Another month is worked out when it comes on show, and a changed file is read again.
+        s.act_on_calendar(.Month { by: 1 })
+        assert s.run_events() && s.events_on(day) == 0
+        put("/t/plans/new.ics", ics("20270205", "More"))
+        s.take_in(["plans/new.ics"])
+        assert s.run_events() && s.events_on(s.calendar.day) == 1
+    }
+}

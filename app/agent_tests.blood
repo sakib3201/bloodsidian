@@ -148,3 +148,32 @@ test "the wheel scrolls the note over links and over a player too" {
         assert stuck == ""
     }
 }
+
+test "agents search, read others and make notes only when the user allows it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/a", "/b") } {
+            let s = agent_desk(true)
+            put("/a/far/away.md", "The Ünder fox.\n")
+            s.refresh(vault.list_all("/a"))
+            assert ask_agent(mut s, "search_notes", "{\"query\":\"fox\"}").contains("not allowed") && !s.notice.is_empty()
+            assert s.agent_makes("{\"path\":\"New.md\",\"text\":\"x\"}") is .Err(_) && s.tree.find("New.md") is .None
+            // The look cannot give these rights.
+            assert ask_agent(mut s, "change_look", "{\"changes\":{\"agents.search\":true}}").starts_with("refused")
+            s.prefs.agents = state.AgentsMay { read: false, search: true, make: true }
+            let said = ask_agent(mut s, "search_notes", "{\"query\":\"under fox\"}")
+            assert said.contains("far/away.md") && said.contains("Ünder") && !said.contains("plan.md")
+            assert ask_agent(mut s, "search_notes", "{\"query\":\" \"}").starts_with("refused")
+            // Not by way of opening or links either, but the open note can be read.
+            for what in ["read_note", "open_note", "get_backlinks"] { assert ask_agent(mut s, what, "{\"path\":\"other.md\"}").contains("not allowed") }
+            assert ask_agent(mut s, "read_note", "{}").contains("green fox")
+            assert s.agent_makes("{\"path\":\"Ideas/বাগান\",\"text\":\"# One\\nTwo\"}") is .Ok(_)
+            assert vault.read_note("/a", "Ideas/বাগান.md") == .Ok("# One\nTwo") && s.tree.find("Ideas/বাগান.md") is .Some(_)
+            for bad in ["Ideas/বাগান.md", "../out.md", ".obsidian/x.md", "", "/etc/x"] {
+                assert s.agent_makes("{\"path\":\"$bad\",\"text\":\"lost\"}") is .Err(_)
+            }
+            assert vault.read_note("/a", "Ideas/বাগান.md") == .Ok("# One\nTwo")
+            s.may_edit = false
+            assert s.agent_makes("{\"path\":\"Third.md\",\"text\":\"x\"}") is .Err(_)
+        }
+    }
+}
