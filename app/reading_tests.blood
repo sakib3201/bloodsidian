@@ -336,7 +336,7 @@ priv fn check_taking_in(writes: bool) needs { std.sys.Fs, vault.Files, Ruler } {
             2 => { put("/g/new.md", "more"); ["new.md", "b.md"] }
             3 => { put("/g/deep/one.md", "in a folder"); ["deep", "deep/one.md"] }
             4 => { put("/g/deep/two.png", "no picture"); ["deep/two.png"] }
-            5 => { let _ = try { std.sys.Fs.remove("/g/new.md")? } catch { std.sys.IoError { .. } => () }; ["new.md", "b.md"] }
+            5 => { try { std.sys.Fs.remove("/g/new.md")? } catch { std.sys.IoError { .. } => assert false }; ["new.md", "b.md"] }
             6 => { put("/g/b.md", "the end"); put("/g/last.md", "x"); [""] }
             _ => { put("/g/b.md", "again"); ["b.md", "b.md"] }
         }

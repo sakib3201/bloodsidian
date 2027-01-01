@@ -145,6 +145,7 @@ test "tabs are shown as spaces and keep their place" {
 
 test "two changes as one give the same note, and the blocks that are not named only moved" (seed: u64) {
     let d = Dice { state: seed }
+    let named: u64 = 0
     for round in 0..200 {
         let start = random_text(mut d, 4 + round / 10)
         let all: Option<Change> = .None
@@ -158,6 +159,7 @@ test "two changes as one give the same note, and the blocks that are not named o
             let old = read(src)
             let n = old.clone()
             if n.reread(next, c, reaches_far(src)) is .Some(t) {
+                named += 1
                 assert n.blocks.len() == old.blocks.len() && n.groups == old.groups
                 for i in 0..n.blocks.len() {
                     if i >= t.from && i < t.to { continue }
@@ -172,13 +174,13 @@ test "two changes as one give the same note, and the blocks that are not named o
             all = .Some(if all is .Some(was) { was.then(c) } else { c })
             src = next
         }
-        if all is .Some(c) {
-            // Outside the range that the change names, the text is the same.
-            assert start[0..c.at] == src[0..c.at]
-            assert start[c.at + c.deleted..start.len()] == src[c.at + c.inserted..src.len()]
-            let n = read(start)
-            let _ = n.reread(src, c, reaches_far(start))
-            assert n == read(src)
-        }
+        let c = all ?? Change { at: 0, deleted: 0, inserted: 0 }
+        // Outside the range that the change names, the text is the same.
+        assert start[0..c.at] == src[0..c.at]
+        assert start[c.at + c.deleted..start.len()] == src[c.at + c.inserted..src.len()]
+        let n = read(start)
+        let _ = n.reread(src, c, reaches_far(start))
+        assert n == read(src)
     }
+    assert named > 20
 }
