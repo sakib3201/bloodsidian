@@ -215,6 +215,7 @@ priv fn draw_tree_row(row: u64, e: vault.Entry, look_of: Option<state.FolderMark
         match e.kind {
             .Down { button: .Left, .. } => .Send(.Hold { row })
             .Down { button: .Right, .. } => .Send(.RowMenu { row })
+            .Down { button: .Middle, .. } => .Send(.Row { row, tab: true })
             .Move => if held { .Send(.Pull { y: e.y }) } else { .Pass }
             .Up { button: .Left } => if held { .Send(.LetGo { tab: e.mods.cmd }) } else { .Take }
             .Cancel => if held { .Send(.NoPull) } else { .Pass }

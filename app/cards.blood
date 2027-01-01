@@ -287,7 +287,7 @@ pub fn draw_cards(s: State, k: Cards, mut v: ui.View<Msg>) {
             } else if k.pane is .Some(p) {
                 let high = std.num.clamp(ui.engine.points(p.reader.list.rows.total()), line * 3.0, most)
                 v.scope("face", { move msg => on_card(move msg) }) { mut v =>
-                    v.stack("card", ui.Box { h: .Fixed(high) }) { mut v => draw_reader(s, p, mut v) }
+                    v.stack("card", ui.Box { h: .Fixed(high) }) { mut v => draw_reader(s, p, inner, mut v) }
                 }
                 v.stack("air", ui.Box { h: .Fixed(sp.tight) }) { mut _v => }
                 let third = ((inner - 16.0) / 3.0).floor()

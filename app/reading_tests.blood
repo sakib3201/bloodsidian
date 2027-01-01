@@ -193,7 +193,7 @@ test "clicking a link follows it, and a click on a folder opens it once" {
         let s = garden()
         s.open("a.md", "", false)
         send(mut s, .ScrollNote { dy: 0.0 })
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let (x, y) = link_middle(s, "b")
@@ -230,7 +230,7 @@ test "quick open works with the keyboard alone" {
         let s = garden()
         s.open("a.md", "", false)
         send(mut s, .Top)
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         w.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, update)
@@ -257,7 +257,7 @@ test "the button beside the tabs hides the sidebar and brings it back" {
         for width in [1400.0f32, 700.0] {
             s.resize(width, 800.0)
             s.prepare()
-            let w = ui.Scene.new<Msg>(width, 800.0)
+            let w = new_scene(width, 800.0)
             let shell = ui.FakeShell {}
             for want in [false, true] {
                 w.invalidate()
@@ -285,7 +285,7 @@ test "in a window as small as a phone's the sidebar lies over the note, and goes
         s.resize(390.0, 780.0)
         s.prepare()
         assert s.side_width() == 0.0 && !s.shows_sidebar() && s.note_width() == 390.0 - 2.0 * s.look.space.side_slim
-        let w = ui.Scene.new<Msg>(390.0, 780.0)
+        let w = new_scene(390.0, 780.0)
         let shell = ui.FakeShell {}
         press_at(mut s, mut w, mut shell, 20.0, 16.0)
         assert s.drawer && s.sidebar

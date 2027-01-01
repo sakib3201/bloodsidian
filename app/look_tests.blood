@@ -76,7 +76,7 @@ test "an agent changes the look, one key undoes it, and the list outlives the ap
 test "the keys that bring back a look work while anything else is open" {
     provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
         let s = moving_desk()
-        let w = ui.Scene.new<Msg>(1400.0, 1000.0)
+        let w = new_scene(1400.0, 1000.0)
         let shell = ui.FakeShell {}
         let ctrl_alt = ui.Mods { cmd: true, opt: true }
         for open in 0u64..6 {

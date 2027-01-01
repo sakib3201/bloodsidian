@@ -152,7 +152,7 @@ test "keys reach the bar and not the note under it" {
             let s = linked_desk()
             round(mut s, .Noted)
             let was = draft_text(s)
-            let w = ui.Scene.new<Msg>(1200.0, 800.0)
+            let w = new_scene(1200.0, 800.0)
             let shell = ui.FakeShell {}
             let ctrl = ui.Mods { cmd: true }
             let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)

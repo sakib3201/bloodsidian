@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 677] = [
+const BN: [(str, str); 681] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -679,4 +679,8 @@ const BN: [(str, str); 677] = [
     ("This drawing cannot be read.", "এই অঙ্কন পড়া যাচ্ছে না।"),
     ("This drawing is too large to be changed here.", "এই অঙ্কন এত বড় যে এখানে বদলানো যায় না।"),
     ("There is no drawing in this note, or it is damaged.", "এই নোটে কোনো অঙ্কন নেই, বা তা নষ্ট।"),
+    ("Commands", "নির্দেশ"),
+    ("Larger text", "লেখা বড় করুন"),
+    ("Smaller text", "লেখা ছোট করুন"),
+    ("Text as large as usual", "লেখা স্বাভাবিক মাপে"),
 ]

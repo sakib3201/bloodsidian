@@ -1,0 +1,79 @@
+/// What works without knowing any keys: closing tabs, the buttons below the tree, and the size of the text.
+namespace bloodsidian
+
+priv fn first_desk() -> State needs { std.sys.Fs, vault.Files, Ruler, Board } {
+    for n in ["a", "b", "c"] { put("/s/$n.md", "# Note $n\n\nwords\n") }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/s", vault.list_all("/s"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    for n in ["a", "b", "c"] { first_do(mut s, .OpenPath { path: "$n.md", tab: true }) }
+    s
+}
+
+priv fn first_do(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    turn(mut s)
+    turn(mut s)
+}
+
+priv fn tab_names(s: State) -> str { std.text.join([t.path.clone() for t in s.pane.tabs], " ") }
+
+test "tabs close with the mouse, also those that are not open" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = first_desk()
+        assert tab_names(s) == "a.md b.md c.md" && s.path() == "c.md"
+        let w = new_scene(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let y = s.look.space.tight + 10.0
+        // The middle button closes the first tab, and the open one stays.
+        assert tab_press(0, .Down { button: .Left, clicks: 1 }) is .Pass
+        let .Send(msg) = tab_press(0, .Down { button: .Middle, clicks: 1 }) else { assert false; return }
+        first_do(mut s, move msg)
+        assert tab_names(s) == "b.md c.md" && s.path() == "c.md" && s.pane.active == 1
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // The button at the end of the open tab.
+        let end = s.side_width() + s.look.space.tight + s.look.space.side_button + 2.0 * (s.title_width("b") + 2.0 + TAB_END) + s.look.space.tab_gap - 8.0
+        w.input_with(mut s, .Down { x: end, y }, draw, update)
+        w.input_with(mut s, .Up { x: end, y }, draw, update)
+        assert tab_names(s) == "b.md" && s.path() == "b.md"
+        // A closed tab comes back.
+        first_do(mut s, .Reopen)
+        assert tab_names(s) == "b.md c.md"
+        // A tab that is gone in the meantime does nothing.
+        first_do(mut s, .CloseTabAt { at: 9 })
+        assert tab_names(s) == "b.md c.md"
+    }
+}
+
+test "keys and the wheel change the size of the text" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = first_desk()
+        let usual = s.look.text.body.size
+        let w = new_scene(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let ctrl = ui.Mods { cmd: true }
+        let steps: Vec<(u32, f32)> = [('=', 1.0), ('+', 2.0), ('-', 1.0), ('0', 0.0), ('-', -1.0)]
+        for (ch, by) in steps {
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Char { ch }, mods: ctrl }, draw, update)
+            assert s.look.text.body.size == usual + by
+        }
+        first_do(mut s, .TextSize { by: 0 })
+        for _ in 0..40 { first_do(mut s, .TextSize { by: 1 }) }
+        assert s.look.text.body.size == 32.0
+        first_do(mut s, .TextSize { by: 0 })
+        assert s.look.text.body.size == usual && s.looks.changes.is_empty()
+    }
+}
+
+test "the buttons below the tree fit, and can be hidden" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = first_desk()
+        assert s.foot_tools(400.0).len() == 3 && s.foot_tools(90.0).len() < 3
+        let high = s.foot_height()
+        s.look.layout.hidden = ["new-note", "commands", "settings"]
+        assert high > 0.0 && s.foot_height() == 0.0
+    }
+}

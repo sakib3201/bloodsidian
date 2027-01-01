@@ -26,6 +26,9 @@ fn State.commands(s: State) -> Vec<Command> {
         s.cmd("Two notes side by side, or one", "Ctrl+Shift+\\", .Split)
         s.cmd("Change the look", "Ctrl+Shift+L", .Look { act: .Open })
         s.cmd("Settings", "Ctrl+,", .Prefs { act: .Open })
+        s.cmd("Larger text", "Ctrl++", .TextSize { by: 1 })
+        s.cmd("Smaller text", "Ctrl+-", .TextSize { by: -1 })
+        s.cmd("Text as large as usual", "Ctrl+0", .TextSize { by: 0 })
         s.cmd("Use the app in Bengali", "", .Language)
         s.cmd("Turn movement off or on", "Ctrl+Shift+M", .Motion)
     ]

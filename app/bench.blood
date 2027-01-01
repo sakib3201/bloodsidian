@@ -70,7 +70,7 @@ pub fn bench_vault(args: Args) -> bool needs { std.sys.Env, std.sys.Clock, ui.Wi
     let s = start(args, saved, mut sh)
     b.end()
     b.tell("load fonts and list notes")
-    let w = ui.Scene.new<Msg>(saved.width, saved.height)
+    let w = new_scene(saved.width, saved.height)
     b.begin()
     frame(mut b, mut s, mut sh, mut w)
     b.end()

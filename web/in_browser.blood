@@ -374,7 +374,7 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     s.may_edit = true
     s.in_page = true
     s.pics.still = reduced
-    std.hot.box_new<WebApp>(WebApp { app: move s, surface: ui.web.Surface.open<Msg>(width, height, reduced), store: std.hot.box_new<Store>(Store {}) })
+    std.hot.box_new<WebApp>(WebApp { app: move s, surface: ui.web.Surface.open_with_capacity<Msg>(512, width, height, reduced), store: std.hot.box_new<Store>(Store {}) })
 }
 
 /// The browser's widths: first how far each font rises, then one width for each letter in the order `Advances.new` asks for them.

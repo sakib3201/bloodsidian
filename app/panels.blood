@@ -32,6 +32,45 @@ pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// The buttons below the tree, for people who do not know the keys yet: a new note, everything the app can do, and the settings.
+fn State.foot_tools(s: State, width: f32) -> Vec<(str, f32, Msg)> {
+    let all: Vec<(str, str, Msg)> = []
+    if s.may_edit { all.push(("new-note", tr(s.look, "New note"), .Ask { question: .New })) }
+    all.push(("commands", tr(s.look, "Commands"), .Offer { what: .Commands }))
+    all.push(("settings", tr(s.look, "Settings"), .Prefs { act: .Open }))
+    let out: Vec<(str, f32, Msg)> = []
+    let used: f32 = 0.0
+    for (key, name, msg) in move all {
+        let w = s.kind.kit.width(name, s.look.text.small.size, .Body) + 16.0
+        if !s.shows(key) || used + w > width { continue }
+        used += w
+        out.push((name, w, move msg))
+    }
+    out
+}
+
+/// How high the row with these buttons is.
+fn State.foot_height(s: State) -> f32 {
+    if !(s.shows("new-note") && s.may_edit || s.shows("commands") || s.shows("settings")) { 0.0 } else if s.is_slim() { 44.0 } else { s.look.text.small.line }
+}
+
+fn draw_foot(s: State, width: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let h = s.foot_height()
+    if h == 0.0 { return }
+    v.row("foot", ui.Box { h: .Fixed(h) }) { mut v =>
+        let n: u64 = 0
+        for (name, w, msg) in move s.foot_tools(width) {
+            let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(look.color.panel)), transition: .Curve(gentle(look)), animate: true })
+            v.stack("f$n", ui.Box { w: .Fixed(w), h: .Fill, style }) { mut v =>
+                write_line(mut v, name, mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: h }, rgb(look.color.muted), .Body, .Center))
+                v.on_click(move msg)
+            }
+            n += 1
+        }
+    }
+}
+
 /// The width of the button that shows a note step by step.
 const STEPS_WIDE: f32 = 96.0
 
@@ -53,10 +92,16 @@ priv fn draw_side_button(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// The room at the end of a tab for the dot, or for the button that closes it.
+const TAB_END: f32 = 20.0
+
 /// How wide each tab is. They all shrink alike when there is no room.
 pub fn tab_width(room: f32, count: u64, look: theme.Theme) -> f32 {
     std.num.clamp(room / std.num.max(count, 1).to_f32() - look.space.tab_gap, 40.0, look.space.tab_max)
 }
+
+/// The middle button closes a tab. Everything else is a click, which is heard elsewhere.
+fn tab_press(at: u64, kind: ui.InputKind) -> ui.Reply<Msg> { if kind is .Down { button: .Middle, .. } { .Send(.CloseTabAt { at }) } else { .Pass } }
 
 pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     let look = s.look
@@ -77,17 +122,30 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                 let title = file_title(p.tabs[i].path)
                 // A dot tells that something is not saved yet; it turns red when that needs the user.
                 let dot: Option<u32> = if s.draft_at(p.tabs[i].path) is .Some(d) { if s.drafts[d].needs_care() { .Some(c.removed) } else if s.drafts[d].is_dirty() { .Some(c.blue) } else { .None } } else { .None }
-                let mark = if dot is .Some(_) { sp.dot * 2.0 } else { 0.0 }
-                let w = std.num.min(tab_width(room, if s.is_slim() { 1 } else { p.tabs.len() }, look), s.title_width(title) + 2.0 + mark)
+                let w = std.num.min(tab_width(room, if s.is_slim() { 1 } else { p.tabs.len() }, look), s.title_width(title) + 2.0 + TAB_END)
                 let size = look.text.tab
+                // The button to close stands on the open tab, and on others while the pointer is there.
+                let over = v.hover_within(v.scope_id().child("t$i"))
                 v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
-                    write_line(mut v, title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))
-                    if dot is .Some(ink) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - sp.dot, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
+                    write_line(mut v, title, mark_at(0.0, w - TAB_END, size, rgb(if on { c.text } else { c.muted }), .Body))
+                    if dot is .Some(ink) && !over { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - (TAB_END - 4.0 + sp.dot) / 2.0, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
                     let lit = on && has_keys
                     let line = if lit { sp.tab_line } else { sp.rule }
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: size.line, w, h: line }, fill: rgb(if lit { c.blue } else { c.strong_rule }) })
+                    if over || on && dot is .None {
+                        let box = ui.Rect { x: w - TAB_END + 4.0, y: (size.line - TAB_END + 4.0) / 2.0, w: TAB_END - 4.0, h: TAB_END - 4.0 }
+                        let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(c.chosen)) })
+                        v.stack("x", around(box)) { mut v =>
+                            v.stack("close", within(box, style)) { mut v =>
+                                write_line(mut v, "×", mark_to(0.0, box.w, theme.TextSize { size: size.size, line: box.h }, rgb(if over { c.text } else { c.muted }), .Body, .Center))
+                                v.on_click(.CloseTabAt { at: i })
+                            }
+                        }
+                    }
                     v.on_click(.Tab { at: i })
                 }
+                // This belongs to the tab that was just closed.
+                v.on_input_masked(ui.InputMask.of(.Down)) { move e => tab_press(i, e.kind) }
             }
         }
         if p.reader.is_board() { draw_tool("board", tr(look, "Board"), tool, false, look, mut v, .Kanban { act: .Open }) }

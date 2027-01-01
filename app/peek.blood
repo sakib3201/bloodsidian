@@ -165,7 +165,7 @@ pub fn draw_peek(s: State, p: Pane, mut v: ui.View<Msg>) {
         v.stack("at", around(at)) { mut v =>
             let style = v.style(ui.Style { overlay: true, radius: look.space.quick_corner, bg: .Some(rgb(c.panel)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true, pad: ui.Insets { left: look.space.box_x, right: look.space.box_x } })
             v.col("box", within(at, style)) { mut v =>
-                draw_reader(s, p, mut v)
+                draw_reader(s, p, p.reader.width, mut v)
             }
         }
     }

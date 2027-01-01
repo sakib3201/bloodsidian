@@ -16,7 +16,7 @@ test "pressed keys are caught, and then do what they should" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         put("/s/n.md", "x")
         let s = prefs_desk()
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let (ctrl, both) = (ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true })
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
