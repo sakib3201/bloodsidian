@@ -87,10 +87,15 @@ fn State.tick_found(mut s: State, row: u64) {
     let path = s.find.hits[r.hit].path.clone()
     let src = s.source_of(path) ?? return
     if l.at >= src.len() || src.byte(l.at) != l.sign { return }
-    let (from, to) = note.line_around(src, l.at)
-    let sign: u8 = if is_closed(l.sign) { ' ' } else { 'x' }
-    if note.tick_patches(src, l.at, sign, s.today).1 { s.say_odd_rule() }
-    s.jobs.push(.TickTask { path, tick: .Tick { at: l.at, line: src[from..to].clone(), sign, today: s.today } })
+    s.tick_at(path, src, l.at)
+}
+
+/// Ticks the task whose box holds the letter at `at` of `src`, or opens it again.
+fn State.tick_at(mut s: State, path: str, src: str, at: u64) {
+    let (from, to) = note.line_around(src, at)
+    let sign: u8 = if is_closed(src.byte(at)) { ' ' } else { 'x' }
+    if note.tick_patches(src, at, sign, s.today).1 { s.say_odd_rule() }
+    s.jobs.push(.TickTask { path: path.clone(), tick: .Tick { at, line: src[from..to].clone(), sign, today: s.today } })
 }
 
 fn State.say_odd_rule(mut s: State) { s.notice = tr(s.look, "The rule for repeating was not understood, so there is no next task. Write it as in: every 2 weeks on Friday.") }
@@ -122,12 +127,15 @@ fn tick_edits(src: str, at: u64, line: str, sign: u8, today: i64 = 0) -> Vec<ind
 }
 
 /// Ticks a task in its file, or in its draft when it has one. True when a file changed.
-fn State.tick_task(mut s: State, path: str, tick: Bulk) -> bool needs { save.Notes, vault.Files } {
+fn State.tick_task(mut s: State, path: str, tick: Bulk) -> bool needs { save.Notes, vault.Files } { s.change_note(path, tick, tr(s.look, "This task changed in the meantime, so it was left alone.")) }
+
+/// The same for any change to one note. `late` is said when nothing fits any more.
+fn State.change_note(mut s: State, path: str, tick: Bulk, late: str) -> bool needs { save.Notes, vault.Files } {
     let missed: Vec<str> = []
     let cause: Cause = .Bulk { what: tick.clone() }
     let (done, _) = s.follow_all(cause, [path.clone()], [], mut missed)
     if done.is_empty() {
-        s.notice = tr(s.look, "This task changed in the meantime, so it was left alone.")
+        s.notice = late.clone()
         return false
     }
     s.renamed = .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk })

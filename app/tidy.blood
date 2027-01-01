@@ -10,6 +10,8 @@ pub enum Bulk {
     Prop { from: str, to: str }
     /// Puts `sign` at `at` in the task that says `line`.
     Tick { at: u64, line: str, sign: u8, today: i64 }
+    /// Gives a property another value, if it still says `was`. Nothing is `was` when the note does not have it.
+    Value { name: str, was: Option<str>, text: str }
     /// Writes when side `item` of the card `text` comes next.
     Recall { at: u64, text: str, item: u64, plan: note.Turn }
     /// Puts a line at the end.
@@ -76,6 +78,17 @@ priv fn prop_edits(src: str, from: str, to: str) -> Vec<index.Edit> {
     out
 }
 
+priv fn value_edits(src: str, name: str, was: Option<str>, text: str) -> Vec<index.Edit> {
+    let front = note.front_end(src)
+    for p in note.read_props(src, front) {
+        if p.name.is_empty() || !alike(p.name, name) { continue }
+        if !(was is .Some(w) && w == p.value.shown()) { return [] }
+        return match p.write(src, text) { .Ok(new) => [index.Edit { from: p.start, to: p.end, text: new }], .Err(_) => [] }
+    }
+    if was is .Some(_) { return [] }
+    match note.add_prop(src, front, name, text) { .Ok(p) => [index.Edit { from: p.from, to: p.to, text: p.text }], .Err(_) => [] }
+}
+
 /// Every place of the words, but not in properties, and not in the names inside links, which would then lead nowhere.
 priv fn word_places(src: str, find: str) -> Vec<(u64, u64)> {
     let links = index.links_at(src)
@@ -89,6 +102,7 @@ fn Bulk.edits(b: Bulk, src: str) -> Vec<index.Edit> {
         .Prop { from, to } => prop_edits(src, from, to)
         .Tick { at, line, sign, today } => tick_edits(src, at, line, sign, today)
         .Recall { at, text, item, plan } => match note.plan_edit(src, at, text, item, plan) { .Some((a, b, t)) => [index.Edit { from: a, to: b, text: t }], .None => [] }
+        .Value { name, was, text } => value_edits(src, name, was, text)
         .Append { line } => append_edits(src, line)
         .Back => []
     }

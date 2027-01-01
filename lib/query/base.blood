@@ -92,15 +92,15 @@ priv fn heading(id: str, props: Vec<Field>, words: Words) -> str {
     if bare.starts_with("file.") { bare.replace("file.", "file ") } else { bare }
 }
 
-/// Answers a base. `only` is the name of one view, or empty for all of them.
-pub fn base(src: str, only: str, mut w: World, words: Words) -> Result<Answer, Oops> {
+/// Answers a base. `only` is the name of one view, or empty for all of them. `sorts` go before the order of the views.
+pub fn base(src: str, only: str, mut w: World, words: Words, sorts: Vec<Sort> = []) -> Result<Answer, Oops> {
     match read_plain_yaml(src) {
         .Err(o) => .Err(o)
-        .Ok(v) => try { .Ok(views(v, only, mut w, words)?) } catch { Oops { line, why } => .Err(Oops { line, why }) }
+        .Ok(v) => try { .Ok(views(v, only, mut w, words, sorts)?) } catch { Oops { line, why } => .Err(Oops { line, why }) }
     }
 }
 
-priv fn views(all: Val, only: str, mut w: World, words: Words) -> Answer fails { Oops } {
+priv fn views(all: Val, only: str, mut w: World, words: Words, sorts: Vec<Sort>) -> Answer fails { Oops } {
     let top = fields_in(all)
     if top.is_empty() && !is_null(all) { fail oops("A base starts with names such as filters: and views:.") }
     w.formulas = []
@@ -117,8 +117,10 @@ priv fn views(all: Val, only: str, mut w: World, words: Words) -> Answer fails {
         if w.passes(rules, tests, global, h.scope(), mut m)? { base_hits.push(move h) }
     }
     let (out, count, any) = ("", 0u64, false)
-    for v in list {
-        let view = fields_in(v)
+    let grids: Vec<Grid> = []
+    for nth in 0..list.len() {
+        let view = fields_in(list[nth])
+        let mine = [o.clone() for o in sorts if o.view == nth]
         let name = find_field(view, "name").word()
         if !only.is_empty() && index.fold(name, .Case) != index.fold(only, .Case) { continue }
         any = true
@@ -133,6 +135,7 @@ priv fn views(all: Val, only: str, mut w: World, words: Words) -> Answer fails {
         let group = fields_in(find_field(view, "groupBy"))
         let group_id = if group.is_empty() { find_field(view, "groupBy").word() } else { find_field(group, "property").word() }
         if !group_id.is_empty() { by.push(group_id.clone()); down.push(std.text.lower(find_field(group, "direction").word()) == "desc") }
+        for o in mine { by.push(o.by.clone()); down.push(o.down) }
         if find_field(view, "sort") is .List { items } {
             for i in items {
                 let f = fields_in(i)
@@ -154,7 +157,7 @@ priv fn views(all: Val, only: str, mut w: World, words: Words) -> Answer fails {
         count += hits.len()
         if hits.is_empty() { out.push("*${words.none}*\n"); continue }
         let sums = fields_in(find_field(view, "summaries"))
-        if group_id.is_empty() { out.push(w.view_part(view, hits, order, props, sums, own_sums, words, mut m)?); continue }
+        if group_id.is_empty() { out.push(w.view_part(nth, view, hits, order, props, sums, own_sums, words, mine, mut grids, mut m)?); continue }
         let parts: Vec<(Val, Vec<Hit>)> = []
         for h in hits {
             let key = w.shown(w.prop(group_id, h.scope(), mut m)?)
@@ -169,17 +172,29 @@ priv fn views(all: Val, only: str, mut w: World, words: Words) -> Answer fails {
         }
         for (key, rows) in parts {
             out.push("\n**${heading(group_id, props, words)}: ${words.named(key.mark(false))}**\n\n")
-            out.push(w.view_part(view, rows, order, props, sums, own_sums, words, mut m)?)
+            out.push(w.view_part(nth, view, rows, order, props, sums, own_sums, words, mine, mut grids, mut m)?)
         }
     }
     if !any { fail oops(if only.is_empty() { "This base has no views." } else { "This base has no view called “$only”." }) }
-    Answer { mark: out, count }
+    Answer { mark: out, count, grids: move grids }
+}
+
+/// The file that a property names as the picture of a card. Nothing for pictures from the web and for colours.
+priv fn World.image_of(w: World, v: Val, from: u64) -> str {
+    let name = match v { .Link { to, .. } => to.clone(), .Text { text: t } => (t.strip_prefix("![[") ?? t).replace("]]", ""), .List { items } => return if items.is_empty() { "" } else { w.image_of(items[0], from) }, _ => return "" }
+    let cut = name.find("|") ?? name.len()
+    if is_address(name) || name.starts_with("#") || cut == 0 { return "" }
+    w.names.paths[w.names.find(name[0..cut].clone(), w.pages[from].path) ?? return ""].clone()
 }
 
 /// The rows of a view or of one of its groups.
-priv fn World.view_part(w: World, view: Vec<Field>, hits: Vec<Hit>, order: Vec<str>, props: Vec<Field>, sums: Vec<Field>, own_sums: Vec<Field>, words: Words, mut m: Meter) -> str fails { Oops } {
-    let is_list = find_field(view, "type").word() == "list"
-    let out = if is_list { "" } else { table_head([heading(id, props, words) for id in order]) }
+priv fn World.view_part(w: World, nth: u64, view: Vec<Field>, hits: Vec<Hit>, order: Vec<str>, props: Vec<Field>, sums: Vec<Field>, own_sums: Vec<Field>, words: Words, mine: Vec<Sort>, mut grids: Vec<Grid>, mut m: Meter) -> str fails { Oops } {
+    let kind = find_field(view, "type").word()
+    let is_list = kind == "list"
+    let image = if kind == "cards" { find_field(view, "image").word() } else { "" }
+    let grid = Grid { view: nth, cols: order.clone(), cards: kind == "cards", size: read_number(find_field(view, "cardSize").word()) ?? 0.0 }
+    // An arrow says which order was chosen by hand.
+    let out = if is_list { "" } else { table_head(["${heading(id, props, words)}${if mine.any({ o => o.by == id && !o.down }) { " ↑" } else if mine.any({ o => o.by == id }) { " ↓" } else { "" }}" for id in order]) }
     let shown: u64 = 0
     for h in hits {
         shown += 1
@@ -192,8 +207,13 @@ priv fn World.view_part(w: World, view: Vec<Field>, hits: Vec<Hit>, order: Vec<s
             let t = v.mark(!is_list)
             if !is_list || !t.is_empty() { cells.push(t) }
         }
+        if !is_list && s.row is .Page { at } {
+            grid.paths.push(w.pages[at].path.clone())
+            if !image.is_empty() { grid.images.push(w.image_of(w.prop(image, s, mut m)?, at)) }
+        }
         out.push(if is_list { "- ${calm(std.text.join(cells, " · "))}\n" } else { table_row(cells) })
     }
+    if !is_list { grids.push(move grid) }
     out.push(words.left_out(hits.len()))
     let lines: Vec<str> = []
     for f in sums {

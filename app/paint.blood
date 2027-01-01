@@ -205,7 +205,7 @@ fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.
 fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
 
 /// Makes the links in some text clickable.
-priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {
+fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {
     let (first, end) = lines_in_view(p, at.y, at.top, at.bottom)
     let (from, to) = p.runs_between(first, end)
     for i in from..to {
@@ -291,6 +291,8 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         draw_diff(q, at, ui.Rect { x, y, w, h: q.h }, s, (top, bottom), mut v)
     } else if row.extra.panel is .Some(q) {
         draw_panel(q, at, ui.Rect { x, y, w, h: q.h }, b, s, p, (top, bottom), mut v)
+    } else if row.extra.cards is .Some(q) {
+        if r.page.grid_at(row.block) is .Some((_, g)) { draw_gallery(q, b, g, at, row.block, here, s, mut v) }
     } else if row.extra.picture is .Some(d) {
         draw_glow(r, at, look, mut v)
         draw_picture(moving_picture(row, d, r.page, s), at, ui.Rect { x, y, w: d.w, h: d.h }, s, p, mut v)
@@ -320,6 +322,13 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         for i in 0..row.placed.len() {
             paint_runs(row.placed[i], b.cells[row.line * cols + i], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ink, ..here }, set, kind, look, mut v, row.extra.formulas[i])
         }
+        if r.page.grid_at(row.block) is .Some((_, g)) {
+            for i in 0..row.placed.len() {
+                let spot = ui.Rect { x: x + row.cols[i], y, w: row.cols[i + 1] - row.cols[i], h: line - y }
+                if row.line == 0 { put_act(i, spot, .Sort { block: row.block, col: i }, look, mut v) }
+                else if s.may_edit && i < g.cols.len() && is_own_field(g.cols[i]) { put_act(i, spot, .Change { block: row.block, row: row.line - 1, col: i }, look, mut v) }
+            }
+        }
         for i in 0..row.placed.len() {
             let n = row.line * cols + i
             put_links(row.placed[i], b.cells[n], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ..here }, at, n + 1, s.over, look, mut v)
@@ -345,6 +354,10 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
             draw_callout_title(r, own, style, folds, row, look, mut v)
         }
         put_links(row.placed[0], b.text, here, at, 0, s.over, look, mut v)
+    }
+    if s.may_edit && b.marker is .Task { .. } && r.page.tasks.any({ t => t.0 == row.block }) {
+        let spot = ui.Rect { x: if starts_right(b) { x + w } else { x - sp.list_indent }, y, w: sp.list_indent, h: look.text.body.line }
+        put_act(0, spot, .Tick { block: row.block }, look, mut v)
     }
     // After everything painted, like links.
     if s.may_edit && b.marker is .Task { .. } && !r.page.note.is_embedded(b) {

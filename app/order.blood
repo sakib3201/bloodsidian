@@ -1,7 +1,7 @@
 /// The order of the file list, and the icons and colours of folders. Both are remembered for each vault, outside of it.
 namespace bloodsidian
 
-/// How notes are sorted in their folder. Folders stand before them, always by name.
+/// How notes are sorted in their folder. Folders stand before them, by name, and from Z to A when the notes are.
 const ORDERS: [(str, str); 4] = [("name", "By name, from A to Z"), ("name-back", "By name, from Z to A"), ("newest", "Changed last comes first"), ("oldest", "Changed last comes at the end")]
 
 const FOLDER_ICONS: [(Icon, str, str); 16] = [

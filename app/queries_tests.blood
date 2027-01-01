@@ -4,7 +4,7 @@ namespace bloodsidian
 priv const ASKS: str = "Top\n\n```dataview\nTABLE n FROM #t SORT n DESC\n```\n\n```chart\ntype: bar\n```\n\n![[All.base]]\n\nEnd\n"
 priv const ALL: str = "filters: file.hasTag(\"t\")\nviews:\n  - type: list\n    order: [file.name, n]\n"
 
-priv fn asking() -> State needs { std.sys.Fs, vault.Files } {
+fn asking() -> State needs { std.sys.Fs, vault.Files } {
     put("/p/ask.md", ASKS)
     put("/p/a.md", "---\nn: 1\ntags: t\n---\n")
     put("/p/b.md", "---\nn: 7\ntags: t\n---\n")
@@ -15,7 +15,7 @@ priv fn asking() -> State needs { std.sys.Fs, vault.Files } {
     s
 }
 
-priv fn go_on(mut s: State) needs { vault.Files, Ruler, Board } {
+fn go_on(mut s: State) needs { vault.Files, Ruler, Board } {
     s.run_ops()
     let _ = s.load()
     s.run_ops()
@@ -26,7 +26,7 @@ priv fn go_on(mut s: State) needs { vault.Files, Ruler, Board } {
 }
 
 /// The words on the page, cells with a comma between them.
-priv fn shown_words(s: State) -> str { std.text.join([if b.cells.is_empty() { b.text.plain.clone() } else { std.text.join([c.plain.clone() for c in b.cells], ",") } for b in s.pane.reader.page.note.blocks], "|") }
+fn shown_words(s: State) -> str { std.text.join([if b.cells.is_empty() { b.text.plain.clone() } else { std.text.join([c.plain.clone() for c in b.cells], ",") } for b in s.pane.reader.page.note.blocks], "|") }
 
 test "queries show their answers, follow the notes, and leave the file alone" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {

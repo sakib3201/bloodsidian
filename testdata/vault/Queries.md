@@ -29,6 +29,22 @@ TASK FROM #shelf WHERE !completed
 
 ![[Shelf.base#Still open]]
 
+## Tasks of the plugin Tasks
+
+```tasks
+not done
+path includes Shelf
+group by filename
+```
+
+## A value within a line
+
+This note has `= length(this.file.outlinks)` links, the best book has `= [[Clay and fire]].rating` stars, and `= this.nothing` is empty. Its author is `= [[Clay and fire]].author`.
+
+## A base as cards
+
+![[Shelf.base#Covers]]
+
 ## A base in the note
 
 ```base

@@ -234,9 +234,13 @@ text("In", years, "years")
 ### Queries and bases
 
 - A ```` ```dataview ```` block shows its answer: `LIST`, `TABLE` and `TASK` with `FROM`, `WHERE`, `SORT`, `GROUP BY`, `FLATTEN` and `LIMIT`. Put the cursor in it to see the question again.
-- Obsidian's Bases (`.base` files, `![[X.base#View]]` and ```` ```base ```` blocks) show their views as tables and lists, one below the other. They can be looked at, not changed.
+- Obsidian's Bases (`.base` files, `![[X.base#View]]` and ```` ```base ```` blocks) show their views as tables, lists and cards, one below the other. Click a heading to
+  sort by it, up and then down; the base itself stays as it was. Click a value to change it in its note, and `Ctrl+Z` takes that back. What a base works out itself cannot be changed.
+- A ```` ```tasks ```` block answers the questions of the plugin Tasks: its filters with `AND`, `OR` and `NOT`, `sort by`, `group by` and `limit`. Click a box in an answer, also in that
+  of a `TASK` query, to tick the task in its own note.
+- A value within a line, such as `` `= this.rating` ``, is shown in place of the code. Put the cursor there to see the code again.
 - A ```` ```chart ```` block right below a query draws its table.
-- What does not work yet is said in the note, such as `CALENDAR` or `file.ctime`. Not read at all: `dataviewjs`, queries inside a line, and `tasks` blocks. Cards and maps show as tables.
+- What does not work yet is said in the note, such as `CALENDAR` or `file.ctime`. Not run at all: `dataviewjs` and functions in JavaScript. Maps show as tables.
 
 ### Comfort while writing
 

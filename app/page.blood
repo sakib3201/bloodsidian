@@ -27,8 +27,15 @@ pub fn Library.path_for(lib: Library, name: str, from: str) -> Option<str> {
 /// A group of blocks that came from the note at `path`.
 struct Source { group: u64, path: str }
 
-/// `asks` are the questions on it, those with an answer and those that still wait for one.
-pub struct Page { path: str = "", note: note.Note = note.Note {}, sources: Vec<Source> = [], asks: Vec<Asking> = [] }
+/// `asks` are the questions on it, those with an answer and those that still wait for one. `tasks` and `grids` say for the blocks of an answer
+/// where they come from.
+pub struct Page { path: str = "", note: note.Note = note.Note {}, sources: Vec<Source> = [], asks: Vec<Asking> = [], tasks: Vec<(u64, query.Place)> = [], grids: Vec<(u64, str, query.Grid)> = [] }
+
+/// The table of a base that block `block` shows, and the key of its question.
+pub fn Page.grid_at(p: Page, block: u64) -> Option<(str, query.Grid)> {
+    for (b, key, g) in p.grids { if b == block { return .Some((key.clone(), g.clone())) } }
+    .None
+}
 
 /// The note a block was written in.
 pub fn Page.path_of(p: Page, block: u64) -> str {
@@ -172,6 +179,7 @@ priv fn put_note(mut page: Page, host: note.Block, path: str, part: str, lib: Li
         let b = moved(inner.blocks[i], host, first_group, group)
         check_links(mut b.text, path, lib, mut inside)
         for c in mut b.cells { check_links(mut c, path, lib, mut inside) }
+        page.fill_values(mut b, path, lib, mut inside)
         if question_in(b, path) is .Some(q) && page.put_answer(b, q, lib, mut inside) { continue }
         if b.kind is .Embed {
             match find_embed(b.target, path, lib) {
@@ -275,6 +283,7 @@ pub fn make_page(n: note.Note, path: str, lib: Library, raw: Option<RawPart>, mu
         let b = n.blocks[i].clone()
         check_links(mut b.text, path, lib, mut inside)
         for c in mut b.cells { check_links(mut c, path, lib, mut inside) }
+        page.fill_values(mut b, path, lib, mut inside)
         if question_in(b, path) is .Some(q) && page.put_answer(b, q, lib, mut inside) { continue }
         if !(b.kind is .Embed) {
             page.note.blocks.push(move b)

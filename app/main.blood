@@ -434,6 +434,9 @@ priv fn take_shot(args: Args) -> bool needs { ui.WindowHost, std.sys.Process, st
         }
         let _ = ready(mut s, mut sh)
     }
+    // Answers can bring pictures of their own.
+    load_pictures_now(mut s, mut sh)
+    let _ = ready(mut s, mut sh)
     let kind = scene.step_host_with(s, mut sh, draw)
     let _ = sh.present_offscreen(mut scene, kind, false)
     sh.screenshot(args.shot)

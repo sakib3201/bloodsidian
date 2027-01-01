@@ -63,5 +63,8 @@ paths:
 - **Queries:** `lib/query` reads and answers Dataview blocks (`dql.blood`) and Bases (`base.blood`) as Markdown; both use one reader of expressions (`expr.blood`, `eval.blood`,
   `calls.blood`). `app/queries.blood` puts the answer in place of the block, as a group of the kind `Embed`. `State.learn` reads only notes that changed, 8 ms in each frame.
   Blocks with the word `query` go through `index.read_query` and `index.unknown_in`. What is not known must say so (`oops`), never give a wrong answer. A `.base` never gets a draft (`is_base`).
+- **Other questions:** `lib/query/tasks.blood` reads blocks of the plugin Tasks, and `inline_value` values within a line; `Page.fill_values` puts these into the text with the style `asked`,
+  which `Block.trace` knows. An `Answer` says with `tasks` and `grids` where its rows come from, in the order of its boxes and tables. `app/gallery.blood` ticks, sorts and changes them
+  and draws cards. All changes go through `change_note`. An order by clicking is only in `Asked.sorts`.
 - **Commands:** `app/commands.blood` lists everything the app can do for the palette (`Ctrl+P`). Whatever gets a key gets a line there too, with the same
   `Msg`. `app/quick_open.blood` is one box for notes, commands and tags; `app/peek.blood` shows the note behind a link and needs `run_peek` in both window loops.

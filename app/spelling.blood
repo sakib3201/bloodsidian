@@ -190,7 +190,7 @@ fn State.mark_spelling(mut s: State) needs { Ruler } {
 }
 
 /// Code, formulas, links and the signs of Markdown.
-priv fn is_no_prose(m: note.Inline) -> bool { m.style.code || m.style.math || m.style.key || !(m.tone is .Plain) || m.link is .Web { .. } || m.link is .Note { .. } || m.link is .Missing }
+priv fn is_no_prose(m: note.Inline) -> bool { m.style.code || m.style.asked || m.style.math || m.style.key || !(m.tone is .Plain) || m.link is .Web { .. } || m.link is .Note { .. } || m.link is .Missing }
 
 fn State.act_on_spelling(mut s: State, act: SpellAct) -> bool {
     if act is .Turn {
