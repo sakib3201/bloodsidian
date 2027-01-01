@@ -33,7 +33,7 @@ fn State.commands(s: State) -> Vec<Command> {
     if !s.in_page { out.push(Command { name: if s.look.layout.spelling { tr(s.look, "Stop checking the spelling") } else { tr(s.look, "Check the spelling") }, keys: "", msg: .Spell { act: .Turn } }) }
     if !s.spelling.own.is_empty() { out.push(Command { name: tr(s.look, "Take back a word of mine"), keys: "", msg: .Offer { what: .OwnWords } }) }
     if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
-    out.push(Command { name: tr(s.look, "Pictures no note shows, and notes no note links to"), keys: "", msg: .Offer { what: .Loose } })
+    out.push(Command { name: tr(s.look, "Unused pictures and notes"), keys: "", msg: .Offer { what: .Loose } })
     if s.may_edit {
         out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } })
         out.push(Command { name: tr(s.look, "New folder"), keys: "Ctrl+Shift+N", msg: .Ask { question: .NewFolder { inside: "" } } })

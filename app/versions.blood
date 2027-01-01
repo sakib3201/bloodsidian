@@ -297,7 +297,7 @@ pub fn draw_past(s: State, p: Past, mut v: ui.View<Msg>) {
                 let known = s.open_draft() is .Some(_)
                 let x = 4.0f32
                 if known {
-                    let name = s.kind.kit.cut(tr(look, "Versions of {}", ["${file_title(s.path())}"]), small, .Body, inner - 250.0)
+                    let name = if s.past_is_slim() { tr(look, "Versions") } else { s.kind.kit.cut(tr(look, "Versions of {}", ["${file_title(s.path())}"]), small, .Body, inner - 250.0) }
                     let wide = s.kind.kit.width(name, small, .Body) + 24.0
                     draw_quiet_on("one", name, ui.Rect { x, y: 4.0, w: wide, h }, !p.deleted, look, mut v, .Past { act: .Show { deleted: false } })
                     x += wide + 4.0

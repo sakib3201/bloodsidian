@@ -310,7 +310,7 @@ pub fn draw_look(s: State, l: Looks, mut v: ui.View<Msg>) {
             let size = look.text.hit
             let n = l.log.steps.len()
             v.stack("head", ui.Box { h: .Fixed(size.line) }) { mut v =>
-                say_in_line(tr(look, "Changes of the look"), 12.0, inner - 220.0, size, c.text, mut v)
+                say_in_line(if s.is_slim() { tr(look, "Changes") } else { tr(look, "Changes of the look") }, 12.0, inner - 220.0, size, c.text, mut v)
                 draw_quiet_on("undo", tr(look, "Undo"), ui.Rect { x: inner - 184.0, y: 4.0, w: 64.0, h: size.line - 8.0 }, l.log.now > 0, look, mut v, .Look { act: .Undo })
                 draw_quiet_on("plain", tr(look, "Default look"), ui.Rect { x: inner - 114.0, y: 4.0, w: 110.0, h: size.line - 8.0 }, false, look, mut v, .Look { act: .Plain })
             }

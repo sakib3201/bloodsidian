@@ -310,3 +310,18 @@ test "in a window as small as a phone's the sidebar lies over the note, and goes
         assert s.side_width() > 0.0
     }
 }
+
+test "the buttons of a code block cover none of its first line" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        for (text, low) in [("short", false), (std.text.join(["word" for _ in 0..60], " "), true)] {
+            let s = note_with("```sh\n$text\n```\n")
+            s.may_edit = false
+            turn(mut s)
+            let row = s.pane.reader.rows[0]
+            assert (row.extra.drop > 0.0) == low
+            // A click must find the letters where they are drawn.
+            let f = s.pane.reader.fields(0, s.look)[0]
+            assert f.y == row.above + row.pad_top + s.look.space.code_pad + row.extra.drop
+        }
+    }
+}
