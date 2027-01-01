@@ -241,3 +241,33 @@ pub layer Web.Curl: Web needs { std.sys.Process } {
         } catch { std.sys.IoError { .. } => .Err("The letters of this page cannot be read.") }
     }
 }
+
+/// Poppler's small programs read PDFs away from the app, so that a broken file cannot harm it.
+pub layer Pdf.Poppler: Pdf needs { std.sys.Process } {
+    fn sizes(file: str) -> Result<Vec<(f32, f32)>, str> {
+        match poppler("pdfinfo", ["-f", "1", "-l", "-1", file.clone()], 4_000_000) {
+            .Ok(b) => {
+                let all = read_sizes(std.text.from_utf8_lossy(b.view_of()))
+                if all.is_empty() { .Err("the file is damaged or of an unknown kind") } else { .Ok(all) }
+            }
+            .Err(why) => .Err(why)
+        }
+    }
+    fn draw(file: str, page: u64) -> Result<Raster, str> {
+        match poppler("pdftoppm", ["-f", "$page", "-l", "$page", "-singlefile", "-scale-to", "$PAGE_LONG", file.clone()], PAGE_LONG * PAGE_LONG * 3 + 100) {
+            .Ok(b) => match read_ppm(b.view_of()) { .Some(r) => .Ok(r), .None => .Err("there is no such page") }
+            .Err(why) => .Err(why)
+        }
+    }
+}
+
+priv fn poppler(name: str, args: Vec<str>, most: u64) -> Result<Vec<u8>, str> needs { std.sys.Process } {
+    let c = std.sys.command(name)
+    for a in args { std.sys.arg(mut c, a) }
+    std.sys.timeout(mut c, 20_000_000_000)
+    let out = try { std.sys.run_bytes(c, most)? } catch { std.sys.IoError { .. } => return .Err("this needs the programs of Poppler (poppler-utils), which could not be started") }
+    if out.timed_out { return .Err("it took too long") }
+    if out.status is .Code { code: 0 } { return .Ok(out.stdout.clone()) }
+    let said = std.text.lower(std.text.from_utf8_lossy(out.stderr.view_of()))
+    .Err(if said.contains("password") { "it is locked with a password" } else if said.contains("wrong page range") || said.contains("first page") { "there is no such page" } else { "the file is damaged or of an unknown kind" })
+}

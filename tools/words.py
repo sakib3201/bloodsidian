@@ -29,6 +29,7 @@ for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} match
              "Move the column to the left", "Add a row below", "Add a row above", "Move the row up", "Move the row down", "Take out this column", "Take out this row",
              "Folder", "Book", "Star", "Heart", "House", "Work", "Calendar page", "Music", "Camera", "Code", "Flag", "Person", "Leaf", "Light bulb", "Pencil", "Tick",
              "Type a name.", "This name cannot be used.",
+             "this needs the programs of Poppler (poppler-utils), which could not be started", "it took too long", "there is no such page", "it is locked with a password", "the file is damaged or of an unknown kind",
              "Another page is still on its way.", "Other notes are still on their way.", "Type the whole path of the export, such as ~/Downloads/Export.zip.", "Type the address of a page, such as https://example.org/page."]:
     used.setdefault(text, "by value")
 # What can go wrong with a page is found away from the window, and translated where it is said.

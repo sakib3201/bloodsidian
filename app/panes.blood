@@ -7,6 +7,8 @@ pub struct Pane {
     active: u64 = 0
     /// Reading files is left to the window loop.
     wanted: Option<Goal> = .None
+    /// Where to go in a PDF once its pages are known.
+    waits: Option<Goal> = .None
     /// The code block that was just copied.
     copied: Option<u64> = .None
     /// The cursor is in the note.
@@ -97,6 +99,7 @@ pub fn State.pictures(s: State) -> Vec<str> {
 
 pub fn State.picture_changed(mut s: State, path: str) {
     if s.cards.on { s.cards.fresh = true }
+    if vault.is_pdf(path) { s.hear_paper(path) }
     s.pane.reader.picture_changed(path)
     if s.other is .None { return }
     s.flip()

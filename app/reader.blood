@@ -145,6 +145,7 @@ priv fn guess_height(b: note.Block, look: theme.Theme) -> f32 {
         .Heading { level } => look.heading(level).line
         .Code => b.text.plain.lines().len().to_f32() * t.code.line + 2.0 * look.space.code_pad
         .Rule => look.space.rule
+        .Embed if page_in(b.target) is .Some(_) => PAGE_WIDEST
         .Table { .. } => t.table.line + 2.0 * look.space.cell_y
         .Raw { code, level } => (b.text.plain.lines().len() + 1).to_f32() * (if code { t.code.line } else if level > 0 { look.heading(level).line } else { t.body.line })
         _ => (b.text.plain.len() / 150 + 1).to_f32() * t.body.line
@@ -734,6 +735,8 @@ pub fn Reader.picture_changed(mut r: Reader, path: str) {
 /// The pictures this note shows.
 pub fn Reader.pictures(r: Reader) -> Vec<str> {
     let out: Vec<str> = []
+    // A PDF can have thousands of pages. Only those near the view are kept, by `State.drop_far_pages`.
+    if vault.is_pdf(r.page.path) { r.near_pages(mut out); return out }
     for b in r.page.note.blocks { if b.kind is .Embed && !b.target.is_empty() && !out.contains(b.target) { out.push(b.target.clone()) } }
     for (_, _, g) in r.page.grids { for p in g.images { if !p.is_empty() && !out.contains(p) { out.push(p.clone()) } } }
     out

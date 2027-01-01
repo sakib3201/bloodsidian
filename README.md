@@ -250,6 +250,8 @@ text("In", years, "years")
 - Spell check is off until you choose "Check the spelling" in `Ctrl+P`. It marks wrong words on show, in several languages in one note, with the word
   lists of the program `hunspell` (`hunspell-en`, `hunspell-bn` and so on). `F7` or a right click offers other words, or keeps yours.
 - `F11` shows only the note. `Ctrl+Shift+U` counts its words, or those of the chosen text, in any script.
+- PDFs open in a tab, also beside a note. `[[Book.pdf#page=3]]` leads to a page, `![[Book.pdf#page=3]]` shows it in a note, and `Ctrl+P`, then "Copy a link to this page", makes such a link.
+  They are only looked at, and words inside them are not searched yet. It needs the programs of Poppler (`poppler-utils`), which most Linux desktops have.
 - `Ctrl+P`, then "Save a web page as a note", takes an address and keeps the article as Markdown with its pictures, code, tables and formulas, in the folder `Clippings`. Menus and
   advertisements are left out. It needs `curl`, and pages that only a browser can build are refused. `bloodsidian FOLDER --save-page ADDRESS` does the same without a window.
 - `Ctrl+P`, then "Bring notes from another app", reads the export of another app and puts it into a new folder: a ZIP of Notion (Markdown and CSV), `.enex` files of Evernote, `.jex` of Joplin,

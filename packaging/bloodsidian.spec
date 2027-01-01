@@ -14,6 +14,7 @@ URL: https://bloodsidian.pages.dev/
 ExclusiveArch: x86_64
 Recommends: wl-clipboard
 Recommends: hunspell
+Recommends: poppler-utils
 Recommends: google-noto-sans-vf-fonts
 Recommends: git-core
 

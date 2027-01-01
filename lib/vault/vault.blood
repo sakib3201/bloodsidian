@@ -3,7 +3,7 @@ namespace vault
 @derive(Copy, Eq, Show)
 pub enum EntryKind {
     Folder, Note
-    /// A canvas, drawing or base, which is only looked at.
+    /// A canvas, drawing, base or PDF, which is only looked at.
     Sheet
 }
 
@@ -29,10 +29,13 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 
 priv fn join(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
 
+/// A PDF lies in the tree like a canvas, and links may lead to its pages.
+pub fn is_pdf(path: str) -> bool { std.text.lower(path).ends_with(".pdf") }
+
 /// Canvases and drawings. The drawings that are notes as well end in `.md`.
 priv fn is_sheet(name: str) -> bool {
     let low = std.text.lower(name)
-    low.ends_with(".canvas") || low.ends_with(".excalidraw") || low.ends_with(".base")
+    low.ends_with(".canvas") || low.ends_with(".excalidraw") || low.ends_with(".base") || low.ends_with(".pdf")
 }
 
 /// How long the end of a note's name is, or 0. Obsidian knows only `.md`; other programs also write `.markdown`.

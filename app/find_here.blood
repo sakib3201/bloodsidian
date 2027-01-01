@@ -61,6 +61,10 @@ fn State.act_on_here(mut s: State, act: HereAct) -> bool {
     match act {
         .Open { replace } => {
             if s.path().is_empty() || s.open_clash() is .Some(_) { return false }
+            if vault.is_pdf(s.path()) {
+                s.notice = tr(s.look, "Words inside a PDF cannot be searched yet.")
+                return false
+            }
             s.here.replace = (replace || (s.here.on && s.here.replace)) && s.may_edit
             if !s.here.on || s.pane.editing {
                 s.here.from = s.reading_from()
