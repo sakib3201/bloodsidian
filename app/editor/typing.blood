@@ -250,6 +250,15 @@ fn State.show_draft(mut s: State, i: u64, always: bool) needs { vault.Files } {
     if want == s.pane.shown && !always { return }
     // A place that was searched for is only known in the text it was found in.
     if want.rev != s.pane.shown.rev { s.pane.found = .None }
+    if !always && raw is .Some((from, to)) && s.pane.shown.raw is .Some(was) && s.drafts[i].since is .Some(since) && s.pane.shown.rev == .Some(since.rev) && s.pane.reader.page.path == s.drafts[i].path {
+        let part = RawPart { from, to, text: s.drafts[i].text()[from..to].clone() }
+        if s.pane.reader.retype(s.drafts[i].note, part, was, since, s.look) {
+            s.pane.shown = want
+            s.drafts[i].since = .Some(Since { rev: s.drafts[i].doc.rev() })
+            return
+        }
+    }
+    s.drafts[i].since = .Some(Since { rev: s.drafts[i].doc.rev() })
     let props: Vec<note.Prop> = if s.drafts[i].note.front == 0 { [] } else { note.read_props(s.drafts[i].doc.to_str(), s.drafts[i].note.front) }
     s.pane.shown = want
     let part: Option<RawPart> = match raw { .Some((from, to)) => .Some(RawPart { from, to, text: s.drafts[i].text()[from..to].clone() }), .None => .None }
