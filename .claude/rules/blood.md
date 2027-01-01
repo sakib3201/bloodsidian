@@ -21,6 +21,8 @@ paths:
 - **Blood traps met here:** `v.on_input` belongs after the node it is for, and its `e.x`, `e.y` start at that node's
   corner. A text box with room for two lines draws from the top left, so use `mark_at` or `mark_to` for one line.
   What is painted after a child node does not show, so paint first and add clickable nodes last.
+- **For every computer:** releases are built with `BLOOD_CPU=generic`, where Blood's own text search is three times slower. `lib/index/seek.blood` and `note.reaches_far`
+  use `std.simd.u8x16`, which is quick there too. Time such code with `BLOOD_CPU=generic blood build bloodsidian.main --release`.
 - **A new version of Blood:** change `tag` and `commit` in `tools/vendor.sh` and `toolchain` in `workspace.blood`, read `UPGRADE.md` in the
   toolchain's `share/migrations/`, run `just vendor` for every package, then `blood rewrite --to NEW --from OLD --in app` (also `lib` and `mcp`).
   Compare pictures and `just bench` with the old build: 0.0.28 drew flowchart arrows differently, and in 0.0.29 every emoji was empty

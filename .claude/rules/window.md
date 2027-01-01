@@ -26,6 +26,9 @@ paths:
 - **Memory and rest:** `app/memory.blood` makes the C library give large pieces back, and forgets the text of all notes a minute
   after the last search. The window loop waits 250 ms at a time once nothing was drawn for two seconds. `index.Doc` keeps
   a note once, in small letters; `Doc.text()` puts the large ones back.
+- **The pointer's shape:** everything to click inside a note calls `v.cursor(...)` after its `on_click` or `on_input`, or it gets the text bar of the note around it. Links in
+  drawings say it through `State.over`, the arrows that fold through `State.over_arrow`. `app/pointer_tests.blood` checks it.
+- **Long hints:** `draw_lines` with `Kit.lines` shows text that needs more than one line. Never cut off what someone must read before they choose.
 - **Words on screen:** every text of the app goes through `tr(look, "English text", [parts])`; its Bengali line is in `lib/words/bn.blood`, and
   `tools/words.py` (part of `just check`) says what is missing. Never put anything from a note or a file name through it. Agents and the terminal
   get English. `--language bengali` draws a picture that way.
