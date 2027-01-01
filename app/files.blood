@@ -76,6 +76,8 @@ pub enum FileJob {
     Diary { week: bool }
     /// Puts a picture beside the notes, and shows it at the cursor of the note at `path`.
     Picture { path: str, right: bool, bytes: Vec<u8> }
+    /// Puts copied files beside the notes, with a link to each at the cursor.
+    CopyIn { path: str, right: bool, files: Vec<CopiedFile> }
     Trash { path: str }
     AddLine { text: str }
     SortTree
@@ -397,6 +399,51 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
     false
 }
 
+/// A file's name without the signs that a link cannot hold.
+fn link_safe(name: str) -> str {
+    let out = name.clone()
+    for (sign, other) in [("[", "("), ("]", ")"), ("#", "-"), ("^", "-"), ("|", "-"), ("\\", "-")] { out = out.replace(sign, other) }
+    while out.starts_with(".") { out = out[1..].clone() }
+    if out.trim_view().is_empty() { "file" } else { out }
+}
+
+/// Copies files into the folder for pictures and links them where the cursor is. A file of the vault itself is only linked.
+priv fn State.copy_in(mut s: State, path: str, right: bool, files: Vec<CopiedFile>) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+    let folder = s.vault.picture_folder(path)
+    let (links, copied) = (Vec<str>.new(), false)
+    for f in files {
+        let at = ""
+        if f.from.starts_with("${s.lib.root}/") { at = f.from[s.lib.root.len() + 1..].clone() } else {
+            let made = save.Notes.folder(folder)
+            if !(made is .Done) { s.say_failed(tr(s.look, "Cannot copy this file"), made); break }
+            let name = link_safe(std.path.file_name(f.from) ?? "")
+            let dot = name.rfind(".") ?? name.len()
+            for n in 1..100 {
+                let one = if n == 1 { name.clone() } else { "${name[0..dot]} $n${name[dot..]}" }
+                let to = if folder.is_empty() { one } else { "$folder/$one" }
+                let outcome = save.Notes.file(to, f.bytes.view_of())
+                if outcome is .Done { at = to; copied = true; break }
+                if outcome is .Failed { why } && why.contains("exists") { continue }
+                s.say_failed(tr(s.look, "Cannot copy this file"), outcome)
+                break
+            }
+        }
+        if !at.is_empty() { links.push(at) }
+    }
+    if copied { s.refresh(vault.list_all(s.lib.root)) }
+    let text = std.text.join([s.link_to_file(at, path) for at in links], "\n")
+    if !text.is_empty() { s.ops.push(Wish { right, path: path.clone(), op: .Put { text } }) }
+    copied
+}
+
+/// A link to a file of the vault, as short as it may be. Pictures are shown.
+priv fn State.link_to_file(s: State, at: str, from: str) -> str {
+    let name = std.path.file_name(at) ?? at.clone()
+    let short = s.lib.path_for(name, from) is .Some(p) && p == at
+    let words = if short { name } else { at.clone() }
+    if note.is_note_file(words) { "[[${note.bare_path(words)}]]" } else if vault.is_picture(words) { "![[$words]]" } else { "[[$words]]" }
+}
+
 /// Does what waits to be done on disk. True when the vault's files changed.
 pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
     s.tell_time()
@@ -429,6 +476,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 changed = true
             }
             .TickTask { path, tick } => { if s.tick_task(path, tick) { changed = true } }
+            .CopyIn { path, right, files } => { if s.copy_in(path, right, files) { changed = true } }
             .Picture { path, right, bytes } => { if s.add_picture(path, right, bytes) { changed = true } }
             .Trash { path } => {
                 if s.waits_for(path) {
@@ -725,7 +773,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .New => (tr(look, "New note"), if s.ask.kinds.is_empty() { tr(look, "Enter makes the note. A folder in front, such as Projects/Name, puts it there.") } else { tr(look, "Enter makes the note. The arrow keys choose a template.") })
         .Rename { .. } => (tr(look, "Rename or move"), s.rename_hint())
         .NewCard { col } => (tr(look, "New card"), tr(look, "Enter puts it at the end of {}.", [if col < s.kanban.cols.len() { s.kanban.cols[col].name.clone() } else { "" }]))
-        .QuickLine => (tr(look, "Add a line to today's note"), tr(look, "Enter adds it, and this note stays open. Start with [] for a task."))
+        .QuickLine => (tr(look, "Add a line to today's note"), if s.only_line { tr(look, "Enter adds it and closes this window. Start with [] for a task.") } else { tr(look, "Enter adds it, and this note stays open. Start with [] for a task.") })
         .NewProperty => (tr(look, "Add a property"), tr(look, "A name, a colon and a value, such as status: seed. Enter adds it."))
         .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
         .Property { at, name } => (tr(look, "Change {}", ["${name}"]), s.prop_hint(at))

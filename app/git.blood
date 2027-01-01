@@ -1,16 +1,22 @@
-/// The git panel: commits chosen notes, and puts a commit into a note. Git itself works on another thread.
+/// The git panel: commits chosen notes, gets and sends commits, and puts a commit into a note. Git itself works on another thread.
 namespace bloodsidian
 
 pub enum GitJob {
     Status { root: str }
     Commit { root: str, items: Vec<repo.Item>, message: str }
+    Go { root: str, way: GitWay }
     Log { root: str }
     Files { root: str, id: str }
     Patch { root: str, id: str, file: str }
 }
 
+/// Between this computer and the other place: look what is new, get it, or send.
+@derive(Copy, Eq, Show)
+pub enum GitWay { Fetch, Pull, Push }
+
 pub enum GitSaid {
-    Status { items: Vec<repo.Item> }
+    Status { items: Vec<repo.Item>, far: Option<repo.Far> }
+    Went { way: GitWay }
     Done { id: str }
     Log { list: Vec<repo.Commit> }
     Files { id: str, list: Vec<str> }
@@ -38,6 +44,9 @@ pub struct Git {
     trouble: str = ""
     busy: bool = false
     jobs: Vec<GitJob> = []
+    /// Where the branch is sent, and what was done last.
+    far: Option<repo.Far> = .None
+    went: str = ""
 }
 
 const GIT_ROWS: u64 = 10
@@ -55,8 +64,9 @@ pub fn serve_git(jobs: std.sync.Channel<GitJob>, said: std.sync.Channel<GitSaid>
 
 fn do_git(job: GitJob) -> GitSaid needs { std.sys.Process } {
     match job {
-        .Status { root } => match repo.status(root) { .Ok(items) => .Status { items }, .Err(why) => .Trouble { why } }
+        .Status { root } => match repo.status(root) { .Ok(items) => .Status { items, far: repo.far(root) }, .Err(why) => .Trouble { why } }
         .Commit { root, items, message } => match repo.commit(root, items, message) { .Ok(id) => .Done { id }, .Err(why) => .Trouble { why } }
+        .Go { root, way } => match (match way { .Fetch => repo.fetch(root), .Pull => repo.pull(root), .Push => repo.push(root) }) { .Ok(_) => .Went { way }, .Err(why) => .Trouble { why } }
         .Log { root } => match repo.log(root, 200) { .Ok(list) => .Log { list }, .Err(why) => .Trouble { why } }
         .Files { root, id } => match repo.files(root, id) { .Ok(list) => .Files { id: id.clone(), list }, .Err(why) => .Trouble { why } }
         .Patch { root, id, file } => match repo.patch(root, id, file) { .Ok(text) => .Patch { id: id.clone(), file: file.clone(), text }, .Err(why) => .Trouble { why } }
@@ -64,7 +74,7 @@ fn do_git(job: GitJob) -> GitSaid needs { std.sys.Process } {
 }
 
 @derive(Eq, Show)
-pub enum GitAct { Open, Close, Show { part: GitPart }, Tick { path: str }, All, Say { text: str }, Commit, Folder, Step { down: bool }, Pick { row: u64 }, Enter, Wheel { down: bool } }
+pub enum GitAct { Open, Close, Show { part: GitPart }, Tick { path: str }, All, Say { text: str }, Commit, Go { way: GitWay }, Folder, Step { down: bool }, Pick { row: u64 }, Enter, Wheel { down: bool } }
 
 /// Where the keyboard goes when the panel appears.
 pub fn git_field() -> ui.Id { ui.key("root").child("git").child("box").child("input").child("field") }
@@ -96,6 +106,7 @@ fn State.act_on_git(mut s: State, act: GitAct) {
             s.git.part = .Changes
             s.git.ticked = []
             s.git.first = 0
+            s.git.went = ""
             // What is typed belongs to the commit too.
             s.save_soon()
             s.git.ask(.Status { root })
@@ -119,6 +130,17 @@ fn State.act_on_git(mut s: State, act: GitAct) {
         .Say { text } => {
             s.git.message = text.clone()
             s.git.trouble = ""
+        }
+        .Go { way } => {
+            if s.git.busy { return }
+            if !s.may_edit && !(way is .Fetch) { s.git.trouble = tr(s.look, "Bloodsidian was opened for reading only."); return }
+            // Git changes files, so nothing that was typed may be on its way to them.
+            if way is .Pull && s.drafts.any({ d => d.is_dirty() || d.needs_care() }) {
+                s.save_soon()
+                s.git.trouble = tr(s.look, "A note is being saved. Try again in a moment.")
+                return
+            }
+            s.git.ask(.Go { root, way })
         }
         .Commit => {
             if s.git.busy { return }
@@ -171,10 +193,15 @@ priv fn State.pick_in_git(mut s: State, row: u64) {
 pub fn State.hear_git(mut s: State, move said: GitSaid) {
     s.git.busy = false
     match move said {
-        .Status { items } => {
+        .Status { items, far } => {
             s.git.items = move items
+            s.git.far = far
             let known = [i.path.clone() for i in s.git.items]
             s.git.ticked.retain() { p => known.contains(p) }
+        }
+        .Went { way } => {
+            s.git.went = match way { .Fetch => tr(s.look, "Looked for news."), .Pull => tr(s.look, "Everything is here."), .Push => tr(s.look, "Everything is sent.") }
+            s.git.ask(.Status { root: s.lib.root.clone() })
         }
         .Done { id } => {
             s.git.message = ""
@@ -277,6 +304,7 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
             if g.rows() == 0 && !g.busy && g.trouble.is_empty() {
                 v.stack("none", ui.Box { h: .Fixed(line) }) { mut v => say_in_line(if g.part is .Changes { tr(look, "Nothing changed since the last commit.") } else { tr(look, "There are no commits.") }, 12.0, inner, look.text.hit, c.muted, mut v) }
             }
+            if g.part is .Changes && g.far is .Some(f) { draw_far(g, f, inner, s.kind, look, mut v) }
             if g.part is .Changes {
                 let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
                 let size = look.text.field
@@ -289,7 +317,7 @@ pub fn draw_git(s: State, g: Git, mut v: ui.View<Msg>) {
             }
             let small = look.text.small
             let hint = if g.busy { tr(look, "Asking git…") } else { match g.part {
-                .Changes => if g.items.is_empty() { "" } else if g.ticked.is_empty() { tr(look, "Click the files that belong to this commit.") } else { tr(look, "Enter commits {} of {} files. Nothing is pushed.", ["${g.ticked.len()}", "${g.items.len()}"]) }
+                .Changes => if g.items.is_empty() { g.went.clone() } else if g.ticked.is_empty() && !g.went.is_empty() { g.went.clone() } else if g.ticked.is_empty() { tr(look, "Click the files that belong to this commit.") } else { tr(look, "Enter commits {} of {} files. Nothing is pushed.", ["${g.ticked.len()}", "${g.items.len()}"]) }
                 .Commits => tr(look, "Choose a commit to put it into the open note.")
                 .Files => tr(look, "Choose what to show from {}.", ["${g.id}"])
             } }
@@ -317,6 +345,29 @@ fn draw_quiet_on(key: str, label: str, at: ui.Rect, on: bool, look: theme.Theme,
         v.stack("on", within(at, style)) { mut v =>
             write_line(mut v, label, mark_to(0.0, at.w, theme.TextSize { size: look.text.small.size, line: at.h }, rgb(if on { c.text } else { c.muted }), .Body, .Center))
             v.on_click(move msg)
+        }
+    }
+}
+
+/// The branch, what waits on each side, and the buttons for it.
+priv fn draw_far(g: Git, f: repo.Far, inner: f32, kind: Type, look: theme.Theme, mut v: ui.View<Msg>) {
+    let c = look.color
+    let size = look.text.small
+    let line = look.text.hit.line
+    let acts: Vec<(str, GitWay, bool)> = [(tr(look, "Fetch"), .Fetch, false), (tr(look, "Pull"), .Pull, f.behind > 0), (tr(look, "Push"), .Push, f.ahead > 0 || !f.known)]
+    v.stack("far", ui.Box { h: .Fixed(line) }) { mut v =>
+        let x = inner - 4.0
+        let spots: Vec<f32> = []
+        for a in acts {
+            let w = kind.kit.width(a.0, size.size, .Body) + 20.0
+            x -= w + 4.0
+            spots.push(w)
+        }
+        let what = if !f.known { tr(look, "{}: not sent yet", [f.branch.clone()]) } else if f.ahead + f.behind == 0 { tr(look, "{}: the same as {}", [f.branch.clone(), f.remote.clone()]) } else { tr(look, "{}: {} to get, {} to send", [f.branch.clone(), "${f.behind}", "${f.ahead}"]) }
+        write_line(mut v, kind.kit.cut(what, size.size, .Body, x - 16.0), mark_at(12.0, x - 12.0, theme.TextSize { size: size.size, line }, rgb(c.muted), .Body))
+        for k in 0..acts.len() {
+            draw_quiet_on("g$k", acts[k].0, ui.Rect { x: x + 4.0, y: 4.0, w: spots[k], h: line - 8.0 }, acts[k].2, look, mut v, .Git { act: .Go { way: acts[k].1 } })
+            x += spots[k] + 4.0
         }
     }
 }

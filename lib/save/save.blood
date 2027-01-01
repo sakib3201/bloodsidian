@@ -21,6 +21,8 @@ pub shareable service Notes {
     fn create(path: str, text: str) -> Outcome
     /// Makes a new picture. An existing file is left alone.
     fn picture(path: str, bytes: [u8]) -> Outcome
+    /// Makes a new file of any kind, for what was copied in the program for files. An existing file is left alone.
+    fn file(path: str, bytes: [u8]) -> Outcome
     /// Makes a folder of the vault, with those above it. Done as well when it is there.
     fn folder(path: str) -> Outcome
     fn rename(from: str, to: str) -> Outcome
@@ -59,6 +61,12 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
     fn picture(path: str, bytes: [u8]) -> Outcome {
         try {
             if !is_plain_picture(path) { fail std.sys.io(.Invalid, path) }
+            create_file(place_in(root, path)?, bytes)?
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn file(path: str, bytes: [u8]) -> Outcome {
+        try {
+            if !stays_inside(path) { fail std.sys.io(.Invalid, path) }
             create_file(place_in(root, path)?, bytes)?
         } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
@@ -127,6 +135,7 @@ pub layer Notes.ReadOnly: Notes needs { std.sys.Fs } {
     fn write(_path: str, _base: str, _text: str, _keep: bool) -> Outcome { read_only() }
     fn create(_path: str, _text: str) -> Outcome { read_only() }
     fn picture(_path: str, _bytes: [u8]) -> Outcome { read_only() }
+    fn file(_path: str, _bytes: [u8]) -> Outcome { read_only() }
     fn folder(_path: str) -> Outcome { read_only() }
     fn rename(_from: str, _to: str) -> Outcome { read_only() }
     fn trash(_path: str) -> Outcome { read_only() }
@@ -180,7 +189,7 @@ fn note_end(path: str) -> u64 {
 /// Whether `path` names a canvas of Obsidian. One is only changed when a note it shows gets another name.
 pub fn is_plain_canvas(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".canvas") }
 
-/// The same for a picture. Only this kind is ever written.
+/// The same for a picture.
 pub fn is_plain_picture(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".png") }
 
 priv fn stays_inside(path: str) -> bool {

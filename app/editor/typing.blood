@@ -458,8 +458,8 @@ priv fn State.run_op(mut s: State, i: u64, op: Op) needs { vault.Files, Ruler, B
         }
         .Paste | .PastePlain => {
             let text = Board.read()
-            // Without text there may be a picture, which takes a moment to fetch.
-            if text.is_empty() { s.errands.picture = .Some(ClipAsk { path: s.drafts[i].path.clone(), right: s.right }) } else if op is .Paste && s.drafts[i].link_over(text) is .Some(link) { s.drafts[i].paste(link) } else { s.drafts[i].paste(text) }
+            // Without text there may be a picture, and a list of paths may stand for files. That takes a moment to fetch.
+            if text.is_empty() || (op is .Paste && is_files(text)) { s.errands.picture = .Some(ClipAsk { path: s.drafts[i].path.clone(), right: s.right, text }) } else if op is .Paste && s.drafts[i].link_over(text) is .Some(link) { s.drafts[i].paste(link) } else { s.drafts[i].paste(text) }
         }
         .Put { text } => s.drafts[i].paste(text)
         .Replace { edits, rev: of } => { if of == rev { s.drafts[i].change(edits) } }

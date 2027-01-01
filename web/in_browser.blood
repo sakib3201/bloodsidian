@@ -148,6 +148,7 @@ layer HeldSaves(store: u64): save.Notes {
         .Done
     }
     fn picture(_path: str, _bytes: [u8]) -> save.Outcome { .Failed { why: "the demo keeps no pictures" } }
+    fn file(_path: str, _bytes: [u8]) -> save.Outcome { .Failed { why: "the demo keeps no files" } }
     fn folder(path: str) -> save.Outcome {
         let .Some(st) = std.hot.try_box_take<Store>(store) else { return .Failed { why: "the page is closing" } }
         defer { std.hot.box_put<Store>(store, move st) }

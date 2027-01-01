@@ -46,6 +46,8 @@ paths:
   note through `follow_all`. `--show order|icon|foldermarks|quickline`.
 - **Reminders:** `app/remind.blood` reads due tasks on a thread of its own, only with `layout.reminders` on, and `lib/bus/tell.blood` sends the message. `Saved.reminded` says up to
   when everything was told. `just try-desktop` takes such a message.
+- **The small window:** `--quick-note` sets `State.only_line`: nothing but the question is drawn, no tabs are kept, and the line goes to a window that has the folder open (`add_line`)
+  before it is written here. `--show lineonly`.
 - **Single files:** `app/open_file.blood` finds the folder for a clicked file. With `Args.flat` the layer `vault.Files.Flat` hides the folders beside it, and nothing may walk below.
 - **KDE's search:** `bloodsidian --answer-search` is started by D-Bus (`packaging/`). `lib/bus` speaks D-Bus, `app/finder.blood` answers with the names of notes, and opens one
   through the bridge method `show` or `open_window` in `app/browser.blood`. Run `just try-search` after changing any of these.

@@ -12,7 +12,12 @@ Terminal=false
 Categories=Office;
 Keywords=markdown;notes;obsidian;vault;
 StartupWMClass=bloodsidian
-Actions=read;
+Actions=line;read;
+
+[Desktop Action line]
+Name=Quick note
+Name[bn]=চটজলদি নোট
+Exec=bloodsidian --quick-note
 
 [Desktop Action read]
 Name=Open for reading only

@@ -65,6 +65,12 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
             s.open(path, "", false)
             .Ok("{}")
         }
+        // For the small window of `--quick-note`. Agents are not told of it.
+        "add_line" => {
+            if !s.may_edit || (arg(params, "root") ?? "") != s.lib.root { return refused("This window cannot write in that folder.") }
+            s.jobs.push(.AddLine { text: arg(params, "text") ?? return refused("add_line needs a text.") })
+            .Ok("{}")
+        }
         "get_backlinks" => {
             let path = arg(params, "path") ?? s.path()
             if path.is_empty() { return refused("No note is open.") }

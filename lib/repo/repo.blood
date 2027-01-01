@@ -1,4 +1,4 @@
-/// What the app does with git. It never pushes, never changes branches, and commits only the files it is given.
+/// What the app does with git. It pushes only when asked, never by force, never changes branches, and commits only the files it is given.
 namespace repo
 
 @derive(Copy, Eq, Show)
@@ -13,13 +13,19 @@ pub struct Commit { id: str, date: str, title: str }
 /// No answer may be longer.
 const MOST: u64 = 8388608
 
-priv fn git(root: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
-    let c = std.sys.command("git")
+const WAIT: u64 = 20_000_000_000
+/// The network may take longer.
+const FAR_WAIT: u64 = 120_000_000_000
+
+priv fn git(root: str, args: Vec<str>, wait: u64 = WAIT) -> Result<str, str> needs { std.sys.Process } {
+    let c = std.sys.command(if wait == WAIT { "git" } else { "env" })
+    // Over the network git may ask for a password in a terminal, where nobody sees it. A window for it may still come.
+    if wait != WAIT { for a in ["GIT_TERMINAL_PROMPT=0", "git"] { std.sys.arg(mut c, a) } }
     // `--literal-pathspecs`: a file called `*` means only itself.
     for a in ["--no-optional-locks", "--literal-pathspecs", "--no-pager", "-c", "core.quotepath=false", "-c", "color.ui=false"] { std.sys.arg(mut c, a) }
     for a in args { std.sys.arg(mut c, a) }
     std.sys.in_dir(mut c, root)
-    std.sys.timeout(mut c, 20_000_000_000)
+    std.sys.timeout(mut c, wait)
     let out = try { std.sys.run_bytes(c, MOST)? } catch { std.sys.IoError { .. } => return .Err("git could not be started") }
     if out.timed_out { return .Err("git took too long") }
     if out.truncated { return .Err("this is too much to show") }
@@ -98,4 +104,64 @@ pub fn commit(root: str, items: Vec<Item>, message: str) -> Result<str, str> nee
     for i in items { args.push(i.path.clone()) }
     if git(root, args) is .Err(why) { return .Err(why) }
     match git(root, ["rev-parse", "--short", "HEAD"]) { .Ok(id) => .Ok(id.trim()), .Err(why) => .Err(why) }
+}
+
+/// The branch and where it is sent. `behind` and `ahead` count the commits since the two were alike, as far as is known here.
+@derive(Eq, Show)
+pub struct Far { branch: str, remote: str, target: str, ahead: u64, behind: u64, known: bool }
+
+priv fn number(s: str) -> u64 { try { std.num.parse_u64(s.trim())? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 } }
+
+priv fn ask(root: str, args: Vec<str>) -> str needs { std.sys.Process } { match git(root, args) { .Ok(t) => t.trim(), .Err(_) => "" } }
+
+/// Where this branch is sent, or nothing when there is no other place or no branch.
+pub fn far(root: str) -> Option<Far> needs { std.sys.Process } {
+    let branch = ask(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+    if branch.is_empty() { return .None }
+    let remote = ask(root, ["config", "--get", "branch.$branch.remote"])
+    let target = ask(root, ["config", "--get", "branch.$branch.merge"])
+    if remote.is_empty() || remote == "." || target.is_empty() {
+        // A branch that was never sent goes to the only other place there is.
+        let all = [r.clone() for r in ask(root, ["remote"]).lines() if !r.is_empty()]
+        return if all.len() == 1 { .Some(Far { branch: branch.clone(), remote: all[0].clone(), target: "refs/heads/$branch", ahead: 0, behind: 0, known: false }) } else { .None }
+    }
+    let counts = ask(root, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD", "--"]).split("\t")
+    if counts.len() != 2 { return .Some(Far { branch, remote, target, ahead: 0, behind: 0, known: false }) }
+    .Some(Far { branch, remote, target, behind: number(counts[0]), ahead: number(counts[1]), known: true })
+}
+
+/// Looks what is new at the other place. No file changes.
+pub fn fetch(root: str) -> Result<(), str> needs { std.sys.Process } {
+    let f = far(root) ?? return .Err("there is no other place to ask")
+    match git(root, ["fetch", "--quiet", "--end-of-options", f.remote.clone()], FAR_WAIT) { .Ok(_) => .Ok(()), .Err(why) => .Err(why) }
+}
+
+/// Gets what is new and puts it together with what is here. When both changed the same lines, everything stays as it was.
+pub fn pull(root: str) -> Result<(), str> needs { std.sys.Process } {
+    if fetch(root) is .Err(why) { return .Err(why) }
+    let f = far(root) ?? return .Err("there is no other place to ask")
+    if !f.known || f.behind == 0 { return .Ok(()) }
+    // A merge that someone began is theirs to end.
+    if !ask(root, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).is_empty() { return .Err("a merge is not finished yet") }
+    match git(root, ["merge", "--quiet", "--no-edit", "@{upstream}"], FAR_WAIT) {
+        .Ok(_) => .Ok(())
+        .Err(why) => {
+            if ask(root, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).is_empty() { return .Err(why) }
+            match git(root, ["merge", "--abort"]) {
+                .Ok(_) => .Err("the same lines changed in both places, so nothing was changed here. Put them together in a terminal")
+                .Err(more) => .Err(more)
+            }
+        }
+    }
+}
+
+/// Sends the commits of this branch, never by force.
+pub fn push(root: str) -> Result<(), str> needs { std.sys.Process } {
+    let f = far(root) ?? return .Err("there is no other place to send to")
+    let args: Vec<str> = ["push", "--quiet", "--no-force"]
+    if !f.known { args.push("--set-upstream") }
+    args.push("--end-of-options")
+    args.push(f.remote.clone())
+    args.push("refs/heads/${f.branch}:${f.target}")
+    match git(root, args, FAR_WAIT) { .Ok(_) => .Ok(()), .Err(why) => .Err(if why.contains("rejected") || why.starts_with("To ") { "the other place has commits that are not here. Get them first" } else { why }) }
 }
