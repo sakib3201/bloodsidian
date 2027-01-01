@@ -19,6 +19,9 @@ pub enum Offer {
     Spelling, OwnWords
     /// Themes, which are tried on while they are chosen.
     Themes
+    /// How the tree is sorted, and how a folder looks in it.
+    Order
+    Icon { path: str }
 }
 
 
@@ -135,7 +138,8 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
                 let empty = match q.what { .Notes => tr(look, "Open a note"), .Commands => tr(look, "What should happen?"), .Tags => tr(look, "Find a tag"), .Folders => tr(look, "Which folder has your notes?")
                     .Row { path } => tr(look, "What should happen with {}?", [file_title(path)]), .Dirs => tr(look, "Which folder?"), .Merge => tr(look, "Which note should take this one in?")
                     .TagNames => tr(look, "Which tag gets another name?"), .PropNames => tr(look, "Which property gets another name?"), .Loose => tr(look, "Unused pictures and notes")
-                    .Spelling => tr(look, "Instead of “{}”", ["${s.spelling.spot.word}"]), .OwnWords => tr(look, "Which word is no word of yours any more?"), .Themes => tr(look, "Which theme?") }
+                    .Spelling => tr(look, "Instead of “{}”", ["${s.spelling.spot.word}"]), .OwnWords => tr(look, "Which word is no word of yours any more?"), .Themes => tr(look, "Which theme?")
+                    .Order => tr(look, "How should the notes be sorted?"), .Icon { path } => tr(look, "An icon or colour for {}", [std.path.file_name(path) ?? path.clone()]) }
                 if q.text.is_empty() { write_line(mut v, s.kind.kit.cut(empty, size.size, .Body, w - 48.0), mark_at(12.0, w - 40.0, size, rgb(c.text), .Body)) }
                 v.field("field", "", q.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(q.text, empty, size.size)), style: ink }) { move text => .QuickType { text } }
                 // The field would keep these keys, so it is told what they do here.
@@ -149,11 +153,11 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             for i in first..std.num.min(first + ROWS, q.hits.len()) { draw_hit(s, q, i, w - 2.0 * sp.quick_pad, mut v) }
             if q.hits.is_empty() {
                 v.stack("none", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
-                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .OwnWords | .Themes => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
+                    write_line(mut v, match q.what { .Notes | .Merge => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .OwnWords | .Themes | .Order | .Icon { .. } => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
                 }
             }
-            if q.what is .Folders || q.what is .Themes {
-                let hint = if q.what is .Themes && s.in_page { tr(look, "Enter keeps it, Escape does not.") } else if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }
+            if q.what is .Folders || q.what is .Themes || q.what is .Icon { .. } {
+                let hint = if q.what is .Icon { .. } { tr(look, "Or type an emoji. Notes and files stay as they are.") } else if q.what is .Themes && s.in_page { tr(look, "Enter keeps it, Escape does not.") } else if q.what is .Themes { tr(look, "Enter keeps it, Escape does not. Put your own in the folder themes, beside look.json.") } else { tr(look, "Enter opens a folder. Tab looks inside it. Or type a path, such as ~/Notes.") }
                 v.stack("air", ui.Box { h: .Fixed(6.0) }) { mut _v => }
                 draw_lines("hint", s.kind.kit.lines(hint, look.text.small.size, .Body, w - 44.0), 12.0, w - 40.0, look.text.small, c.muted, .Body, mut v)
             }
@@ -175,7 +179,7 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
         let (name, folder) = match q.what {
             .Notes => (file_title(path), if q.sides[i].is_empty() { std.path.parent(path) ?? "" } else { tr(look, "also {}", ["${q.sides[i]}"]) })
             .Merge => (file_title(path), std.path.parent(path) ?? "")
-            .Commands | .Row { .. } | .Dirs | .PropNames | .Spelling | .OwnWords | .Themes => (path, q.sides[i].clone())
+            .Commands | .Row { .. } | .Dirs | .PropNames | .Spelling | .OwnWords | .Themes | .Order | .Icon { .. } => (path, q.sides[i].clone())
             .Loose => (if vault.is_picture(path) { path } else { file_title(path) }, q.sides[i].clone())
             .Tags | .TagNames => ("#$path", q.sides[i].clone())
             .Folders => (std.path.file_name(path) ?? path.clone(), s.places.short(std.path.parent(path) ?? ""))
@@ -184,9 +188,17 @@ priv fn draw_hit(s: State, q: Quick, i: u64, w: f32, mut v: ui.View<Msg>) {
         let kit = s.kind.kit
         let side = kit.cut(folder, look.text.small.size, .Body, w * 0.5 - 12.0)
         let taken = if side.is_empty() { 0.0 } else { kit.width(side, look.text.small.size, .Body) + 16.0 }
-        write_line(mut v, kit.cut(name, look.text.hit.size, .Body, w - 28.0 - taken), mark_at(12.0, w - 24.0 - taken, look.text.hit, rgb(c.text), .Body))
+        let lead: f32 = if q.what is .Icon { .. } { 28.0 } else { 0.0 }
+        write_line(mut v, kit.cut(name, look.text.hit.size, .Body, w - 28.0 - taken - lead), mark_at(12.0 + lead, w - 24.0 - taken - lead, look.text.hit, rgb(c.text), .Body))
         let size = theme.TextSize { size: look.text.small.size, line: look.text.hit.line }
         write_line(mut v, side, mark_to(w * 0.45, w * 0.55 - 12.0, size, rgb(c.muted), .Body, .Right))
+        if q.what is .Icon { .. } {
+            for (_, icon, words) in FOLDER_ICONS { if tr(look, words) == name { draw_mark(icon, rgb(c.text), 12.0, 18.0, look.text.hit.line, mut v) } }
+            for n in 1u64..=6 {
+                if tr(look, "Colour {}", ["$n"]) != name { continue }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 14.0, y: look.text.hit.line / 2.0 - 7.0, w: 14.0, h: 14.0 }, fill: rgb(mark_color(n, c.muted, look)), radius: 7.0 })
+            }
+        }
         v.on_click(.QuickPick { hit: i })
     }
 }
@@ -204,7 +216,7 @@ fn State.offer(mut s: State, what: Offer) {
 /// Brings the box up to date while notes are read for other names and tags. True when another frame is needed.
 pub fn State.run_quick(mut s: State) -> bool needs { vault.Files } {
     if s.quick.on && s.quick.what is .Folders { return s.run_folders() }
-    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs || s.quick.what is .Spelling || s.quick.what is .OwnWords || s.quick.what is .Themes) { return false }
+    if !(s.quick.on || s.names.on) || s.quick.on && (s.quick.what is .Commands || s.quick.what is .Row { .. } || s.quick.what is .Dirs || s.quick.what is .Spelling || s.quick.what is .OwnWords || s.quick.what is .Themes || s.quick.what is .Order || s.quick.what is .Icon { .. }) { return false }
     if s.read_books() { return true }
     if s.named == .Some(s.books.rev) { return false }
     s.sync_books()

@@ -111,6 +111,8 @@ pub enum Msg {
     TasksDone
     TickFound { row: u64 }
     Calendar { act: CalAct }
+    /// Closes all folders of the tree.
+    CloseFolders
     Kanban { act: KanbanAct }
     Sheet { act: SheetAct }
     /// Shows or hides the properties of notes.
@@ -182,6 +184,10 @@ pub struct State {
     named: Option<u64> = .None
     /// The notes in the list above the tree, and the tabs that were closed, the last one at the end.
     marks: Vec<str> = []
+    /// How the tree is sorted, when notes were changed if that matters, and how folders look.
+    order: str = "name"
+    times: std.Map<str, i64> = std.Map.new()
+    folder_marks: Vec<state.FolderMark> = []
     closed: Vec<str> = []
     peek: Peek = Peek {}
     /// The picture that fills the window.
@@ -293,6 +299,7 @@ fn State.scripts_on_show(s: State) -> u64 {
     if s.other is .Some(p) { seen |= p.reader.scripts }
     if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
     seen |= s.sheet.scripts
+    for m in s.folder_marks { seen |= rich.scripts_in(m.icon) }
     if s.quick.on && s.quick.what is .Folders { seen |= rich.scripts_in(s.places.home) }
     if s.quick.on { for t in s.quick.sides { seen |= rich.scripts_in(t) } }
     if s.quick.on { for t in s.quick.hits { seen |= rich.scripts_in(t) } }
@@ -353,7 +360,7 @@ fn State.fit_tree(mut s: State) {
     s.tree.fit(s.tree_row(), view)
 }
 
-priv fn State.follow_tree(mut s: State) {
+fn State.follow_tree(mut s: State) {
     s.fit_tree()
     let view = s.tree_view()
     s.tree.follow(s.tree_row(), view)
@@ -534,7 +541,9 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     std.mem.swap(mut answers, mut s.lib.answers)
     s.lib = Library.new(s.lib.root, all)
     s.lib.answers = move answers
-    s.tree = Tree.new(move all.entries)
+    s.times = std.Map.new()
+    s.learn_times([e.path.clone() for e in all.entries if !(e.kind is .Folder)])
+    s.tree = Tree.new(if s.order == "name" { all.entries.clone() } else { in_order(all.entries, s.order, s.times) })
     s.tree.set_open(folders)
     if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
     s.fit_tree()
@@ -551,6 +560,10 @@ pub fn State.take_in(mut s: State, paths: Vec<str>) needs { vault.Files } {
         if few && s.lib.index.paths.contains(p) && vault.is_still_there(s.lib.root, p) { continue }
         s.refresh(vault.list_all(s.lib.root))
         return
+    }
+    if s.by_time() {
+        s.learn_times(paths)
+        s.sort_tree()
     }
     s.look_again(hint_for(s.lib.root, s.tree.entries, s.look), .Some(paths.clone()))
 }
@@ -643,6 +656,7 @@ pub fn State.to_save(mut s: State) -> state.Saved {
         width: s.width, height: s.height, side: s.side ?? 0.0, sidebar: s.sidebar, sections: s.sections, props: s.props, still: s.pics.still
         tabs: [t.path.clone() for t in s.pane.tabs], active: s.pane.active, second, second_active, right: s.right, share: s.share, folders: s.tree.open_folders()
         recent: [p.clone() for p in s.recent if exists.contains(p)], marks: [p.clone() for p in s.marks if exists.contains(p)], readings
+        order: s.order.clone(), folder_marks: [m.clone() for m in s.folder_marks if s.tree.find(m.path) is .Some(_)]
     }
 }
 
@@ -665,6 +679,9 @@ pub fn State.restore(mut s: State, saved: state.Saved) {
     s.side = if saved.side > 0.0 { .Some(s.side_within(saved.side)) } else { .None }
     s.recent = saved.recent.clone()
     s.marks = saved.marks.clone()
+    s.folder_marks = saved.folder_marks.clone()
+    if ORDERS.any({ o => o.0 == saved.order }) { s.order = saved.order.clone() }
+    if s.order != "name" { s.jobs.push(.SortTree) }
     for r in saved.readings { s.readings.insert(r.path.clone(), r.spot) }
     s.pane.restore(saved.tabs, saved.active, s.tree)
     if !s.pane.tabs.is_empty() { s.want_active() }
@@ -709,6 +726,8 @@ fn State.search(mut s: State, text: str) {
         .OwnWords => .Some([(w.clone(), "") for w in s.spelling.own])
         .Loose => .Some(s.loose_ends())
         .Themes => .Some(s.theme_rows())
+        .Order => .Some(s.order_rows())
+        .Icon { path } => .Some(s.icon_rows(path, typed))
         .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
         _ => .None
     }
@@ -787,6 +806,18 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
         }
         .Themes => {
             s.choose_theme(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Order => {
+            s.quick.on = false
+            s.choose_order(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Icon { path } => {
+            s.quick.on = false
+            s.choose_icon(path, name)
             if s.pane.editing { cmds.focus(s.note_field()) }
             cmds
         }
@@ -881,6 +912,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.touched = true
             s.follow_tree()
         }
+        .CloseFolders => s.close_folders()
         .ScrollTree { dy } => {
             s.tree.opened = .None
             let _ = s.tree.list.scroll_by(dy)
@@ -1299,6 +1331,8 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'n' }, ctrl, .Ask { question: .New })
         v.key(.Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
         v.key(.Char { ch: 'N' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        v.key(.Char { ch: 'a' }, ctrl_shift, .Ask { question: .QuickLine })
+        v.key(.Char { ch: 'A' }, ctrl_shift, .Ask { question: .QuickLine })
         v.key(.Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
         v.key(.Char { ch: 'H' }, ctrl_shift, .Ask { question: .FindAll })
         let here = s.path()
@@ -1391,7 +1425,7 @@ priv fn draw_sidebar(s: State, side: f32, mut v: ui.View<Msg>) {
         draw_vault_name(s, inside, mut v)
         if !s.marks.is_empty() { draw_marks(s, inside, mut v) }
         let here = s.path()
-        draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
+        draw_tree(s.tree, s.folder_marks, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
     }
     v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
 }

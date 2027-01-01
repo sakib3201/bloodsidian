@@ -8,6 +8,8 @@ pub enum Question {
     Delete { path: str }
     /// A property that the open note does not have yet.
     NewProperty
+    /// A line or task for today's note.
+    QuickLine
     /// A card for column `col` of the board.
     NewCard { col: u64 }
     /// A new value for property `at` of the open note.
@@ -75,6 +77,8 @@ pub enum FileJob {
     /// Puts a picture beside the notes, and shows it at the cursor of the note at `path`.
     Picture { path: str, right: bool, bytes: Vec<u8> }
     Trash { path: str }
+    AddLine { text: str }
+    SortTree
     NewFolder { path: str }
     MoveFolder { from: str, to: str, undo: Vec<Followed> }
     TrashFolder { path: str }
@@ -116,7 +120,7 @@ fn State.ask(mut s: State, q: Question) {
         text: match q {
             .New => if folder.is_empty() { "" } else { "$folder/" }
             .Rename { path } => path[0..path.len() - 3].clone()
-            .Delete { .. } | .NewProperty | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme => ""
+            .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
             .RenameFolder { path } => path.clone()
             .WebPage { path } => "~/Downloads/${file_title(path)}.html"
@@ -267,6 +271,14 @@ fn State.answer(mut s: State) -> bool {
         s.add_card(col, s.ask.text)
         return true
     }
+    if q is .QuickLine {
+        if s.ask.text.trim_view().is_empty() {
+            s.ask.trouble = tr(s.look, "Type the line.")
+            return false
+        }
+        s.jobs.push(.AddLine { text: s.ask.text.clone() })
+        return true
+    }
     if q is .NewProperty {
         let i = s.open_draft() ?? return true
         let typed = s.ask.text.clone()
@@ -322,7 +334,7 @@ fn State.tell_time(mut s: State) needs { std.sys.Clock } {
 }
 
 /// The text of a new note at `path`.
-priv fn State.text_from(mut s: State, template: str, path: str, seconds: i64) -> str needs { vault.Files } {
+fn State.text_from(mut s: State, template: str, path: str, seconds: i64) -> str needs { vault.Files } {
     if template.is_empty() { return "" }
     let from = if std.text.lower(template).ends_with(".md") { template.clone() } else { "$template.md" }
     match vault.read_note(s.lib.root, from) {
@@ -410,6 +422,11 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
             .Today => {
                 s.calendar.today = local_seconds() / 86400
                 s.calendar.day = s.calendar.today
+            }
+            .AddLine { text } => { if s.add_line(text, local_seconds()) { changed = true } }
+            .SortTree => {
+                s.sort_all()
+                changed = true
             }
             .TickTask { path, tick } => { if s.tick_task(path, tick) { changed = true } }
             .Picture { path, right, bytes } => { if s.add_picture(path, right, bytes) { changed = true } }
@@ -708,6 +725,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .New => (tr(look, "New note"), if s.ask.kinds.is_empty() { tr(look, "Enter makes the note. A folder in front, such as Projects/Name, puts it there.") } else { tr(look, "Enter makes the note. The arrow keys choose a template.") })
         .Rename { .. } => (tr(look, "Rename or move"), s.rename_hint())
         .NewCard { col } => (tr(look, "New card"), tr(look, "Enter puts it at the end of {}.", [if col < s.kanban.cols.len() { s.kanban.cols[col].name.clone() } else { "" }]))
+        .QuickLine => (tr(look, "Add a line to today's note"), tr(look, "Enter adds it, and this note stays open. Start with [] for a task."))
         .NewProperty => (tr(look, "Add a property"), tr(look, "A name, a colon and a value, such as status: seed. Enter adds it."))
         .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
         .Property { at, name } => (tr(look, "Change {}", ["${name}"]), s.prop_hint(at))
@@ -743,7 +761,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
                 if !still {
-                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), _ => tr(look, "Name") }
+                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), _ => tr(look, "Name") }
                     v.field("field", empty, s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(s.ask.text, empty, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)

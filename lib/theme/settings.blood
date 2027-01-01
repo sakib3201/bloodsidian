@@ -17,7 +17,7 @@ pub enum Kind {
 pub struct Setting { name: str, kind: Kind, about: str }
 
 /// The buttons that may be hidden.
-const HIDEABLE: [str; 3] = ["quick-open", "sections", "step-by-step"]
+const HIDEABLE: [str; 4] = ["quick-open", "sort", "sections", "step-by-step"]
 /// Parts that must stay, so that the app can always be used.
 const ESSENTIAL: [str; 8] = ["note", "text", "tabs", "sidebar", "messages", "questions", "conflicts", "cursor"]
 

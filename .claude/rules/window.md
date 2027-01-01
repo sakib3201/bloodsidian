@@ -42,6 +42,8 @@ paths:
 - **Tasks, calendar, boards:** `app/tasks.blood` fills the box of the search with tasks and ticks them through `State.follow_all`. `app/calendar.blood` and
   `State.diary_path` find daily and weekly notes. `app/kanban.blood` draws a board from its own places (`card_rect`, `card_at`), so mouse and picture agree;
   `lib/note/board.blood` changes its text. `run_kanban` is in both window loops. `--show tasks|calendar|board`.
+- **Order and icons:** `app/order.blood` sorts the tree (`State.order`; the list of paths for links keeps its own order), draws folder icons and adds the quick line to today's
+  note through `follow_all`. `--show order|icon|foldermarks|quickline`.
 - **KDE's search:** `bloodsidian --answer-search` is started by D-Bus (`packaging/`). `lib/bus` speaks D-Bus, `app/finder.blood` answers with the names of notes, and opens one
   through the bridge method `show` or `open_window` in `app/browser.blood`. Run `just try-search` after changing any of these.
 - **Closed parts:** `app/fold.blood` hides blocks of the page, named by their words, and never the file. The cursor and every jump open what hides them.

@@ -21,7 +21,10 @@ for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} match
              "A folder cannot go into itself.",
              "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
              "Due today", "Due tomorrow", "Due in a week", "Due in a month", "Repeat every day", "Repeat every week", "Repeat every month", "Repeat every year",
-             "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file", "Type a name.", "This name cannot be used."]:
+             "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file",
+             "By name, from A to Z", "By name, from Z to A", "Changed last comes first", "Changed last comes at the end",
+             "Folder", "Book", "Star", "Heart", "House", "Work", "Calendar page", "Music", "Camera", "Code", "Flag", "Person", "Leaf", "Light bulb", "Pencil", "Tick",
+             "Type a name.", "This name cannot be used."]:
     used.setdefault(text, "by value")
 if "--list" in sys.argv:
     print("\n".join(used))

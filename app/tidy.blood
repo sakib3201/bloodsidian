@@ -10,6 +10,8 @@ pub enum Bulk {
     Prop { from: str, to: str }
     /// Puts `sign` at `at` in the task that says `line`.
     Tick { at: u64, line: str, sign: u8, today: i64 }
+    /// Puts a line at the end.
+    Append { line: str }
     /// Nothing but what is taken back.
     Back
 }
@@ -84,6 +86,7 @@ fn Bulk.edits(b: Bulk, src: str) -> Vec<index.Edit> {
         .Tag { from, to } => tag_edits(src, from, to)
         .Prop { from, to } => prop_edits(src, from, to)
         .Tick { at, line, sign, today } => tick_edits(src, at, line, sign, today)
+        .Append { line } => append_edits(src, line)
         .Back => []
     }
 }

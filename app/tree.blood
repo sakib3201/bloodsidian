@@ -169,19 +169,20 @@ pub fn Tree.follow(mut t: Tree, row: f32, view: f32) {
 }
 
 /// `width` is the space for a row.
-pub fn draw_tree(t: Tree, open: Option<u64>, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+pub fn draw_tree(t: Tree, marks: Vec<state.FolderMark>, open: Option<u64>, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     let at = t.list.shown()
     v.list("tree", ui.Box { h: .Fill }, at) { mut v =>
         for r in at.first..at.end {
             let i = t.rows[r]
             let here = open is .Some(o) && o == i
             let goal = t.onto is .Some(p) && !p.is_empty() && t.entries[i].path == p
-            draw_tree_row(r, t.entries[i], t.open[i], here, r == t.cursor || goal, t.is_fresh(i), goal, t.held == .Some(r), width, line, look, mut v)
+            let look_of = if t.entries[i].kind is .Folder { marks.get_cloned(marks.find_index({ m => m.path == t.entries[i].path }) ?? marks.len()) } else { Option<state.FolderMark>.None }
+            draw_tree_row(r, t.entries[i], look_of, t.open[i], here, r == t.cursor || goal, t.is_fresh(i), goal, t.held == .Some(r), width, line, look, mut v)
         }
     }
 }
 
-priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: bool, fresh: bool, goal: bool, held: bool, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
+priv fn draw_tree_row(row: u64, e: vault.Entry, look_of: Option<state.FolderMark>, open: bool, here: bool, cursor: bool, fresh: bool, goal: bool, held: bool, width: f32, line: f32, look: theme.Theme, mut v: ui.View<Msg>) {
     let c = look.color
     let size = theme.TextSize { size: look.text.sidebar.size, line }
     let folder = e.kind is .Folder
@@ -202,8 +203,13 @@ priv fn draw_tree_row(row: u64, e: vault.Entry, open: bool, here: bool, cursor: 
         if folder {
             write_line(mut v, if open { "⌄" } else { "›" }, mark_at(left, look.space.row_indent, size, rgb(ink), .Bold))
         }
+        if look_of is .Some(_) { text += 22.0 }
         let name = if e.error.is_empty() { e.name.clone() } else { "${e.name} (${e.error})" }
         write_line(mut v, name, mark_at(text, std.num.max(width - text, 1.0), size, rgb(ink), face))
+        // Last, because nothing shows that is painted after a part of its own.
+        if look_of is .Some(m) {
+            draw_mark(m.icon, rgb(if here { c.on_blue } else { mark_color(m.color, ink, look) }), text - 22.0, 16.0, size.line, mut v)
+        }
     }
     v.on_input() { move e =>
         match e.kind {
