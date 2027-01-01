@@ -183,6 +183,13 @@ pub fn path_from(text: str) -> Result<str, str> {
     if save.is_plain(path) { .Ok(path) } else { .Err("This name cannot be used.") }
 }
 
+/// The same for the new name of `old`, which keeps its own ending when none was typed.
+fn path_for(old: str, text: str) -> Result<str, str> {
+    let name = text.trim()
+    let end = old[note.bare_path(old).len()..].clone()
+    path_from(if name.is_empty() || name.ends_with("/") || note.is_note_file(name) { name } else { "$name$end" })
+}
+
 /// The same for a folder.
 fn folder_from(text: str) -> Result<str, str> {
     let name = text.trim()
@@ -372,7 +379,7 @@ fn State.answer(mut s: State) -> bool {
         s.ask.trouble = tr(s.look, "Enter a number.")
         return false
     }
-    match path_from(s.ask.text) {
+    match if q is .Rename { path } { path_for(path, s.ask.text) } else { path_from(s.ask.text) } {
         .Err(why) => {
             s.ask.trouble = tr(s.look, why)
             false

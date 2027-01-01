@@ -59,6 +59,8 @@ test "filters with and, or and not" {
     finds("NOT ((done) OR (has due date))\nsort by description", "Brush Paint বাগান")
     finds("(has due date) XOR (is recurring)", "Draft Call Paint")
     finds("(description includes \\\n  call)", "Call")
+    // Letters that take more than a byte, outside of the brackets.
+    for odd in ["NOT über", "(done) или (not done)", "(done) OR ক", "NOT 🌱 (done)"] { assert(todo(odd).starts_with("! ")) }
 }
 
 test "tasks in groups" {

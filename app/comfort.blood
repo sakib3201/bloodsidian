@@ -77,7 +77,8 @@ fn State.copy_note(mut s: State, path: str) -> bool needs { save.Notes, vault.Fi
             return false
         }
     } }
-    let bare = note.bare_path(path)
+    // A drawing is known by both of its endings.
+    let bare = if std.text.ascii_lower_str(path).ends_with(".excalidraw.md") { path[0..path.len() - 14].clone() } else { note.bare_path(path) }
     let end = path[bare.len()..path.len()].clone()
     let n: u64 = 2
     while s.tree.find("$bare $n$end") is .Some(_) { n += 1 }

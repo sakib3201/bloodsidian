@@ -43,9 +43,12 @@ priv fn Doc.formula(d: Doc, id: u64) -> str {
     let tag = d.tag(id)
     let words = clean(d.tree.text_content(id)).trim()
     let kids = [c for c in d.tree.children(id) if d.tree.nodes()[c].kind is .Element]
-    let part = [if kids.len() > i { "{${d.formula(kids[i])}}" } else { "{}" } for i in 0..3]
+    // Each child is worked out once. Twice would double the work with every level.
+    let of_parts = tag == "msup" || tag == "msub" || tag == "msubsup" || tag == "munderover" || tag == "munder" || tag == "mover" || tag == "mfrac" || tag == "mroot"
+    let made = [if of_parts && kids.len() > i { d.formula(kids[i]) } else { "" } for i in 0..3]
+    let part = ["{$m}" for m in made]
     // `{` and `}` only hold together, so around one letter they are not needed.
-    let base = if kids.is_empty() { "" } else { let one = d.formula(kids[0]); if one.trim_view().len() < 2 { one } else { "{$one}" } }
+    let base = if made[0].trim_view().len() < 2 { made[0].clone() } else { "{${made[0]}}" }
     match tag {
         "mi" => { let sign = sign_of(words); if words.len() > 1 && sign == words && is_lang(words) { "\\operatorname{$words}" } else { sign } }
         "mn" | "mo" => sign_of(words)
@@ -66,7 +69,7 @@ priv fn Doc.formula(d: Doc, id: u64) -> str {
         }
         "mfrac" => "\\frac${part[0]}${part[1]}"
         "msqrt" => "\\sqrt{${d.row(id)}}"
-        "mroot" => "\\sqrt[${if kids.len() > 1 { d.formula(kids[1]) } else { "" }}]${part[0]}"
+        "mroot" => "\\sqrt[${made[1]}]${part[0]}"
         "mfenced" => "(${std.text.join([d.formula(k) for k in kids], ",")})"
         "mtable" => "\\begin{matrix}${std.text.join([d.formula(k) for k in kids], " \\\\ ")}\\end{matrix}"
         "mtr" => std.text.join([d.formula(k) for k in kids], " & ")

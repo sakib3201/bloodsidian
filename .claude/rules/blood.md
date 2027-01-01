@@ -16,7 +16,8 @@ paths:
 - **Disk errors:** `.Denied` and `.NotPermitted` are two kinds. Handle both.
 - **No hidden copies** in code that runs per frame or per letter: `get_view`, `v[i]` and `x[a..b]` borrow, `Vec.get`, `Map.get` and
   `Vec.slice` copy. Measure with `just bench` or `blood profile`; do not guess.
-- **Tests:** `test "name" (seed: u64)` runs with 8 seeds, `provide { std.sys.MemFs }` gives a disk in memory.
+- **Tests:** `test "name" (seed: u64)` runs with 8 seeds, `provide { std.sys.MemFs }` gives a disk in memory. `--seeds 0:500` looks for rare cases.
+  Where all small cases can be tried, try them all: `dates_tests`, `neat_all_tests` (`lib/note`), `json_bits_tests` (`lib/draw`), `rival_tests` (`lib/save`).
 - **Drawing:** a canvas holds 256 strokes and 128 triangles, and drops the rest. Springs and curves are in `motion`, no longer in `ui.motion`.
 - **Blood traps met here:** `v.on_input` belongs after the node it is for, and its `e.x`, `e.y` start at that node's
   corner. A text box with room for two lines draws from the top left, so use `mark_at` or `mark_to` for one line.

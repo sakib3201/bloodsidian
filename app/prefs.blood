@@ -432,7 +432,7 @@ priv fn draw_pref(s: State, p: Pref, i: u64, w: f32, mut v: ui.View<Msg>) {
         let room = w - 24.0 - if steps { 2.0 * side + 76.0 } else { wide + 12.0 }
         write_row(s, name, 12.0, room, size.line, rgb(look.color.text), .Left, mut v)
         let small = theme.TextSize { size: size.size, line: size.line }
-        if steps { write_line(mut v, value, mark_to(w - side - 76.0, 68.0, small, rgb(look.color.text), .Body, .Center)) } else { write_row(s, value, w - 12.0 - wide, wide, size.line, rgb(look.color.link), .Right, mut v) }
+        if steps { write_line(mut v, value, mark_to(w - side - 76.0, 68.0, if wide > 74.0 { theme.TextSize { size: size.size * 0.82, line: size.line } } else { small }, rgb(look.color.text), .Body, .Center)) } else { write_row(s, value, w - 12.0 - wide, wide, size.line, rgb(look.color.link), .Right, mut v) }
         v.on_click(s.pref_msg(p) ?? .Prefs { act: .Pick { row: i } })
         if steps {
             draw_quiet_on("less", "−", ui.Rect { x: w - 2.0 * side - 76.0, y: 4.0, w: side, h: size.line - 8.0 }, true, look, mut v, .Prefs { act: .Turn { row: i, up: false } })

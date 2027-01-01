@@ -27,6 +27,8 @@ pub enum SheetTool { Change, Card, Link, Group, File, Color { n: u64 }, Write, D
 /// What has a place on a canvas is laid on a grid this wide.
 const SHEET_GRID: f32 = 10.0
 const PART_LEAST: f32 = 40.0
+/// In a drawing, where a line of words is lower than that and its height is the size of its letters.
+const DRAWN_LEAST: f32 = 8.0
 /// How far from a corner or a side the pointer still takes it, in points of the window.
 const NEAR_POINT: f32 = 12.0
 const SHEET_STEPS: u64 = 60
@@ -134,7 +136,7 @@ priv fn State.moving(s: State) -> Vec<str> {
 }
 
 /// The change that the pulling pointer stands for.
-priv fn State.pulled(s: State) -> Option<draw.SheetEdit> {
+fn State.pulled(s: State) -> Option<draw.SheetEdit> {
     let (from, to) = (s.sheet.from, s.sheet.now)
     let (dx, dy) = (s.on_grid((to.x - from.x) / s.sheet.scale), s.on_grid((to.y - from.y) / s.sheet.scale))
     match s.sheet.grab {
@@ -142,8 +144,9 @@ priv fn State.pulled(s: State) -> Option<draw.SheetEdit> {
         .Corner { n } => {
             let a = s.sheet.was_at
             let (left, top, right, bottom) = (a.x, a.y, a.right(), a.bottom())
-            if n == 0 || n == 3 { left = std.num.min(left + dx, right - PART_LEAST) } else { right = std.num.max(right + dx, left + PART_LEAST) }
-            if n < 2 { top = std.num.min(top + dy, bottom - PART_LEAST) } else { bottom = std.num.max(bottom + dy, top + PART_LEAST) }
+            let least = if s.draws() { DRAWN_LEAST } else { PART_LEAST }
+            if n == 0 || n == 3 { left = std.num.min(left + dx, right - least) } else { right = std.num.max(right + dx, left + least) }
+            if n < 2 { top = std.num.min(top + dy, bottom - least) } else { bottom = std.num.max(bottom + dy, top + least) }
             .Some(.Size { id: s.sheet.chosen.get_cloned(0) ?? "", at: draw.Area { x: left, y: top, w: right - left, h: bottom - top } })
         }
         _ => .None

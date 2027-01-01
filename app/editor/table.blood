@@ -75,6 +75,8 @@ pub fn Draft.in_table(d: Draft) -> bool { d.grid() is .Some(_) }
 priv fn cell_number(text: str) -> Option<f64> {
     let t = text.trim().replace(" ", "").replace("\u{a0}", "").replace("%", "").replace(",", ".")
     if t.is_empty() || t.count(".") > 1 { return .None }
+    // `nan` and `inf` are words here. The first is not even equal to itself, and would mix up the order.
+    if !(std.text.is_ascii_digit(t.byte(t.len() - 1)) || t.ends_with(".")) { return .None }
     try { .Some(std.num.parse_f64(t)?) } catch { std.Malformed { .. } => .None }
 }
 

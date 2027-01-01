@@ -33,6 +33,9 @@ test "notes of Evernote keep their dates, tags, tasks, links and files" {
     let b = read([file("My book.enex", enex)], "Evernote", 3600)
     assert page(b, "Evernote/My book/One & two.md") == "---\ncreated: 2026-01-02T04:04:05\nauthor: \"A\"\nsource: \"https://x.org/\"\ntags: [\"big-tag\"]\n---\n\nHi **you** [[Evernote/My book/Other|Other]] lost\n\n- [x] done\n\n- [ ] open\n\n![[Evernote/My book/files/pic.png]]\n\n```\na\n  b*\n```\n"
     assert b.files.len() == 1 && b.files[0].bytes.len() == 3 && page(b, "Evernote/My book/other 2.md").starts_with("y") && b.left.len() == 1
+    // Tasks have titles and dates of their own.
+    let t = read([file("T.enex", "<en-export><note><title>Trip</title><content><![CDATA[<en-note>x</en-note>]]></content><task><title>Book hotel</title><created>20260102T030405Z</created><taskStatus>open</taskStatus></task><task><title>Tickets</title><taskStatus>completed</taskStatus></task></note></en-export>")], "E", 0)
+    assert page(t, "E/T/Trip.md") == "x\n\n- [ ] Book hotel\n- [x] Tickets\n"
     // What could be read before the damage is kept.
     for bad in ["<title>x</wrong>", "<title>x", "", "<title>x</title></note><note><tit"] {
         let c = read([file("a.enex", "<en-export><note><title>good</title></note><note>$bad")], "E", 0)
@@ -91,4 +94,11 @@ test "damaged archives are refused and never lead out of the folder" (seed: u64)
     assert ok < 700
     if b.len() > 520 { b[257] = 'u'; b[258] = 's'; b[259] = 't'; b[260] = 'a'; b[261] = 'r' }
     let _ = try { untar(b.view_of())?.len() } catch { Broken { .. } => 0 }
+}
+
+test "a picture that is a link to a note left behind stays a picture" {
+    let places: Map<str, str> = std.Map.new()
+    places.insert("a.png", "V/a.png")
+    assert relink("x [![scan](a.png)](evernote:///view/1/) y [![b](http://x.org/b.png)](evernote:///view/1/)!", "", places) == "x ![[V/a.png]] y ![b](http://x.org/b.png)!"
+    assert relink("![[a](evernote:///1)](evernote:///2) [c](evernote:///3)", "", places) == "a c"
 }

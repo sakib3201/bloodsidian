@@ -3,10 +3,13 @@ namespace bloodsidian
 priv layer Web.Made: Web {
     fn get(url: str, most: u64, seconds: u64) -> Result<Got, str> {
         let png: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        if url == "https://a.org/beans" { return .Ok(Got { bytes: std.bytes.of_str("<html><head><title>Beans: \"a\" guide/1</title></head><body><article><p>Beans grow well in May, when the nights are warm.</p><p><img src=/b%20c.png><img src=http://192.168.1.1/x.png><img src=gone.png><img src=d?x=1></p></article></body></html>"), address: url.clone(), kind: "text/html; charset=UTF-8" }) }
+        if url == "https://a.org/beans" { return .Ok(Got { bytes: std.bytes.of_str("<html><head><title>Beans: \"a\" guide/1</title></head><body><article><p>Beans grow well in May, when the nights are warm.</p><p><img src=/b%20c.png><img src=http://192.168.1.1/x.png><img src=gone.png><img src=d?x=1><img src=trap.png></p></article></body></html>"), address: url.clone(), kind: "text/html; charset=UTF-8" }) }
         if url == "https://a.org/b%20c.png" { return .Ok(Got { bytes: png, address: url.clone(), kind: "image/png" }) }
         if url == "https://a.org/d?x=1" { return .Ok(Got { bytes: [255, 216, 255, 219, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], address: url.clone(), kind: "image/jpeg" }) }
         if url == "https://a.org/file.zip" { return .Ok(Got { bytes: png, address: url.clone(), kind: "application/zip" }) }
+        if url == "https://a.org/moved" { return .Ok(Got { bytes: [], address: url.clone(), kind: "", next: "https://a.org/beans" }) }
+        if url == "https://a.org/trap.png" || url == "https://a.org/trap" { return .Ok(Got { bytes: [], address: url.clone(), kind: "", next: "http://x@192.168.1.1/reboot" }) }
+        if url == "https://a.org/round" { return .Ok(Got { bytes: [], address: url.clone(), kind: "", next: url.clone() }) }
         assert !url.contains("192.168")
         .Err("The server answered with 404.")
     }
@@ -36,7 +39,7 @@ test "a web page becomes a note with its pictures, and a second one gets its own
             }
             let text = std.sys.Fs.read_text("/p/Clippings/Beans - a guide-1.md")?
             assert text.starts_with("---\ntitle: \"Beans: \\\"a\\\" guide/1\"\nsource: \"https://a.org/beans\"\ncreated: ")
-            assert text.ends_with("when the nights are warm.\n\n![[Clippings/files/b c.png]]![](http://192.168.1.1/x.png)![](https://a.org/gone.png)![[Clippings/files/d.jpg]]\n")
+            assert text.ends_with("when the nights are warm.\n\n![[Clippings/files/b c.png]]![](http://192.168.1.1/x.png)![](https://a.org/gone.png)![[Clippings/files/d.jpg]]![](https://a.org/trap.png)\n")
             assert std.sys.Fs.read_text("/p/Clippings/Beans - a guide-1 2.md")?.contains("![[Clippings/files/b c 2.png]]")
             assert s.path() == "Clippings/Beans - a guide-1 2.md" && !s.errands.waits
             s.hear_page(PageSaid { got: fetched("https://a.org/file.zip") })
@@ -48,7 +51,9 @@ test "a web page becomes a note with its pictures, and a second one gets its own
 test "only addresses of the web are asked for, and names are safe for files" {
     assert web_address(" example.org/a ") is .Some("https://example.org/a") && web_address("file:///etc/passwd") is .None && web_address("http://x y") is .None && web_address("beans") is .None
     assert from_html.file_name("../a/b: [c] #d|e?", 99) == "-a-b - c d-e" && from_html.file_name("কখগ", 4) == "ক" && from_html.file_name("...", 9) == ""
-    for h in ["localhost", "127.0.0.1", "192.168.0.1", "10.1.1.1", "172.20.1.1", "printer", "[::1]", "nas.local"] { assert is_home(h) }
+    for h in ["localhost", "127.0.0.1", "192.168.0.1", "10.1.1.1", "172.20.1.1", "printer", "[::1]", "nas.local", "localhost.", "0x7f.1", "127.1", "0177.0.0.1", "2130706433", "%31%32%37.0.0.1"] { assert is_home(h) }
+    assert is_home(from_html.host_of("http://x:y@192.168.1.1/a")) && is_home(from_html.host_of("http://10.0.0.1#a")) && !is_home(from_html.host_of("https://x.org/@10.0.0.1"))
+    assert fetched("https://a.org/moved") is .Ok(_) && fetched("https://a.org/trap") is .Err(_) && fetched("https://a.org/round") is .Err(_)
     for h in ["example.org", "172.1.2.3", "8.8.8.8", "localhost.org"] { assert !is_home(h) }
     assert charset_in("text/html; charset=\"shift_jis\"") == "shift_jis" && charset_in("text/html") == ""
 }

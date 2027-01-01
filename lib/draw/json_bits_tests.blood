@@ -1,0 +1,57 @@
+/// Changes to JSON, in all small cases there are, next to a plain list that is changed the same way.
+namespace draw
+
+priv fn fields_text(all: Vec<(str, str)>) -> str { "{${std.text.join(["\"${f.0}\":${f.1}" for f in all], ", ")}}" }
+
+priv fn fields_in(src: str) -> Option<Vec<(str, str)>> {
+    let l = JsonList.read(src, "nodes")?
+    if l.items.len() != 1 { return .None }
+    .Some([(b.name.clone(), src[b.from..b.to].clone()) for b in bits_of(src, l.items[0].0)?])
+}
+
+test "fields are set, added and taken out in every mix" {
+    let names = ["a", "b", "c", "d"]
+    let cases: u64 = 0
+    // Which fields are there, where the number stands, and what happens to each: nothing, a new value, or away.
+    for there in 0u64..16 { for first in [true, false] { for mix in 0u64..81 {
+        let (was, now, values) = (Vec<(str, str)>.new(), Vec<(str, str)>.new(), Vec<(str, str)>.new())
+        let added = Vec<(str, str)>.new()
+        if first { was.push(("id", "\"n\"")); now.push(("id", "\"n\"")) }
+        let rest = mix
+        for i in 0u64..4 {
+            let (act, here) = (rest % 3, there >> i & 1 == 1)
+            rest /= 3
+            let name: str = names[i].clone()
+            if act == 1 { values.push((name.clone(), "[9, {}]")) }
+            if act == 2 { values.push((name.clone(), "")) }
+            if here { was.push((name.clone(), "$i")) }
+            if here && act != 2 { now.push((name.clone(), if act == 1 { "[9, {}]" } else { "$i" })) }
+            if !here && act == 1 { added.push((name, "[9, {}]")) }
+        }
+        if !first { was.push(("id", "\"n\"")); now.push(("id", "\"n\"")) }
+        for f in added { now.push(f.clone()) }
+        let src = "{\"nodes\": [${fields_text(was)}], \"x\": 1}"
+        let .Some(l) = JsonList.read(src, "nodes") else { assert false; return }
+        let out: Vec<Patch> = []
+        l.set("n", values, mut out)
+        let after = patched(src, out)
+        if fields_in(after) != .Some(now) { let _ = dbg((src, after)); assert false; return }
+        cases += 1
+    } } }
+    assert cases == 2592
+}
+
+test "any choice of things is taken out of a list, and the rest stays" {
+    let cases: u64 = 0
+    for count in 1u64..7 { for which in 0u64..1 << count {
+        let src = "{\"nodes\": [${std.text.join(["{\"id\":\"$i\"}" for i in 0..count], " , ")} ]}"
+        let .Some(l) = JsonList.read(src, "nodes") else { assert false; return }
+        let out: Vec<Patch> = []
+        l.drop(["$i" for i in 0..count if which >> i & 1 == 1], mut out)
+        let after = patched(src, out)
+        let left = ["$i" for i in 0..count if which >> i & 1 == 0]
+        if !(JsonList.read(after, "nodes") is .Some(m) && m.ids == left) || after.contains(", ]") || after.contains("[,") { let _ = dbg((which, after)); assert false; return }
+        cases += 1
+    } }
+    assert cases == 126
+}

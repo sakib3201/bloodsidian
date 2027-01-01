@@ -25,6 +25,8 @@ test "what is untidy is found and put right" {
     assert tidied("# A\nText  \nmore   \n\n\n\n* one\n+ two \n#  B\nx") == "# A\n\nText  \nmore\n\n- one\n- two\n\n# B\n\nx"
     assert tidied("3. a\n3. b\n9. c\n") == "3. a\n4. b\n5. c\n"
     assert tidied("a\r\n\r\n\r\n## H\r\nb\r\n\r\n\r\n") == "a\r\n\r\n## H\r\n\r\nb\r\n"
+    // No properties come out of two lines.
+    assert tidied("\n\n\n---\na: 1\n---\n") == "\n---\na: 1\n---\n" && read(tidied("\n---\na: 1\n---\n")).front == 0
     // Nothing to do.
     for t in ["", "---\na: 1  \n\n\n---\n\n# T\n\n- [ ] \n- \n\n#tag\n", "```\n*  x  \n\n\n\n* y\n```\n", "%%\na  \n\n\n\n* b\n%%\n", "* * *\n"] { assert tidied(t) == t }
 }
@@ -39,7 +41,7 @@ test "a tidied note shows the same, and is tidy" (seed: u64) {
             src.push(parts[(n >> 33) % parts.len()])
         }
         let out = tidied(src)
-        if seen(out) != seen(src) { assert src == "" }
+        if seen(out) != seen(src) { let _ = dbg(src.clone()) }
         assert seen(out) == seen(src)
         assert tidied(out) == out
     }

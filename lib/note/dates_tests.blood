@@ -1,0 +1,33 @@
+/// Days and dates, for every day of the 400 years after which the calendar repeats itself.
+namespace note
+
+test "every day has one date, and the next day has the next one" {
+    let (y, m, d) = date_of(0)
+    assert (y, m, d) == (1970, 1, 1)
+    for day in 0i64..146097 {
+        let now = date_of(day)
+        if now != (y, m, d) || day_from(y, m, d) != .Some(day) { let _ = dbg((day, now)); assert false }
+        // The next 400 years are the same.
+        if day % 97 == 0 { assert date_of(day + 146097) == (y + 400, m, d) }
+        d += 1
+        if d > month_days(y, m) { d = 1; m += 1 }
+        if m > 12 { m = 1; y += 1 }
+    }
+    assert y == 2370 && date_of(146097) == (2370, 1, 1)
+}
+
+/// Every pair of small changes to every short text.
+test "two changes as one leave alone what neither touched" {
+    let cases: u64 = 0
+    for long in 0u64..5 { for at in 0..=long { for gone in 0..=long - at { for new in 0u64..3 {
+        let middle = long - gone + new
+        for at2 in 0..=middle { for gone2 in 0..=middle - at2 { for new2 in 0u64..3 {
+            let all = Change { at, deleted: gone, inserted: new }.then(Change { at: at2, deleted: gone2, inserted: new2 })
+            assert all.at + all.deleted <= long && long - all.deleted + all.inserted == middle - gone2 + new2
+            // What is before and behind it is before and behind both.
+            assert all.at <= at && all.at <= at2 && all.at + all.deleted >= at + gone && long - all.at - all.deleted <= middle - at2 - gone2
+            cases += 1
+        } } }
+    } } } }
+    assert cases > 1000
+}

@@ -63,7 +63,8 @@ pub fn untidy_in(src: str) -> Vec<Neat> {
             // All empty lines together, as far as nothing else begins.
             let (stop, count) = (next, 1u64)
             while stop < src.len() && is_blank_line(src, stop) && !is_kept(kept, stop, stop) && next_line(src, stop) > stop { stop = next_line(src, stop); count += 1 }
-            let want = if stop == src.len() || !above { "" } else { eol }
+            // A line `---` at the very top would begin the properties, so there one empty line stays above it.
+            let want = if stop == src.len() || (!above && !(from == 0 && src[stop..].starts_with("---"))) { "" } else { eol }
             if (count > 1 || from != to) && src[from..stop] != want { out.push(Neat { kind: if count > 1 { .Blanks } else { .Spaces }, line, words: "", patch: Patch { from, to: stop, text: want.clone() } }) }
             above = false
             title = false

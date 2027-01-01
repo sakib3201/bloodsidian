@@ -18,9 +18,14 @@ const WAIT: u64 = 20_000_000_000
 const FAR_WAIT: u64 = 120_000_000_000
 
 priv fn git(root: str, args: Vec<str>, wait: u64 = WAIT) -> Result<str, str> needs { std.sys.Process } {
+    match git_says(root, args, wait) { .Ok(t) => .Ok(t), .Err(why) => .Err(why.split("\n")[0].clone()) }
+}
+
+/// The same with all that git says when it fails.
+priv fn git_says(root: str, args: Vec<str>, wait: u64) -> Result<str, str> needs { std.sys.Process } {
     let c = std.sys.command(if wait == WAIT { "git" } else { "env" })
     // Over the network git may ask for a password in a terminal, where nobody sees it. A window for it may still come.
-    if wait != WAIT { for a in ["GIT_TERMINAL_PROMPT=0", "git"] { std.sys.arg(mut c, a) } }
+    if wait != WAIT { for a in ["GIT_TERMINAL_PROMPT=0", "LC_MESSAGES=C", "git"] { std.sys.arg(mut c, a) } }
     // `--literal-pathspecs`: a file called `*` means only itself.
     for a in ["--no-optional-locks", "--literal-pathspecs", "--no-pager", "-c", "core.quotepath=false", "-c", "color.ui=false"] { std.sys.arg(mut c, a) }
     for a in args { std.sys.arg(mut c, a) }
@@ -32,7 +37,7 @@ priv fn git(root: str, args: Vec<str>, wait: u64 = WAIT) -> Result<str, str> nee
     if out.status is .Code { code: 0 } { return .Ok(std.text.from_utf8_lossy(out.stdout.view_of())) }
     let why = std.text.from_utf8_lossy(out.stderr.view_of()).trim()
     if why.is_empty() { why = std.text.from_utf8_lossy(out.stdout.view_of()).trim() }
-    .Err(if why.is_empty() { "git did not work" } else { why.split("\n")[0].clone() })
+    .Err(if why.is_empty() { "git did not work" } else { why })
 }
 
 /// The files under `root` that differ from the last commit. `root` may be a folder inside a repository.
@@ -163,5 +168,16 @@ pub fn push(root: str) -> Result<(), str> needs { std.sys.Process } {
     args.push("--end-of-options")
     args.push(f.remote.clone())
     args.push("refs/heads/${f.branch}:${f.target}")
-    match git(root, args, FAR_WAIT) { .Ok(_) => .Ok(()), .Err(why) => .Err(if why.contains("rejected") || why.starts_with("To ") { "the other place has commits that are not here. Get them first" } else { why }) }
+    match git_says(root, args, FAR_WAIT) { .Ok(_) => .Ok(()), .Err(why) => .Err(why_not_sent(why)) }
+}
+
+/// Why a push failed, in one line. Only when commits are missing here does it help to get them.
+fn why_not_sent(said: str) -> str {
+    let lines = [l.trim() for l in said.split("\n") if !l.trim_view().is_empty()]
+    for l in lines { if l.contains("(fetch first)") || l.contains("(non-fast-forward)") { return "the other place has commits that are not here. Get them first" } }
+    // What the server says comes first, then what git makes of it. `To …` only names the place.
+    for l in lines { if l.starts_with("remote:") { let t = l[7..].trim(); if !t.is_empty() { return t.strip_prefix("error: ") ?? t } } }
+    for l in lines { if l.starts_with("! [") { return l[2..].clone() } }
+    for l in lines { if !l.starts_with("To ") { return l.clone() } }
+    "git did not work"
 }

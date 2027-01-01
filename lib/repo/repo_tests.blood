@@ -61,6 +61,11 @@ test "commits go to another place and come back" {
         sh(a, "echo three >> a.md && git commit -qam third")?
         sh(b, "echo c >> b.md && git commit -qam other && echo mine > new.md")?
         assert push(a) is .Ok(_) && push(b) == .Err("the other place has commits that are not here. Get them first")
+        // A server with rules of its own says what they are.
+        sh(top, "printf '#!/bin/sh\\necho error: no notes on Fridays >&2\\nexit 1\\n' > far.git/hooks/pre-receive && chmod +x far.git/hooks/pre-receive")?
+        sh(a, "git commit -q --allow-empty -m refused")?
+        assert push(a) == .Err("no notes on Fridays")
+        sh(a, "git reset -q --hard HEAD~1 && rm ../far.git/hooks/pre-receive")?
         assert pull(b) is .Ok(_) && sh(b, "cat a.md b.md new.md")? == "one\ntwo\nthree\nb\nc\nmine" && push(b) is .Ok(_)
         // The same line on both sides: nothing changes, and no merge is left behind.
         assert pull(a) is .Ok(_)
@@ -73,4 +78,10 @@ test "commits go to another place and come back" {
         assert pull(b) is .Err(_) && sh(b, "tail -n 1 a.md")? == "unsaved"
         std.sys.Fs.remove_tree(top)?
     }
+}
+
+test "why a push failed is said in the words of who refused it" {
+    assert why_not_sent("To github.com:a/b.git\n ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push some refs").contains("Get them first")
+    assert why_not_sent("To github.com:a/b.git\n ! [remote rejected] main -> main (protected branch hook declined)\nerror: failed") == "[remote rejected] main -> main (protected branch hook declined)"
+    assert why_not_sent("To x") == "git did not work" && why_not_sent("fatal: no access") == "fatal: no access"
 }
