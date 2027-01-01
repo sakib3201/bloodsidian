@@ -22,6 +22,8 @@ mkdir -p "$prefix/bin" "$prefix/lib"
 # The new one is complete before the old one goes, and the old one stays until the next time.
 rm -rf "$home.new"
 cp -r "$here/lib/bloodsidian" "$home.new"
+# It stays with the app, to take it away again.
+cp "$here/install.sh" "$home.new/"
 rm -rf "$home.old"
 [ ! -e "$home" ] || mv "$home" "$home.old"
 mv "$home.new" "$home"

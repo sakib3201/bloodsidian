@@ -46,6 +46,25 @@ sign right; "$update" >/dev/null || bad "a signed release was refused"
 [ "$(cat "$HOME/Notes/One.md")" = "# My note" ] || bad "a note was changed"
 echo "ok: archive"
 
+# get.sh: the same from nothing, the way curl hands it to sh.
+get() { sh -s -- "$@" < "$root/dist/get.sh"; }
+rm -rf "$HOME/.local"; cp -r "$root/dist" "$tmp/get"
+export BLOODSIDIAN_RELEASES="file://$tmp/get"
+printf 'x' >> "$tmp/get/$file"
+if get >/dev/null 2>"$tmp/said"; then bad "get.sh installed a changed download"; fi
+grep -q "nothing was installed" "$tmp/said" && [ ! -e "$HOME/.local" ] || bad "get.sh left something of a changed download behind"
+cp "$root/dist/$file" "$tmp/get/$file"
+mkdir "$tmp/fake"; printf '#!/bin/sh\necho "	libxcb.so.1 => not found"\n' > "$tmp/fake/ldd"; chmod +x "$tmp/fake/ldd"
+if PATH="$tmp/fake:$PATH" get >/dev/null 2>"$tmp/said"; then bad "get.sh did not see that a library is missing"; fi
+grep -q "^  libxcb.so.1" "$tmp/said" && [ ! -e "$HOME/.local" ] || bad "get.sh does not name the missing library"
+head -c 3000 "$root/dist/get.sh" > "$tmp/half"; if sh "$tmp/half" >/dev/null 2>&1 && [ -e "$HOME/.local" ]; then bad "half of get.sh did something"; fi
+get >/dev/null && get >/dev/null || bad "get.sh does not install, or not twice"
+[ "$("$HOME/.local/bin/bloodsidian" --version)" = "Bloodsidian $version" ] || bad "get.sh installed another version"
+get --remove >/dev/null
+[ -z "$(find "$HOME/.local" \( -type f -o -type l \) ! -name '*.cache')" ] || { find "$HOME/.local"; bad "get.sh --remove left something behind"; }
+[ "$(cat "$HOME/Notes/One.md")" = "# My note" ] || bad "a note was changed"
+echo "ok: get.sh"
+
 box="$root/.cache/package/flatpak"
 if [ -d "$box" ]; then
     said=$(HOME="$tmp/home" flatpak build --filesystem="$tmp" "$box" bloodsidian "$tmp/home/Notes" --note One.md --shot "$tmp/two.png" 2>&1) || bad "the Flatpak does not run: $said"

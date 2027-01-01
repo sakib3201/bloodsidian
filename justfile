@@ -88,6 +88,22 @@ package:
     tools/package.sh
     tools/try-package.sh
 
+# Try get.sh from dist/ on Ubuntu, Debian, Fedora and Arch, in containers (needs podman, downloads the systems)
+try-systems *IMAGES:
+    tools/try-systems.sh {{IMAGES}}
+
+# Write a new version number into the app: just release-version 0.2.0
+release-version VERSION:
+    tools/release.sh version {{VERSION}}
+
+# Build, try and describe everything for a release, into dist/. Nothing is sent
+release:
+    tools/release.sh prepare
+
+# Put dist/ on GitHub as a draft only you can see; --dry-run only checks. You publish it there
+release-draft *ARGS:
+    tools/release.sh draft {{ARGS}}
+
 # Time scrolling through a 2,000-block note, without a window
 scroll-measure: build _big-note
     ./bin/bloodsidian bin/big --check --size 1920x1080
