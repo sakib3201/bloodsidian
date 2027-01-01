@@ -335,6 +335,7 @@ pub fn draw_prefs(s: State, p: Prefs, mut v: ui.View<Msg>) {
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
             let size = look.text.hit
             let n = s.pref_count()
+            paint_bar(rows_long(p.first, s.pref_rows(), n), ui.Rect { x: 0.0, y: sp.quick_pad + size.line, w: w - 2.0, h: s.pref_rows().to_f32() * size.line }, rgb(c.strong_rule), mut v)
             v.stack("head", ui.Box { h: .Fixed(size.line) }) { mut v =>
                 let (a, b) = (tr(look, "Settings"), tr(look, "Keyboard shortcuts"))
                 let (aw, bw) = (s.kind.kit.width(a, look.text.small.size, .Body) + 28.0, s.kind.kit.width(b, look.text.small.size, .Body) + 28.0)

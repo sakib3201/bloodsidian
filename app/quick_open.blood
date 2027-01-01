@@ -136,6 +136,8 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            let above = if q.chosen >= ROWS { q.chosen + 1 - ROWS } else { 0 }
+            paint_bar(rows_long(above, ROWS, q.hits.len()), ui.Rect { x: 0.0, y: sp.quick_pad + look.text.field.line, w: w - 2.0, h: ROWS.to_f32() * look.text.hit.line }, rgb(c.strong_rule), mut v)
             let ink = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
             let size = look.text.field
             // One line high, because a taller field puts its text at the top.
@@ -158,7 +160,8 @@ pub fn draw_quick(s: State, q: Quick, mut v: ui.View<Msg>) {
             }
             let first = if q.chosen >= ROWS { q.chosen + 1 - ROWS } else { 0 }
             for i in first..std.num.min(first + ROWS, q.hits.len()) { draw_hit(s, q, i, w - 2.0 * sp.quick_pad, mut v) }
-            if q.hits.is_empty() {
+            let name = s.new_name()
+            if !name.is_empty() { draw_make(s, name, w - 2.0 * sp.quick_pad, look.text.hit.line, mut v) } else if q.hits.is_empty() {
                 v.stack("none", ui.Box { h: .Fixed(look.text.hit.line) }) { mut v =>
                     write_line(mut v, match q.what { .Notes | .Merge | .OnSheet => tr(look, "No note has this name."), .Commands | .Row { .. } => tr(look, "There is no such command."), .Dirs | .Folders => tr(look, "There is no such folder."), .Spelling => if s.spelling.better is .None { tr(look, "Looking for words…") } else { tr(look, "Nothing was found.") }, .Searches => tr(look, "No search was kept yet. Ctrl+Enter in the search keeps one."), .Tidy if q.text.is_empty() => tr(look, "This note is tidy."), .Tidy | .Table | .OwnWords | .Themes | .Order | .Icon { .. } => tr(look, "Nothing was found."), _ => if s.find.unread.is_empty() && !s.find.check { if q.what is .Tags || q.what is .TagNames { tr(look, "No note has this tag.") } else { tr(look, "Nothing was found.") } } else { tr(look, "Reading the notes…") } }, mark_at(12.0, w - 40.0, look.text.hit, rgb(c.muted), .Body))
                 }

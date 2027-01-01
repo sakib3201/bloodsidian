@@ -45,8 +45,8 @@ priv fn State.offers(s: State, typed: str, in_task: bool) -> Vec<Piece> {
     let out: Vec<Piece> = []
     if s.today > 0 && !typed.is_empty() && note.day_named(typed, s.today) is .Some(day) {
         let date = note.day_text(day)
-        let due = Piece { name: tr(look, "Due {}", [day_label(look, day)]), sign: date.clone(), text: "📅 $date¦" }
-        let plain = Piece { name: day_label(look, day), sign: date.clone(), text: "$date¦" }
+        let due = Piece { name: tr(look, "Due {}", [day_label(look, day, s.today)]), sign: date.clone(), text: "📅 $date¦" }
+        let plain = Piece { name: day_label(look, day, s.today), sign: date.clone(), text: "$date¦" }
         if in_task { out = [move due, move plain] } else { out = [move plain, move due] }
     }
     if !in_task {

@@ -25,10 +25,17 @@ fn span_name(look: theme.Theme, span: u64) -> str {
     match span { 0 => tr(look, "Overdue"), 1 => tr(look, "Today"), 2 => tr(look, "The next 7 days"), 3 => tr(look, "Later"), _ => "" }
 }
 
-/// A day in words, such as `Fri, 1 January 2027`.
-fn day_label(look: theme.Theme, day: i64) -> str {
+/// The days around today as people say them.
+fn near_day(look: theme.Theme, day: i64, today: i64) -> Option<str> {
+    match day - today { -1 => .Some(tr(look, "Yesterday")), 0 => .Some(tr(look, "Today")), 1 => .Some(tr(look, "Tomorrow")), _ => .None }
+}
+
+/// A day in words, such as `Fri, 1 January 2027`. This year goes without saying.
+fn day_label(look: theme.Theme, day: i64, today: i64) -> str {
     let (year, month, d) = day_parts(day)
-    "${tr(look, DAY_NAMES[((day + 4) % 7).to_u64()])}, $d ${tr(look, MONTH_NAMES[(month - 1).to_u64()])} $year"
+    let (now, _, _) = day_parts(today)
+    let text = "${tr(look, DAY_NAMES[((day + 4) % 7).to_u64()])}, $d ${tr(look, MONTH_NAMES[(month - 1).to_u64()])}"
+    if year == now { text } else { "$text $year" }
 }
 
 /// All tasks of a note, open and closed.

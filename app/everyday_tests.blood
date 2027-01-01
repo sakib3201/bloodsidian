@@ -1,0 +1,124 @@
+/// Undo after deleting, commands used last, a copy of a note, a note from a search that found nothing, days in words, and the bars that scroll.
+namespace bloodsidian
+
+test "a deleted note comes back with one step, and only while the message is there" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/e", "/b") } {
+        put("/e/sub/shed ক.md", "# Shed\n\nLast ü words\n")
+        let s = desk("One")
+        turn(mut s)
+        for round in 0..2 {
+            s.open("sub/shed ক.md", "", true)
+            tell(mut s, .Noted)
+            tell(mut s, .Ask { question: .Delete { path: "sub/shed ক.md" } })
+            tell(mut s, .AskEnter)
+            assert on_disk("/e/sub/shed ক.md") is .None && s.may_revive()
+            tell(mut s, .Revive)
+            turn(mut s)
+            assert on_disk("/e/sub/shed ক.md") == .Some("# Shed\n\nLast ü words\n") && s.path() == "sub/shed ক.md" && !s.may_revive()
+            let _ = round
+        }
+        tell(mut s, .Ask { question: .Delete { path: "sub/shed ক.md" } })
+        tell(mut s, .AskEnter)
+        tell(mut s, .Noted)
+        tell(mut s, .Revive)
+        assert !s.may_revive() && on_disk("/e/sub/shed ক.md") is .None
+    } }
+}
+
+test "a copy of a note never takes the place of another note" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/e", "/b") } {
+        put("/e/sub/a.md", "text ü\n")
+        put("/e/sub/a 2.md", "other\n")
+        let s = desk("One")
+        turn(mut s)
+        tell(mut s, .CopyNote { path: "sub/a.md" })
+        assert on_disk("/e/sub/a 3.md") == .Some("text ü\n") && on_disk("/e/sub/a 2.md") == .Some("other\n") && on_disk("/e/sub/a.md") == .Some("text ü\n")
+        assert s.path() == "sub/a 3.md"
+        tell(mut s, .CopyLink { path: "sub/a.md" })
+        assert s.errands.clip == .Some("[[a]]")
+        tell(mut s, .ShowPlace { path: "sub/a.md" })
+        assert s.errands.folder == "/e/sub"
+        tell(mut s, .ShowPlace { path: "n.md" })
+        assert s.errands.folder == "/e"
+    } }
+}
+
+test "a name that was not found becomes a note, but words with a meaning do not" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/e", "/b") } {
+        let s = desk("One")
+        turn(mut s)
+        tell(mut s, .QuickOpen)
+        tell(mut s, .QuickType { text: "Zebra ü" })
+        assert s.quick.hits.is_empty() && s.new_name() == "Zebra ü"
+        tell(mut s, .QuickEnter)
+        assert !s.quick.on && s.ask.on == .Some(.New) && s.ask.text == "Zebra ü"
+        tell(mut s, .AskEnter)
+        assert s.path() == "Zebra ü.md" && on_disk("/e/Zebra ü.md") is .Some(_)
+        for bad in ["tag:zzz", "-zzz", "zzz -yyy", "\"zz yy\"", "zz/"] {
+            s.find.on = true
+            s.quick.on = false
+            s.find.text = bad.clone()
+            s.find.hits = []
+            s.find.unread = []
+            s.find.check = false
+            assert s.new_name() == ""
+        }
+        s.find.text = "zzz"
+        assert s.new_name() == "zzz"
+        s.may_edit = false
+        assert s.new_name() == ""
+    } }
+}
+
+test "commands used last stand on top, until something is typed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/e", "/b") } {
+        let s = desk("One")
+        turn(mut s)
+        for word in ["Count the words", "Close all parts under headings", "Count the words"] {
+            tell(mut s, .Offer { what: .Commands })
+            let n = s.quick.hits.len()
+            let at = s.quick.hits.find_index({ h => h == word }) ?? n
+            tell(mut s, .QuickPick { hit: at })
+            tell(mut s, .Offer { what: .Commands })
+            assert s.quick.hits[0] == word && s.quick.hits.len() == n
+        }
+        assert s.quick.hits[1] == "Close all parts under headings" && s.used.len() == 2
+        assert s.to_save().used == s.used
+    } }
+}
+
+test "days near today have a name, and only other years are written" {
+    let look = theme.Theme.dark()
+    let day = note.day_of("2027-01-01") ?? 0
+    assert near_day(look, day - 1, day) == .Some("Yesterday") && near_day(look, day, day) == .Some("Today") && near_day(look, day + 1, day) == .Some("Tomorrow")
+    assert near_day(look, day + 2, day) is .None
+    assert day_label(look, day + 2, day) == "Sun, 3 January" && day_label(look, day - 2, day) == "Wed, 30 December 2026"
+}
+
+test "a bar says where the view is, and pulling it goes there" {
+    assert Long { top: 0.0, view: 100.0, all: 100.0 }.bar(300.0) is .None
+    assert Long { top: 0.0, view: 100.0, all: 400.0 }.bar(400.0) == .Some((0.0, 100.0))
+    assert Long { top: 300.0, view: 100.0, all: 400.0 }.bar(400.0) == .Some((300.0, 100.0))
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/e", "/b") } {
+        let long: str = ""
+        for i in 0..200 { long.push("Line $i\n\n") }
+        let s = desk(long)
+        turn(mut s)
+        let w = new_scene(s.width, s.height)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let at = s.note_track(false)
+        let x = at.x + 6.0
+        // Held at its top, it stays where it is.
+        w.input_with(mut s, .Down { x, y: at.y + 2.0 }, draw, update)
+        assert s.pane.reader.list.offset() == 0
+        w.input_with(mut s, .Move { x, y: at.y + at.h / 2.0 }, draw, update)
+        let half = s.pane.reader.list.offset()
+        assert half > 0
+        w.input_with(mut s, .Move { x, y: at.y + 2.0 * at.h }, draw, update)
+        w.input_with(mut s, .Up { x, y: at.y + 2.0 * at.h }, draw, update)
+        let l = s.pane.reader.list
+        assert l.offset() > half && l.offset() + l.view >= l.rows.total() - 64
+        assert !s.pane.editing
+    } }
+}

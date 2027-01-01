@@ -67,7 +67,9 @@ test "a canvas follows its file, shows in a note, and keeps its pictures in use"
         let names = [e.0.clone() for e in s.loose_ends()]
         assert names.contains("loose.png") && !names.contains("used.png") && !names.contains("Map.canvas")
         // Renaming and moving are for notes.
-        assert s.row_commands("Map.canvas").len() == 1 && s.row_commands("n.md").len() == 3
+        let (sheet, page) = ([c.name.clone() for c in s.row_commands("Map.canvas")], [c.name.clone() for c in s.row_commands("n.md")])
+        for name in ["Rename or move this note", "Make a copy of this note", "Delete this note"] { assert page.contains(name) && !sheet.contains(name) }
+        assert sheet.len() == 3 && page.len() == 6 && sheet.contains("Copy a link to this note")
     }
 }
 
