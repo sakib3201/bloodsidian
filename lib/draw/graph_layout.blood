@@ -54,6 +54,29 @@ priv fn sort_into_cells(at: Vec<Pt>, mut cells: Vec<Cell>) {
     }
 }
 
+/// A square as the notes look at it: its middle, how hard it pushes, and how wide it is, squared. `skip` is the next one that is not
+/// inside it, and `only` the one note in it, or `NOBODY`.
+@derive(Copy)
+priv struct Crowd { x: f32, y: f32, push: f32, wide: f32, skip: u64, only: u64 }
+
+const NOBODY: u64 = 0xffffffffffffffff
+
+/// Lists the squares with something in them, each one before its parts. Reading them in a row is much quicker than going from square to
+/// square, and all notes do that in every round.
+priv fn list_crowds(cells: Vec<Cell>, c: u64, mut out: Vec<Crowd>) {
+    let cell = cells[c]
+    if cell.mass == 0.0 { return }
+    let here = out.len()
+    out.push(Crowd {
+        x: cell.sum_x / cell.mass, y: cell.sum_y / cell.mass, push: APART * APART * cell.mass, skip: 0
+        // What has no parts is never looked at more closely.
+        wide: if cell.first == 0 { -1.0 } else { cell.size * cell.size }
+        only: if cell.first == 0 && cell.mass == 1.0 { cell.only } else { NOBODY }
+    })
+    if cell.first != 0 { for q in 0u64..4 { list_crowds(cells, cell.first + 3 - q, mut out) } }
+    out[here].skip = out.len()
+}
+
 priv fn quarter(c: Cell, p: Pt) -> u64 { (if p.x >= c.x + c.size / 2.0 { 1u64 } else { 0u64 }) + (if p.y >= c.y + c.size / 2.0 { 2u64 } else { 0u64 }) }
 
 /// Where each of `count` notes goes. `ties` are pairs of linked notes.
@@ -74,30 +97,30 @@ pub fn place_graph(count: u64, ties: Vec<(u64, u64)>) -> Vec<Pt> {
     let rounds: u64 = if count > 3000 { 160 } else if count > 800 { 240 } else { 400 }
     let push: Vec<Pt> = [Pt {} for _ in at]
     let cells: Vec<Cell> = []
-    let todo: Vec<u64> = []
+    let crowds: Vec<Crowd> = []
     for round in 0..rounds {
         // Large steps first, then smaller and smaller ones.
         let left = 1.0 - round.to_f32() / rounds.to_f32()
         let step = APART * (0.02 + 1.2 * left * left)
         sort_into_cells(at, mut cells)
+        crowds.clear()
+        list_crowds(cells, 0, mut crowds)
         for i in 0..count {
             let p = at[i]
             let (fx, fy) = (0.0f32, 0.0f32)
-            todo.clear()
-            todo.push(0)
-            while !todo.is_empty() {
-                let n = todo[todo.len() - 1]
-                todo.truncate(todo.len() - 1)
-                let c = cells[n]
-                if c.mass == 0.0 || (c.first == 0 && c.mass == 1.0 && c.only == i) { continue }
-                let dx = p.x - c.sum_x / c.mass
-                let dy = p.y - c.sum_y / c.mass
+            let n: u64 = 0
+            while n < crowds.len() {
+                let c = crowds[n]
+                let dx = p.x - c.x
+                let dy = p.y - c.y
                 let far = dx * dx + dy * dy
-                if c.first != 0 && c.size * c.size > far * COARSE * COARSE {
-                    for q in 0u64..4 { todo.push(c.first + q) }
+                if c.wide > far * COARSE * COARSE {
+                    n += 1
                     continue
                 }
-                let f = APART * APART * c.mass / std.num.max(far, 1.0)
+                n = c.skip
+                if c.only == i { continue }
+                let f = c.push / std.num.max(far, 1.0)
                 fx += dx * f
                 fy += dy * f
             }

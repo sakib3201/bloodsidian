@@ -1,0 +1,30 @@
+namespace index
+
+test "seek finds the same places as Blood's own search" (seed: u64) {
+    let r = seed
+    let text = ""
+    let letters = ["a", "b", "ab", " ", "ü", "ক"]
+    for _ in 0..300 {
+        r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        text = "$text${letters[(r >> 33) % 6]}"
+    }
+    for what in ["a", "ab", "aab", "ba b", "ü", "কa", "abababababababababab", "zzz", text.clone(), "$text."] {
+        let at: u64 = 0
+        loop {
+            let want: Option<u64> = try { .Some(text.find_from(what, at)?) } catch { std.NotFound { .. } => .None }
+            assert seek(text, what, at) == want
+            let .Some(found) = want else { break }
+            at = found + what.len()
+        }
+    }
+}
+
+test "seek stays inside the text" {
+    assert seek("", "a", 0) is .None
+    assert seek("abc", "abcd", 0) is .None
+    assert seek("abc", "c", 3) is .None
+    assert seek("abc", "c", 9) is .None
+    assert seek("abc", "", 3) == .Some(3)
+    assert seek("0123456789abcdef", "f", 0) == .Some(15)
+    assert seek("0123456789abcdefg", "fg", 0) == .Some(15)
+}

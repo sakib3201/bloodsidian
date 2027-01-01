@@ -45,7 +45,7 @@ fn question_in(b: note.Block, from: str) -> Option<Asking> {
 fn base_note(src: str, only: str) -> note.Note { note.Note { blocks: [note.Block { kind: .Code, start: 0, end: 0, info: "base", text: note.Text { plain: src.clone() }, cells: [note.Text { plain: only.clone() }] }] } }
 
 /// Puts the answer in place of `host`. False when there is none yet.
-fn Page.put_answer(mut page: Page, host: note.Block, q: Asking, lib: Library) -> bool {
+fn Page.put_answer(mut page: Page, host: note.Block, q: Asking, lib: Library, mut inside: Inside) -> bool {
     page.asks.push(q.clone())
     let a = lib.answers.get_view(q.key()) ?? return false
     let group = page.note.groups.len()
@@ -63,8 +63,8 @@ fn Page.put_answer(mut page: Page, host: note.Block, q: Asking, lib: Library) ->
     })
     for inner in a.note.blocks {
         let b = moved(inner, host, first_group, group)
-        check_links(mut b.text, q.from, lib)
-        for c in mut b.cells { check_links(mut c, q.from, lib) }
+        check_links(mut b.text, q.from, lib, mut inside)
+        for c in mut b.cells { check_links(mut c, q.from, lib, mut inside) }
         page.note.blocks.push(move b)
     }
     true

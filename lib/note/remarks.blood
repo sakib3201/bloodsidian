@@ -6,7 +6,38 @@ namespace note
 const VEIL: u8 = 2
 
 /// Whether a change may reach further than the pieces beside it: remarks, footnotes and definitions of links do.
-pub fn reaches_far(src: view str) -> bool { src.contains("]:") || src.contains("^[") || may_hold_remarks(src) }
+/// It is asked after every key, so it looks for all four signs at once, sixteen bytes at a time.
+pub fn reaches_far(src: view str) -> bool {
+    let bytes: [u8] = src
+    let at: u64 = 0
+    while at + 17 <= bytes.len {
+        let a = std.simd.u8x16.load_slice(bytes, at)
+        let b = std.simd.u8x16.load_slice(bytes, at + 1)
+        let pairs = ((a == std.simd.u8x16.splat(']')) & (b == std.simd.u8x16.splat(':'))) | ((a == std.simd.u8x16.splat('^')) & (b == std.simd.u8x16.splat('[')))
+            | ((a == std.simd.u8x16.splat('%')) & (b == std.simd.u8x16.splat('%'))) | ((a == std.simd.u8x16.splat('<')) & (b == std.simd.u8x16.splat('!')))
+        let hits = pairs.bitmask()
+        while hits != 0 {
+            if far_sign_at(bytes, at + hits.trailing_zeros().to_u64()) { return true }
+            hits = hits & (hits - 1)
+        }
+        at += 16
+    }
+    while at + 1 < bytes.len {
+        if far_sign_at(bytes, at) { return true }
+        at += 1
+    }
+    false
+}
+
+priv fn far_sign_at(s: [u8], at: u64) -> bool {
+    match s[at] {
+        ']' => s[at + 1] == ':'
+        '^' => s[at + 1] == '['
+        '%' => s[at + 1] == '%'
+        '<' => at + 3 < s.len && s[at + 1] == '!' && s[at + 2] == '-' && s[at + 3] == '-'
+        _ => false
+    }
+}
 
 priv fn may_hold_remarks(src: view str) -> bool { src.contains("%%") || src.contains("<!--") }
 

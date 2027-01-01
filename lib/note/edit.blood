@@ -102,6 +102,32 @@ priv fn Note.reread_near(mut n: Note, src: str, c: Change, defined: bool, more: 
     }
     let (block_from, group_from) = (n.pieces[from].block, n.pieces[from].group)
     let (block_to, group_to) = if to < n.pieces.len() { (n.pieces[to].block, n.pieces[to].group) } else { (n.blocks.len(), n.groups.len()) }
+    // Most keys change the text of a block and neither add nor remove one. Then everything else stays where it is.
+    if part.blocks.len() == block_to - block_from && part.groups.len() == group_to - group_from && part.pieces.len() == to - from {
+        let at = block_from
+        for b in move part.blocks {
+            b.piece += from
+            if b.group is .Some(g) { b.group = .Some(g + group_from) }
+            n.blocks[at] = move b
+            at += 1
+        }
+        at = group_from
+        for g in move part.groups {
+            if g.parent is .Some(p) { g.parent = .Some(p + group_from) }
+            n.groups[at] = move g
+            at += 1
+        }
+        for i in 0..part.pieces.len() { n.pieces[from + i] = Piece { block: part.pieces[i].block + block_from, group: part.pieces[i].group + group_from, ..part.pieces[i] } }
+        for i in block_to..n.blocks.len() {
+            n.blocks[i].start = shifted(n.blocks[i].start, c)
+            n.blocks[i].end = shifted(n.blocks[i].end, c)
+        }
+        for i in to..n.pieces.len() {
+            n.pieces[i].start = shifted(n.pieces[i].start, c)
+            n.pieces[i].end = shifted(n.pieces[i].end, c)
+        }
+        return true
+    }
     // What comes after keeps its content and gets new numbers.
     let tail = cut_tail<Block>(mut n.blocks, block_to)
     let tail_groups = cut_tail<Group>(mut n.groups, group_to)

@@ -72,7 +72,17 @@ priv fn Folding.take(mut f: Folding, c: std.text.Char, from: u64) {
 pub fn plain(text: str, loose: Loose) -> Plain {
     let f = Folding { low: std.bytes.Bytes.new(), at: Vec.with_capacity<u64>(text.len() + 1), loose }
     let i: u64 = 0
-    while i < text.len() {
+    let bytes: [u8] = text
+    while i < bytes.len {
+        if bytes[i] < 0x80 {
+            // An English letter never joins the one before it.
+            let c: u8 = if bytes[i] >= 'A' && bytes[i] <= 'Z' { bytes[i] + 32 } else { bytes[i] }
+            f.last = .Some((f.low.len(), std.text.Char.check(c.to_u32()) ?? ' '))
+            f.low.push_byte(c)
+            f.at.push(i)
+            i += 1
+            continue
+        }
         let d = std.text.decode_char(text, i)
         f.take(d.c, i)
         i += d.len

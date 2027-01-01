@@ -550,6 +550,17 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
 }
 
 /// Reads the open note again, if it changed.
+/// Reads the note on show once more. What did not change keeps its layout. False when the note must be opened anew.
+priv fn State.read_again(mut s: State, path: str, view: f32) -> bool needs { vault.Files } {
+    if s.may_edit { return false }
+    let .Ok(src) = vault.read_note(s.lib.root, path) else { return false }
+    let page = read_page(src, path, s.lib)
+    if page.note.blocks.is_empty() { return false }
+    s.pane.reader.props = note.read_props(src, page.note.front)
+    s.pane.reader.change(move page, view, s.look)
+    true
+}
+
 fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
     if s.pane.tabs.is_empty() {
         s.pane.reader = Reader.say(hint)
@@ -562,6 +573,10 @@ fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
     let was_shown = s.pane.reader.message.is_empty()
     let path = s.path()
     let view = s.note_view()
+    if was_shown && s.pane.reader.page.path == path && !is_base(path) && s.read_again(path, view) {
+        s.pane.reader.goal = .Some(spot.find_in(s.pane.reader.prints))
+        return
+    }
     s.read_into_reader(path, view)
     if !s.pane.reader.message.is_empty() { return }
     if !was_shown { spot = s.readings.get_cloned(path) ?? state.Spot {} }
