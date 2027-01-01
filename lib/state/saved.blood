@@ -85,6 +85,29 @@ pub fn save_words(words: Vec<str>) -> bool needs { Shelf } {
     } catch { std.sys.IoError { .. } => false }
 }
 
+/// Keys that the user gave a command, and the ones it had.
+@derive(Eq, Show, std.Json)
+pub struct OwnKeys { id: str, keys: str, usual: str = "" }
+
+@derive(Eq, Show, std.Json)
+priv struct KeyList { version: u64 = 1, keys: Vec<OwnKeys> = [] }
+
+const KEYS_NAME: str = "own-keys"
+
+pub fn load_keys() -> Vec<OwnKeys> needs { Shelf } {
+    let text = try { Shelf.load(KEYS_NAME)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let l = try { std.json.decode<KeyList>(text)? } catch { std.json.Bad { .. } => return [] }
+    if l.version == 1 { l.keys } else { [] }
+}
+
+/// False when they could not be saved.
+pub fn save_keys(keys: Vec<OwnKeys>) -> bool needs { Shelf } {
+    try {
+        Shelf.save(KEYS_NAME, std.json.encode(KeyList { keys: keys.clone() }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
 priv fn safe(name: str) -> str {
     let out: str = ""
     for i in 0..name.len() {

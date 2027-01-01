@@ -15,6 +15,9 @@ paths:
 - **The look:** `lib/theme/settings.blood` names every setting that may change and refuses what could not be read or used; add new
   colours and sizes there as well. `app/look.blood` wears, undoes and lists changes; `lib/state/look_file.blood` alone writes
   `~/.config/bloodsidian/look.json`. Runs without a window touch it only when `XDG_CONFIG_HOME` is set. `--show look` draws the list.
+- **Settings and own keys:** `app/prefs.blood`. A row needs a line in `Pref`, `prefs_shown` and `pref_row`. A new command is `s.cmd("English name", "Ctrl+X", msg)`: the English name is its
+  id, so changing it loses the keys people gave it. A key for the whole window goes through `s.key(mut v, …)`, or the user cannot move it. Keys that writing needs are in `KEPT_KEYS`.
+  `--show settings|keys|newkeys|shortlines`.
 - **Themes:** `app/themes.blood`. `look.json` keeps the theme's name (`theme.THEME`), the file in `themes/` its settings, and `Looks.dressed` puts the user's own on
   top. While the box is open a theme is only tried on: `State.look` is what is seen, `State.worn()` what counts. Whatever closes the box brings the worn one back
   (`try_theme` after each message). A theme may not set `layout.*`.

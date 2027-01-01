@@ -16,6 +16,8 @@ for path in sorted(glob.glob("app/**/*.blood", recursive=True)):
                 continue
             for text in [head[1]] if head[1] is not None else re.findall(r'"((?:[^"\\]|\\.)*)"', head[2]):
                 used.setdefault(text, f"{path}:{number}")
+        for call in re.finditer(r'\bs\.cmd\("((?:[^"\\]|\\.)*)"', line):
+            used.setdefault(call[1], f"{path}:{number}")
 # Texts that are looked up through a value, not written in the call.
 for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} matches", "{} place", "{} places", "There is already a folder with this name.",
              "A folder cannot go into itself.",

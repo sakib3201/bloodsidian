@@ -2,80 +2,82 @@
 namespace bloodsidian
 
 /// A command: its name, the keys that do the same, and what it does.
-pub struct Command { name: str, keys: str, msg: Msg }
+/// `id` names it in every language, and `usual` are the keys it has when the user chose none.
+pub struct Command { name: str, keys: str, msg: Msg, id: str = "", usual: str = "" }
 
 /// The commands that work now. A command of its own needs only a line here.
 fn State.commands(s: State) -> Vec<Command> {
     let out: Vec<Command> = [
-        Command { name: tr(s.look, "Open a note"), keys: "Ctrl+O", msg: .QuickOpen }
-        Command { name: tr(s.look, "Search in all notes"), keys: "Ctrl+Shift+F", msg: .FindOpen }
-        Command { name: tr(s.look, "Find in this note"), keys: "Ctrl+F", msg: .Here { act: .Open { replace: false } } }
-        Command { name: tr(s.look, "Show all tags"), keys: "Ctrl+T", msg: .Offer { what: .Tags } }
-        Command { name: tr(s.look, "Show the graph"), keys: "Ctrl+G", msg: .Graph { act: .Open } }
-        Command { name: tr(s.look, "Show all tasks"), keys: "Ctrl+J", msg: .Tasks }
-        Command { name: tr(s.look, "Show the calendar"), keys: "Ctrl+Shift+J", msg: .Calendar { act: .Open } }
-        Command { name: tr(s.look, "Today's note"), keys: "Ctrl+D", msg: .Diary { week: false } }
-        Command { name: tr(s.look, "This week's note"), keys: "Ctrl+Shift+D", msg: .Diary { week: true } }
-        Command { name: tr(s.look, "Sort the file list"), keys: "", msg: .Offer { what: .Order } }
-        Command { name: tr(s.look, "Close all folders in the file list"), keys: "", msg: .CloseFolders }
-        Command { name: tr(s.look, "Show or hide the sidebar"), keys: "Ctrl+\\", msg: .Sidebar }
-        Command { name: tr(s.look, "Show or hide the sections"), keys: "Ctrl+Shift+O", msg: .Sections }
-        Command { name: tr(s.look, "Show or hide the properties"), keys: "Ctrl+Shift+P", msg: .Props }
-        Command { name: tr(s.look, "Two notes side by side, or one"), keys: "Ctrl+Shift+\\", msg: .Split }
-        Command { name: tr(s.look, "Change the look"), keys: "Ctrl+Shift+L", msg: .Look { act: .Open } }
-        Command { name: tr(s.look, "Use the app in Bengali"), keys: "", msg: .Language }
-        Command { name: tr(s.look, "Turn movement off or on"), keys: "Ctrl+Shift+M", msg: .Motion }
+        s.cmd("Open a note", "Ctrl+O", .QuickOpen)
+        s.cmd("Search in all notes", "Ctrl+Shift+F", .FindOpen)
+        s.cmd("Find in this note", "Ctrl+F", .Here { act: .Open { replace: false } })
+        s.cmd("Show all tags", "Ctrl+T", .Offer { what: .Tags })
+        s.cmd("Show the graph", "Ctrl+G", .Graph { act: .Open })
+        s.cmd("Show all tasks", "Ctrl+J", .Tasks)
+        s.cmd("Show the calendar", "Ctrl+Shift+J", .Calendar { act: .Open })
+        s.cmd("Today's note", "Ctrl+D", .Diary { week: false })
+        s.cmd("This week's note", "Ctrl+Shift+D", .Diary { week: true })
+        s.cmd("Sort the file list", "", .Offer { what: .Order })
+        s.cmd("Close all folders in the file list", "", .CloseFolders)
+        s.cmd("Show or hide the sidebar", "Ctrl+\\", .Sidebar)
+        s.cmd("Show or hide the sections", "Ctrl+Shift+O", .Sections)
+        s.cmd("Show or hide the properties", "Ctrl+Shift+P", .Props)
+        s.cmd("Two notes side by side, or one", "Ctrl+Shift+\\", .Split)
+        s.cmd("Change the look", "Ctrl+Shift+L", .Look { act: .Open })
+        s.cmd("Settings", "Ctrl+,", .Prefs { act: .Open })
+        s.cmd("Use the app in Bengali", "", .Language)
+        s.cmd("Turn movement off or on", "Ctrl+Shift+M", .Motion)
     ]
-    out.push(Command { name: tr(s.look, "Choose a theme"), keys: "", msg: .Offer { what: .Themes } })
-    if !s.in_page { out.push(Command { name: tr(s.look, "Save this look as a theme"), keys: "", msg: .Ask { question: .SaveTheme } }) }
-    if !s.in_page { out.push(Command { name: tr(s.look, "Open the folder of themes"), keys: "", msg: .Look { act: .Folder } }) }
-    if !s.in_page { out.push(Command { name: if s.looks.follows() { tr(s.look, "Stop following the desktop's light and dark") } else { tr(s.look, "Follow the desktop's light and dark") }, keys: "", msg: .Look { act: .Follow } }) }
-    if !s.in_page { out.push(Command { name: tr(s.look, "Open another folder of notes"), keys: "Ctrl+Alt+O", msg: .Offer { what: .Folders } }) }
-    if !s.in_page && !s.lib.root.is_empty() { out.push(Command { name: tr(s.look, "Git changes"), keys: "Ctrl+Shift+G", msg: .Git { act: .Open } }) }
-    if !s.in_page { out.push(Command { name: if s.look.layout.spelling { tr(s.look, "Stop checking the spelling") } else { tr(s.look, "Check the spelling") }, keys: "", msg: .Spell { act: .Turn } }) }
-    if !s.in_page { out.push(Command { name: if s.look.layout.reminders { tr(s.look, "Stop telling when a task is due") } else { tr(s.look, "Tell on the desktop when a task is due") }, keys: "", msg: .Remind }) }
-    if !s.searches.is_empty() { out.push(Command { name: tr(s.look, "Searches you kept"), keys: "", msg: .Offer { what: .Searches } }) }
-    if !s.spelling.own.is_empty() { out.push(Command { name: tr(s.look, "Take back a word of mine"), keys: "", msg: .Offer { what: .OwnWords } }) }
-    if !s.closed.is_empty() { out.push(Command { name: tr(s.look, "Reopen the closed tab"), keys: "Ctrl+Shift+T", msg: .Reopen }) }
-    out.push(Command { name: tr(s.look, "Unused pictures and notes"), keys: "", msg: .Offer { what: .Loose } })
+    out.push(s.cmd("Choose a theme", "", .Offer { what: .Themes }))
+    if !s.in_page { out.push(s.cmd("Save this look as a theme", "", .Ask { question: .SaveTheme })) }
+    if !s.in_page { out.push(s.cmd("Open the folder of themes", "", .Look { act: .Folder })) }
+    if !s.in_page { out.push(Command { id: "Stop following the desktop's light and dark", name: if s.looks.follows() { tr(s.look, "Stop following the desktop's light and dark") } else { tr(s.look, "Follow the desktop's light and dark") }, keys: s.keys_for("Stop following the desktop's light and dark", ""), usual: "", msg: .Look { act: .Follow } }) }
+    if !s.in_page { out.push(s.cmd("Open another folder of notes", "Ctrl+Alt+O", .Offer { what: .Folders })) }
+    if !s.in_page && !s.lib.root.is_empty() { out.push(s.cmd("Git changes", "Ctrl+Shift+G", .Git { act: .Open })) }
+    if !s.in_page { out.push(Command { id: "Stop checking the spelling", name: if s.look.layout.spelling { tr(s.look, "Stop checking the spelling") } else { tr(s.look, "Check the spelling") }, keys: s.keys_for("Stop checking the spelling", ""), usual: "", msg: .Spell { act: .Turn } }) }
+    if !s.in_page { out.push(Command { id: "Stop telling when a task is due", name: if s.look.layout.reminders { tr(s.look, "Stop telling when a task is due") } else { tr(s.look, "Tell on the desktop when a task is due") }, keys: s.keys_for("Stop telling when a task is due", ""), usual: "", msg: .Remind }) }
+    if !s.searches.is_empty() { out.push(s.cmd("Searches you kept", "", .Offer { what: .Searches })) }
+    if !s.spelling.own.is_empty() { out.push(s.cmd("Take back a word of mine", "", .Offer { what: .OwnWords })) }
+    if !s.closed.is_empty() { out.push(s.cmd("Reopen the closed tab", "Ctrl+Shift+T", .Reopen)) }
+    out.push(s.cmd("Unused pictures and notes", "", .Offer { what: .Loose }))
     if s.may_edit {
-        out.push(Command { name: tr(s.look, "Add a line to today's note"), keys: "Ctrl+Shift+A", msg: .Ask { question: .QuickLine } })
-        out.push(Command { name: tr(s.look, "New note"), keys: "Ctrl+N", msg: .Ask { question: .New } })
-        out.push(Command { name: tr(s.look, "New folder"), keys: "Ctrl+Shift+N", msg: .Ask { question: .NewFolder { inside: "" } } })
-        out.push(Command { name: tr(s.look, "Rename, move or delete a folder"), keys: "", msg: .Offer { what: .Dirs } })
-        out.push(Command { name: tr(s.look, "Replace in all notes"), keys: "Ctrl+Shift+H", msg: .Ask { question: .FindAll } })
-        out.push(Command { name: tr(s.look, "Rename a tag everywhere"), keys: "", msg: .Offer { what: .TagNames } })
-        out.push(Command { name: tr(s.look, "Rename a property everywhere"), keys: "", msg: .Offer { what: .PropNames } })
+        out.push(s.cmd("Add a line to today's note", "Ctrl+Shift+A", .Ask { question: .QuickLine }))
+        out.push(s.cmd("New note", "Ctrl+N", .Ask { question: .New }))
+        out.push(s.cmd("New folder", "Ctrl+Shift+N", .Ask { question: .NewFolder { inside: "" } }))
+        out.push(s.cmd("Rename, move or delete a folder", "", .Offer { what: .Dirs }))
+        out.push(s.cmd("Replace in all notes", "Ctrl+Shift+H", .Ask { question: .FindAll }))
+        out.push(s.cmd("Rename a tag everywhere", "", .Offer { what: .TagNames }))
+        out.push(s.cmd("Rename a property everywhere", "", .Offer { what: .PropNames }))
     }
     let here = s.path()
     if here.is_empty() || s.pane.reader.page.path != here { return out }
-    out.push(Command { name: tr(s.look, "What links to this note"), keys: "Ctrl+Shift+B", msg: .Backlinks })
-    out.push(Command { name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: "Ctrl+Shift+K", msg: .Bookmark })
-    out.push(Command { name: tr(s.look, "Older versions of this note"), keys: "Ctrl+Shift+Y", msg: .Past { act: .Open } })
-    out.push(Command { name: tr(s.look, "Close or open this part"), keys: "Ctrl+.", msg: .FoldPart { act: .Here } })
-    out.push(Command { name: tr(s.look, "Close all parts under headings"), keys: "", msg: .FoldPart { act: .Close } })
-    out.push(Command { name: tr(s.look, "Open all closed parts"), keys: "", msg: .FoldPart { act: .Open } })
-    out.push(Command { name: tr(s.look, "Only the note, or everything again"), keys: "F11", msg: .Focus })
-    out.push(Command { name: tr(s.look, "Count the words"), keys: "Ctrl+Shift+U", msg: .Count })
-    if !s.in_page { out.push(Command { name: tr(s.look, "Save this note as a web page"), keys: "", msg: .Ask { question: .WebPage { path: here.clone() } } }) }
-    out.push(Command { name: tr(s.look, "Show this note as a board"), keys: "Ctrl+Shift+E", msg: .Kanban { act: .Open } })
-    out.push(Command { name: tr(s.look, "Show step by step"), keys: "F5", msg: .Reveal { act: .Toggle } })
-    out.push(Command { name: tr(s.look, "Close this tab"), keys: "Ctrl+W", msg: .CloseTab })
+    out.push(s.cmd("What links to this note", "Ctrl+Shift+B", .Backlinks))
+    out.push(Command { id: "Take this note out of the bookmarks", name: if s.marks.contains(here) { tr(s.look, "Take this note out of the bookmarks") } else { tr(s.look, "Bookmark this note") }, keys: s.keys_for("Take this note out of the bookmarks", "Ctrl+Shift+K"), usual: "Ctrl+Shift+K", msg: .Bookmark })
+    out.push(s.cmd("Older versions of this note", "Ctrl+Shift+Y", .Past { act: .Open }))
+    out.push(s.cmd("Close or open this part", "Ctrl+.", .FoldPart { act: .Here }))
+    out.push(s.cmd("Close all parts under headings", "", .FoldPart { act: .Close }))
+    out.push(s.cmd("Open all closed parts", "", .FoldPart { act: .Open }))
+    out.push(s.cmd("Only the note, or everything again", "F11", .Focus))
+    out.push(s.cmd("Count the words", "Ctrl+Shift+U", .Count))
+    if !s.in_page { out.push(s.cmd("Save this note as a web page", "", .Ask { question: .WebPage { path: here.clone() } })) }
+    out.push(s.cmd("Show this note as a board", "Ctrl+Shift+E", .Kanban { act: .Open }))
+    out.push(s.cmd("Show step by step", "F5", .Reveal { act: .Toggle }))
+    out.push(s.cmd("Close this tab", "Ctrl+W", .CloseTab))
     if s.may_edit && s.pane.editing {
-        if s.open_draft() is .Some(i) && s.drafts[i].in_table() { out.push(Command { name: tr(s.look, "Change this table"), keys: "", msg: .Offer { what: .Table } }) }
-        out.push(Command { name: tr(s.look, "Make a link of the chosen words"), keys: "Ctrl+K", msg: .Edit { op: .Link } })
-        out.push(Command { name: tr(s.look, "Make this line a heading, a smaller one, or a line again"), keys: "", msg: .Edit { op: .Heading } })
-        out.push(Command { name: tr(s.look, "Move this line, item or section up"), keys: "Alt+↑", msg: .Edit { op: .Move { up: true } } })
-        out.push(Command { name: tr(s.look, "Move this line, item or section down"), keys: "Alt+↓", msg: .Edit { op: .Move { up: false } } })
+        if s.open_draft() is .Some(i) && s.drafts[i].in_table() { out.push(s.cmd("Change this table", "", .Offer { what: .Table })) }
+        out.push(s.cmd("Make a link of the chosen words", "Ctrl+K", .Edit { op: .Link }))
+        out.push(s.cmd("Make this line a heading, a smaller one, or a line again", "", .Edit { op: .Heading }))
+        out.push(s.cmd("Move this line, item or section up", "Alt+↑", .Edit { op: .Move { up: true } }))
+        out.push(s.cmd("Move this line, item or section down", "Alt+↓", .Edit { op: .Move { up: false } }))
     }
     if s.may_edit {
-        if s.open_draft() is .Some(_) { out.push(Command { name: tr(s.look, "Tidy this note"), keys: "", msg: .Offer { what: .Tidy } }) }
-        out.push(Command { name: tr(s.look, "Edit this note"), keys: "Ctrl+E", msg: .Begin })
-        if s.look.layout.spelling && !s.in_page { out.push(Command { name: tr(s.look, "Other words for a wrong one"), keys: "F7", msg: .Spell { act: .Fix } }) }
-        out.push(Command { name: tr(s.look, "Find and replace in this note"), keys: "Ctrl+H", msg: .Here { act: .Open { replace: true } } })
-        if s.chosen_text() is .Some(q) { out.push(Command { name: tr(s.look, "Move the chosen text to a new note"), keys: "", msg: .Ask { question: q } }) }
-        out.push(Command { name: tr(s.look, "Merge this note into another"), keys: "", msg: .Offer { what: .Merge } })
-        out.push(Command { name: tr(s.look, "Rename or move this note"), keys: "F2", msg: .Ask { question: .Rename { path: here.clone() } } })
+        if s.open_draft() is .Some(_) { out.push(s.cmd("Tidy this note", "", .Offer { what: .Tidy })) }
+        out.push(s.cmd("Edit this note", "Ctrl+E", .Begin))
+        if s.look.layout.spelling && !s.in_page { out.push(s.cmd("Other words for a wrong one", "F7", .Spell { act: .Fix })) }
+        out.push(s.cmd("Find and replace in this note", "Ctrl+H", .Here { act: .Open { replace: true } }))
+        if s.chosen_text() is .Some(q) { out.push(s.cmd("Move the chosen text to a new note", "", .Ask { question: q })) }
+        out.push(s.cmd("Merge this note into another", "", .Offer { what: .Merge }))
+        out.push(s.cmd("Rename or move this note", "F2", .Ask { question: .Rename { path: here.clone() } }))
         out.push(Command { name: tr(s.look, "Delete this note"), keys: tr(s.look, "Delete"), msg: .Ask { question: .Delete { path: here } } })
     }
     out

@@ -264,6 +264,8 @@ text("In", years, "years")
 
 ### Make it yours
 
+- `Ctrl+,` opens the settings: theme, language, size of the text, height and length of lines, the file list, spell check, reminders and movement.
+- `Tab` there shows the keyboard shortcuts. `Enter` on a command and then the new keys changes them; `Backspace` brings back the usual ones. Keys that writing needs stay as they are.
 - Colours, sizes and layout live in `~/.config/bloodsidian/look.json` as named settings, and apply as soon as the file
   is saved. `lib/theme/settings.blood` lists every setting.
 - **Themes:** `Ctrl+P`, then "Choose a theme": Daylight, Warm paper, Soft dark, High contrast, Blood, or the app's own. Each one is shown while you go through the list; `Enter` keeps it and `Escape`
@@ -284,6 +286,7 @@ text("In", years, "years")
 | Key | What it does |
 |---|---|
 | `Ctrl+O` | Open a note by part of its name |
+| `Ctrl+,` | Settings and keyboard shortcuts |
 | `Ctrl+Alt+O` | Open another folder of notes |
 | `Alt+Left`, `Alt+Right` | Back and forward |
 | `Ctrl+Shift+A` | Add a line to today's note |

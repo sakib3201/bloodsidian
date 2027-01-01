@@ -130,6 +130,20 @@ priv fn show_box(mut s: State, name: str) needs { std.sys.Process, std.sys.Clock
         }
         "drawer" => { s.drawer = true }
         // The small window has no note open.
+        "settings" | "keys" | "newkeys" => {
+            s.act_on_prefs(.Open)
+            if name != "settings" {
+                s.act_on_prefs(.Show { part: .Keys })
+                s.act_on_prefs(.Pick { row: 2 })
+                s.act_on_prefs(.Caught { keys: "Ctrl+Shift+Q" })
+                if name == "newkeys" { s.act_on_prefs(.Pick { row: 1 }); s.act_on_prefs(.Caught { keys: "Ctrl+O" }) }
+            }
+            return
+        }
+        "shortlines" => {
+            let _ = s.change_look("You", [theme.Change { name: "layout.line_width", value: "560" }])
+            return
+        }
         "lineonly" => {
             s.only_line = true
             s.ask(.QuickLine)
@@ -541,6 +555,7 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
     let desk = Desktop { place: bus.place_in(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "") ?? "" }
     let _ = desk.tend(mut s, std.sys.Clock.now(), FIRST_SHADE_MS)
     s.spelling.own = state.load_words()
+    s.prefs.keys = state.load_keys()
     s.notice = if s.looks.trouble.is_empty() { "" } else { s.notice.clone() }
     let w = ui.Scene.new<Msg>(s.width, s.height)
     if args.still { s.pics.still = true }
@@ -652,6 +667,10 @@ priv fn run_loop(mut s: State, mut sh: ui.Window, args: Args, name: str, from: u
         if s.spelling.unsaved {
             s.spelling.unsaved = false
             if !state.save_words(s.spelling.own) { s.notice = tr(s.look, "Your own words cannot be saved. They stay until the app closes.") }
+        }
+        if s.prefs.unsaved {
+            s.prefs.unsaved = false
+            if !state.save_keys(s.prefs.keys) { s.notice = tr(s.look, "Your keys cannot be saved. They stay until the app closes.") }
         }
         if !args.line { s.tend_reminders() }
         for a in s.remind.asks { let _ = line.dues.send(a.clone()) }
