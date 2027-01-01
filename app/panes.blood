@@ -137,7 +137,7 @@ priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
         v.col("pane", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
             draw_tabs(s, p, right, mut v)
             v.row("work", ui.Box { h: .Fill }) { mut v =>
-                let gap = s.note_side()
+                let gap = s.side_in(right)
                 v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v =>
                     draw_agent_marks(s, p, gap, mut v)
                     draw_arrows(s, p, gap, mut v)

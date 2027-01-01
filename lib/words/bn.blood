@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 539] = [
+const BN: [(str, str); 564] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -541,4 +541,29 @@ const BN: [(str, str); 539] = [
     ("{}: {} to get, {} to send", "{}: আনার বাকি {}, পাঠানোর বাকি {}"),
     ("No note has “{}”. These have “{}”.", "কোনো নোটে “{}” নেই। এগুলোতে “{}” আছে।"),
     ("Enter adds it and closes this window. Start with [] for a task.", "Enter চাপলে যোগ হয়ে জানালাটি বন্ধ হবে। কাজ হলে [] দিয়ে শুরু করুন।"),
+    ("Settings", "সেটিংস"),
+    ("Your keys cannot be saved. They stay until the app closes.", "আপনার কীগুলো সংরক্ষণ করা যায়নি। অ্যাপ বন্ধ হওয়া পর্যন্ত থাকবে।"),
+    ("These keys cannot be used. Take a letter or sign with Ctrl or Alt, or F1 to F12.", "এই কীগুলো ব্যবহার করা যায় না। Ctrl বা Alt-এর সঙ্গে একটি অক্ষর বা চিহ্ন নিন, অথবা F1 থেকে F12।"),
+    ("Without Ctrl or Alt this key writes a letter.", "Ctrl বা Alt ছাড়া এই কী একটি অক্ষর লেখে।"),
+    ("{} is needed for something that always works.", "{} এমন কিছুর জন্য দরকার যা সব সময় কাজ করে।"),
+    ("{} belongs to “{}”. Give that one other keys first.", "{} এখন “{}”-এর কী। আগে সেটিকে অন্য কী দিন।"),
+    ("on", "চালু"),
+    ("off", "বন্ধ"),
+    ("Theme", "থিম"),
+    ("Language of the app", "অ্যাপের ভাষা"),
+    ("Size of the text", "লেখার আকার"),
+    ("Height of a line", "লাইনের উচ্চতা"),
+    ("Longest lines", "সবচেয়ে লম্বা লাইন"),
+    ("no limit", "সীমা নেই"),
+    ("Size of the file list", "ফাইল তালিকার আকার"),
+    ("Side of the file list", "ফাইল তালিকা কোন পাশে"),
+    ("right", "ডান"),
+    ("left", "বাঁ"),
+    ("Movement", "নড়াচড়া"),
+    ("{} belongs to another command now.", "{} এখন অন্য একটি নির্দেশের কী।"),
+    ("Keyboard shortcuts", "কীবোর্ড শর্টকাট"),
+    ("Press the new keys for “{}”. Escape leaves it as it is.", "“{}”-এর নতুন কী চাপুন। Escape চাপলে আগের মতোই থাকবে।"),
+    ("The arrow keys choose and change. Ctrl+Shift+L lists what you changed in the look.", "তীর কী দিয়ে বাছাই ও বদল করুন। চেহারায় কী বদলেছেন তা Ctrl+Shift+L দেখায়।"),
+    ("Enter takes new keys, and Backspace goes back to the usual ones.", "Enter চাপলে নতুন কী নেওয়া হয়, Backspace চাপলে আগের কী ফিরে আসে।"),
+    ("Usual", "আগের কী"),
 ]

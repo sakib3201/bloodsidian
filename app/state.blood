@@ -54,6 +54,7 @@ pub enum Msg {
     Past { act: PastAct }
     /// Changes of the look.
     Look { act: LookAct }
+    Prefs { act: PrefAct }
     Graph { act: GraphAct }
     CopyDone
     Travel { back: bool }
@@ -250,6 +251,7 @@ pub struct State {
     /// The files that lie on canvases, so that they do not count as unused.
     on_canvas: Vec<str> = []
     looks: Looks = Looks {}
+    prefs: Prefs = Prefs {}
     graph: Graph = Graph {}
     /// The folders whose code notes may show.
     folders: Vec<coderef.Folder> = []
@@ -339,7 +341,16 @@ pub fn State.may_show_sections(s: State) -> bool { !s.focus && s.width >= s.look
 
 fn State.shows_sections(s: State) -> bool { s.sections && s.may_show_sections() && s.pane.reader.message.is_empty() }
 
-fn State.note_side(s: State) -> f32 { if s.is_slim() { s.look.space.side_slim } else if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side } }
+fn State.note_side(s: State) -> f32 { s.side_in(s.right) }
+
+/// The empty space beside a note, on one side of the window. Lines that may not grow longer leave more of it.
+fn State.side_in(s: State, right: bool) -> f32 {
+    let least = if s.is_slim() { s.look.space.side_slim } else if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side }
+    let most = s.look.layout.line_width
+    if most == 0.0 { return least }
+    let room = s.pane_box(right).1 - if s.shows_sections() { s.look.space.sections } else { 0.0 }
+    std.num.max(least, ((room - most) / 2.0).floor())
+}
 
 /// Where a side of the window starts, and how wide it is.
 pub fn State.pane_box(s: State, right: bool) -> (f32, f32) {
@@ -881,6 +892,7 @@ fn State.close_panels(mut s: State) {
     s.graph.on = false
     s.looks.on = false
     s.past.on = false
+    s.prefs.on = false
     s.calendar.on = false
     s.kanban.on = false
     s.sheet = SheetView {}
@@ -1035,6 +1047,12 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.act_on_past(act)
             if s.past.on && !was { cmds.focus(ui.Id.none()) }
             if was && !s.past.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
+        .Prefs { act } => {
+            let was = s.prefs.on
+            s.act_on_prefs(act)
+            if s.prefs.on { cmds.focus(if s.prefs.waits.is_empty() { ui.Id.none() } else { prefs_box() }) }
+            if was && !s.prefs.on && s.pane.editing { cmds.focus(s.note_field()) }
         }
         .Look { act } => {
             let was = s.looks.on
@@ -1265,24 +1283,24 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     let ctrl_alt = ui.Mods { cmd: true, opt: true }
     v.key(.Char { ch: 'z' }, ctrl_alt, .Look { act: .Undo })
     v.key(.Char { ch: '0' }, ctrl_alt, .Look { act: .Plain })
-    v.key(.Char { ch: 'o' }, ctrl, .QuickOpen)
+    s.key(mut v, .Char { ch: 'o' }, ctrl, .QuickOpen)
     v.key(.Char { ch: 'p' }, ctrl, .Offer { what: .Commands })
-    if !s.in_page { v.key(.Char { ch: 'o' }, ui.Mods { cmd: true, opt: true }, .Offer { what: .Folders }) }
-    v.key(.Char { ch: 't' }, ctrl, .Offer { what: .Tags })
-    v.key(.Char { ch: 'b' }, ctrl_shift, .Backlinks)
-    v.key(.Char { ch: 'B' }, ctrl_shift, .Backlinks)
-    v.key(.Char { ch: '\\' }, ctrl, .Sidebar)
-    v.key(.Char { ch: 'o' }, ctrl_shift, .Sections)
-    v.key(.Char { ch: 'O' }, ctrl_shift, .Sections)
-    v.key(.Char { ch: 'g' }, ctrl_shift, .Git { act: .Open })
-    v.key(.Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
-    v.key(.Char { ch: 'f' }, ctrl_shift, .FindOpen)
-    v.key(.Char { ch: 'F' }, ctrl_shift, .FindOpen)
-    v.key(.Char { ch: 'j' }, ctrl, .Tasks)
-    v.key(.Char { ch: 'j' }, ctrl_shift, .Calendar { act: .Open })
-    v.key(.Char { ch: 'J' }, ctrl_shift, .Calendar { act: .Open })
-    v.key(.Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
-    v.key(.Char { ch: 'Y' }, ctrl_shift, .Past { act: .Open })
+    if !s.in_page { s.key(mut v, .Char { ch: 'o' }, ctrl_alt, .Offer { what: .Folders }) }
+    s.key(mut v, .Char { ch: 't' }, ctrl, .Offer { what: .Tags })
+    s.key(mut v, .Char { ch: 'b' }, ctrl_shift, .Backlinks)
+    s.key(mut v, .Char { ch: 'B' }, ctrl_shift, .Backlinks)
+    s.key(mut v, .Char { ch: '\\' }, ctrl, .Sidebar)
+    s.key(mut v, .Char { ch: 'o' }, ctrl_shift, .Sections)
+    s.key(mut v, .Char { ch: 'O' }, ctrl_shift, .Sections)
+    s.key(mut v, .Char { ch: 'g' }, ctrl_shift, .Git { act: .Open })
+    s.key(mut v, .Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
+    s.key(mut v, .Char { ch: 'f' }, ctrl_shift, .FindOpen)
+    s.key(mut v, .Char { ch: 'F' }, ctrl_shift, .FindOpen)
+    s.key(mut v, .Char { ch: 'j' }, ctrl, .Tasks)
+    s.key(mut v, .Char { ch: 'j' }, ctrl_shift, .Calendar { act: .Open })
+    s.key(mut v, .Char { ch: 'J' }, ctrl_shift, .Calendar { act: .Open })
+    s.key(mut v, .Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
+    s.key(mut v, .Char { ch: 'Y' }, ctrl_shift, .Past { act: .Open })
     if s.large is .Some(_) {
         v.key(.Escape, plain, .Shrink)
         return
@@ -1319,6 +1337,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .Look { act: .Step { down: false } })
         v.key(.Down, plain, .Look { act: .Step { down: true } })
         v.key(.Enter, plain, .Look { act: .Enter })
+        return
+    }
+    if s.prefs.on {
+        draw_prefs_keys(s, mut v)
         return
     }
     if s.graph.on {
@@ -1364,47 +1386,49 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Escape, plain, .Sidebar)
         return
     }
+    s.draw_own_keys(mut v)
+    v.key(.Char { ch: ',' }, ctrl, .Prefs { act: .Open })
     if s.may_edit {
-        v.key(.Char { ch: 'e' }, ctrl, .Begin)
-        v.key(.Char { ch: 'n' }, ctrl, .Ask { question: .New })
-        v.key(.Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
-        v.key(.Char { ch: 'N' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
-        v.key(.Char { ch: 'a' }, ctrl_shift, .Ask { question: .QuickLine })
-        v.key(.Char { ch: 'A' }, ctrl_shift, .Ask { question: .QuickLine })
-        v.key(.Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
-        v.key(.Char { ch: 'H' }, ctrl_shift, .Ask { question: .FindAll })
+        s.key(mut v, .Char { ch: 'e' }, ctrl, .Begin)
+        s.key(mut v, .Char { ch: 'n' }, ctrl, .Ask { question: .New })
+        s.key(mut v, .Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        s.key(mut v, .Char { ch: 'N' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        s.key(mut v, .Char { ch: 'a' }, ctrl_shift, .Ask { question: .QuickLine })
+        s.key(mut v, .Char { ch: 'A' }, ctrl_shift, .Ask { question: .QuickLine })
+        s.key(mut v, .Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
+        s.key(mut v, .Char { ch: 'H' }, ctrl_shift, .Ask { question: .FindAll })
         let here = s.path()
         if !here.is_empty() && s.pane.reader.page.path == here {
             v.key(.F { n: 2 }, plain, .Ask { question: .Rename { path: here.clone() } })
             // Properties, ticks, replaced words and what agents wrote are changed without the cursor in the note.
-            if !s.pane.editing && s.renamed is .None && s.open_draft() is .Some(i) && s.drafts[i].may_undo() { v.key(.Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
+            if !s.pane.editing && s.renamed is .None && s.open_draft() is .Some(i) && s.drafts[i].may_undo() { s.key(mut v, .Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
             if !s.pane.editing && !s.here.on { v.key(.Delete, plain, .Ask { question: .Delete { path: here } }) }
         }
-        if !s.pane.editing && s.renamed is .Some(_) { v.key(.Char { ch: 'z' }, ctrl, .Unrename) }
-        v.key(.Char { ch: 'h' }, ctrl, .Here { act: .Open { replace: true } })
+        if !s.pane.editing && s.renamed is .Some(_) { s.key(mut v, .Char { ch: 'z' }, ctrl, .Unrename) }
+        s.key(mut v, .Char { ch: 'h' }, ctrl, .Here { act: .Open { replace: true } })
         if s.open_clash() is .Some(c) {
-            v.key(.Char { ch: '1' }, ctrl, .Settle { choice: .Mine })
-            v.key(.Char { ch: '2' }, ctrl, .Settle { choice: .Theirs })
-            if c.theirs is .Some(_) { v.key(.Char { ch: '3' }, ctrl, .Settle { choice: .Both }) }
+            s.key(mut v, .Char { ch: '1' }, ctrl, .Settle { choice: .Mine })
+            s.key(mut v, .Char { ch: '2' }, ctrl, .Settle { choice: .Theirs })
+            if c.theirs is .Some(_) { s.key(mut v, .Char { ch: '3' }, ctrl, .Settle { choice: .Both }) }
         }
     }
-    v.key(.Char { ch: 'f' }, ctrl, .Here { act: .Open { replace: false } })
-    v.key(.Char { ch: 'd' }, ctrl, .Diary { week: false })
-    v.key(.Char { ch: 'd' }, ctrl_shift, .Diary { week: true })
-    v.key(.Char { ch: 'D' }, ctrl_shift, .Diary { week: true })
-    v.key(.Char { ch: 'l' }, ctrl_shift, .Look { act: .Open })
-    v.key(.Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
-    v.key(.Char { ch: 'g' }, ctrl, .Graph { act: .Open })
+    s.key(mut v, .Char { ch: 'f' }, ctrl, .Here { act: .Open { replace: false } })
+    s.key(mut v, .Char { ch: 'd' }, ctrl, .Diary { week: false })
+    s.key(mut v, .Char { ch: 'd' }, ctrl_shift, .Diary { week: true })
+    s.key(mut v, .Char { ch: 'D' }, ctrl_shift, .Diary { week: true })
+    s.key(mut v, .Char { ch: 'l' }, ctrl_shift, .Look { act: .Open })
+    s.key(mut v, .Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
+    s.key(mut v, .Char { ch: 'g' }, ctrl, .Graph { act: .Open })
     v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
     v.key(.F { n: 7 }, plain, .Spell { act: .Fix })
     v.key(.F { n: 11 }, plain, .Focus)
-    v.key(.Char { ch: 'e' }, ctrl_shift, .Kanban { act: .Open })
-    v.key(.Char { ch: 'E' }, ctrl_shift, .Kanban { act: .Open })
-    v.key(.Char { ch: '.' }, ctrl, .FoldPart { act: .Here })
-    v.key(.Char { ch: 'u' }, ctrl_shift, .Count)
-    v.key(.Char { ch: 'U' }, ctrl_shift, .Count)
-    v.key(.Char { ch: 'm' }, ctrl_shift, .Motion)
-    v.key(.Char { ch: 'M' }, ctrl_shift, .Motion)
+    s.key(mut v, .Char { ch: 'e' }, ctrl_shift, .Kanban { act: .Open })
+    s.key(mut v, .Char { ch: 'E' }, ctrl_shift, .Kanban { act: .Open })
+    s.key(mut v, .Char { ch: '.' }, ctrl, .FoldPart { act: .Here })
+    s.key(mut v, .Char { ch: 'u' }, ctrl_shift, .Count)
+    s.key(mut v, .Char { ch: 'U' }, ctrl_shift, .Count)
+    s.key(mut v, .Char { ch: 'm' }, ctrl_shift, .Motion)
+    s.key(mut v, .Char { ch: 'M' }, ctrl_shift, .Motion)
     if s.pane.reveal is .Some(_) && !s.pane.editing && !s.here.on {
         v.key(.Escape, plain, .Reveal { act: .End })
         v.key(.Right, plain, .Reveal { act: .Next })
@@ -1418,26 +1442,26 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         return
     }
     if !s.notice.is_empty() && !s.pane.editing && !s.here.on { v.key(.Escape, plain, .Noted) }
-    v.key(.Char { ch: 'p' }, ctrl_shift, .Props)
-    v.key(.Char { ch: 'P' }, ctrl_shift, .Props)
-    v.key(.Char { ch: '\\' }, ctrl_shift, .Split)
-    v.key(.Char { ch: '|' }, ctrl_shift, .Split)
-    v.key(.Char { ch: '1' }, alt, .Side { right: false })
-    v.key(.Char { ch: '2' }, alt, .Side { right: true })
-    v.key(.Tab, ctrl, .NextTab { back: false })
-    v.key(.Tab, ctrl_shift, .NextTab { back: true })
-    v.key(.Char { ch: 'w' }, ctrl, .CloseTab)
-    v.key(.Char { ch: 't' }, ctrl_shift, .Reopen)
-    v.key(.Char { ch: 'T' }, ctrl_shift, .Reopen)
-    v.key(.Char { ch: 'k' }, ctrl_shift, .Bookmark)
-    v.key(.Char { ch: 'K' }, ctrl_shift, .Bookmark)
+    s.key(mut v, .Char { ch: 'p' }, ctrl_shift, .Props)
+    s.key(mut v, .Char { ch: 'P' }, ctrl_shift, .Props)
+    s.key(mut v, .Char { ch: '\\' }, ctrl_shift, .Split)
+    s.key(mut v, .Char { ch: '|' }, ctrl_shift, .Split)
+    s.key(mut v, .Char { ch: '1' }, alt, .Side { right: false })
+    s.key(mut v, .Char { ch: '2' }, alt, .Side { right: true })
+    s.key(mut v, .Tab, ctrl, .NextTab { back: false })
+    s.key(mut v, .Tab, ctrl_shift, .NextTab { back: true })
+    s.key(mut v, .Char { ch: 'w' }, ctrl, .CloseTab)
+    s.key(mut v, .Char { ch: 't' }, ctrl_shift, .Reopen)
+    s.key(mut v, .Char { ch: 'T' }, ctrl_shift, .Reopen)
+    s.key(mut v, .Char { ch: 'k' }, ctrl_shift, .Bookmark)
+    s.key(mut v, .Char { ch: 'K' }, ctrl_shift, .Bookmark)
     // While a version has to be chosen, these keys choose it.
     if s.open_clash() is .None {
-        for n in 1u32..9 { v.key(.Char { ch: '0' + n }, ctrl, .Tab { at: n.to_u64() - 1 }) }
-        if !s.pane.tabs.is_empty() { v.key(.Char { ch: '9' }, ctrl, .Tab { at: s.pane.tabs.len() - 1 }) }
+        for n in 1u32..9 { s.key(mut v, .Char { ch: '0' + n }, ctrl, .Tab { at: n.to_u64() - 1 }) }
+        if !s.pane.tabs.is_empty() { s.key(mut v, .Char { ch: '9' }, ctrl, .Tab { at: s.pane.tabs.len() - 1 }) }
     }
-    v.key(.Left, alt, .Travel { back: true })
-    v.key(.Right, alt, .Travel { back: false })
+    s.key(mut v, .Left, alt, .Travel { back: true })
+    s.key(mut v, .Right, alt, .Travel { back: false })
     if s.here.on {
         // The bar has the keyboard, and what is typed there must not move the note.
         if !s.pane.editing { v.key(.Escape, plain, .Here { act: .Close }) }
@@ -1523,6 +1547,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.kanban.on { draw_kanban(s, s.kanban, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
         if s.sheet.on { draw_sheet(s, s.sheet, mut v) }
+        if s.prefs.on { draw_prefs(s, s.prefs, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }
         if s.drawer { draw_drawer(s, mut v) }
         let said = s.message()
