@@ -203,7 +203,7 @@ pub fn file_title(path: str) -> str {
 }
 
 /// The part of the note that is shown as it is written.
-pub struct RawPart { from: u64, to: u64, text: str }
+pub struct RawPart { from: u64, to: u64, text: str, spot: Option<u64> = .None }
 
 /// Reads the note in `src`, which stands at `path`, with everything it shows.
 pub fn read_page(src: str, path: str, lib: Library) -> Page needs { vault.Files } {
@@ -221,7 +221,7 @@ priv fn raw_block(n: note.Note, raw: RawPart, first: Option<u64>, count: u64) ->
         }
         .None => .Raw { level: 0, code: false }
     }
-    note.Block { kind, start: raw.from, end: raw.to, text: note.Text { plain: raw.text.clone() } }
+    note.Block { kind, start: raw.from, end: raw.to, text: note.Text { plain: raw.text.clone() }, spot: raw.spot }
 }
 
 /// Puts a footnote that was written in place among those that end the page, by its number.

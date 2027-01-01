@@ -176,7 +176,7 @@ text("In", years, "years")
 
 ### Write without fighting the file
 
-- Click in a note and type: the block with the cursor shows its Markdown while the rest stays formatted. `Ctrl+E` and
+- Click in a note and type: only the Markdown signs that the cursor touches are seen, and everything else stays formatted. In the settings (`Ctrl+,`) you can see all signs of the paragraph instead. `Ctrl+E` and
   `Escape` start and stop keyboard writing.
 - Undo and redo, bold and italic, list indentation, find and replace, property editing, `[[` note-name completion and
   pasted pictures (via `wl-paste`). Headings and named blocks are offered after `[[Note#`, and the vault's tags after `#`.

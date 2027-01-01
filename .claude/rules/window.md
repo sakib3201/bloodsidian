@@ -7,6 +7,8 @@ paths:
 
 # The window, its panels and its look
 
+- **The raw part:** the block with the cursor is of the kind `Raw`. `Block.raw_at` is the only way to read its lines as they are drawn: in calm editing it leaves out the signs
+  that `Block.spot` does not touch, and says where each byte stands in the file. `State.calm_spot` and `Shown.open` decide when its row is laid out again.
 - **Two sides:** `State.pane` is always the side with the keyboard, `State.other` the second one. To work on the other one,
   call `s.flip()`, do it, and flip back. Drafts are shared by both sides; what is typed is an `Op` for one side.
 - **Small windows:** below `space.slim` (640) `State.is_slim` lays the sidebar over the note (`State.drawer`, `--show drawer`), makes rows

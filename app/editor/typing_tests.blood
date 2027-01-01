@@ -375,6 +375,39 @@ test "typing shows the same whether the page is made anew or only its raw part" 
     }
 }
 
+/// What the raw part looks like now.
+priv fn raw_words(s: State) -> str {
+    for b in s.pane.reader.page.note.blocks { if b.kind is .Raw { .. } { return b.raw_at(0).0.plain } }
+    ""
+}
+
+test "only the signs at the cursor open, and a double click takes the word under it" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = desk("one **two** *three* four\n")
+        turn(mut s)
+        tap(mut s, "one", 1)
+        assert raw_words(s) == "one two three four"
+        tap(mut s, "three", 1)
+        assert raw_words(s) == "one two *three* four"
+        // The word moved by the sign before it, and the second click still means it.
+        act(mut s, .Go { way: .Right, extend: false, word: false })
+        tap(mut s, "one", 1)
+        let (x, y) = spot_of(mut s, "three")
+        for clicks in [1u32, 2] { act(mut s, .Press { x: x + 1.0, y, clicks, extend: false }); act(mut s, .Release) }
+        act(mut s, .Type { text: "3" })
+        assert draft_text(s) == "one **two** *3* four\n" && raw_words(s) == "one two *3* four"
+        // Taking a letter away in front of a word with signs.
+        tap(mut s, "one", 1)
+        for _ in 0..4 { act(mut s, .Go { way: .Right, extend: false, word: false }) }
+        assert raw_words(s) == "one **two** 3 four"
+        act(mut s, .Erase { back: true, word: false })
+        assert draft_text(s) == "one**two** *3* four\n"
+        assert s.change_look("You", [theme.Change { name: "layout.signs", value: "all" }]) is .Ok(_)
+        act(mut s, .Type { text: " " })
+        assert raw_words(s) == "one **two** *3* four"
+    }
+}
+
 test "a letter in the raw part is shown without making the page anew" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         let s = desk(NOTE)

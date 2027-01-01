@@ -43,8 +43,8 @@ fn Reader.fields(r: Reader, at: u64, look: theme.Theme) -> Vec<Field> {
 priv fn Reader.words(r: Reader, at: u64, f: Field, src: view str) -> (str, Vec<u64>) {
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return ("", [0])
     if b.kind is .Raw { .. } {
-        let (_, to) = note.line_around(b.text.plain, f.from)
-        return note.raw_line(b.text.plain[f.from..to], b.start + f.from)
+        let (t, places) = b.raw_at(f.from)
+        return (t.plain, places)
     }
     (if b.cells.is_empty() { b.text.plain.clone() } else { b.cells[f.cell].plain.clone() }, b.trace(src, f.cell))
 }
@@ -52,11 +52,7 @@ priv fn Reader.words(r: Reader, at: u64, f: Field, src: view str) -> (str, Vec<u
 /// The text of a field as it is drawn, with its marks.
 fn Reader.text_of(r: Reader, at: u64, f: Field) -> note.Text {
     let b = r.page.note.blocks.get_view(r.rows[at].block) ?? return note.Text {}
-    if b.kind is .Raw { code, .. } {
-        let (words, _) = r.words(at, f, "")
-        let marks = note.mark_raw(words, code)
-        return note.Text { plain: words, marks }
-    }
+    if b.kind is .Raw { .. } { return b.raw_at(f.from).0 }
     if b.cells.is_empty() { b.text.clone() } else { b.cells[f.cell].clone() }
 }
 
