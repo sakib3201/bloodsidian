@@ -11,7 +11,7 @@ pub struct PlanPart { kind: PlanKind, from: u64, to: u64, at: u64, end: u64, bra
 
 /// What a line says about a task. Days count from 1970. `text` is the line without the signs, and a higher `priority` is more urgent.
 @derive(Eq, Show)
-pub struct Plan { due: Option<i64> = .None, scheduled: Option<i64> = .None, start: Option<i64> = .None, done: Option<i64> = .None, repeat: str = "", priority: i64 = 0, text: str = "" }
+pub struct Plan { due: Option<i64> = .None, scheduled: Option<i64> = .None, start: Option<i64> = .None, done: Option<i64> = .None, created: Option<i64> = .None, cancelled: Option<i64> = .None, repeat: str = "", priority: i64 = 0, text: str = "" }
 
 const PLAN_SIGNS: [(str, PlanKind); 20] = [
     ("📅", .Due), ("📆", .Due), ("🗓", .Due), ("⏳", .Scheduled), ("⌛", .Scheduled), ("🛫", .Start), ("✅", .Done), ("➕", .Created), ("❌", .Cancelled), ("🔁", .Repeat)
@@ -139,6 +139,14 @@ priv fn without_parts(line: str, parts: Vec<PlanPart>) -> str {
     out
 }
 
+/// The words of a heading such as `## Plans`, or nothing when the line is none.
+pub fn heading_words(line: str) -> Option<str> {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == '#' { n += 1 }
+    if n == 0 || n > 6 || (n < line.len() && line.byte(n) != ' ') { return .None }
+    .Some(line[n..].clone().trim())
+}
+
 pub fn read_plan(line: str) -> Plan {
     let parts = plan_parts(line, 0)
     let out = Plan { text: without_parts(line, parts).trim() }
@@ -151,7 +159,9 @@ pub fn read_plan(line: str) -> Plan {
             .Done => { out.done = day_of(value) }
             .Repeat => { out.repeat = value }
             .Priority { level } => { out.priority = level }
-            .Created | .Cancelled | .Other => ()
+            .Created => { out.created = day_of(value) }
+            .Cancelled => { out.cancelled = day_of(value) }
+            .Other => ()
         }
     }
     out

@@ -328,6 +328,20 @@ priv fn trace_text(src: view str, from: u64, to: u64, text: Text, code: bool) ->
                 s = std.num.min((closing(src[0..to], s + 2) ?? to) + 1, to)
                 continue
             }
+            // The answer to a question stands for all of its code.
+            if mark < text.marks.len() && text.marks[mark].start == p && text.marks[mark].style.asked {
+                if c != '`' { s += 1; continue }
+                while mark < text.marks.len() && text.marks[mark].start == p && text.marks[mark].style.asked {
+                    for _ in p..text.marks[mark].end { out.push(s) }
+                    p = text.marks[mark].end
+                    mark += 1
+                }
+                let n: u64 = 0
+                while s < to && src.byte(s) == '`' { s += 1; n += 1 }
+                while s < to && src.byte(s) != '`' { s += 1 }
+                s = std.num.min(s + n, to)
+                continue
+            }
             // What is not shown is passed over whole, or its letters would be taken for those behind it.
             if c == '%' && has(src, s, "%%") && !has(plain, p, "%%") && next_of(src[0..to], "%%", s + 2) is .Some(e) { s = e + 2; continue }
             if c == '<' && has(src, s, "<!--") && !has(plain, p, "<!--") && next_of(src[0..to], "-->", s + 4) is .Some(e) { s = e + 3; continue }

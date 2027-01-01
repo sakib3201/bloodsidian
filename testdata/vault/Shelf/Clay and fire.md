@@ -1,6 +1,7 @@
 ---
 author: "[[Garden plan]]"
 rating: 5
+cover: "[[square.png]]"
 pages: 240
 status: read
 finished: 2026-03-14

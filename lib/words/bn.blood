@@ -1,7 +1,7 @@
 /// Bengali. The left side is the text in the code, the right side what is shown. `tools/words.py` checks that none is missing.
 namespace words
 
-const BN: [(str, str); 595] = [
+const BN: [(str, str); 601] = [
     ("Cancel", "থাক"),
     ("Put together", "একসঙ্গে করুন"),
     ("Change", "বদলান"),
@@ -597,4 +597,10 @@ const BN: [(str, str); 595] = [
     ("{} cannot be read.", "{} পড়া যায় না।"),
     ("Events that repeat in a way not known here: {}. Only their first day is shown.", "এমনভাবে বারবার হয় যা এখানে জানা নেই: {}টি। শুধু প্রথম দিনটি দেখানো হয়।"),
     ("On this day", "এই দিনে"),
+    ("This property changed in the meantime, so it was left alone.", "এই বৈশিষ্ট্যটি এর মধ্যে বদলে গেছে, তাই এটি যেমন ছিল তেমনই রাখা হলো।"),
+    ("Enter writes it into that note. Ctrl+Z takes it back.", "Enter চাপলে সেই নোটে লেখা হবে। Ctrl+Z চাপলে আগের মতো হবে।"),
+    ("Only notes have properties.", "শুধু নোটের বৈশিষ্ট্য থাকে।"),
+    ("This property is written in an unusual way. Change it in its note.", "এই বৈশিষ্ট্যটি অন্যভাবে লেখা। এর নোটে গিয়ে বদলান।"),
+    ("This value stands within the text of the note. Change it there.", "এই মানটি নোটের লেখার ভেতরে আছে। সেখানেই বদলান।"),
+    ("Tasks", "কাজ"),
 ]

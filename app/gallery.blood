@@ -1,0 +1,177 @@
+/// The tables and cards of a base: a click on a heading puts the rows in order, and one on a value changes it in its note. Names and values that
+/// a base works out itself cannot be changed.
+namespace bloodsidian
+
+@derive(Eq, Show)
+pub enum GridAct {
+    Sort { block: u64, col: u64 }
+    Change { block: u64, row: u64, col: u64 }
+    /// Ticks the task that this line of an answer shows.
+    Tick { block: u64 }
+}
+
+/// A text on a card, with its name above it. `cell` is its place among the cells of the block.
+struct CardText { cell: u64, y: f32, name: str, placed: rich.Placed }
+struct GalleryCard { at: ui.Rect, picture: str, parts: Vec<CardText> }
+
+/// Cards side by side. `tall` is the room for the picture of each.
+pub struct Gallery { h: f32, tall: f32, cards: Vec<GalleryCard> }
+
+const GALLERY_GAP: f32 = 12.0
+const GALLERY_PAD: f32 = 12.0
+
+/// Whether a column holds a property that stands in the note.
+fn is_own_field(id: str) -> bool { !id.starts_with("file.") && !id.starts_with("formula.") }
+
+priv fn gallery_set(first: bool, look: theme.Theme) -> rich.Setting { rich.Setting { size: theme.TextSize { size: look.text.hit.size, line: (look.text.hit.size * 1.45).round() }, bold: first, inline_code: look.text.inline_code } }
+
+fn lay_gallery(page: Page, block: u64, room: f32, kind: Type, look: theme.Theme) -> Gallery needs { Ruler } {
+    let out = Gallery { h: 0.0, tall: 0.0, cards: [] }
+    let b = page.note.blocks.get_view(block) ?? return out
+    let .Some((_, g)) = page.grid_at(block) else { return out }
+    let cols = g.cols.len()
+    if cols == 0 { return out }
+    let want = std.num.clamp(if g.size > 0.0 { g.size.to_f32() } else { 200.0 }, 120.0, 600.0)
+    let side = std.num.max(((room + GALLERY_GAP) / (want + GALLERY_GAP)).floor(), 1.0)
+    let wide = (room - (side - 1.0) * GALLERY_GAP) / side
+    if g.images.any({ p => !p.is_empty() }) { out.tall = (wide * 0.6).floor() }
+    let (col, top, high) = (0.0f32, 0.0f32, 0.0f32)
+    let first: u64 = 0
+    for n in 1..b.cells.len() / cols {
+        let card = GalleryCard { at: ui.Rect { x: col * (wide + GALLERY_GAP), y: top, w: wide, h: 0.0 }, picture: g.images.get_cloned(n - 1) ?? "", parts: [] }
+        let y = out.tall + GALLERY_PAD
+        for i in 0..cols {
+            let cell = n * cols + i
+            if b.cells[cell].plain.is_empty() { continue }
+            let p = place(b.cells[cell], gallery_set(i == 0, look), wide - 2.0 * GALLERY_PAD, kind)
+            let name = if i == 0 { "" } else { b.cells[i].plain.clone() }
+            if i > 0 { y += look.space.tight * 1.5 }
+            card.parts.push(CardText { cell, y, name: name.clone(), placed: p })
+            y += card.parts[card.parts.len() - 1].placed.height() + if name.is_empty() { 0.0 } else { look.text.small.line }
+        }
+        high = std.num.max(high, y + GALLERY_PAD)
+        out.cards.push(move card)
+        col += 1.0
+        // All cards of a line are as high as the highest one.
+        if col >= side || n + 1 == b.cells.len() / cols {
+            for k in first..out.cards.len() { out.cards[k].at = ui.Rect { h: high, ..out.cards[k].at } }
+            first = out.cards.len()
+            top += high + GALLERY_GAP
+            col = 0.0
+            high = 0.0
+        }
+    }
+    out.h = std.num.max(top - GALLERY_GAP, 0.0)
+    out
+}
+
+/// Makes a place clickable, with a light ground under the mouse.
+fn put_act(nth: u64, at: ui.Rect, act: GridAct, look: theme.Theme, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(ui.Color.from_rgb(look.color.link, 0.08)), transition: .Curve(gentle(look)), animate: true })
+    v.stack("act$nth", around(at)) { mut v => v.stack("on", within(at, style)) { mut v => v.on_click(.Grid { act: act.clone() }); v.cursor(.Pointer) } }
+}
+
+fn draw_gallery(q: Gallery, b: note.Block, g: query.Grid, at: u64, block: u64, pen: Pen, s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let seen = [k for k in 0..q.cards.len() if pen.y + q.cards[k].at.y < pen.bottom && pen.y + q.cards[k].at.y + q.cards[k].at.h > pen.top]
+    for k in seen {
+        let card = q.cards.get_view(k) ?? continue
+        let (x, y) = (pen.x + card.at.x, pen.y + card.at.y)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w: card.at.w, h: card.at.h }, fill: rgb(c.panel), radius: look.space.corner, border_w: look.space.rule, border_color: rgb(c.rule) })
+        for p in card.parts {
+            let down = y + p.y
+            let tail = if p.name.is_empty() { 0.0 } else { look.text.small.line }
+            if tail > 0.0 {
+                let h = look.text.small.size * 1.5
+                write_line(mut v, s.kind.kit.cut(p.name, look.text.small.size, .Body, card.at.w - 2.0 * GALLERY_PAD), ui.PaintText { at: ui.Rect { x: x + GALLERY_PAD, y: down + (tail - h) / 2.0, w: card.at.w - 2.0 * GALLERY_PAD, h }, color: rgb(c.muted), font: ui.Font.aligned(look.text.small.size, slot(.Body), .Left) })
+            }
+            let first = p.name.is_empty()
+            paint_runs(p.placed, b.cells[p.cell], Pen { x: x + GALLERY_PAD, y: down + tail, ink: if first { c.heading } else { c.text }, ..pen }, gallery_set(first, look), s.kind, look, mut v)
+        }
+    }
+    let cols = b.aligns.len()
+    for k in seen {
+        let card = q.cards.get_view(k) ?? continue
+        let (x, y) = (pen.x + card.at.x, pen.y + card.at.y)
+        if s.pics.items.get_view(card.picture) is .Some(.Ready { id, w: pw, h: ph }) {
+            // As large as fits, with its own shape.
+            let fit = std.num.min((card.at.w - 2.0) / std.num.max(pw, 1.0), (q.tall - 2.0) / std.num.max(ph, 1.0))
+            let (w, h) = (pw * fit, ph * fit)
+            let spot = ui.Rect { x: x + (card.at.w - w) / 2.0, y: y + 1.0 + (q.tall - h) / 2.0, w, h }
+            let picture = id
+            v.stack("pic$k", around(spot)) { mut v => v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.image("i", ui.Size { w, h }, picture) } }
+        }
+        for p in card.parts {
+            let tail = if p.name.is_empty() { 0.0 } else { look.text.small.line }
+            let i = p.cell % std.num.max(cols, 1)
+            if s.may_edit && i < g.cols.len() && is_own_field(g.cols[i]) { put_act(p.cell, ui.Rect { x: x + GALLERY_PAD / 2.0, y: y + p.y, w: card.at.w - GALLERY_PAD, h: tail + p.placed.height() }, .Change { block, row: k, col: i }, look, mut v) }
+            put_links(p.placed, b.cells[p.cell], Pen { x: x + GALLERY_PAD, y: y + p.y + tail, ..pen }, at, p.cell + 1, s.over, look, mut v)
+        }
+    }
+}
+
+fn State.act_on_grid(mut s: State, act: GridAct) {
+    match act {
+        .Tick { block } => {
+            let at = s.pane.reader.page.tasks.find_index({ t => t.0 == block }) ?? return
+            let p = s.pane.reader.page.tasks[at].1.clone()
+            let src = s.source_of(p.path) ?? return
+            let i: u64 = 0
+            for _ in 1..p.line { i = note.next_line(src, i) }
+            let (from, to) = note.line_around(src, i)
+            let box = src[from..to].find("[") ?? to - from
+            if !src[from..to].contains(p.text) || from + box + 2 >= to || src.byte(from + box + 2) != ']' {
+                s.notice = tr(s.look, "This task changed in the meantime, so it was left alone.")
+                return
+            }
+            s.tick_at(p.path, src, from + box + 1)
+        }
+        .Sort { block, col } => {
+            let .Some((key, g)) = s.pane.reader.page.grid_at(block) else { return }
+            let by = g.cols.get_cloned(col) ?? return
+            // Once up, once down, and then as the base says.
+            let was = [o.clone() for o in s.asked.sorts.get_cloned(key) ?? []]
+            let next: Vec<query.Sort> = [o.clone() for o in was if o.view != g.view]
+            match was.find_index({ o => o.view == g.view && o.by == by }) {
+                .Some(i) => { if !was[i].down { next.push(query.Sort { view: g.view, by, down: true }) } }
+                .None => next.push(query.Sort { view: g.view, by, down: false })
+            }
+            s.asked.sorts.insert(key, next)
+            s.asked.fresh = false
+        }
+        .Change { block, row, col } => {
+            let .Some((_, g)) = s.pane.reader.page.grid_at(block) else { return }
+            if row >= g.paths.len() || col >= g.cols.len() || !s.may_edit { return }
+            let (path, id) = (g.paths[row].clone(), g.cols[col].clone())
+            let name = id.strip_prefix("note.") ?? id
+            if !note.is_note_file(path) { s.notice = tr(s.look, "Only notes have properties."); return }
+            let src = s.source_of(path) ?? return
+            for p in note.read_props(src, note.front_end(src)) {
+                if p.name.is_empty() || index.fold(p.name, .Case) != index.fold(name, .Case) { continue }
+                let was = p.value.shown()
+                if p.value is .YesNo { on } {
+                    s.jobs.push(.SetValue { path, what: .Value { name, was: .Some(was), text: if on { "false" } else { "true" } } })
+                    return
+                }
+                if !p.value.may_change() { s.notice = tr(s.look, "This property is written in an unusual way. Change it in its note."); return }
+                s.ask(.Value { path, name, was: .Some(was) })
+                return
+            }
+            // Dataview's `name:: value` also counts as a property, but stands within the text.
+            if query.page_of(path, src).has_field(name) { s.notice = tr(s.look, "This value stands within the text of the note. Change it there."); return }
+            s.ask(.Value { path, name, was: .None })
+        }
+    }
+}
+
+/// Why `text` cannot be the value, if that is so.
+fn State.value_trouble(s: State, path: str, name: str, text: str) -> Option<str> {
+    let src = s.source_of(path) ?? return .Some("This property changed in the meantime, so it was left alone.")
+    let front = note.front_end(src)
+    for p in note.read_props(src, front) {
+        if p.name.is_empty() || index.fold(p.name, .Case) != index.fold(name, .Case) { continue }
+        return match p.write(src, text) { .Ok(_) => .None, .Err(why) => .Some(why) }
+    }
+    match note.add_prop(src, front, name, text) { .Ok(_) => .None, .Err(why) => .Some(why) }
+}

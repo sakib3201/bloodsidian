@@ -14,6 +14,8 @@ pub enum Question {
     NewCard { col: u64 }
     /// A new value for property `at` of the open note.
     Property { at: u64, name: str }
+    /// What property `name` of another note says, asked from a table. `was` is what it says now.
+    Value { path: str, name: str, was: Option<str> }
     /// A number for a script block.
     Number { path: str, nth: u64, name: str }
     /// Whether to run a code block.
@@ -87,6 +89,8 @@ pub enum FileJob {
     TrashFile { path: str }
     /// Ticks one task of the list.
     TickTask { path: str, tick: Bulk }
+    /// Changes one property of a note.
+    SetValue { path: str, what: Bulk }
     GradeCard { path: str, what: Bulk }
     /// Finds out which day it is, for the calendar.
     Today
@@ -130,6 +134,7 @@ fn State.ask(mut s: State, q: Question) {
             .TakeOut { .. } => if folder.is_empty() { "" } else { "$folder/" }
             .RenameTag { name } | .RenameProp { name } => name.clone()
             .Number { .. } | .Run { .. } => ""
+            .Value { was, .. } => was.clone() ?? ""
             .Property { at, .. } => match s.pane.reader.props.get_view(at) { .Some(p) => p.value.shown(), .None => "" }
         }
         on: .Some(q.clone())
@@ -264,6 +269,15 @@ fn State.answer(mut s: State) -> bool {
             return false
         }
         s.add_op(.SetProp { at, name: name.clone(), text: s.ask.text.clone() })
+        return true
+    }
+    if q is .Value { path, name, was } {
+        if s.ask.text.trim() == (was ?? "") { return true }
+        if s.value_trouble(path, name, s.ask.text) is .Some(why) {
+            s.ask.trouble = tr(s.look, why)
+            return false
+        }
+        s.jobs.push(.SetValue { path: path.clone(), what: .Value { name: name.clone(), was: was.clone(), text: s.ask.text.clone() } })
         return true
     }
     if q is .NewCard { col } {
@@ -477,6 +491,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 s.sort_all()
                 changed = true
             }
+            .SetValue { path, what } => { if s.change_note(path, what, tr(s.look, "This property changed in the meantime, so it was left alone.")) { changed = true } }
             .TickTask { path, tick } => { if s.tick_task(path, tick) { changed = true } }
             .GradeCard { path, what } => { if s.write_grade(path, what) { changed = true } }
             .CopyIn { path, right, files } => { if s.copy_in(path, right, files) { changed = true } }
@@ -780,6 +795,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         .NewProperty => (tr(look, "Add a property"), tr(look, "A name, a colon and a value, such as status: seed. Enter adds it."))
         .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
         .Property { at, name } => (tr(look, "Change {}", ["${name}"]), s.prop_hint(at))
+        .Value { path, name, .. } => (tr(look, "{} of {}", [name.clone(), file_title(path)]), tr(look, "Enter writes it into that note. Ctrl+Z takes it back."))
         .Run { .. } => (tr(look, "Run this code?"), tr(look, "Enter runs it, Escape does not. This note asks again only for new or changed code."))
         .NewFolder { .. } => (tr(look, "New folder"), tr(look, "Enter makes the folder, and those in front of it. A new folder is empty until a note lies in it."))
         .RenameFolder { .. } => (tr(look, "Rename or move this folder"), s.rename_hint())
@@ -812,7 +828,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
                 if !still {
-                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), _ => tr(look, "Name") }
+                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), .QuickLine => tr(look, "Words"), .Value { .. } => tr(look, "No value"), _ => tr(look, "Name") }
                     v.field("field", empty, s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(s.ask.text, empty, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)

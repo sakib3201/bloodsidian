@@ -40,6 +40,8 @@ pub struct Extra {
     panel: Option<Panel> = .None
     /// A code change, or live code.
     diff: Option<DiffPanel> = .None
+    /// The cards of a base.
+    cards: Option<Gallery> = .None
     /// How a block that ran goes, and its output.
     how: Option<(note.Text, rich.Placed)> = .None
     output: Option<(note.Text, rich.Placed)> = .None
@@ -629,6 +631,9 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     let laid = if changed is .Some(d) { Laid { height: d.h, extra: Extra { diff: .Some(d.clone()) } } } else if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if is_script(b) {
         let p = lay_panel(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look)
         Laid { height: p.h, extra: Extra { panel: .Some(p) } }
+    } else if b.info == CARDS && b.kind is .Code {
+        let q = lay_gallery(r.page, r.rows[at].block, std.num.max(room, 80.0), kind, look)
+        Laid { height: q.h, extra: Extra { cards: .Some(q) } }
     } else if draws_picture(b) { lay_picture(r.page, r.rows[at].block, room, pics, kind, look) }
         else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
     if can_run(b) && run_output(r.page, r.rows[at].block, pics, look) is .Some((how, said)) {
@@ -722,6 +727,7 @@ pub fn Reader.picture_changed(mut r: Reader, path: str) {
 pub fn Reader.pictures(r: Reader) -> Vec<str> {
     let out: Vec<str> = []
     for b in r.page.note.blocks { if b.kind is .Embed && !b.target.is_empty() && !out.contains(b.target) { out.push(b.target.clone()) } }
+    for (_, _, g) in r.page.grids { for p in g.images { if !p.is_empty() && !out.contains(p) { out.push(p.clone()) } } }
     out
 }
 
@@ -759,6 +765,10 @@ pub fn Reader.want_pictures(r: Reader, mut pics: Pictures) {
     for i in at.first..std.num.min(at.end, r.rows.len()) {
         let b = r.page.note.blocks.get_view(r.rows[i].block) ?? continue
         if b.kind is .Embed && !b.target.is_empty() { pics.want(b.target) }
+        if r.rows[i].extra.cards is .Some(q) {
+            let top = ui.engine.points(r.list.offset() - r.list.rows.top(i)) - r.rows[i].above - r.rows[i].pad_top
+            for c in q.cards { if !c.picture.is_empty() && c.at.y + c.at.h > top && c.at.y < top + ui.engine.points(r.list.view) { pics.want(c.picture) } }
+        }
     }
 }
 

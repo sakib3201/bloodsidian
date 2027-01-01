@@ -221,6 +221,7 @@ priv fn answer(mut p: Parser, w: World, words: Words) -> Answer fails { Oops } {
         }
     }
     if hits.is_empty() { return Answer { mark: "*${words.none}*\n" } }
+    let places: Vec<Place> = []
     let out = ""
     if kind == .Table {
         let names: Vec<str> = if bare { [] } else { [if grouped { words.group.clone() } else { words.file.clone() }] }
@@ -251,13 +252,13 @@ priv fn answer(mut p: Parser, w: World, words: Words) -> Answer fails { Oops } {
             .Task => {
                 if grouped {
                     out.push("\n**${words.named(id.mark(false))}**\n\n")
-                    if find_own(h, "rows") is .List { items } { for i in items { out.push(w.task_line(i)) } }
-                } else { out.push(w.task_line(h.row)) }
+                    if find_own(h, "rows") is .List { items } { for i in items { out.push(w.task_line(i, mut places)) } }
+                } else { out.push(w.task_line(h.row, mut places)) }
             }
         }
     }
     out.push(words.left_out(hits.len()))
-    Answer { mark: out, count: hits.len() }
+    Answer { mark: out, count: hits.len(), tasks: move places }
 }
 
 priv fn find_own(h: Hit, name: str) -> Val {
@@ -291,10 +292,11 @@ priv fn World.merged(w: World, h: Hit) -> Val {
 }
 
 /// A task as a line of a list, with a link to the note it stands in.
-priv fn World.task_line(w: World, v: Val) -> str {
+priv fn World.task_line(w: World, v: Val, mut places: Vec<Place>) -> str {
     // A row that FLATTEN made still knows its task.
     let task = match v { .Row { fields } => find_field(fields, "task row"), _ => v.clone() }
-    let .Item { at, .. } = task else { return "- ${calm(w.shown(v).mark(false))}\n" }
+    let .Item { at, item } = task else { return "- ${calm(w.shown(v).mark(false))}\n" }
     let sign = w.row_field(task, "status", true).word()
+    places.push(w.place_of(at, item))
     "- [${if sign.is_empty() { " " } else { sign }}] ${w.shown(task).mark(false)} · ${w.link_to(at).mark(false)}\n"
 }

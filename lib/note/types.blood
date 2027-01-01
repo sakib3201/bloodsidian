@@ -6,6 +6,8 @@ namespace note
 @derive(Copy, Eq, Show)
 pub struct Style {
     bold: bool = false, italic: bool = false, strike: bool = false, code: bool = false, mark: bool = false, math: bool = false
+    /// `asked` is the answer to a question that stands in the file in its place.
+    asked: bool = false
     sup: bool = false, sub: bool = false, under: bool = false, key: bool = false, quiet: bool = false
 }
 

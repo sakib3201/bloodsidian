@@ -1,9 +1,22 @@
 /// What both kinds of questions share: the rows, their order, and writing the answer as Markdown.
 namespace query
 
-/// The answer as Markdown, and how many rows it has.
+/// Where a task stands that is a row of an answer. Lines are counted from one.
 @derive(Eq, Show)
-pub struct Answer { mark: str, count: u64 = 0 }
+pub struct Place { path: str, line: u64, text: str }
+
+/// What the cells of a table in an answer are: column by column the name in the base, and row by row the note. `view` is its place among
+/// the views. With `cards` the rows want to be shown as cards, `size` wide, each with the picture in `images`, if the view has any.
+@derive(Eq, Show)
+pub struct Grid { view: u64 = 0, cols: Vec<str> = [], paths: Vec<str> = [], cards: bool = false, size: f64 = 0.0, images: Vec<str> = [] }
+
+/// An order that was chosen by hand for one view.
+@derive(Eq, Show)
+pub struct Sort { view: u64, by: str, down: bool }
+
+/// The answer as Markdown, and how many rows it has. `tasks` has a place for each line with a box, and `grids` one entry for each table.
+@derive(Eq, Show)
+pub struct Answer { mark: str, count: u64 = 0, tasks: Vec<Place> = [], grids: Vec<Grid> = [] }
 
 /// The app's words in an answer, in the language of the person.
 pub struct Words { file: str = "File", group: str = "Group", none: str = "No results", empty: str = "No value", more: str = "more" }
@@ -41,6 +54,8 @@ fn World.shown(w: World, v: Val) -> Val {
         _ => v.clone()
     }
 }
+
+fn World.place_of(w: World, at: u64, item: u64) -> Place { Place { path: w.pages[at].path.clone(), line: w.pages[at].items[item].line, text: w.pages[at].items[item].text.clone() } }
 
 fn World.cell(w: World, v: Val) -> str { w.shown(v).mark(true) }
 

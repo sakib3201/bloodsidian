@@ -3,14 +3,19 @@
 namespace bloodsidian
 
 @derive(Copy, Eq, Show)
-pub enum AskKind { Dataview, Base, Search }
+pub enum AskKind { Dataview, Base, Search, Tasks, Value }
 
 /// `from` is the note that asks. `only` names one view of a base, and `file` is the base it is in, if that is a file.
 @derive(Eq, Show)
 pub struct Asking { kind: AskKind, from: str, only: str, text: str, file: str = "" }
 
 /// An answer as blocks. The title says how much was found.
-pub struct Answered { ask: Asking, title: str, note: note.Note }
+pub struct Answered { ask: Asking, title: str, note: note.Note, tasks: Vec<query.Place> = [], grids: Vec<query.Grid> = [] }
+
+priv fn Answered.same(a: Answered, b: Answered) -> bool { a.title == b.title && a.note == b.note && a.tasks == b.tasks && a.grids == b.grids }
+
+/// The kind of code block that a view of a base with cards becomes: its cells are those of the table, and `aligns` has one entry for each column.
+const CARDS: str = "cards:"
 
 /// What was read for questions so far. `revs` says for each file of `world` which state of the note is in it, and `todo` has the files that
 /// changed since, each with its place in `State.books`. `rev` is the state of the books that `todo` was made from.
@@ -25,6 +30,8 @@ pub struct Asked {
     /// The answers belong to this day and to notes that did not change since.
     today: i64 = 0
     fresh: bool = false
+    /// The orders that were chosen by clicking, for each base on show. They are forgotten with the answers.
+    sorts: std.Map<str, Vec<query.Sort>> = std.Map.new()
 }
 
 /// Reading notes for questions may take this much of a frame.
@@ -32,12 +39,12 @@ const ASK_AT_ONCE_NS: u64 = 8_000_000
 
 pub fn is_base(path: str) -> bool { std.text.lower(path).ends_with(".base") }
 
-fn Asking.key(q: Asking) -> str { "${q.from}\n${match q.kind { .Base => "base", .Dataview => "dataview", .Search => "query" }}\n${q.only}\n${q.file}\n${q.text}" }
+fn Asking.key(q: Asking) -> str { "${q.from}\n${match q.kind { .Base => "base", .Dataview => "dataview", .Search => "query", .Tasks => "tasks", .Value => "=" }}\n${q.only}\n${q.file}\n${q.text}" }
 
 /// The question that a block of code asks.
 fn question_in(b: note.Block, from: str) -> Option<Asking> {
     if !(b.kind is .Code) { return .None }
-    let kind: AskKind = match b.info { "dataview" => .Dataview, "base" => .Base, "query" => .Search, _ => return .None }
+    let kind: AskKind = match b.info { "dataview" => .Dataview, "base" => .Base, "query" => .Search, "tasks" => .Tasks, _ => return .None }
     .Some(Asking { kind, from: from.clone(), only: "", text: b.text.plain.clone(), file: if is_base(from) { from.clone() } else { "" } })
 }
 
@@ -61,13 +68,92 @@ fn Page.put_answer(mut page: Page, host: note.Block, q: Asking, lib: Library, mu
         kind: .Title, start: host.start, end: host.end, text: note.Text { plain: a.title.clone(), marks: link }
         marker: host.marker, depth: host.depth, quote: host.quote + 1, group: .Some(group), id: host.id.clone()
     })
+    // Tables and boxes are counted, because the answer names them in this order.
+    let (boxes, tables) = (0u64, 0u64)
+    let all_boxes = [0u64 for b in a.note.blocks if b.marker is .Task { .. }].len() == a.tasks.len()
     for inner in a.note.blocks {
+        if inner.marker is .Task { .. } {
+            if all_boxes { page.tasks.push((page.note.blocks.len(), a.tasks[boxes].clone())) }
+            boxes += 1
+        }
+        if inner.kind is .Table { .. } || inner.info == CARDS {
+            if a.grids.get_cloned(tables) is .Some(g) { page.grids.push((page.note.blocks.len(), q.key(), g)) }
+            tables += 1
+        }
         let b = moved(inner, host, first_group, group)
         check_links(mut b.text, q.from, lib, mut inside)
         for c in mut b.cells { check_links(mut c, q.from, lib, mut inside) }
         page.note.blocks.push(move b)
     }
     true
+}
+
+/// Puts the answers to questions within a line, such as `= this.rating`, in their places. The file keeps the questions.
+fn Page.fill_values(mut page: Page, mut b: note.Block, from: str, lib: Library, mut inside: Inside) {
+    if b.kind is .Code | .Html | .Raw { .. } { return }
+    fill_text(mut b.text, from, lib, mut page.asks, mut inside)
+    for c in mut b.cells { fill_text(mut c, from, lib, mut page.asks, mut inside) }
+}
+
+priv fn fill_text(mut t: note.Text, from: str, lib: Library, mut asks: Vec<Asking>, mut inside: Inside) {
+    if !t.plain.contains("=") { return }
+    let k: u64 = 0
+    while k < t.marks.len() {
+        let m = t.marks[k].clone()
+        k += 1
+        if !m.style.code || m.style.asked || m.end < m.start + 2 || t.plain.byte(m.start) != '=' { continue }
+        let q = Asking { kind: .Value, from: from.clone(), only: "", text: t.plain[m.start + 1..m.end].clone() }
+        asks.push(q.clone())
+        let a = lib.answers.get_view(q.key()) ?? continue
+        if a.note.blocks.is_empty() { continue }
+        let new = a.note.blocks[0].text.clone()
+        check_links(mut new, from, lib, mut inside)
+        // Every letter of the answer belongs to a mark, so that the cursor finds the question behind it.
+        let marks: Vec<note.Inline> = []
+        let at: u64 = 0
+        for n in new.marks {
+            if n.start > at { marks.push(note.Inline { start: m.start + at, end: m.start + n.start, style: note.Style { asked: true } }) }
+            marks.push(note.Inline { start: m.start + n.start, end: m.start + n.end, style: note.Style { asked: true, ..n.style }, link: n.link.clone(), tone: n.tone })
+            at = n.end
+        }
+        if at < new.plain.len() { marks.push(note.Inline { start: m.start + at, end: m.start + new.plain.len(), style: note.Style { asked: true } }) }
+        let (was, now) = (m.end - m.start, new.plain.len())
+        t.plain = "${t.plain[0..m.start]}${new.plain}${t.plain[m.end..]}"
+        let all = t.marks.slice(0, k - 1)
+        for n in marks { all.push(n.clone()) }
+        let next = all.len()
+        for n in k..t.marks.len() {
+            let after = t.marks[n].clone()
+            all.push(note.Inline { start: after.start + now - was, end: after.end + now - was, ..after })
+        }
+        t.marks = move all
+        k = next
+    }
+}
+
+/// The answer to a question within a line. Code that only looks like one, such as `=SUM(A1)`, stays as it is.
+priv fn State.answer_value(s: State, q: Asking) -> Answered {
+    match query.inline_value(q.text, s.asked.world) {
+        .Ok(mark) => {
+            if mark == "–" && !q.text.starts_with(" ") { return Answered { ask: q.clone(), title: "", note: note.Note {} } }
+            let n = note.read(mark)
+            // A value that reads as a heading or a list is shown as it is written.
+            if n.blocks.len() != 1 || !(n.blocks[0].kind is .Para) || !(n.blocks[0].marker is .None) { n = note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: mark } }] } }
+            Answered { ask: q.clone(), title: "", note: move n }
+        }
+        .Err(why) => if q.text.starts_with(" ") { said_only(q, "", "(${q.text.trim()}: ${why.text()})") } else { Answered { ask: q.clone(), title: "", note: note.Note {} } }
+    }
+}
+
+/// Views that want cards get them in place of their table.
+priv fn with_cards(move n: note.Note, grids: Vec<query.Grid>) -> note.Note {
+    let k: u64 = 0
+    for b in mut n.blocks {
+        if !(b.kind is .Table { .. }) { continue }
+        if grids.get_view(k) is .Some(g) && g.cards { b.kind = .Code; b.info = CARDS }
+        k += 1
+    }
+    n
 }
 
 /// Brings what questions know up to the state of the books, a little in each frame. True when there is more to do.
@@ -135,18 +221,24 @@ pub fn State.run_queries(mut s: State) -> bool needs { vault.Files, Ruler } {
         if answers.contains(key) { continue }
         if q.kind is .Search {
             let a = s.answer_search_block(q)
-            if !(s.lib.answers.get_view(key) is .Some(old) && old.title == a.title && old.note == a.note) { news = true }
+            if !(s.lib.answers.get_view(key) is .Some(old) && old.same(a)) { news = true }
             answers.insert(key, move a)
             continue
         }
         s.asked.world.ask_from(q.from)
-        let made = match q.kind { .Dataview => query.dataview(q.text, s.asked.world, words), _ => query.base(q.text, q.only, mut s.asked.world, words) }
-        let name = if q.file.is_empty() { tr(s.look, "Query") } else { std.path.file_name(q.file) ?? q.file.clone() }
+        if q.kind is .Value {
+            let a = s.answer_value(q)
+            if !(s.lib.answers.get_view(key) is .Some(old) && old.same(a)) { news = true }
+            answers.insert(key, move a)
+            continue
+        }
+        let made = match q.kind { .Dataview => query.dataview(q.text, s.asked.world, words), .Tasks => query.tasks(q.text, s.asked.world, words), _ => query.base(q.text, q.only, mut s.asked.world, words, s.asked.sorts.get_cloned(key) ?? []) }
+        let name = if q.file.is_empty() { if q.kind is .Tasks { tr(s.look, "Tasks") } else { tr(s.look, "Query") } } else { std.path.file_name(q.file) ?? q.file.clone() }
         let answer = match made {
-            .Ok(a) => Answered { ask: q.clone(), title: tr(s.look, "{} · results: {}", ["$name", "${a.count}"]), note: note.read(a.mark) }
+            .Ok(a) => Answered { ask: q.clone(), title: tr(s.look, "{} · results: {}", ["$name", "${a.count}"]), note: with_cards(note.read(a.mark), a.grids), tasks: a.tasks.clone(), grids: a.grids.clone() }
             .Err(why) => Answered { ask: q.clone(), title: tr(s.look, "{} cannot be answered", ["$name"]), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: why.text() } }] } }
         }
-        if !(s.lib.answers.get_view(key) is .Some(old) && old.title == answer.title && old.note == answer.note) { news = true }
+        if !(s.lib.answers.get_view(key) is .Some(old) && old.same(answer)) { news = true }
         answers.insert(key, move answer)
     }
     s.lib.answers = move answers

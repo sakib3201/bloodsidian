@@ -129,6 +129,8 @@ pub enum Msg {
     Begin
     /// The box of the task at byte `start` was clicked.
     Tick { start: u64 }
+    /// Something in the table or the cards of an answer.
+    Grid { act: GridAct }
     Ask { question: Question }
     AskType { text: str }
     /// Another template for the new note.
@@ -1026,6 +1028,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .SlideEnd => { s.pane.sliding = .None }
         .Control { row, item, at } => s.click_control(row, item, at)
         .Diff { row, act } => s.act_on_diff(row, act)
+        .Grid { act } => s.act_on_grid(act)
         .Play { key, count, act } => s.act_on_play(key, count, act)
         .Reveal { act } => {
             let was = s.pane.editing

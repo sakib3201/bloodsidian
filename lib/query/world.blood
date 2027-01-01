@@ -3,7 +3,7 @@ namespace query
 
 /// A task or list item of a note. `text` is as it is written, without its box.
 @derive(Eq, Show)
-pub struct Item { text: str, sign: u8, line: u64, task: bool, fields: Vec<Field> = [] }
+pub struct Item { text: str, sign: u8, line: u64, task: bool, fields: Vec<Field> = [], heading: str = "", inner: bool = false }
 
 /// `made` and `changed` count seconds since 1970 on the clock in the room. `links` are as they are written.
 @derive(Eq)
@@ -58,6 +58,9 @@ pub fn World.new(move pages: Vec<PageData>, now: i64) -> World {
 
 /// Sets the note that asks the next question.
 pub fn World.ask_from(mut w: World, path: str) { w.here = w.pages.find_index({ p => p.path == path }) ?? w.pages.len() }
+
+/// Whether the note gives a value to this name, as a property or within its text.
+pub fn PageData.has_field(p: PageData, name: str) -> bool { !(find_field(p.fields, name) is .Null) }
 
 fn PageData.is_note(p: PageData) -> bool { note.is_note_file(p.path) }
 
@@ -145,6 +148,7 @@ pub fn page_of(path: str, src: str) -> PageData {
     for p in note.read_props(src, front) { if !p.name.is_empty() { page.fields.push(Field { name: p.name.clone(), val: plain_value(p.value) }) } }
     let known = page.fields.len()
     let fenced = ""
+    let heading: str = ""
     let at = front
     let line_no = src[0..front].count("\n")
     while at < src.len() {
@@ -157,6 +161,7 @@ pub fn page_of(path: str, src: str) -> PageData {
         if !fenced.is_empty() {
             if low.starts_with(fenced) { fenced = "" }
         } else if low.starts_with("```") { fenced = "```" } else if low.starts_with("~~~") { fenced = "~~~" } else {
+            if low.starts_with("#") && note.heading_words(low) is .Some(h) { heading = h }
             let item = item_of(line)
             let own: Vec<Field> = []
             if line.contains("::") {
@@ -167,7 +172,7 @@ pub fn page_of(path: str, src: str) -> PageData {
             for f in own { page.fields.push(f.clone()) }
             if item is .Some((words, sign, task)) {
                 if task { plan_fields(words, mut own) }
-                page.items.push(Item { text: words, sign, line: line_no, task, fields: move own })
+                page.items.push(Item { text: words, sign, line: line_no, task, fields: move own, heading: heading.clone(), inner: line.starts_with(" ") || line.starts_with("\t") })
             }
         }
         if next >= src.len() { break }
