@@ -4,4 +4,5 @@ Package {
     version: "0.1.0"
     deps: [Dep { name: "note" }, Dep { name: "rich" }, Dep { name: "theme" }, Dep { name: "mermaid" }, Dep { name: "color" }, Dep { name: "math.tex" }]
     caps: []
+    test_caps: [.Scheduler]
 }

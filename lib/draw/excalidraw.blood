@@ -1,17 +1,22 @@
 /// Drawings made with Excalidraw, and with its plugin for Obsidian, which keeps them in a note.
 namespace draw
 
-/// The drawing's own text in a note of the plugin, unpacked.
-fn drawing_in(src: str) -> Option<str> {
+/// Where the drawing is in a note of the plugin: its fence, its text from and to, and whether that is packed.
+fn drawing_place(src: str) -> Option<(u64, u64, u64, bool)> {
     for (fence, packed) in [("```compressed-json\n", true), ("```json\n", false)] {
-        let clean = src.replace("\r\n", "\n")
-        let from = find(clean, fence, 0) ?? continue
+        let from = find(src, fence, 0) ?? continue
         let start = from + fence.len()
-        let end = find(clean, "\n```", start) ?? continue
-        let body = clean[start..end].clone()
-        return if packed { unpack(body) } else { .Some(body) }
+        let end = find(src, "\n```", start) ?? continue
+        return .Some((from, start, end, packed))
     }
     .None
+}
+
+/// The drawing's own text in a note of the plugin, unpacked.
+fn drawing_in(src: str) -> Option<str> {
+    let clean = src.replace("\r\n", "\n")
+    let (_, from, to, packed) = drawing_place(clean)?
+    if packed { unpack(clean[from..to].clone()) } else { .Some(clean[from..to].clone()) }
 }
 
 /// Which file each picture of the drawing is: `id: [[file]]` in the note.
@@ -47,6 +52,8 @@ priv fn bent(a: Pt, b: Pt, c: Pt) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.
 priv struct Element {
     id: str, kind: str, at: Area, angle: f32, stroke: Ink, fill: Ink, width: f32, dash: f32, round: bool, points: Vec<Pt>
     text: str, size: f32, code: bool, side: Side, tip_from: bool, tip_to: bool, file: str, link: str
+    /// The words as they were written, the shape they stand in, the frame and the group around it, and the shapes an arrow holds on to.
+    words: str, holder: str, frame: str, group: str, begins: str, ends: str, bound: Vec<(str, str)>, locked: bool, version: u64
 }
 
 /// How many things a drawing may have, and points a line.
@@ -66,6 +73,17 @@ priv fn elements_of(src: str, dark: bool) -> Vec<Element> fails { std.json.Bad }
             let all = all
             while all.next_elem()? is .Some(p) { if points.len() < POINTS_MOST { points.push(Pt { x: p.index(0)?.as_f64()?.to_f32(), y: p.index(1)?.as_f64()?.to_f32() }) } }
         }
+        let bound: Vec<(str, str)> = []
+        if c.opt_field("boundElements")? is .Some(all) {
+            let all = all
+            while all.next_elem()? is .Some(b) { bound.push((word(b, "id")?, word(b, "type")?)) }
+        }
+        let group = ""
+        if c.opt_field("groupIds")? is .Some(all) {
+            let all = all
+            // The last one is the outermost.
+            while all.next_elem()? is .Some(g) { group = g.as_str()? }
+        }
         let width = num(c, "strokeWidth", 1.0)?
         let font = c.f64_or("fontFamily", 1.0)?
         out.push(Element {
@@ -76,8 +94,32 @@ priv fn elements_of(src: str, dark: bool) -> Vec<Element> fails { std.json.Bad }
             text: word(c, "text")?, size: num(c, "fontSize", 20.0)?, code: font == 3.0 || font == 8.0
             side: match word(c, "textAlign")? { "center" => .Center, "right" => .Right, _ => .Left }
             tip_from: word(c, "startArrowhead")? != "", tip_to: word(c, "endArrowhead")? != "", file: word(c, "fileId")?, link: word(c, "link")?
+            words: if c.opt_str("originalText")? is .Some(t) { t } else { word(c, "text")? }, holder: word(c, "containerId")?, frame: word(c, "frameId")?, group
+            begins: held_by(c, "startBinding")?, ends: held_by(c, "endBinding")?, bound, locked: c.bool_or("locked", false)?, version: std.num.max(c.f64_or("version", 1.0)?, 0.0).to_u64()
         })
         if out[out.len() - 1].kind == "frame" { let n = out.len() - 1; out[n].text = word(c, "name")? }
+    }
+    out
+}
+
+/// The shape that an end of an arrow holds on to.
+priv fn held_by(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } { if c.opt_field(name)? is .Some(b) { word(b, "elementId")? } else { "" } }
+
+/// What can be taken with the mouse. Words in a shape belong to the shape.
+priv fn parts_of(all: Vec<Element>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for e in all {
+        if e.locked || (e.kind == "text" && !e.holder.is_empty() && all.any({ h => h.id == e.holder })) { continue }
+        let frame = e.kind == "frame" || e.kind == "magicframe"
+        let held: Option<u64> = if e.kind == "text" { .None } else { all.find_index() { t => t.kind == "text" && t.holder == e.id } }
+        let at = e.reach()
+        let mid = Pt { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 }
+        out.push(Part {
+            id: e.id.clone(), kind: if frame { "group" } else { e.kind.clone() }, at, group: e.group.clone()
+            words: if held is .Some(i) { all[i].words.clone() } else if frame { e.text.clone() } else { e.words.clone() }
+            path: [e.turned(Pt { x: e.at.x + p.x, y: e.at.y + p.y }, mid) for p in e.points]
+            open: e.fill.alpha <= 0.0 && can_hold(e.kind), turned: e.angle != 0.0
+        })
     }
     out
 }
@@ -120,9 +162,9 @@ priv fn triangles(points: Vec<Pt>) -> Vec<Tri> {
 fn read_excalidraw(src: str, files: std.Map<str, str>, k: Kit) -> Result<Sheet, Trouble> {
     let c = k.look.color
     let dark = !is_light(ink(c.ground))
-    let all = try { elements_of(src, dark)? } catch { _ => return .Err(Trouble { why: "This drawing cannot be read." }) }
+    let all = try { elements_of(src, dark)? } catch { _ => return .Err(Trouble { why: "This drawing could not be read." }) }
     if all.is_empty() { return .Err(Trouble { why: "This drawing is empty." }) }
-    let s = Sheet {}
+    let s = Sheet { parts: parts_of(all) }
     for i in 0..all.len() {
         let e = all.get_view(i) ?? break
         let key = "${e.kind} ${e.id}"
@@ -172,7 +214,7 @@ fn read_excalidraw(src: str, files: std.Map<str, str>, k: Kit) -> Result<Sheet, 
             _ => ()
         }
     }
-    if s.drawing.shapes.is_empty() { return .Err(Trouble { why: "This drawing is empty." }) }
+    if s.drawing.shapes.is_empty() && s.parts.is_empty() { return .Err(Trouble { why: "This drawing is empty." }) }
     .Ok(move s)
 }
 

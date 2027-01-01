@@ -1,0 +1,104 @@
+namespace bring
+
+priv fn file(path: str, text: str) -> Entry { Entry { path: path.clone(), bytes: std.bytes.of_str(text) } }
+
+priv fn page(b: Brought, path: str) -> str {
+    for p in b.pages { if p.path == path { return p.text.clone() } }
+    "no $path among ${std.text.join([p.path.clone() for p in b.pages], ", ")}"
+}
+
+const ID: str = "0123456789abcdef0123456789abcdef"
+const THREE: str = "aaaa456789abcdef0123456789abcdef"
+const TWO: str = "fedcba9876543210fedcba9876543210"
+
+test "pages of Notion get their names, links, properties and tables" {
+    let all: Vec<Entry> = [
+        file("Export-1/Home $ID.md", "# Home\n\nSee [Plans: all](Home%20$ID/Plans%20$TWO.md) and [db](Home%20$ID/Books%20$THREE.csv) and [web](https://x.org/a(b)).\n![pic](Home%20$ID/my%20pic.png)\n<aside>\n💡 Tip\n\n</aside>\n\n```\n[no](Home%20$ID/Plans%20$TWO.md)\n```\n[there](https://www.notion.so/Plans-$TWO?pvs=4)\n")
+        file("Export-1/Home $ID/Plans $TWO.md", "# Plans: all\n\nStatus: open\n\nText [back](../Home%20$ID.md) |\n")
+        file("Export-1/Home $ID/my pic.png", "png")
+        file("Export-1/Home $ID/Books $THREE.csv", "Name,Due\nEmma,\"May 2, 2026\"\n")
+        file("Export-1/Home $ID/Books ${THREE}_all.csv", "\u{feff}Name,Due,Tags,Say,Pages\nEmma,\"May 2, 2026\",\"a b, c\",\"He said \"\"no\"\", twice\",120\nGone,,,x|y,\n")
+        file("Export-1/Home $ID/Books $THREE/Emma $ID.md", "# Emma\n\nDue: May 2, 2026 3:04 PM\nTags: a b, c\nSay: He said \"no\"\nPages: 120\nNote: not a column\n\nGood.\n")
+    ]
+    let b = read(all, "Notion", 0)
+    assert b.app == "Notion" && b.left.is_empty() && b.files.len() == 1 && b.files[0].path == "Notion/Home/my pic.png"
+    assert page(b, "Notion/Home.md") == "See [[Notion/Home/Plans|Plans: all]] and [[Notion/Home/Books|db]] and [web](https://x.org/a(b)).\n![[Notion/Home/my pic.png]]\n> [!note]\n> 💡 Tip\n>\n\n```\n[no](Home%20$ID/Plans%20$TWO.md)\n```\n[[Notion/Home/Plans|there]]\n"
+    assert page(b, "Notion/Home/Plans.md") == "---\ntitle: \"Plans: all\"\n---\n\nStatus: open\n\nText [[Notion/Home|back]] |\n"
+    assert page(b, "Notion/Home/Books.md") == "| Name | Due | Tags | Say | Pages |\n| --- | --- | --- | --- | --- |\n| [[Notion/Home/Books/Emma\\|Emma]] | May 2, 2026 | a b, c | He said \"no\", twice | 120 |\n| Gone |  |  | x\\|y |  |\n"
+    assert page(b, "Notion/Home/Books/Emma.md") == "---\nDue: 2026-05-02T15:04:00\nTags: [\"a-b\", \"c\"]\nSay: \"He said \\\"no\\\"\"\nPages: 120\n---\n\nNote: not a column\n\nGood.\n"
+}
+
+test "notes of Evernote keep their dates, tags, tasks, links and files" {
+    let enex = "<?xml version=\"1.0\"?><!DOCTYPE en-export SYSTEM \"x.dtd\"><en-export><note><title>One &amp; two</title><created>20260102T030405Z</created><tag>big tag</tag><note-attributes><author>A</author><source-url>https://x.org/</source-url></note-attributes><content><![CDATA[<?xml version=\"1.0\"?><en-note><div>Hi <b>you</b> <a href=\"evernote:///view/1/s1/a/a/\">Other</a> <a href=\"evernote:///view/2/s1/a/a/\">lost</a></div><div><en-todo checked=\"true\"/>done</div><ul style=\"--en-todo:true;\"><li style=\"--en-checked:false;\"><div>open</div></li></ul><en-media hash=\"900150983cd24fb0d6963f7d28e17f72\" type=\"image/png\"/><div style=\"box-sizing: border-box; -en-codeblock:true;\"><div>a</div><div>  b*</div></div></en-note>]]></content><resource><data encoding=\"base64\">YW\nJj</data><mime>image/png</mime><resource-attributes><file-name>pic.PNG</file-name></resource-attributes></resource></note><note><title>Other</title><content><![CDATA[<en-note>x</en-note>]]></content></note><note><title>other</title><content><![CDATA[<en-note>y <en-crypt>zz</en-crypt></en-note>]]></content></note></en-export>"
+    let b = read([file("My book.enex", enex)], "Evernote", 3600)
+    assert page(b, "Evernote/My book/One & two.md") == "---\ncreated: 2026-01-02T04:04:05\nauthor: \"A\"\nsource: \"https://x.org/\"\ntags: [\"big-tag\"]\n---\n\nHi **you** [[Evernote/My book/Other|Other]] lost\n\n- [x] done\n\n- [ ] open\n\n![[Evernote/My book/files/pic.png]]\n\n```\na\n  b*\n```\n"
+    assert b.files.len() == 1 && b.files[0].bytes.len() == 3 && page(b, "Evernote/My book/other 2.md").starts_with("y") && b.left.len() == 1
+    // Tasks have titles and dates of their own.
+    let t = read([file("T.enex", "<en-export><note><title>Trip</title><content><![CDATA[<en-note>x</en-note>]]></content><task><title>Book hotel</title><created>20260102T030405Z</created><taskStatus>open</taskStatus></task><task><title>Tickets</title><taskStatus>completed</taskStatus></task></note></en-export>")], "E", 0)
+    assert page(t, "E/T/Trip.md") == "x\n\n- [ ] Book hotel\n- [x] Tickets\n"
+    // What could be read before the damage is kept.
+    for bad in ["<title>x</wrong>", "<title>x", "", "<title>x</title></note><note><tit"] {
+        let c = read([file("a.enex", "<en-export><note><title>good</title></note><note>$bad")], "E", 0)
+        assert c.left.len() == 1 && page(c, "E/a/good.md") == "\n"
+    }
+}
+
+test "notes of Joplin lie in their folders, and links between them still lead there" {
+    let (a, n, r, t) = ("11111111111111111111111111111111", "22222222222222222222222222222222", "33333333333333333333333333333333", "44444444444444444444444444444444")
+    let all: Vec<Entry> = [
+        file("$a.md", "Work/now\n\nid: $a\nparent_id: \ntype_: 2")
+        file("$n.md", "A note\n\nSee [it](:/$n#part) ![](:/$r)\n<img src=\":/$r\" width=\"20\"/>\n\nlast: line\n\nid: $n\nparent_id: $a\nuser_created_time: 2026-01-02T03:04:05.678Z\nis_todo: 1\ntodo_completed: 0\ntype_: 1")
+        file("$r.md", "pic.png\n\nid: $r\nmime: image/png\nfile_extension: png\ntype_: 4")
+        file("resources/$r.png", "x")
+        file("$t.md", "a tag\n\nid: $t\ntype_: 5")
+        file("55555555555555555555555555555555.md", "id: 55555555555555555555555555555555\nnote_id: $n\ntag_id: $t\ntype_: 6")
+    ]
+    let b = read(all, "Joplin", 0)
+    assert page(b, "Joplin/Work-now/A note.md") == "---\ncreated: 2026-01-02T03:04:05\ntags: [\"a-tag\"]\ndone: false\n---\n\nSee [[Joplin/Work-now/A note#part|it]] ![[Joplin/files/pic.png]]\n![[Joplin/files/pic.png]]\n\nlast: line\n"
+    assert b.files.len() == 1 && b.left.is_empty()
+}
+
+test "notes of Google Keep come without what was thrown away" {
+    let all: Vec<Entry> = [
+        file("Takeout/Keep/a.json", "{\"title\":\"\",\"textContent\":\"Buy milk\\nand more\",\"labels\":[{\"name\":\"Home\"}],\"isPinned\":true,\"isTrashed\":false,\"isArchived\":false,\"color\":\"RED\",\"attachments\":[{\"filePath\":\"p.jpeg\",\"mimetype\":\"image/jpeg\"}],\"annotations\":[{\"source\":\"WEBLINK\",\"title\":\"A [b]\",\"url\":\"https://x.org/\"}],\"createdTimestampUsec\":1767323045000000,\"userEditedTimestampUsec\":1767323045000000}")
+        file("Takeout/Keep/b.json", "{\"title\":\"List\",\"listContent\":[{\"text\":\"one\",\"isChecked\":true},{\"text\":\"two\",\"isChecked\":false}],\"userEditedTimestampUsec\":1}")
+        file("Takeout/Keep/c.json", "{\"title\":\"Old\",\"isTrashed\":true,\"textContent\":\"x\",\"userEditedTimestampUsec\":1}")
+        file("Takeout/Keep/p.jpg", "jpg")
+        file("Takeout/Keep/a.html", "<p>x</p>")
+    ]
+    let b = read(all, "Keep", 0)
+    assert b.app == "Google Keep" && b.pages.len() == 2 && b.left.len() == 1
+    assert page(b, "Keep/Buy milk.md") == "---\ncreated: 2026-01-02T03:04:05\nupdated: 2026-01-02T03:04:05\npinned: true\ntags: [\"Home\"]\n---\n\nBuy milk\nand more\n\n![[Keep/files/p.jpg]]\n\n- [A (b)](https://x.org/)\n"
+    assert page(b, "Keep/List.md") == "- [x] one\n- [ ] two\n"
+}
+
+test "a plain folder of Markdown and pages in HTML keeps its links" {
+    let b = read([file("out/a b.html", "<h1>T</h1><p><a href='sub/c.html#x'>c</a> <img src='p%20q.png'></p>"), file("out/sub/c.html", "<p>hi <a href='../a%20b.html'>a b</a></p>"), file("out/p q.png", "x"), file("out/n.md", "[a](sub/c.html)")], "In", 0)
+    assert b.app == "Notes" && page(b, "In/a b.md") == "# T\n\n[[In/sub/c#x|c]] ![[In/p q.png]]" && page(b, "In/sub/c.md") == "hi [[In/a b|a b]]" && page(b, "In/n.md") == "[[In/sub/c|a]]"
+}
+
+test "sums are those that Evernote writes" {
+    assert md5([]) == "d41d8cd98f00b204e9800998ecf8427e"
+    assert md5(std.bytes.of_str("The quick brown fox jumps over the lazy dog").view_of()) == "9e107d9d372bb6826bd81d3542a419d6"
+    assert read_stamp("20260102T030405Z") == 1767323045 && read_stamp("x") == 0 && days_to(1970, 1, 1) == 0 && days_to(2000, 3, 1) == 11017
+}
+
+test "damaged archives are refused and never lead out of the folder" (seed: u64) {
+    assert safe_path("a/../../b") is .None && safe_path("/etc/x") is .Some("etc/x") && safe_path("a\\b") is .Some("a/b")
+    let d = std.rand.seeded(seed)
+    let b: Vec<u8> = []
+    for _ in 0..d.below(700) { b.push(d.below(256).to_u8()) }
+    if b.len() > 30 { b[0] = 'P'; b[1] = 'K'; b[2] = 3; b[3] = 4; let n = b.len() - 22; b[n] = 'P'; b[n + 1] = 'K'; b[n + 2] = 5; b[n + 3] = 6 }
+    let left = MOST
+    let ok: u64 = try { unzip(b.view_of(), mut left)?.len() } catch { Broken { .. } => 0 }
+    assert ok < 700
+    if b.len() > 520 { b[257] = 'u'; b[258] = 's'; b[259] = 't'; b[260] = 'a'; b[261] = 'r' }
+    let _ = try { untar(b.view_of())?.len() } catch { Broken { .. } => 0 }
+}
+
+test "a picture that is a link to a note left behind stays a picture" {
+    let places: Map<str, str> = std.Map.new()
+    places.insert("a.png", "V/a.png")
+    assert relink("x [![scan](a.png)](evernote:///view/1/) y [![b](http://x.org/b.png)](evernote:///view/1/)!", "", places) == "x ![[V/a.png]] y ![b](http://x.org/b.png)!"
+    assert relink("![[a](evernote:///1)](evernote:///2) [c](evernote:///3)", "", places) == "a c"
+}

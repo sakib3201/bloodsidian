@@ -1,0 +1,319 @@
+/// Flashcards: asks the questions of notes with the tag `#flashcards`, those that are due first, and writes in the note when each comes next.
+/// `lib/note/cards.blood` knows how they are written.
+namespace bloodsidian
+
+/// A question that waits, and the note it is in.
+priv struct Waiting { path: str, card: note.Flash, deck: str }
+
+/// A group of cards: how many are due, and how many were never asked.
+@derive(Eq, Show)
+priv struct Deck { name: str, due: u64 = 0, fresh: u64 = 0, all: u64 = 0 }
+
+@derive(Eq, Show)
+pub enum CardAct { Open, Close, Step { down: bool }, Pick { row: u64 }, Enter, Turn, Grade { how: note.Recall }, Scroll { dy: f32 }, Note, Stay }
+
+pub struct Cards {
+    on: bool = false
+    /// The notes are to be gone through.
+    stale: bool = false
+    decks: Vec<Deck> = []
+    chosen: u64 = 0
+    /// The cards of one group are being asked.
+    asks: bool = false
+    waiting: Vec<Waiting> = []
+    done: u64 = 0
+    /// The answer is on show.
+    turned: bool = false
+    pane: Option<Pane> = .None
+    /// The card changed since it was laid out.
+    fresh: bool = false
+    /// The width it was laid out for.
+    wide: f32 = 0.0
+    all: Vec<Waiting> = []
+}
+
+priv const DECK_ROWS: u64 = 10
+
+fn State.act_on_cards(mut s: State, act: CardAct) {
+    match act {
+        .Open => {
+            s.close_panels()
+            s.cards = Cards { on: true, stale: true }
+            // Which day it is, is read before the next frame.
+            s.jobs.push(.Today)
+            s.find.used = s.now
+        }
+        .Close => {
+            // From a card back to the groups, when there is more than one.
+            if s.cards.asks && s.cards.decks.len() > 1 { s.cards = Cards { on: true, stale: true } } else { s.cards = Cards {} }
+        }
+        .Step { down } => {
+            let n = s.cards.decks.len()
+            if s.cards.asks { s.act_on_cards(.Scroll { dy: if down { 60.0 } else { -60.0 } }) } else if n > 0 { s.cards.chosen = (s.cards.chosen + if down { 1 } else { n - 1 }) % n }
+        }
+        .Pick { row } => s.ask_deck(row)
+        .Enter => { if s.cards.asks { s.act_on_cards(.Turn) } else { s.ask_deck(s.cards.chosen) } }
+        .Turn => {
+            if !s.cards.asks || s.cards.waiting.is_empty() {
+                if s.cards.asks { s.act_on_cards(.Close) }
+                return
+            }
+            s.cards.turned = true
+            s.cards.fresh = true
+        }
+        .Grade { how } => s.grade_card(how)
+        .Scroll { dy } => {
+            let taken: Option<Pane> = .None
+            std.mem.swap(mut taken, mut s.cards.pane)
+            if move taken is .Some(p) {
+                let _ = p.reader.list.scroll_by(dy)
+                s.cards.pane = .Some(move p)
+            }
+        }
+        .Note => {
+            if s.cards.waiting.is_empty() { return }
+            let path = s.cards.waiting[0].path.clone()
+            s.cards = Cards {}
+            s.open(path, "", false)
+        }
+        .Stay => ()
+    }
+}
+
+priv fn in_deck(deck: str, want: str) -> bool { want.is_empty() || index.fold(deck, .Case) == index.fold(want, .Case) || index.fold(deck, .Case).starts_with("${index.fold(want, .Case)}/") }
+
+priv fn is_due(c: note.Flash, today: i64) -> bool { match c.plan { .Some(t) => t.day <= today, .None => true } }
+
+/// Starts to ask what waits in a group: first what is due, and then what is new.
+priv fn State.ask_deck(mut s: State, row: u64) {
+    if s.cards.stale || row >= s.cards.decks.len() { return }
+    s.cards.chosen = row
+    let name = s.cards.decks[row].name.clone()
+    let list: Vec<Waiting> = []
+    for w in s.cards.all { if in_deck(w.deck, name) && is_due(w.card, s.today) { list.push(Waiting { path: w.path.clone(), card: w.card.clone(), deck: w.deck.clone() }) } }
+    // The other side of a card that was never asked comes after the first sides of all, so that one does not give away the other.
+    list.sort_by { a, b =>
+        let (x, y) = (match a.card.plan { .Some(t) => (0i64, t.day), .None => (1i64, a.card.item.to_i64()) }, match b.card.plan { .Some(t) => (0i64, t.day), .None => (1i64, b.card.item.to_i64()) })
+        if x.0 != y.0 { std.Ord.cmp(x.0, y.0) } else if x.1 != y.1 { std.Ord.cmp(x.1, y.1) } else if a.path != b.path { std.Ord.cmp(a.path, b.path) } else { std.Ord.cmp(a.card.at, b.card.at) }
+    }
+    s.cards.waiting = move list
+    s.cards.asks = true
+    s.cards.done = 0
+    s.cards.turned = false
+    s.cards.fresh = true
+}
+
+/// Goes through the notes and counts. The first group holds all cards, when there are more groups.
+priv fn State.find_cards(mut s: State) {
+    s.cards.all = []
+    let names: Vec<str> = []
+    let today = s.today
+    for d in s.books.docs {
+        if !d.low.contains(note.CARD_TAG) { continue }
+        let src = d.text()
+        let deck = note.deck_of(note.tags_of(src, note.front_end(src))) ?? continue
+        for c in note.flashes_of(src) { s.cards.all.push(Waiting { path: d.path.clone(), card: c.clone(), deck: deck.clone() }) }
+        if !names.any({ n => index.fold(n, .Case) == index.fold(deck, .Case) }) { names.push(deck) }
+    }
+    names.sort()
+    if !names.contains("") { names.insert(0, "") ?? return }
+    let out: Vec<Deck> = []
+    for n in names {
+        let d = Deck { name: n.clone() }
+        for w in s.cards.all {
+            if !in_deck(w.deck, n) { continue }
+            d.all += 1
+            if w.card.plan is .None { d.fresh += 1 } else if is_due(w.card, today) { d.due += 1 }
+        }
+        out.push(move d)
+    }
+    if s.cards.all.is_empty() { out = [] } else if out.len() == 2 && out[0].all == out[1].all { out.truncate(1) }
+    s.cards.decks = move out
+    s.cards.chosen = 0
+}
+
+/// How hard it was. It is written in the note, and the next card comes.
+priv fn State.grade_card(mut s: State, how: note.Recall) {
+    if !s.cards.asks || !s.cards.turned || s.cards.waiting.is_empty() { return }
+    let w = s.cards.waiting[0].path.clone()
+    let c = s.cards.waiting[0].card.clone()
+    let plan = note.recall(c.plan, how, s.today)
+    if s.may_edit {
+        let src = s.source_of(w) ?? ""
+        let what: Bulk = .Recall { at: c.at, text: c.text.clone(), item: c.item, plan }
+        // Cards after this one move by as much as its remark grows.
+        if note.plan_edit(src, c.at, c.text, c.item, plan) is .Some((from, to, text)) {
+            for k in 1..s.cards.waiting.len() {
+                if s.cards.waiting[k].path == w && s.cards.waiting[k].card.at >= to { s.cards.waiting[k].card.at = s.cards.waiting[k].card.at + text.len() - (to - from) }
+            }
+        }
+        s.jobs.push(.GradeCard { path: w, what })
+    }
+    let _ = s.cards.waiting.remove(0) ?? return
+    s.cards.done += 1
+    s.cards.turned = false
+    s.cards.fresh = true
+}
+
+/// Writes when a card comes next, in its file or its draft. True when a file changed.
+fn State.write_grade(mut s: State, path: str, what: Bulk) -> bool needs { save.Notes, vault.Files } {
+    if s.waits_for(path) {
+        s.jobs.push(.GradeCard { path: path.clone(), what: what.clone() })
+        return false
+    }
+    let missed: Vec<str> = []
+    let cause: Cause = .Bulk { what: what.clone() }
+    let (done, _) = s.follow_all(cause, [path.clone()], [], mut missed)
+    if done.is_empty() {
+        s.notice = tr(s.look, "A card in {} was changed by another program, so your answer was not saved.", [file_title(path)])
+        return false
+    }
+    s.renamed = .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk })
+    true
+}
+
+/// The question, and under a line the answer.
+priv fn face_of(c: note.Flash, turned: bool) -> str { if !turned { c.front.clone() } else if c.whole { c.back.clone() } else { "${c.front}\n\n---\n\n${c.back}" } }
+
+/// The box has an edge of its own, so the card needs less.
+priv fn look_of_card(look: theme.Theme) -> theme.Theme {
+    let l = look.clone()
+    l.space.note_top = 8.0
+    l.space.note_bottom = 8.0
+    l
+}
+
+fn State.cards_box(s: State) -> (f32, f32) { (std.num.min(s.width * 0.94, s.look.space.quick), std.num.min(s.height * 0.5, s.look.space.peek_high)) }
+
+/// Reads notes and lays out the card. True when another frame is needed.
+pub fn State.run_cards(mut s: State) -> bool needs { vault.Files, Ruler } {
+    if !s.cards.on { return false }
+    s.find.used = s.now
+    if s.cards.stale {
+        if s.read_books() || s.today == 0 { return true }
+        s.sync_books()
+        s.find_cards()
+        s.cards.stale = false
+        if s.cards.decks.len() == 1 { s.ask_deck(0) }
+        return true
+    }
+    let (w, most) = s.cards_box()
+    let inner = w - 2.0 * (s.look.space.quick_pad + 8.0)
+    if s.cards.waiting.is_empty() {
+        s.cards.pane = .None
+        return false
+    }
+    let news = s.cards.fresh || s.cards.wide != inner
+    if news {
+        s.cards.fresh = false
+        s.cards.wide = inner
+        let (path, text) = (s.cards.waiting[0].path.clone(), face_of(s.cards.waiting[0].card, s.cards.turned))
+        s.cards.pane = .Some(Pane { reader: Reader.open(read_page(text, path, s.lib), most, look_of_card(s.look)) })
+    }
+    let taken: Option<Pane> = .None
+    std.mem.swap(mut taken, mut s.cards.pane)
+    let look = look_of_card(s.look)
+    if move taken is .Some(p) {
+        p.reader.now = s.now
+        p.reader.prepare(inner, most, s.pics, s.kind, look)
+        s.cards.pane = .Some(move p)
+    }
+    news
+}
+
+fn draw_cards_keys(s: State, mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    v.key(.Escape, plain, .Cards { act: .Close })
+    v.key(.Up, plain, .Cards { act: .Step { down: false } })
+    v.key(.Down, plain, .Cards { act: .Step { down: true } })
+    v.key(.Enter, plain, .Cards { act: .Enter })
+    v.key(.Char { ch: ' ' }, plain, .Cards { act: .Enter })
+    if s.cards.turned {
+        v.key(.Char { ch: '1' }, plain, .Cards { act: .Grade { how: .Hard } })
+        v.key(.Char { ch: '2' }, plain, .Cards { act: .Grade { how: .Good } })
+        v.key(.Char { ch: '3' }, plain, .Cards { act: .Grade { how: .Easy } })
+    }
+}
+
+/// Nothing on a card does what it does in a note.
+priv fn on_card(move msg: Msg) -> Msg { match msg { .ScrollNote { dy } => .Cards { act: .Scroll { dy } }, _ => .Cards { act: .Stay } } }
+
+priv fn in_days(look: theme.Theme, days: i64) -> str { if days == 1 { tr(look, "1 day") } else { tr(look, "{} days", ["$days"]) } }
+
+pub fn draw_cards(s: State, k: Cards, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let pad = sp.quick_pad + 8.0
+    let (w, most) = s.cards_box()
+    let inner = w - 2.0 * pad
+    let line = look.text.hit.line
+    let head = theme.TextSize { size: look.text.body.size, line }
+    let small = look.text.small
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
+    v.col("cards", ui.Box { h: .Fill, pad: ui.Insets { left: ((s.width - w) / 2.0).floor(), top: (s.height * 0.12).floor() }, style: veil }) { mut v =>
+        draw_keys(s, mut v)
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            let name = if k.asks && k.chosen < k.decks.len() && !k.decks[k.chosen].name.is_empty() { k.decks[k.chosen].name.clone() } else { tr(look, "Flashcards") }
+            let left = k.waiting.len()
+            let count = if k.asks && left > 0 { tr(look, "{} left", ["$left"]) } else { "" }
+            v.stack("head", ui.Box { h: .Fixed(line + 6.0) }) { mut v =>
+                write_line(mut v, s.kind.kit.cut(name, head.size, .Bold, inner * 0.6), mark_at(4.0, inner * 0.62, head, rgb(c.text), .Bold))
+                write_line(mut v, count, mark_to(inner * 0.62, inner * 0.38 - 4.0, theme.TextSize { size: small.size, line }, rgb(c.muted), .Body, .Right))
+            }
+            if k.stale { draw_lines("wait", [tr(look, "Reading the notes…")], 4.0, inner, small, c.muted, .Body, mut v) } else if k.decks.is_empty() {
+                let help = tr(look, "No cards yet. Add the tag #flashcards to a note and write lines such as Question::Answer. For longer cards, put a line with only ? between the question and its answer. In a sentence, ==marked words== become gaps.")
+                draw_lines("help", s.kind.kit.lines(help, small.size, .Body, inner - 8.0), 4.0, inner, small, c.muted, .Body, mut v)
+            } else if !k.asks {
+                let first = if k.chosen >= DECK_ROWS { k.chosen + 1 - DECK_ROWS } else { 0 }
+                for i in first..std.num.min(first + DECK_ROWS, k.decks.len()) {
+                    let d = k.decks.get_view(i) ?? break
+                    let style = v.style(ui.Style { radius: sp.row_corner, bg: if i == k.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)) })
+                    v.stack("d$i", ui.Box { h: .Fixed(line), style }) { mut v =>
+                        let title = if d.name.is_empty() { tr(look, "All cards") } else { d.name.clone() }
+                        write_line(mut v, s.kind.kit.cut(title, look.text.hit.size, .Body, inner * 0.55), mark_at(12.0, inner * 0.56, look.text.hit, rgb(c.text), .Body))
+                        let waits = if d.due + d.fresh == 0 { tr(look, "nothing due") } else { tr(look, "{} due, {} new", ["${d.due}", "${d.fresh}"]) }
+                        write_line(mut v, waits, mark_to(inner * 0.56, inner * 0.44 - 12.0, theme.TextSize { size: small.size, line }, rgb(if d.due + d.fresh == 0 { c.muted } else { c.link }), .Body, .Right))
+                        v.on_click(.Cards { act: .Pick { row: i } })
+                    }
+                }
+            } else if left == 0 {
+                let said = if k.done == 0 { tr(look, "Nothing to study here today.") } else if k.done == 1 { tr(look, "Done for today. You studied 1 card.") } else { tr(look, "Done for today. You studied {} cards.", ["${k.done}"]) }
+                draw_lines("end", s.kind.kit.lines(said, head.size, .Body, inner - 8.0), 4.0, inner, head, c.text, .Body, mut v)
+            } else if k.pane is .Some(p) {
+                let high = std.num.clamp(ui.engine.points(p.reader.list.rows.total()), line * 3.0, most)
+                v.scope("face", { move msg => on_card(move msg) }) { mut v =>
+                    v.stack("card", ui.Box { h: .Fixed(high) }) { mut v => draw_reader(s, p, inner, mut v) }
+                }
+                v.stack("air", ui.Box { h: .Fixed(sp.tight) }) { mut _v => }
+                let third = ((inner - 16.0) / 3.0).floor()
+                let tall = line * 1.5
+                v.stack("choices", ui.Box { h: .Fixed(tall) }) { mut v =>
+                    if !k.turned { draw_quiet_on("turn", tr(look, "Show answer"), ui.Rect { x: 0.0, y: 0.0, w: inner, h: tall }, true, look, mut v, .Cards { act: .Turn }) } else {
+                        let all: [(str, note.Recall); 3] = [(tr(look, "Hard"), .Hard), (tr(look, "Good"), .Good), (tr(look, "Easy"), .Easy)]
+                        for i in 0..3 {
+                            let (label, how) = (all[i].0.clone(), all[i].1)
+                            let days = note.recall(k.waiting[0].card.plan, how, s.today).gap
+                            draw_quiet_on("g$i", if s.is_slim() { "${i + 1}  $label" } else { "${i + 1}  $label · ${in_days(look, days)}" }, ui.Rect { x: i.to_f32() * (third + 8.0), y: 0.0, w: third, h: tall }, true, look, mut v, .Cards { act: .Grade { how } })
+                        }
+                    }
+                }
+            }
+            if !k.stale && !k.decks.is_empty() {
+                v.stack("foot", ui.Box { h: .Fixed(line + sp.tight), pad: ui.Insets { top: sp.tight } }) { mut v =>
+                    let size = theme.TextSize { size: small.size, line }
+                    if k.asks && left > 0 {
+                        write_line(mut v, s.kind.kit.cut(file_title(k.waiting[0].path), size.size, .Body, inner - 130.0), mark_at(4.0, inner - 124.0, theme.TextSize { size: small.size, line: line + 8.0 }, rgb(c.muted), .Body))
+                        draw_quiet_on("note", tr(look, "Open note"), ui.Rect { x: inner - 120.0, y: 0.0, w: 120.0, h: line }, false, look, mut v, .Cards { act: .Note })
+                    } else { write_line(mut v, tr(look, "Press Enter to continue, Escape to close."), mark_at(4.0, inner, size, rgb(c.muted), .Body)) }
+                }
+            }
+        }
+        v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Cards { act: .Scroll { dy } }), _ => .Pass } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Cards { act: .Close }), .Wheel { .. } => .Take, _ => .Pass } }
+}

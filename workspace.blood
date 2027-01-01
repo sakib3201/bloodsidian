@@ -1,12 +1,14 @@
 Workspace {
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     members: [
         "app",
         "lib/bridge",
+        "lib/bring",
         "lib/bus",
         "lib/coderef",
         "lib/diff_note",
         "lib/draw",
+        "lib/from_html",
         "lib/index",
         "lib/motion_steps", "lib/note", "lib/query",
         "lib/repo",
@@ -14,6 +16,7 @@ Workspace {
         "lib/runner",
         "lib/save",
         "lib/script",
+        "lib/agenda",
         "lib/spell",
         "lib/state",
         "lib/theme",

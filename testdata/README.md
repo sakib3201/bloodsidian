@@ -12,9 +12,10 @@ Invented notes for tests. Nothing here comes from a real vault. Keep the exact b
 | `Every block.md` | every standard Markdown block |
 | `Small things.md` | footnotes, private remarks, simple HTML and the signs of tasks |
 | `Tasks with dates.md` | tasks with due, planned and start dates, rules for repeating, and fields in brackets |
-| `Queries.md`, `Shelf/` | Dataview blocks, a chart from one, bases in a file and in the note, a question with a mistake; the folder has the notes they ask about |
+| `Queries.md`, `Shelf/` | Dataview blocks, a chart from one, a block of the plugin Tasks, values within a line, bases in a file, as cards and in the note, a question with a mistake; the folder has the notes they ask about |
 | `Garden map.canvas` | a canvas: a group, text with tasks and Bengali, a note, a picture, an address, arrows with words |
 | `Pond.excalidraw`, `Watering.excalidraw.md` | drawings with every kind of shape; the second is packed in a note and has a picture |
+| `attachments/Garden book.pdf` | a PDF of 12 pages made by hand, the fourth lying on its side |
 | `Garden board.md` | a board as the Kanban plugin writes it: cards below cards, a column that ticks, an archive |
 | `Callouts.md` | callout types, folding, nesting |
 | `Embeds.md` | embedded notes, sections, images, sizes |

@@ -1,0 +1,161 @@
+/// Packed files: ZIP, as Notion and Google make them, and TAR, as Joplin does.
+namespace bring
+
+/// A file inside an export. `path` uses `/` and never leads out of it.
+@derive(Eq, Show)
+pub struct Entry { path: str, bytes: Vec<u8> }
+
+@derive(Eq, Show)
+pub struct Broken { why: str }
+
+/// All files together may be no larger, so that a small file cannot fill the memory.
+pub const MOST: u64 = 2147483648
+const MOST_FILES: u64 = 200000
+
+fn at16(b: [u8], i: u64) -> u64 { b[i].to_u64() + b[i + 1].to_u64() * 256 }
+fn at32(b: [u8], i: u64) -> u64 { at16(b, i) + at16(b, i + 2) * 65536 }
+
+/// A path of an export, without what could lead elsewhere. Nothing when no name is left.
+fn safe_path(path: str) -> Option<str> {
+    let out: Vec<str> = []
+    for part in path.replace("\\", "/").split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { return .None }
+        out.push(part.clone())
+    }
+    if out.is_empty() { .None } else { .Some(std.text.join(out, "/")) }
+}
+
+pub fn is_zip(b: [u8]) -> bool { b.len > 22 && b[0] == 'P' && b[1] == 'K' && b[2] == 3 && b[3] == 4 }
+
+/// The files in a ZIP. `left` counts what one export may still unpack.
+pub fn unzip(b: [u8], mut left: u64) -> Vec<Entry> fails { Broken } {
+    if b.len < 22 { fail Broken { why: "This is not a ZIP file." } }
+    // The list of files is found from the end.
+    let end = b.len - 22
+    while at32(b, end) != 101010256 {
+        if end == 0 || b.len - end > 65600 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
+        end -= 1
+    }
+    let (count, at) = (at16(b, end + 10), at32(b, end + 16))
+    // Large archives keep these numbers in a second place.
+    if (count == 65535 || at == 4294967295) && end >= 20 && at32(b, end - 20) == 117853008 {
+        let far = at32(b, end - 12)
+        if far + 56 > b.len || at32(b, far) != 101075792 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
+        count = at32(b, far + 32)
+        at = at32(b, far + 48)
+    }
+    let out: Vec<Entry> = []
+    for _ in 0..count {
+        if at + 46 > b.len || at32(b, at) != 33639248 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
+        let (flags, way, packed, size, name_len) = (at16(b, at + 8), at16(b, at + 10), at32(b, at + 20), at32(b, at + 24), at16(b, at + 28))
+        let (extra_len, note_len, place) = (at16(b, at + 30), at16(b, at + 32), at32(b, at + 42))
+        if at + 46 + name_len + extra_len > b.len { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
+        let raw = b[at + 46..at + 46 + name_len]
+        // Without the sign for UTF-8 the name may be in an older set, but most programs forget the sign.
+        let name = try { std.text.from_utf8_slice(raw)? } catch { std.Malformed { .. } => std.text.from_windows_1252(raw) }
+        let x = at + 46 + name_len
+        let x_end = x + extra_len
+        while x + 4 <= x_end {
+            let len = at16(b, x + 2)
+            if at16(b, x) == 1 && x + 4 + len <= x_end {
+                let v = x + 4
+                if size == 4294967295 && v + 8 <= x_end { size = at32(b, v); v += 8 }
+                if packed == 4294967295 && v + 8 <= x_end { packed = at32(b, v); v += 8 }
+                if place == 4294967295 && v + 8 <= x_end { place = at32(b, v) }
+            }
+            x += 4 + len
+        }
+        at += 46 + name_len + extra_len + note_len
+        if name.ends_with("/") || name.ends_with("\\") { continue }
+        if flags % 2 == 1 { fail Broken { why: "The ZIP file has a password. Unpack it first." } }
+        let path = safe_path(name) ?? continue
+        if place + 30 > b.len || at32(b, place) != 67324752 { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
+        let from = place + 30 + at16(b, place + 26) + at16(b, place + 28)
+        if from + packed > b.len { fail Broken { why: "The ZIP file is incomplete. Download it again." } }
+        if size > left || out.len() >= MOST_FILES { fail Broken { why: "This export is too large." } }
+        left -= size
+        let body = b[from..from + packed]
+        let bytes = if way == 0 { body.to_vec() } else if way == 8 { try { std.compress.deflate.inflate_raw(body, size)? } catch { std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated | std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch | std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary => fail Broken { why: "A file in the ZIP file is damaged." } } } else { fail Broken { why: "This kind of ZIP file is not supported. Unpack it first." } }
+        out.push(Entry { path, bytes: move bytes })
+    }
+    out
+}
+
+pub fn is_tar(b: [u8]) -> bool { b.len >= 512 && b[257] == 'u' && b[258] == 's' && b[259] == 't' && b[260] == 'a' && b[261] == 'r' }
+
+priv fn field(b: [u8], from: u64, len: u64) -> str {
+    let n: u64 = 0
+    while n < len && b[from + n] != 0 { n += 1 }
+    std.text.from_utf8_lossy(b[from..from + n])
+}
+
+priv fn octal(b: [u8], from: u64, len: u64) -> u64 {
+    let out: u64 = 0
+    for i in from..from + len { if b[i] >= '0' && b[i] < '8' { out = out * 8 + (b[i] - '0').to_u64() } }
+    out
+}
+
+pub fn untar(b: [u8]) -> Vec<Entry> fails { Broken } {
+    let out: Vec<Entry> = []
+    let at: u64 = 0
+    let long = ""
+    while at + 512 <= b.len && b[at] != 0 {
+        let size = octal(b, at + 124, 12)
+        let kind = b[at + 156]
+        if at + 512 + size > b.len { fail Broken { why: "The file is incomplete." } }
+        let body = b[at + 512..at + 512 + size]
+        let lead = field(b, at + 345, 155)
+        let name = if !long.is_empty() { long.clone() } else if lead.is_empty() { field(b, at, 100) } else { "$lead/${field(b, at, 100)}" }
+        long = ""
+        at += 512 + (size + 511) / 512 * 512
+        if kind == 'L' { long = field(body, 0, body.len); continue }
+        if kind == 'x' {
+            for l in std.text.from_utf8_lossy(body).lines() { if l.contains(" path=") { long = (l.split(" path="))[1].clone() } }
+            continue
+        }
+        if kind != '0' && kind != 0 { continue }
+        if out.len() >= MOST_FILES { fail Broken { why: "This export is too large." } }
+        if safe_path(name) is .Some(path) { out.push(Entry { path: path.clone(), bytes: body.to_vec() }) }
+    }
+    out
+}
+
+/// The MD5 sum, in small hexadecimal digits. Evernote names pictures by it; it guards nothing here.
+@overflow(wrap)
+fn md5(data: [u8]) -> str {
+    let turns: [u32; 16] = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+    let all = data.to_vec()
+    all.push(128)
+    while all.len() % 64 != 56 { all.push(0) }
+    let bits = data.len * 8
+    for i in 0..8 { all.push((bits >> (i * 8) & 255).to_u8()) }
+    let b = all.view_of()
+    let sines = [(std.f64.sin((i + 1).to_f64()).abs() * 4294967296.0).to_u64().to_u32() for i in 0..64u64]
+    let (a0, b0, c0, d0) = (1732584193u32, 4023233417u32, 2562383102u32, 271733878u32)
+    for block in 0..b.len / 64 {
+        let (x, y, z, w) = (a0, b0, c0, d0)
+        for i in 0..64u64 {
+            let round = i / 16
+            let (f, g) = if round == 0 { ((y & z) | (~y & w), i) } else if round == 1 { ((w & y) | (~w & z), (5 * i + 1) % 16) } else if round == 2 { (y ^ z ^ w, (3 * i + 5) % 16) } else { (z ^ (y | ~w), (7 * i) % 16) }
+            let word = at32(b, block * 64 + g * 4).to_u32()
+            let sum = x + f + sines[i] + word
+            let turn = turns[round * 4 + i % 4]
+            x = w
+            w = z
+            z = y
+            y = y + ((sum << turn) | (sum >> (32 - turn)))
+        }
+        a0 = a0 + x
+        b0 = b0 + y
+        c0 = c0 + z
+        d0 = d0 + w
+    }
+    let (out, digits) = ("", "0123456789abcdef")
+    for v in [a0, b0, c0, d0] { for i in 0..4u32 {
+        let byte = (v >> (i * 8) & 255).to_u64()
+        out.push(digits[byte / 16..byte / 16 + 1])
+        out.push(digits[byte % 16..byte % 16 + 1])
+    } }
+    out
+}

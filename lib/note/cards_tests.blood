@@ -1,0 +1,60 @@
+namespace note
+
+priv fn sides(src: str) -> Vec<str> { ["${f.front} | ${f.back}" for f in flashes_of(src)] }
+
+priv fn after(src: str, nth: u64, t: Turn) -> str {
+    let f = flashes_of(src)[nth].clone()
+    let (a, b, text) = plan_edit(src, f.at, f.text, f.item, t) ?? return "nothing"
+    "${src[0..a]}$text${src[b..]}"
+}
+
+test "cards are found in all their ways of writing" {
+    assert sides("---\ntags: [flashcards]\na:: b\n---\nকী::উত্তর 🙂\n\n- Sea:::Mer\n1. One::Un\n") == ["কী | উত্তর 🙂", "Sea | Mer", "Mer | Sea", "One | Un"]
+    assert sides("What is\nthis?\n?\nA thing\n\n```\nx\n\ny\n```\n") == ["What is\nthis? | A thing"]
+    assert sides("Show code\n?\n```\nx\n\ny\n```\nEnd") == ["Show code | ```\nx\n\ny\n```\nEnd"]
+    assert sides("A\n??\nB") == ["A | B", "B | A"]
+    assert sides("The ==sun== and the ==moon==.") == ["The **[…]** and the ==moon==. | The ==sun== and the ==moon==.", "The ==sun== and the **[…]**. | The ==sun== and the ==moon==."]
+    for none in ["", "?", "a\n?", "?\nb", "::", "a::", "::b", "`a::b`", "```\na::b\n```", "if a == b then c == d", "| a::b |\n|---|", "====", "==", "plain"] { assert sides(none).is_empty() }
+    assert deck_of(["x", "Flashcards/Words/Irish"]) == .Some("Words/Irish") && deck_of(["flashcards"]) == .Some("") && deck_of(["flashcardsx"]) is .None
+}
+
+test "the next day is written where the plugin reads it" {
+    let t = Turn { day: 20000, gap: 4, ease: 270 }
+    let mark = "<!--SR:!2024-10-04,4,270-->"
+    assert after("a::b\nc::d\n", 0, t) == "a::b\n$mark\nc::d\n" && after("a::b\r\n\r\nx", 0, t) == "a::b\r\n$mark\r\n\r\nx"
+    assert after("- a::b\n- c::d\n", 0, t) == "- a::b $mark\n- c::d\n" && after("1. a::b", 0, t) == "1. a::b $mark"
+    assert after("Q\n?\nA\nB\n\nrest", 0, t) == "Q\n?\nA\nB\n$mark\n\nrest"
+    assert after("The ==sun==.", 0, t) == "The ==sun==.\n$mark"
+    // The second side first: the other one is still new.
+    let two = after("a:::b", 1, t)
+    assert two == "a:::b\n<!--SR:!2000-01-01,1,250!2024-10-04,4,270-->"
+    let all = flashes_of(two)
+    assert all.len() == 2 && all[0].plan is .None && all[1].plan == .Some(t) && all[0].text == "a:::b"
+    // Written once more, only the numbers change.
+    assert after(two, 0, t) == "a:::b\n<!--SR:!2024-10-04,4,270!2024-10-04,4,270-->"
+    for src in ["a::b", "- a::b", "Q\n?\nA", "x ==y== z", "Q\n?\n```\nc\n```"] {
+        let once = after(src, 0, t)
+        let f = flashes_of(once)
+        assert f.len() == 1 && f[0].plan == .Some(t) && f[0].text == src
+        assert after(once, 0, t) == once
+    }
+}
+
+test "a card that moved is found again, and never another one" {
+    let t = Turn { day: 20000, gap: 4, ease: 270 }
+    assert plan_edit("new\n\na::b", 0, "a::b", 0, t) is .Some((9, 9, _))
+    assert plan_edit("a::b\n\na::b", 3, "a::b", 0, t) is .None && plan_edit("a::b\n\na::b", 6, "a::b", 0, t) is .Some((10, 10, _))
+    assert plan_edit("a::c", 0, "a::b", 0, t) is .None && plan_edit("a::b", 0, "a::b", 1, t) is .None
+}
+
+test "what is easy waits longer, and what is hard comes soon" {
+    assert recall(.None, .Good, 100) == Turn { day: 103, gap: 3, ease: 250 } && recall(.None, .Hard, 100) == Turn { day: 101, gap: 1, ease: 230 }
+    assert recall(.None, .Easy, 100) == Turn { day: 104, gap: 4, ease: 270 }
+    let was = Turn { day: 90, gap: 10, ease: 250 }
+    assert recall(.Some(was), .Good, 100).gap == 38 && recall(.Some(was), .Hard, 100).gap == 6 && recall(.Some(was), .Easy, 100).gap == 70
+    let t = was
+    for _ in 0..50 { t = recall(.Some(t), .Easy, t.day) }
+    assert t.gap == 36525 && t.ease <= 2020
+    for _ in 0..50 { t = recall(.Some(t), .Hard, t.day) }
+    assert t.gap == 1 && t.ease >= 130
+}

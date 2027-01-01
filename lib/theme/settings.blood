@@ -17,7 +17,7 @@ pub enum Kind {
 pub struct Setting { name: str, kind: Kind, about: str }
 
 /// The buttons that may be hidden.
-const HIDEABLE: [str; 3] = ["quick-open", "sections", "step-by-step"]
+const HIDEABLE: [str; 8] = ["quick-open", "bar", "sort", "sections", "step-by-step", "new-note", "commands", "settings"]
 /// Parts that must stay, so that the app can always be used.
 const ESSENTIAL: [str; 8] = ["note", "text", "tabs", "sidebar", "messages", "questions", "conflicts", "cursor"]
 
@@ -85,11 +85,14 @@ pub fn settings() -> Vec<Setting> {
         number("space.quick_corner", 0.0, 24.0, "how round large boxes are")
         number("layout.sidebar_width", 160.0, 480.0, "how wide the sidebar is; dragging its edge changes only your window")
         number("layout.sections_width", 160.0, 400.0, "how wide the list of sections is")
+        number("layout.line_width", 0.0, 4000.0, "how long the lines of a note may be; 0 for as long as the window lets them")
         number("layout.note_side", 16.0, 200.0, "the empty space left and right of a note")
         number("motion.time", 0.0, 0.5, "how long movements take, in seconds")
         Setting { name: "layout.sidebar_side", kind: .Words { all: ["left", "right"], many: false }, about: "on which side the sidebar is" }
-        Setting { name: "layout.language", kind: .Words { all: ["english", "bengali"], many: false }, about: "the language of the app itself" }
+        Setting { name: "layout.language", kind: .Words { all: ["english", "bengali", "spanish", "french", "portuguese", "indonesian", "russian", "german"], many: false }, about: "the language of the app itself" }
         Setting { name: "layout.spelling", kind: .Words { all: ["off", "on"], many: false }, about: "whether wrong words in notes are marked; needs hunspell" }
+        Setting { name: "layout.signs", kind: .Words { all: ["touched", "all"], many: false }, about: "which Markdown signs of the paragraph with the cursor are seen: only those it touches, or all" }
+        Setting { name: "layout.reminders", kind: .Words { all: ["off", "on"], many: false }, about: "whether the desktop tells when a task is due, while the app runs" }
         Setting { name: "layout.hide", kind: .Words { all: [h.clone() for h in HIDEABLE], many: true }, about: "buttons that are not shown; their keys still work" }
     ]
 }
@@ -182,10 +185,13 @@ pub fn Theme.value(t: Theme, name: str) -> str {
         "space.quick_corner" => plain(t.space.quick_corner)
         "layout.sidebar_width" => plain(t.space.sidebar)
         "layout.sections_width" => plain(t.space.sections)
+        "layout.line_width" => plain(t.layout.line_width)
         "layout.note_side" => plain(t.space.side)
         "motion.time" => plain(t.motion.gentle)
         "layout.sidebar_side" => if t.layout.sidebar_right { "right" } else { "left" }
         "layout.language" => t.layout.language.clone()
+        "layout.signs" => if t.layout.all_signs { "all" } else { "touched" }
+        "layout.reminders" => if t.layout.reminders { "on" } else { "off" }
         "layout.spelling" => if t.layout.spelling { "on" } else { "off" }
         "layout.hide" => std.text.join(t.layout.hidden, ", ")
         _ => ""
@@ -260,6 +266,8 @@ priv fn Theme.put_number(mut t: Theme, name: str, n: f32) {
             t.space.sidebar_narrow = std.num.min(n, t.space.sidebar_narrow)
         }
         "layout.sections_width" => { t.space.sections = n }
+        // Shorter lines than this hold no words.
+        "layout.line_width" => { t.layout.line_width = if n > 0.0 { std.num.max(n, 200.0) } else { 0.0 } }
         "layout.note_side" => { t.space.side = n
             t.space.side_narrow = std.num.min(n, t.space.side_narrow)
         }
@@ -291,7 +299,7 @@ priv fn Theme.put(mut t: Theme, c: Change) -> Option<str> {
                 if !words.contains(w) { return .Some("${c.name} knows these words: ${std.text.join(words, ", ")}. It does not know $w.") }
                 if !picked.contains(w) { picked.push(w) }
             }
-            if many { t.layout.hidden = move picked } else if picked.len() == 1 { if c.name == "layout.language" { t.layout.language = picked[0].clone() } else if c.name == "layout.spelling" { t.layout.spelling = picked[0] == "on" } else { t.layout.sidebar_right = picked[0] == "right" } } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
+            if many { t.layout.hidden = move picked } else if picked.len() == 1 { if c.name == "layout.language" { t.layout.language = picked[0].clone() } else if c.name == "layout.spelling" { t.layout.spelling = picked[0] == "on" } else if c.name == "layout.signs" { t.layout.all_signs = picked[0] == "all" } else if c.name == "layout.reminders" { t.layout.reminders = picked[0] == "on" } else { t.layout.sidebar_right = picked[0] == "right" } } else { return .Some("${c.name} needs one of these words: ${std.text.join(words, ", ")}.") }
         }
     }
     .None

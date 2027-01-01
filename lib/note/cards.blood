@@ -1,0 +1,264 @@
+/// Questions to learn by heart, in notes with the tag `#flashcards`. They are written the way the plugin "Spaced Repetition" for Obsidian
+/// reads them, and so is when they come next: in a remark such as `<!--SR:!2027-01-31,4,270-->`, with the day, the days between and how easy it is.
+namespace note
+
+pub const CARD_TAG: str = "flashcards"
+
+/// When a side of a card comes next: the day, the days since the time before, and how easy it is, where 250 is usual.
+@derive(Copy, Eq, Show)
+pub struct Turn { day: i64, gap: i64, ease: i64 }
+
+/// The plugin writes this for a side that was never asked when another side was.
+const NEVER: Turn = Turn { day: 10957, gap: 1, ease: 250 }
+
+/// One question and its answer. `text` is the card as it stands in the note at `at`, without its remark. `whole` says that the answer repeats the question.
+@derive(Eq, Show)
+pub struct Flash { at: u64, text: str, item: u64, front: str, back: str, whole: bool = false, plan: Option<Turn> = .None }
+
+@derive(Copy, Eq, Show)
+pub enum Recall { Hard, Good, Easy }
+
+/// A card in the text: where it is, its remark, and its sides.
+priv struct Found { at: u64, to: u64, sides: Vec<(str, str)>, whole: bool, remark: Option<(u64, u64)>, plans: Vec<Turn> }
+
+const CARD_SIGN: str = "<!--SR:"
+
+/// The group of cards that a note belongs to, or nothing when it has none.
+pub fn deck_of(tags: Vec<str>) -> Option<str> {
+    for t in tags {
+        let low = std.text.ascii_lower_str(t)
+        if low == CARD_TAG { return .Some("") }
+        if low.starts_with("$CARD_TAG/") { return .Some(t[CARD_TAG.len() + 1..].clone()) }
+    }
+    .None
+}
+
+priv fn plans_in(remark: str) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    let parts = remark.split("!")
+    for part in parts {
+        let bits = part.replace("-->", "").split(",")
+        if bits.len() != 3 { continue }
+        let day = day_of(bits[0].trim()) ?? continue
+        let gap = try { std.num.parse_f64(bits[1].trim())? } catch { std.Malformed { .. } => continue }
+        let ease = try { std.num.parse_f64(bits[2].trim())? } catch { std.Malformed { .. } => continue }
+        if !(gap >= 0.0 && gap < 100000.0 && ease >= 0.0 && ease < 100000.0) { continue }
+        out.push(Turn { day, gap: gap.round().to_i64(), ease: ease.round().to_i64() })
+    }
+    out
+}
+
+/// Where `sign` stands outside of code in a line.
+priv fn sign_in(line: str, sign: str) -> Option<u64> {
+    let from: u64 = 0
+    while from <= line.len() {
+        let i = line[from..].find(sign) ?? break
+        let at = from + i
+        if line[0..at].count("`") % 2 == 0 { return .Some(at) }
+        from = at + sign.len()
+    }
+    .None
+}
+
+/// A line without what makes it an item of a list, a quote or a part of a deck.
+priv fn bare_line(line: str) -> str {
+    let t = line.trim()
+    for mark in ["- ", "* ", "+ ", "> "] { if t.starts_with(mark) { return bare_line(t[2..].clone()) } }
+    if is_numbered(t) { return t[(t.find(" ") ?? 0) + 1..].clone().trim() }
+    if t.starts_with("#$CARD_TAG") {
+        let end = t.find(" ") ?? t.len()
+        return t[end..].clone().trim()
+    }
+    t
+}
+
+/// What is between two `==` in a text, outside of code.
+priv fn holes_in(text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    while sign_in_after(text, "==", from) is .Some(a) {
+        let b = sign_in_after(text, "==", a + 2) ?? break
+        // `a == b` is no gap, and neither is an empty one.
+        if b > a + 2 && text.byte(a + 2) != ' ' && text.byte(a + 2) != '=' && text.byte(b - 1) != ' ' && !text[a..b].contains("\n\n") {
+            out.push((a, b + 2))
+            from = b + 2
+        } else { from = a + 2 }
+    }
+    out
+}
+
+priv fn sign_in_after(text: str, sign: str, from: u64) -> Option<u64> {
+    let at = from
+    while at <= text.len() {
+        let i = text[at..].find(sign) ?? break
+        if text[0..at + i].count("`") % 2 == 0 { return .Some(at + i) }
+        at = at + i + sign.len()
+    }
+    .None
+}
+
+priv fn fence_of(line: str) -> str {
+    let t = line.trim()
+    if t.starts_with("```") { "```" } else if t.starts_with("~~~") { "~~~" } else { "" }
+}
+
+/// The remark in the line from `a` to `b`, if it has one.
+priv fn remark_in(src: str, a: u64, b: u64) -> Option<(u64, u64)> {
+    let i = src[a..b].find(CARD_SIGN) ?? return .None
+    let end = src[a + i..b].find("-->") ?? return .None
+    .Some((a + i, a + i + end + 3))
+}
+
+/// The end of a line without its sign for the next one and without spaces.
+priv fn trimmed_end(src: str, a: u64, b: u64) -> u64 {
+    let to = b
+    while to > a && (src.byte(to - 1) == ' ' || src.byte(to - 1) == '\t' || src.byte(to - 1) == '\r' || src.byte(to - 1) == '\n') { to -= 1 }
+    to
+}
+
+priv fn cards_in(src: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let at = front_end(src)
+    // The lines that belong together, each with its start and end, and whether it is code.
+    let part: Vec<(u64, u64, bool)> = []
+    let fence: str = ""
+    while at < src.len() {
+        let end = src.find_byte_from(at, |c: u8| c == '\n') ?? src.len()
+        let line = src[at..end].clone()
+        let sign = fence_of(line)
+        let code = !fence.is_empty() || !sign.is_empty()
+        if fence.is_empty() { fence = sign } else if sign == fence { fence = "" }
+        if !code && line.trim_view().is_empty() {
+            take_part(src, part, mut out)
+            part = []
+        } else { part.push((at, end, code)) }
+        at = end + 1
+    }
+    take_part(src, part, mut out)
+    out
+}
+
+priv fn take_part(src: str, part: Vec<(u64, u64, bool)>, mut out: Vec<Found>) {
+    if part.is_empty() { return }
+    let first = part[0].0
+    for i in 1..part.len() {
+        let (a, b, code) = part[i]
+        let mark = src[a..b].clone().trim()
+        if code || (mark != "?" && mark != "??") { continue }
+        let (to, remark) = part_end(src, part, i + 1)
+        if to <= b { return }
+        let front = bare_line(src[first..trimmed_end(src, first, a)].clone())
+        let back = src[b + 1..to].clone()
+        if front.is_empty() || back.trim_view().is_empty() { return }
+        out.push(found(src, first, to, if mark == "??" { [(front.clone(), back.clone()), (back, front)] } else { [(front, back)] }, false, remark))
+        return
+    }
+    let any = false
+    for i in 0..part.len() {
+        let (a, b, code) = part[i]
+        if code || src.byte(a) == '|' { continue }
+        let remark = remark_in(src, a, b)
+        let to = trimmed_end(src, a, match remark { .Some((r, _)) => r, .None => b })
+        let line = src[a..to].clone()
+        let cut = sign_in(line, "::") ?? continue
+        let both = line[cut..].starts_with(":::")
+        let (front, back) = (bare_line(line[0..cut].clone()), line[cut + if both { 3 } else { 2 }..].clone().trim())
+        if front.is_empty() || back.is_empty() { continue }
+        if remark is .None && i + 1 < part.len() && src[part[i + 1].0..part[i + 1].1].clone().trim().starts_with(CARD_SIGN) { remark = remark_in(src, part[i + 1].0, part[i + 1].1) }
+        any = true
+        out.push(found(src, a, to, if both { [(front.clone(), back.clone()), (back, front)] } else { [(front, back)] }, false, remark))
+    }
+    if any || src.byte(first) == '|' || part.any({ p => p.2 }) { return }
+    let (to, remark) = part_end(src, part, 0)
+    if to <= first { return }
+    let text = src[first..to].clone()
+    let holes = holes_in(text)
+    if holes.is_empty() { return }
+    let sides: Vec<(str, str)> = []
+    for (a, b) in holes { sides.push(("${text[0..a]}**[…]**${text[b..]}", text.clone())) }
+    out.push(found(src, first, to, sides, true, remark))
+}
+
+/// Where the lines from `i` on end, without a remark after them, and that remark.
+priv fn part_end(src: str, part: Vec<(u64, u64, bool)>, i: u64) -> (u64, Option<(u64, u64)>) {
+    let to: u64 = 0
+    for k in i..part.len() {
+        let (a, b, code) = part[k]
+        if !code && remark_in(src, a, b) is .Some((r, e)) {
+            // A remark on a line of its own does not belong to the words.
+            let words = trimmed_end(src, a, r)
+            return (if words > a { words } else { to }, .Some((r, e)))
+        }
+        to = trimmed_end(src, a, b)
+    }
+    (to, .None)
+}
+
+priv fn found(src: str, at: u64, to: u64, sides: Vec<(str, str)>, whole: bool, remark: Option<(u64, u64)>) -> Found {
+    let plans: Vec<Turn> = match remark { .Some((a, b)) => plans_in(src[a..b].clone()), .None => [] }
+    Found { at, to, sides: sides.clone(), whole, remark, plans }
+}
+
+/// All questions of a note.
+pub fn flashes_of(src: str) -> Vec<Flash> {
+    let out: Vec<Flash> = []
+    for f in cards_in(src) {
+        for i in 0..f.sides.len() {
+            let plan: Option<Turn> = if i < f.plans.len() && f.plans[i] != NEVER { .Some(f.plans[i]) } else { .None }
+            out.push(Flash { at: f.at, text: src[f.at..f.to].clone(), item: i, front: f.sides[i].0.clone(), back: f.sides[i].1.clone(), whole: f.whole, plan })
+        }
+    }
+    out
+}
+
+/// When a question comes next. The numbers are those of the plugin, so that both can be used in turns.
+pub fn recall(was: Option<Turn>, how: Recall, today: i64) -> Turn {
+    let old = was ?? Turn { day: today, gap: 1, ease: 250 }
+    let late = std.num.max(today - old.day, 0).to_f64()
+    let (gap, ease) = (std.num.max(old.gap, 1).to_f64(), std.num.clamp(old.ease, 130, 2000))
+    let next: f64 = 1.0
+    match how {
+        .Hard => {
+            ease = std.num.max(ease - 20, 130)
+            next = (gap + late / 4.0) * 0.5
+        }
+        .Good => { next = (gap + late / 2.0) * ease.to_f64() / 100.0 }
+        .Easy => {
+            ease += 20
+            next = (gap + late) * ease.to_f64() / 100.0 * 1.3
+        }
+    }
+    let days = std.num.clamp(next.round(), 1.0, 36525.0).to_i64()
+    Turn { day: today + days, gap: days, ease }
+}
+
+/// The change that writes `plan` for side `item` of the card `text`, which was at `at`. The card may have moved since, but then there must be only one
+/// like it. The place, its end, and what goes there.
+pub fn plan_edit(src: str, at: u64, text: str, item: u64, plan: Turn) -> Option<(u64, u64, str)> {
+    let all = cards_in(src)
+    let same = [i for i in 0..all.len() if src[all[i].at..all[i].to] == text]
+    let here = [i for i in same if all[i].at == at]
+    let hit = if same.len() == 1 { same[0] } else if here.len() == 1 { here[0] } else { return .None }
+    let f = all.get_view(hit)?
+    if item >= f.sides.len() { return .None }
+    let plans: Vec<Turn> = f.plans.clone()
+    while plans.len() <= item { plans.push(NEVER) }
+    plans[item] = plan
+    let out: str = CARD_SIGN.clone()
+    for p in plans { out.push("!${date_text(p.day * 86400, "YYYY-MM-DD")},${p.gap},${p.ease}") }
+    out.push("-->")
+    if f.remark is .Some((a, b)) { return .Some((a, b, out)) }
+    // In a list or a quote, a line of its own would end it.
+    let low = text.trim()
+    let inside = low.starts_with("- ") || low.starts_with("* ") || low.starts_with("+ ") || low.starts_with(">") || text.starts_with(" ") || text.starts_with("\t") || is_numbered(low)
+    let rows = text.split("\n")
+    let last = rows[rows.len() - 1].clone()
+    let gap = if inside && fence_of(last).is_empty() { " " } else if src.contains("\r\n") { "\r\n" } else { "\n" }
+    .Some((f.to, f.to, "$gap$out"))
+}
+
+priv fn is_numbered(t: str) -> bool {
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) >= '0' && t.byte(i) <= '9' { i += 1 }
+    i > 0 && i + 1 < t.len() && (t.byte(i) == '.' || t.byte(i) == ')') && t.byte(i + 1) == ' '
+}

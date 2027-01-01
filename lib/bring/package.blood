@@ -1,0 +1,7 @@
+/// Reads what other note apps export, and makes Markdown notes of it. It touches no files: it gets bytes and gives bytes.
+Package {
+    name: "bring"
+    version: "0.1.0"
+    deps: [Dep { name: "from_html" }, Dep { name: "xml" }, Dep { name: "note" }]
+    caps: []
+}

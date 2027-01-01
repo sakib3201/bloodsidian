@@ -14,6 +14,8 @@ pub struct Find {
     linked: u64 = 0
     tasks: Tasks = Tasks {}
     hits: Vec<index.Hit> = []
+    /// Words that stand nowhere, and the near ones that were looked for in their place.
+    near: Vec<(str, str)> = []
     rows: Vec<FindRow> = []
     /// The lines on show, laid out. They have the same places as `rows`.
     placed: Vec<Option<rich.Placed>> = []
@@ -42,6 +44,26 @@ fn Find.show_about(mut f: Find, about: str) {
     f.on = true
     f.check = true
     f.stale = true
+}
+
+/// Whether it searches all notes, and shows neither tasks nor backlinks.
+fn Find.for_words(f: Find) -> bool { !f.tasks.on && f.about.is_empty() }
+
+/// So many searches are kept.
+const SEARCHES_KEPT: u64 = 50
+
+/// Keeps what is typed in the search, or drops it when it was kept before.
+fn State.keep_search(mut s: State) {
+    let text = s.find.text.trim()
+    if !s.find.for_words() || index.read_query(text).is_empty() { return }
+    let had = s.searches.contains(text)
+    s.searches.retain() { q => q != text }
+    if !had {
+        let all: Vec<str> = [text]
+        for q in s.searches { if all.len() < SEARCHES_KEPT { all.push(q.clone()) } }
+        s.searches = move all
+    }
+    s.touched = true
 }
 
 /// Shows the box with the tasks of all notes.
@@ -74,7 +96,10 @@ fn State.find_width(s: State) -> f32 { std.num.min(s.look.space.find, s.width * 
 
 /// These notes changed on disk. An empty path stands for all of them.
 pub fn State.heard(mut s: State, paths: Vec<str>) {
-    for p in paths { s.books.drop(p) }
+    for p in paths {
+        s.books.drop(p)
+        if s.look.layout.reminders { s.remind.changed.push(p.clone()) }
+    }
     s.find.check = true
 }
 
@@ -124,6 +149,18 @@ fn State.read_books(mut s: State) -> bool needs { vault.Files } {
     !s.find.unread.is_empty()
 }
 
+/// Looks for what was typed. Only when there is nothing, and every note was read, one wrong letter is forgiven.
+priv fn State.search_notes(mut s: State) {
+    let q = index.read_query(s.find.text)
+    s.find.hits = s.books.search(q)
+    s.find.near = []
+    if !s.find.hits.is_empty() || !s.find.unread.is_empty() { return }
+    if s.books.nearest(q) is .Some((other, changed)) {
+        s.find.hits = s.books.search(other)
+        s.find.near = move changed
+    }
+}
+
 /// Brings the results up to date before a frame. Of several letters typed since the last one, only the last counts.
 /// True when another frame is needed.
 pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
@@ -134,7 +171,7 @@ pub fn State.run_find(mut s: State) -> bool needs { vault.Files, Ruler } {
         // What was typed and is not saved yet counts as well, and what was undone no longer does.
         s.sync_books()
         let (was, top) = (s.find.chosen, s.find.top)
-        if s.find.tasks.on { s.find_tasks() } else if s.find.about.is_empty() { s.find.hits = s.books.search(index.read_query(s.find.text)) } else { s.find_leads() }
+        if s.find.tasks.on { s.find_tasks() } else if s.find.about.is_empty() { s.search_notes() } else { s.find_leads() }
         s.find.rows = []
         s.find.placed = []
         for h in 0..s.find.hits.len() {
@@ -183,7 +220,7 @@ fn State.names_of(s: State, path: str) -> Vec<str> {
 
 priv fn tells(h: index.Hit, want: str) -> bool { want.is_empty() || index.fold(h.path, .Accents).contains(want) || h.lines.any({ l => index.fold(l.text, .Accents).contains(want) }) }
 
-priv fn found_text(l: index.HitLine) -> note.Text {
+fn found_text(l: index.HitLine) -> note.Text {
     note.Text { plain: l.text.clone(), marks: [note.Inline { start: m.0, end: m.1, style: note.Style { bold: true } } for m in l.marks] }
 }
 
@@ -267,29 +304,44 @@ pub fn draw_find(s: State, f: Find, mut v: ui.View<Msg>) {
             enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
         })
         v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
-            let ink = v.style(ui.Style { bg: .Some(rgb(c.panel)), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
+            paint_bar(rows_long(f.top, s.find_rows(), f.rows.len()), ui.Rect { x: 0.0, y: sp.quick_pad + look.text.field.line, w: w - 2.0, h: s.find_rows().to_f32() * look.text.found.line }, rgb(c.strong_rule), mut v)
+            let ink = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(rgb(c.text)), caret_ink: .Some(rgb(c.blue)), pad: ui.Insets { left: 12.0, right: 12.0 } })
             let size = look.text.field
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(size.line), pad: ui.Insets { top: (size.line - h) / 2.0 } }) { mut v =>
-                let empty = if f.tasks.on { if f.tasks.done { tr(look, "Tasks that are done") } else { tr(look, "Open tasks of all notes") } } else if f.about.is_empty() { tr(look, "Search in all notes") } else { tr(look, "What leads to {}", ["${file_title(f.about)}"]) }
-                v.field("field", empty, f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(f.text, empty, size.size)), style: ink }) { move text => .FindType { text } }
+                let empty = if f.tasks.on { if f.tasks.done { tr(look, "Completed tasks") } else { tr(look, "Open tasks") } } else if f.about.is_empty() { tr(look, "Search in all notes") } else { tr(look, "Backlinks to {}", ["${file_title(f.about)}"]) }
+                if f.text.is_empty() { write_line(mut v, s.kind.kit.cut(empty, size.size, .Body, inner - 32.0), mark_at(12.0, inner - 24.0, size, rgb(c.text), .Body)) }
+                v.field("field", "", f.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(f.text, empty, size.size)), style: ink }) { move text => .FindType { text } }
                 v.on_key(.Up, ui.Mods {}, .FindStep { down: false })
                 v.on_key(.Down, ui.Mods {}, .FindStep { down: true })
                 v.on_key(.Enter, ui.Mods {}, .FindEnter)
                 v.on_key(.Escape, ui.Mods {}, .FindClose)
+                if f.for_words() {
+                    v.on_key(.Enter, ui.Mods { cmd: true }, .KeepSearch)
+                    v.on_key(.Tab, ui.Mods {}, .Offer { what: .Searches })
+                }
                 if f.tasks.on {
                     v.on_key(.Tab, ui.Mods {}, .TasksDone)
                     v.on_key(.Enter, ui.Mods { cmd: true }, .TickFound { row: f.chosen })
                 }
             }
             for i in f.top..std.num.min(f.top + s.find_rows(), f.rows.len()) { draw_found(s, f, i, inner, mut v) }
-            v.stack("say", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
-                write_line(mut v, f.summary(look), mark_at(12.0, inner - 24.0, look.text.small, rgb(c.muted), .Body))
-            }
+            let name = s.new_name()
+            if !name.is_empty() { draw_make(s, name, inner, look.text.hit.line, mut v) }
+            draw_lines("say", s.kind.kit.lines(s.say_found(f), look.text.small.size, .Body, inner - 28.0), 12.0, inner - 24.0, look.text.small, c.muted, .Body, mut v)
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.FindScroll { dy }), _ => .Pass } }
     }
     v.on_input() { move e => match e.kind { .Down { .. } => .Send(.FindClose), .Wheel { .. } => .Take, _ => .Pass } }
+}
+
+priv fn State.say_found(s: State, f: Find) -> str {
+    let said = f.summary(s.look)
+    if !f.for_words() { return said }
+    if index.read_query(f.text).is_empty() { return if s.searches.is_empty() { said } else { "$said ${tr(s.look, "Press Tab for saved searches.")}" } }
+    // A search that finds nothing is not worth keeping.
+    if f.hits.is_empty() && (!f.unread.is_empty() || !s.searches.contains(f.text.trim())) { return said }
+    "$said ${if s.searches.contains(f.text.trim()) { tr(s.look, "Saved search. Ctrl+Enter removes it.") } else { tr(s.look, "Ctrl+Enter saves this search.") }}"
 }
 
 /// The line under the results.
@@ -298,17 +350,18 @@ priv fn Find.summary(f: Find, look: theme.Theme) -> str {
         if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
         let n: u64 = 0
         for h in f.hits { n += h.total }
-        if n == 0 { return if !f.text.is_empty() { tr(look, "Nothing was found.") } else if f.tasks.done { tr(look, "No task is done yet. Tab shows the open ones.") } else { tr(look, "No task is open. Tab shows those that are done.") } }
-        return if f.tasks.done { tr(look, "{} done. Ctrl+Enter opens one again, and Tab shows the open ones.", ["$n"]) } else { tr(look, "{} open. Ctrl+Enter ticks one, and Tab shows those that are done.", ["$n"]) }
+        if n == 0 { return if !f.text.is_empty() { tr(look, "No results.") } else if f.tasks.done { tr(look, "No completed tasks yet. Press Tab to see open ones.") } else { tr(look, "No open tasks. Press Tab to see completed ones.") } }
+        return if f.tasks.done { tr(look, "{} completed. Ctrl+Enter reopens a task, Tab shows open ones.", ["$n"]) } else { tr(look, "{} open. Ctrl+Enter completes a task, Tab shows completed ones.", ["$n"]) }
     }
     if !f.about.is_empty() {
         if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
-        if f.hits.is_empty() { return if f.text.is_empty() { tr(look, "No other note links to this one or names it.") } else { tr(look, "Nothing was found.") } }
-        return tr(look, "{} with a link, and {} with only the name.", [count_of(look, f.linked, "note"), count_of(look, f.hits.len() - f.linked, "note")])
+        if f.hits.is_empty() { return if f.text.is_empty() { tr(look, "No other note links to or mentions this one.") } else { tr(look, "No results.") } }
+        return tr(look, "{} with a link, {} that only mention it.", [count_of(look, f.linked, "note"), count_of(look, f.hits.len() - f.linked, "note")])
     }
-    if index.read_query(f.text).is_empty() { return tr(look, "Words can stand anywhere in a note. \"These words\" must stand together. path:folder and tag:name narrow it down.") }
+    if index.read_query(f.text).is_empty() { return tr(look, "Use \"quotes\" for an exact phrase, path:folder or tag:name to narrow down, and -word to exclude.") }
     if !f.unread.is_empty() { return tr(look, "Reading the notes…") }
-    if f.hits.is_empty() { return tr(look, "Nothing was found.") }
+    if f.hits.is_empty() { return tr(look, "No results.") }
+    if !f.near.is_empty() { return tr(look, "No results for “{}”. Showing “{}”.", [std.text.join([n.0.clone() for n in f.near], " "), std.text.join([n.1.clone() for n in f.near], " ")]) }
     let total: u64 = 0
     let most = false
     for h in f.hits {
@@ -330,7 +383,7 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
     let small = theme.TextSize { size: look.text.small.size, line: size.line }
     if row.head {
         v.stack("r$i", ui.Box { h: .Fixed(size.line) }) { mut v =>
-            write_line(mut v, if row.hit < f.linked { tr(look, "Links to this note") } else { tr(look, "Names this note without a link") }, mark_at(12.0, w - 24.0, small, rgb(c.muted), .Bold))
+            write_line(mut v, if row.hit < f.linked { tr(look, "Linked") } else { tr(look, "Mentioned without a link") }, mark_at(12.0, w - 24.0, small, rgb(c.muted), .Bold))
         }
         return
     }
@@ -341,7 +394,7 @@ priv fn draw_found(s: State, f: Find, i: u64, w: f32, mut v: ui.View<Msg>) {
             if f.tasks.on && line.day is .Some(d) {
                 let ink = if !f.tasks.done && d < s.today { c.removed } else { c.muted }
                 let room = day_room(s.find_width())
-                write_line(mut v, if room < 150.0 { note.day_text(d) } else { day_label(look, d) }, mark_to(w - room, room - 12.0, small, rgb(ink), .Body, .Right))
+                write_line(mut v, if near_day(look, d, s.today) is .Some(word) { word } else if room < 150.0 { note.day_text(d) } else { day_label(look, d, s.today) }, mark_to(w - room, room - 12.0, small, rgb(ink), .Body, .Right))
             }
             if f.placed[i] is .Some(p) {
                 let x: f32 = 66.0

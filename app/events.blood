@@ -1,0 +1,146 @@
+/// What calendar files (`.ics`) in the vault say about a day: under the month in the calendar, and beside the daily note of that day.
+/// The files are only read. `lib/agenda` knows how they are written.
+namespace bloodsidian
+
+/// One file, when it was changed, and what it holds.
+priv struct Planner { path: str, changed: i64, agenda: agenda.Agenda }
+
+pub struct Events {
+    planners: Vec<Planner> = []
+    /// Files may have come, gone or changed.
+    stale: bool = true
+    /// What was worked out, for the month that begins on `month` and for the open note.
+    days: std.Map<i64, Vec<agenda.Item>> = std.Map.new()
+    month: i64 = -1
+    /// The daily note that is open, and its day.
+    path: str = ""
+    day: Option<i64> = .None
+    /// What cannot be read, and how many events repeat in a way that is not known.
+    bad: Vec<str> = []
+    odd: u64 = 0
+}
+
+/// How many events of a day are shown.
+const EVENTS_SHOWN: u64 = 6
+
+/// The day of a daily note, when `path` is one. Most are named by the whole date; for others the days around today are tried.
+fn State.day_of_note(s: State, path: str) -> Option<i64> {
+    if !note.is_note_file(path) { return .None }
+    let name = note.bare_path(std.path.file_name(path) ?? path)
+    for i in 0..name.len() {
+        if i + 10 <= name.len() && name.is_char_boundary(i) && name.is_char_boundary(i + 10) && note.day_of(name[i..i + 10].clone()) is .Some(d) {
+            return if s.diary_path(d, false) == path { .Some(d) } else { .None }
+        }
+    }
+    let folder = s.vault.day.folder.clone()
+    if !folder.is_empty() && !path.starts_with("$folder/") { return .None }
+    for k in 0i64..800 { for d in [s.today - k, s.today + k] { if d >= 0 && s.diary_path(d, false) == path { return .Some(d) } } }
+    .None
+}
+
+/// How far the clock in the room is ahead of the one of the world at noon of a day. It changes with summer time.
+priv fn ahead_on(day: i64, now: i64) -> i64 needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    t.ns = (day * 86400 + 43200) * 1_000_000_000
+    try { std.sys.Clock.zone_offset(t)? } catch { std.sys.IoError { .. } => now }
+}
+
+/// Reads the calendar files when they are needed, and works out the days on show. True when another frame is needed.
+pub fn State.run_events(mut s: State) -> bool needs { vault.Files, std.sys.Clock } {
+    if s.lib.calendars.is_empty() && s.events.planners.is_empty() { return false }
+    let beside = s.shows_sections() && !s.path().is_empty()
+    if !s.calendar.on && !beside { return false }
+    if s.today == 0 { s.tell_time() }
+    let news = false
+    if s.events.stale {
+        s.events.stale = false
+        let was: Vec<Planner> = []
+        std.mem.swap(mut was, mut s.events.planners)
+        s.events.bad = []
+        s.events.odd = 0
+        for path in s.lib.calendars {
+            let changed = vault.changed_at(s.lib.root, path)
+            let old = was.find_index() { p => p.path == path && p.changed == changed && changed != 0 }
+            if old is .Some(i) {
+                let empty = Planner { path: "", changed: 0, agenda: agenda.Agenda {} }
+                std.mem.swap(mut empty, mut was[i])
+                s.events.planners.push(move empty)
+            } else {
+                match vault.read_calendar(s.lib.root, path) {
+                    .Ok(bytes) => s.events.planners.push(Planner { path: path.clone(), changed, agenda: agenda.read(bytes.view_of()) })
+                    .Err(_) => s.events.bad.push(path.clone())
+                }
+            }
+        }
+        for p in s.events.planners { s.events.odd += p.agenda.odd_ones() }
+        s.events.days = std.Map.new()
+        s.events.month = -1
+        news = true
+    }
+    let want: Vec<i64> = []
+    if s.calendar.on {
+        let first = s.calendar.day - day_parts(s.calendar.day).2 + 1
+        if first != s.events.month {
+            s.events.month = first
+            s.events.days = std.Map.new()
+            for d in first..first + 31 { want.push(d) }
+        }
+    }
+    if beside {
+        if s.events.path != s.path() {
+            s.events.path = s.path()
+            s.events.day = s.day_of_note(s.events.path)
+        }
+        if s.events.day is .Some(d) && !s.events.days.contains(d) { want.push(d) }
+    }
+    for d in want {
+        let room = ahead_on(d, s.zone)
+        let all: Vec<agenda.Item> = []
+        for p in s.events.planners { for i in p.agenda.on(d, room) { all.push(i.clone()) } }
+        // Of several files, what takes the whole day still comes first.
+        all.sort_by { a, b => std.Ord.cmp((a.time ?? (-1, 0)).0, (b.time ?? (-1, 0)).0) }
+        s.events.days.insert(d, all)
+        news = true
+    }
+    news
+}
+
+priv fn clock_text(sec: i64) -> str { if sec >= 86400 { "24:00" } else { note.date_text(sec, "HH:mm") } }
+
+priv fn time_text(look: theme.Theme, i: agenda.Item) -> str {
+    let .Some((from, to)) = i.time else { return tr(look, "All day") }
+    let t = if to > from { "${clock_text(from)}–${clock_text(to)}" } else { clock_text(from) }
+    if i.zone.is_empty() { t } else { "$t ${i.zone}" }
+}
+
+fn State.events_on(s: State, day: i64) -> u64 { match s.events.days.get_view(day) { .Some(l) => l.len(), .None => 0 } }
+
+fn State.scripts_of_events(s: State) -> u64 {
+    let seen: u64 = 0
+    for (_, l) in s.events.days.entries() { for i in l { seen |= rich.scripts_in(i.title) | rich.scripts_in(i.place) } }
+    seen
+}
+
+/// The events of a day, one under the other: the time in quiet letters, and what it is.
+fn draw_events(s: State, day: i64, x: f32, w: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let small = look.text.small
+    let size = look.text.hit
+    let all = s.events.days.get_cloned(day) ?? []
+    for i in 0..std.num.min(all.len(), EVENTS_SHOWN) {
+        let it = all[i].clone()
+        v.stack("e$i", ui.Box { h: .Fixed(small.line + size.size * 1.5 + 4.0) }) { mut v =>
+            let when = if it.place.is_empty() { time_text(look, it) } else { "${time_text(look, it)} · ${it.place}" }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 2.0, w: 2.0, h: small.line + size.size * 1.5 - 4.0 }, fill: rgb(look.color.blue), radius: 1.0 })
+            let title = if it.title.is_empty() { tr(look, "Untitled") } else { it.title.clone() }
+            write_line(mut v, s.kind.kit.cut(when, small.size, .Body, w - 12.0), mark_at(x + 10.0, w - 8.0, small, rgb(look.color.muted), .Body))
+            let mark = mark_at(x + 10.0, w - 8.0, theme.TextSize { size: size.size, line: size.size * 1.5 }, rgb(look.color.text), .Body)
+            write_line(mut v, s.kind.kit.cut(title, size.size, .Body, w - 12.0), ui.PaintText { at: ui.Rect { y: small.line + mark.at.y, ..mark.at }, ..mark })
+        }
+    }
+    let more: Vec<str> = []
+    if all.len() > EVENTS_SHOWN { more.push(tr(look, "and {} more", ["${all.len() - EVENTS_SHOWN}"])) }
+    if !s.events.bad.is_empty() { more.push(tr(look, "Could not read {}.", [s.events.bad[0].clone()])) }
+    if s.events.odd > 0 { more.push(tr(look, "These events repeat in a way that is not supported: {}. Only their first day is shown.", ["${s.events.odd}"])) }
+    for k in 0..more.len() { draw_lines("m$k", s.kind.kit.lines(more[k], small.size, .Body, w - 4.0), x, w, small, look.color.muted, .Body, mut v) }
+}

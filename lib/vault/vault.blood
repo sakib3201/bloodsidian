@@ -3,7 +3,7 @@ namespace vault
 @derive(Copy, Eq, Show)
 pub enum EntryKind {
     Folder, Note
-    /// A canvas, drawing or base, which is only looked at.
+    /// A canvas, drawing, base or PDF, which is only looked at.
     Sheet
 }
 
@@ -11,9 +11,9 @@ pub enum EntryKind {
 @derive(Eq, Show)
 pub struct Entry { path: str, name: str, kind: EntryKind, depth: u64 = 0, error: str = "" }
 
-/// What a vault holds: the tree's rows, and the paths of the pictures.
+/// What a vault holds: the tree's rows, and the paths of the pictures and calendar files.
 @derive(Eq, Show)
-pub struct Listing { entries: Vec<Entry> = [], pictures: Vec<str> = [] }
+pub struct Listing { entries: Vec<Entry> = [], pictures: Vec<str> = [], calendars: Vec<str> = [] }
 
 /// Why a note cannot be shown.
 @derive(Eq, Show)
@@ -29,13 +29,22 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 
 priv fn join(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
 
+/// A PDF lies in the tree like a canvas, and links may lead to its pages.
+pub fn is_pdf(path: str) -> bool { std.text.lower(path).ends_with(".pdf") }
+
 /// Canvases and drawings. The drawings that are notes as well end in `.md`.
 priv fn is_sheet(name: str) -> bool {
     let low = std.text.lower(name)
-    low.ends_with(".canvas") || low.ends_with(".excalidraw") || low.ends_with(".base")
+    low.ends_with(".canvas") || low.ends_with(".excalidraw") || low.ends_with(".base") || low.ends_with(".pdf")
 }
 
-priv fn is_note(name: str) -> bool { std.text.lower(name).ends_with(".md") }
+/// How long the end of a note's name is, or 0. Obsidian knows only `.md`; other programs also write `.markdown`.
+priv fn note_end(name: str) -> u64 {
+    let low = std.text.ascii_lower_str(name)
+    if low.ends_with(".md") { 3 } else if low.ends_with(".markdown") { 9 } else { 0 }
+}
+
+priv fn is_note(name: str) -> bool { note_end(name) > 0 }
 
 const PICTURES: [str; 7] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"]
 
@@ -62,6 +71,30 @@ priv fn before(a: Found, b: Found) -> std.Ordering {
     if by_key is .Equal { std.Ord.cmp(a.entry.name, b.entry.name) } else { by_key }
 }
 
+@derive(Copy, Eq)
+priv enum What { Nothing, Folder, Note, Sheet, Picture, Calendar }
+
+/// What the vault shows for one name in a folder. Hidden ones and other files are nothing.
+priv fn what_is(root: str, path: str, e: std.sys.DirEntry) -> What needs { Files } {
+    if e.name.starts_with(".") { return .Nothing }
+    if e.kind is .Dir { return if is_picture(e.name) { .Nothing } else { .Folder } }
+    let kind: What = if is_picture(e.name) { .Picture } else if is_note(e.name) { .Note } else if is_sheet(e.name) { .Sheet } else if std.text.lower(e.name).ends_with(".ics") { .Calendar } else { .Nothing }
+    match e.kind {
+        .File => kind
+        // Linked folders are left out: they could lead round in a circle.
+        .Symlink => if !(kind is .Nothing) && stays_inside(root, path) { kind } else { .Nothing }
+        _ => .Nothing
+    }
+}
+
+/// Whether there is still a file at `path` that the vault shows. Its kind follows from its name. Only its own folder is read for that.
+pub fn is_still_there(root: str, path: str) -> bool needs { Files } {
+    let dir = std.path.parent(path) ?? ""
+    let listed = try { Files.list(if dir.is_empty() { root.clone() } else { "$root/$dir" })? } catch { std.sys.IoError { .. } => return false }
+    for e in listed { if join(dir, e.name) == path { return what_is(root, path, e) is .Note | .Sheet | .Picture } }
+    false
+}
+
 /// Adds what `dir` holds to `all`, each folder followed by its own contents.
 priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Files } {
     let from = if dir.is_empty() { root.clone() } else { "$root/$dir" }
@@ -78,20 +111,22 @@ priv fn add_folder(root: str, dir: str, depth: u64, mut all: Listing) needs { Fi
     }
     let found: Vec<Found> = []
     for e in listed {
-        if e.name.starts_with(".") { continue }
         let path = join(dir, e.name)
-        if is_picture(e.name) {
-            if e.kind is .File || (e.kind is .Symlink && stays_inside(root, path)) { all.pictures.push(path) }
-            continue
+        let kind = match what_is(root, path, e) {
+            .Folder => EntryKind.Folder
+            .Note => EntryKind.Note
+            .Sheet => EntryKind.Sheet
+            .Picture => {
+                all.pictures.push(path)
+                continue
+            }
+            .Calendar => {
+                all.calendars.push(path)
+                continue
+            }
+            .Nothing => continue
         }
-        let kind = match e.kind {
-            .Dir => EntryKind.Folder
-            .File => if is_note(e.name) { EntryKind.Note } else if is_sheet(e.name) { EntryKind.Sheet } else { continue }
-            // Linked folders are left out: they could lead round in a circle.
-            .Symlink => if !stays_inside(root, path) { continue } else if is_note(e.name) { EntryKind.Note } else if is_sheet(e.name) { EntryKind.Sheet } else { continue }
-            .Other => continue
-        }
-        let name = if kind is .Note { e.name[0..e.name.len() - 3].clone() } else { e.name.clone() }
+        let name = if kind is .Note { e.name[0..e.name.len() - note_end(e.name)].clone() } else { e.name.clone() }
         found.push(Found { key: std.text.lower(name), entry: Entry { path, name, kind, depth } })
     }
     found.sort_by { a, b => before(a, b) }
@@ -121,6 +156,13 @@ pub fn read_picture(root: str, path: str) -> Result<std.bytes.Bytes, str> needs 
     try { .Ok(Files.read_small("$root/$path", PICTURE_BYTES)?) } catch {
         std.sys.IoError { kind, .. } => .Err(if kind is .NotFound || kind is .Denied || kind is .NotPermitted { say_why(kind) } else { "the file is too large or cannot be read" })
     }
+}
+
+/// A calendar file. Larger ones than this are left alone.
+const CALENDAR_BYTES: u64 = 32_000_000
+
+pub fn read_calendar(root: str, path: str) -> Result<std.bytes.Bytes, str> needs { Files } {
+    try { .Ok(Files.read_small("$root/$path", CALENDAR_BYTES)?) } catch { std.sys.IoError { kind, .. } => .Err(say_why(kind)) }
 }
 
 /// When the note was changed, in seconds since 1970. 0 when nobody knows.

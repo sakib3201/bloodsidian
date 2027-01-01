@@ -1,0 +1,604 @@
+/// Changing a canvas or a drawing: things are chosen, moved, sized, joined, coloured, drawn and written on the sheet itself.
+/// `lib/draw/canvas_edit.blood` and `excalidraw_edit.blood` change the file's text, and every change is saved at once, on top of what the file says at that moment.
+namespace bloodsidian
+
+/// What the pointer does while its button is down.
+@derive(Copy, Eq)
+pub enum Grab { None, Look, Draw, Move, Corner { n: u64 }, Join { side: u64 } }
+
+/// What the pointer does to a drawing.
+@derive(Copy, Eq)
+pub enum Pencil { Choose, Pen, Box, Ellipse, Diamond, Arrow, Line, Words }
+
+/// Words that are being written on a card, an arrow or a group.
+pub struct Writing { id: str, kind: str, doc: ui.SharedDocument, pane: ui.authority.Owner }
+
+/// What the box for words tells. Two are never the same, so none is ever left out.
+pub struct Typed { change: ui.EditorChange }
+impl std.Eq for Typed { fn eq(a: Typed, b: Typed) -> bool { false } }
+
+/// A change that was made: the file before and after it. `of` names the thing whose words were written, so that writing on is one step.
+pub struct SheetStep { before: str, after: str, of: str = "" }
+
+/// What the tools below the canvas do.
+@derive(Copy, Eq)
+pub enum SheetTool { Change, Card, Link, Group, File, Color { n: u64 }, Write, Drop, Back, Forth, All, Take { pencil: Pencil }, Fill, Nudge { x: f32, y: f32 }, Step }
+
+/// What has a place on a canvas is laid on a grid this wide.
+const SHEET_GRID: f32 = 10.0
+const PART_LEAST: f32 = 40.0
+/// In a drawing, where a line of words is lower than that and its height is the size of its letters.
+const DRAWN_LEAST: f32 = 8.0
+/// How far from a corner or a side the pointer still takes it, in points of the window.
+const NEAR_POINT: f32 = 12.0
+const SHEET_STEPS: u64 = 60
+/// Words are saved this long after the last key.
+const WRITE_AFTER_NS: u64 = 1_000_000_000
+/// The name of the newest thing in a list of changes, before it has one.
+const NEWEST: str = "@newest"
+
+fn can_change_sheet(path: str) -> bool { save.is_plain_canvas(path) || save.is_plain_drawing(path) || (draw.is_sheet(path) && save.is_plain(path)) }
+
+/// Drawings have tools of their own.
+fn State.draws(s: State) -> bool { !save.is_plain_canvas(s.sheet.path) }
+
+/// Cards lie on a grid. A drawing is free.
+priv fn State.on_grid(s: State, x: f32) -> f32 { if s.draws() { x.round() } else { (x / SHEET_GRID).round() * SHEET_GRID } }
+
+priv fn State.part(s: State, id: str) -> Option<u64> { s.sheet.sheet.parts.find_index() { p => p.id == id } }
+
+/// A point of the window as a point of the sheet.
+priv fn State.on_sheet(s: State, x: f32, y: f32) -> draw.Pt {
+    let corner = s.sheet_corner()
+    draw.Pt { x: (x - corner.x) / s.sheet.scale, y: (y - corner.y) / s.sheet.scale }
+}
+
+/// A place on the sheet as a place in the window.
+priv fn State.in_window(s: State, a: draw.Area) -> ui.Rect {
+    let corner = s.sheet_corner()
+    ui.Rect { x: corner.x + a.x * s.sheet.scale, y: corner.y + a.y * s.sheet.scale, w: a.w * s.sheet.scale, h: a.h * s.sheet.scale }
+}
+
+/// What lies under a point of the window: cards before arrows, and arrows before the groups behind them.
+priv fn State.part_at(s: State, x: f32, y: f32) -> Option<str> {
+    let p = s.on_sheet(x, y)
+    let parts = s.sheet.sheet.parts
+    let (arrow, group): (Option<str>, Option<str>) = (.None, .None)
+    for n in 0..parts.len() {
+        let one = parts.get_view(parts.len() - 1 - n) ?? continue
+        if !one.path.is_empty() {
+            if arrow is .None && goes_near(one.path, p, NEAR_POINT * 0.7 / s.sheet.scale) { arrow = .Some(one.id.clone()) }
+        } else if one.open {
+            if group is .None && one.at.holds(p.x, p.y) { group = .Some(one.id.clone()) }
+        } else if one.kind == "group" {
+            // The name stands above it.
+            let named = draw.Area { y: one.at.y - 34.0, h: one.at.h + 34.0, ..one.at }
+            if group is .None && named.holds(p.x, p.y) { group = .Some(one.id.clone()) }
+        } else if one.at.holds(p.x, p.y) { return .Some(one.id.clone()) }
+    }
+    if arrow is .Some(_) { arrow } else { group }
+}
+
+/// Whether a line through these points passes the point `p`.
+priv fn goes_near(path: Vec<draw.Pt>, p: draw.Pt, room: f32) -> bool {
+    for i in 1..path.len() {
+        let (a, b) = (path[i - 1], path[i])
+        let (dx, dy) = (b.x - a.x, b.y - a.y)
+        let t = std.num.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / std.num.max(dx * dx + dy * dy, 0.0001), 0.0, 1.0)
+        let (x, y) = (a.x + dx * t - p.x, a.y + dy * t - p.y)
+        if x * x + y * y < room * room { return true }
+    }
+    path.len() == 1 && std.f32.abs(path[0].x - p.x) + std.f32.abs(path[0].y - p.y) < room
+}
+
+/// What is taken together with a thing: everything in its group.
+priv fn State.with_group(s: State, id: str) -> Vec<str> {
+    let group = s.sheet.sheet.parts[s.part(id) ?? return [id.clone()]].group.clone()
+    if group.is_empty() { [id.clone()] } else { [p.id.clone() for p in s.sheet.sheet.parts if p.group == group] }
+}
+
+const SIDES: [str; 4] = ["top", "right", "bottom", "left"]
+
+/// The points to pull at: the corners, from the top left on with the clock, and beside each side a point for a new arrow.
+priv fn corners_of(r: ui.Rect) -> Vec<(f32, f32)> { [(r.x, r.y), (r.x + r.w, r.y), (r.x + r.w, r.y + r.h), (r.x, r.y + r.h)] }
+priv fn joints_of(r: ui.Rect) -> Vec<(f32, f32)> { [(r.x + r.w / 2.0, r.y - 16.0), (r.x + r.w + 16.0, r.y + r.h / 2.0), (r.x + r.w / 2.0, r.y + r.h + 16.0), (r.x - 16.0, r.y + r.h / 2.0)] }
+
+/// The one thing that is chosen, when it has a place of its own.
+priv fn State.only_chosen(s: State) -> Option<u64> {
+    if s.sheet.chosen.len() != 1 { return .None }
+    let i = s.part(s.sheet.chosen[0]) ?? return .None
+    if s.sheet.sheet.parts[i].turned { .None } else { .Some(i) }
+}
+
+priv fn near(p: (f32, f32), x: f32, y: f32) -> bool { std.f32.abs(p.0 - x) < NEAR_POINT && std.f32.abs(p.1 - y) < NEAR_POINT }
+
+priv fn State.grab_at(s: State, x: f32, y: f32) -> Grab {
+    let i = s.only_chosen() ?? return .None
+    let r = s.in_window(s.sheet.sheet.parts[i].at)
+    let (corners, joints) = (corners_of(r), joints_of(r))
+    for n in 0..4 { if !s.draws() && near(joints[n], x, y) { return .Join { side: n } } }
+    for n in 0..4 { if near(corners[n], x, y) { return .Corner { n } } }
+    .None
+}
+
+/// Everything that moves with what is chosen: a group takes along what lies in it.
+priv fn State.moving(s: State) -> Vec<str> {
+    let out = s.sheet.chosen.clone()
+    // A drawing knows by itself what goes along.
+    if s.draws() { return out }
+    for p in s.sheet.sheet.parts {
+        if p.kind != "group" || !s.sheet.chosen.contains(p.id) { continue }
+        for q in s.sheet.sheet.parts {
+            if q.kind != "arrow" && !out.contains(q.id) && q.at.x >= p.at.x && q.at.y >= p.at.y && q.at.right() <= p.at.right() && q.at.bottom() <= p.at.bottom() { out.push(q.id.clone()) }
+        }
+    }
+    out
+}
+
+/// The change that the pulling pointer stands for.
+fn State.pulled(s: State) -> Option<draw.SheetEdit> {
+    let (from, to) = (s.sheet.from, s.sheet.now)
+    let (dx, dy) = (s.on_grid((to.x - from.x) / s.sheet.scale), s.on_grid((to.y - from.y) / s.sheet.scale))
+    match s.sheet.grab {
+        .Move if dx != 0.0 || dy != 0.0 => .Some(.Move { ids: s.sheet.held_ids.clone(), x: dx, y: dy })
+        .Corner { n } => {
+            let a = s.sheet.was_at
+            let (left, top, right, bottom) = (a.x, a.y, a.right(), a.bottom())
+            let least = if s.draws() { DRAWN_LEAST } else { PART_LEAST }
+            if n == 0 || n == 3 { left = std.num.min(left + dx, right - least) } else { right = std.num.max(right + dx, left + least) }
+            if n < 2 { top = std.num.min(top + dy, bottom - least) } else { bottom = std.num.max(bottom + dy, top + least) }
+            .Some(.Size { id: s.sheet.chosen.get_cloned(0) ?? "", at: draw.Area { x: left, y: top, w: right - left, h: bottom - top } })
+        }
+        _ => .None
+    }
+}
+
+priv fn State.to_change(mut s: State, move edits: Vec<draw.SheetEdit>, write: bool) { s.jobs.push(.Sheet { path: s.sheet.path.clone(), edits, write, of: "" }) }
+
+/// The pointer goes down while the canvas may be changed.
+fn State.press_sheet(mut s: State, x: f32, y: f32, clicks: u32, more: bool) {
+    s.end_writing()
+    s.sheet.from = draw.Pt { x, y }
+    s.sheet.now = s.sheet.from
+    if s.sheet.pencil != .Choose {
+        s.sheet.chosen = []
+        let p = s.on_sheet(x, y)
+        if s.sheet.pencil is .Words {
+            s.sheet.pencil = .Choose
+            let at = s.in_file(draw.Area { x: p.x, y: p.y - 12.0 })
+            s.to_change([.Add { kind: "text", words: "", at }], true)
+            return
+        }
+        s.sheet.grab = .Draw
+        s.sheet.drawn = [s.as_drawn(p)]
+        return
+    }
+    s.sheet.grab = s.grab_at(x, y)
+    if !(s.sheet.grab is .None) {
+        if s.only_chosen() is .Some(i) { s.sheet.was_at = s.in_file(s.sheet.sheet.parts[i].at) }
+        return
+    }
+    let hit = s.part_at(x, y)
+    if clicks == 2 {
+        s.sheet.grab = .None
+        match hit {
+            .Some(id) => { s.sheet.chosen = [id]; s.write_on_sheet() }
+            .None => {
+                let p = s.on_sheet(x, y)
+                if s.draws() { let at = s.in_file(draw.Area { x: p.x, y: p.y - 12.0 }); s.to_change([.Add { kind: "text", words: "", at }], true); return }
+                s.add_part("text", "", p.x, p.y)
+            }
+        }
+        return
+    }
+    let .Some(id) = hit else {
+        if !more { s.sheet.chosen = [] }
+        s.sheet.grab = .Look
+        return
+    }
+    if more {
+        let with = s.with_group(id)
+        if s.sheet.chosen.contains(id) { s.sheet.chosen.retain() { c => !with.contains(c) } } else { for i in with { s.sheet.chosen.push(i.clone()) } }
+    } else if !s.sheet.chosen.contains(id) { s.sheet.chosen = s.with_group(id) }
+    s.sheet.grab = .Move
+    s.sheet.held_ids = s.moving()
+}
+
+fn State.pull_sheet(mut s: State, x: f32, y: f32) {
+    if s.sheet.grab is .None { return }
+    let was = s.sheet.now
+    s.sheet.now = draw.Pt { x, y }
+    if s.sheet.grab is .Draw {
+        let p = s.as_drawn(s.on_sheet(x, y))
+        let n = s.sheet.drawn.len()
+        if n == 0 { return }
+        let last = s.sheet.drawn[n - 1]
+        if s.sheet.pencil is .Pen || n == 1 { if std.f32.abs(p.x - last.x) + std.f32.abs(p.y - last.y) >= 2.0 / s.sheet.scale { s.sheet.drawn.push(p) } } else { s.sheet.drawn[n - 1] = p }
+        s.sheet.ghost = draw.drawn_so_far(s.pen_kind(), s.sheet.drawn, "${s.sheet.ink}", s.kind.kit)
+        return
+    }
+    if s.sheet.grab is .Look {
+        s.sheet.mid.x -= (x - was.x) / s.sheet.scale
+        s.sheet.mid.y -= (y - was.y) / s.sheet.scale
+        return
+    }
+    if !s.sheet.dragged && std.f32.abs(x - s.sheet.from.x) + std.f32.abs(y - s.sheet.from.y) < 5.0 { return }
+    s.sheet.dragged = true
+    let now = s.pulled()
+    if now != s.sheet.trying { s.sheet.trying = now; s.sheet.fresh = true }
+}
+
+fn State.release_sheet(mut s: State) {
+    let (grab, dragged) = (s.sheet.grab, s.sheet.dragged)
+    s.sheet.grab = .None
+    s.sheet.dragged = false
+    if grab is .Draw {
+        let points = s.sheet.drawn.clone()
+        let kind = s.pen_kind()
+        s.sheet.drawn = []
+        // A click without a way makes a dot with the pen, and nothing with the rest.
+        if points.len() < 2 && !(s.sheet.pencil is .Pen) { s.sheet.ghost = draw.Drawing {}; return }
+        // The pen stays in the hand, for the next stroke.
+        if !(s.sheet.pencil is .Pen) { s.sheet.pencil = .Choose }
+        s.to_change([.Draw { kind, points, color: "${s.sheet.ink}" }], false)
+        return
+    }
+    if grab is .Join { side } && dragged {
+        let from = s.sheet.chosen.get_cloned(0) ?? return
+        let from_side = SIDES[side].clone()
+        match s.part_at(s.sheet.now.x, s.sheet.now.y) {
+            .Some(to) if to != from && s.part(to) is .Some(i) && s.sheet.sheet.parts[i].kind != "arrow" => s.to_change([.Join { from, from_side, to, to_side: "" }], false)
+            .Some(_) => {}
+            .None => {
+                // Let go over nothing, the arrow gets a new card at its end.
+                let p = s.on_sheet(s.sheet.now.x, s.sheet.now.y)
+                let (w, h) = (250.0f32, 60.0f32)
+                let at = match side { 0 => draw.Area { x: p.x - w / 2.0, y: p.y - h, w, h }, 1 => draw.Area { x: p.x, y: p.y - h / 2.0, w, h }, 2 => draw.Area { x: p.x - w / 2.0, y: p.y, w, h }, _ => draw.Area { x: p.x - w, y: p.y - h / 2.0, w, h } }
+                s.to_change([.Add { kind: "text", words: "", at: s.in_file(at) }, .Join { from, from_side, to: NEWEST, to_side: SIDES[(side + 2) % 4].clone() }], true)
+            }
+        }
+        return
+    }
+    let edit = s.sheet.trying.clone() ?? return
+    s.to_change([edit], false)
+}
+
+/// A point of a line that is drawn, as the file counts it.
+priv fn State.as_drawn(s: State, p: draw.Pt) -> draw.Pt { draw.Pt { x: p.x + s.sheet.sheet.origin.x, y: p.y + s.sheet.sheet.origin.y } }
+
+/// What Excalidraw calls the thing that is being drawn.
+priv fn State.pen_kind(s: State) -> str {
+    match s.sheet.pencil { .Box => "rectangle", .Ellipse => "ellipse", .Diamond => "diamond", .Arrow => "arrow", .Line => "line", _ => "freedraw" }
+}
+
+/// A place on the sheet as the file counts it.
+priv fn State.in_file(s: State, a: draw.Area) -> draw.Area { draw.Area { x: s.on_grid(a.x + s.sheet.sheet.origin.x), y: s.on_grid(a.y + s.sheet.sheet.origin.y), w: a.w, h: a.h } }
+
+/// Puts something new around a point of the sheet, beside what begins at the same place.
+fn State.add_part(mut s: State, kind: str, words: str, x: f32, y: f32) {
+    let (w, h): (f32, f32) = match kind { "group" => (500.0, 360.0), "link" => (300.0, 60.0), "file" => if vault.is_picture(words) { (300.0, 220.0) } else { (320.0, 300.0) }, _ => (250.0, 60.0) }
+    let at = s.in_file(draw.Area { x: x - w / 2.0, y: y - h / 2.0, w, h })
+    let o = s.sheet.sheet.origin
+    while s.sheet.sheet.parts.any({ p => std.f32.abs(p.at.x + o.x - at.x) < 5.0 && std.f32.abs(p.at.y + o.y - at.y) < 5.0 }) { at = draw.Area { x: at.x + 20.0, y: at.y + 20.0, ..at } }
+    s.to_change([.Add { kind: kind.clone(), words: words.clone(), at }], kind != "file")
+}
+
+/// Does the changes to the canvas on top of what its file says now.
+fn State.change_sheet(mut s: State, path: str, edits: Vec<draw.SheetEdit>, write: bool, of: str) needs { save.Notes, vault.Files } {
+    // A note that was typed in is saved first, so that nobody is asked about two versions.
+    if s.waits_for(path) {
+        s.jobs.push(.Sheet { path: path.clone(), edits: edits.clone(), write, of: of.clone() })
+        return
+    }
+    s.sheet.trying = .None
+    s.sheet.ghost = draw.Drawing {}
+    s.sheet.stale = true
+    for _ in 0..4 {
+        let src = match vault.read_note(s.lib.root, path) { .Ok(t) => t, .Err(why) => { s.notice = cannot_show(why, s.look); s.rescue_words(path, edits); return } }
+        let (text, newest) = (src.clone(), "")
+        for e in edits {
+            let e = if e is .Join { from, from_side, to, to_side } && to == NEWEST { draw.SheetEdit.Join { from: from.clone(), from_side: from_side.clone(), to: newest.clone(), to_side: to_side.clone() } } else { e.clone() }
+            match draw.change_sheet(path, text, e, s.kind.kit) {
+                .Ok((t, id)) => { text = t; if newest.is_empty() { newest = id } }
+                .Err(t) => { s.notice = tr(s.look, t.why); s.rescue_words(path, edits); return }
+            }
+        }
+        if text == src { return }
+        // The first change keeps what was there before for the older versions.
+        let outcome = save.Notes.write(path, src, text, s.sheet.back.is_empty())
+        if outcome is .Changed { .. } { continue }
+        if !(outcome is .Done) { s.say_failed(tr(s.look, "Could not save this canvas"), outcome); s.rescue_words(path, edits); return }
+        if s.sheet.path != path { return }
+        s.sheet.forth = []
+        let n = s.sheet.back.len()
+        if !of.is_empty() && n > 0 && s.sheet.back[n - 1].of == of && s.sheet.back[n - 1].after == src { s.sheet.back[n - 1].after = text } else { s.sheet.back.push(SheetStep { before: src, after: text, of: of.clone() }) }
+        if s.sheet.back.len() > SHEET_STEPS { s.sheet.back = s.sheet.back.slice(1, s.sheet.back.len()) }
+        if !newest.is_empty() {
+            // After a stroke the pen goes on.
+            if !(s.sheet.pencil is .Pen) { s.sheet.chosen = [newest] }
+            s.sheet.write_next = write
+        }
+        return
+    }
+    s.notice = tr(s.look, "Another program keeps changing this canvas. Try again.")
+    s.rescue_words(path, edits)
+}
+
+/// Words that found no place on the canvas become a note beside it, or go to the clipboard.
+priv fn State.rescue_words(mut s: State, path: str, edits: Vec<draw.SheetEdit>) needs { save.Notes } {
+    for e in edits {
+        if e is .Words { text, .. } && !text.trim_view().is_empty() {
+            if spare_copy(path, text) is .Some(to) { s.notice = "${s.notice} ${tr(s.look, "Your text was saved in {}.", [to])}" }
+            else { s.errands.clip = .Some(text.clone()); s.notice = "${s.notice} ${tr(s.look, "Your text was copied to the clipboard.")}" }
+        }
+    }
+}
+
+/// Takes the last change back, or makes it again. Only when nobody changed the file since.
+fn State.step_sheet(mut s: State, path: str, back: bool) needs { save.Notes } {
+    if s.sheet.path != path { return }
+    let step = if back { s.sheet.back.pop() ?? return } else { s.sheet.forth.pop() ?? return }
+    let (from, to) = if back { (step.after.clone(), step.before.clone()) } else { (step.before.clone(), step.after.clone()) }
+    let outcome = save.Notes.write(path, from, to, false)
+    s.sheet.stale = true
+    if outcome is .Done {
+        if back { s.sheet.forth.push(move step) } else { s.sheet.back.push(move step) }
+        return
+    }
+    if outcome is .Failed { .. } {
+        s.say_failed(tr(s.look, "Could not save this canvas"), outcome)
+        if back { s.sheet.back.push(move step) } else { s.sheet.forth.push(move step) }
+        return
+    }
+    s.sheet.back = []
+    s.sheet.forth = []
+    s.notice = tr(s.look, "Another program changed this canvas, so this cannot be undone.")
+}
+
+fn State.use_sheet_tool(mut s: State, tool: SheetTool) {
+    if tool is .Change {
+        s.end_writing()
+        s.sheet.changing = !s.sheet.changing && s.may_edit && can_change_sheet(s.sheet.path)
+        s.sheet.chosen = []
+        return
+    }
+    if !s.sheet.changing { return }
+    if tool is .Step && !s.sheet.writing.is_empty() { s.end_writing(); return }
+    s.end_writing()
+    if tool is .Take { pencil } {
+        if !s.draws() { return }
+        s.sheet.pencil = if s.sheet.pencil == pencil { .Choose } else { pencil }
+        s.sheet.chosen = []
+        return
+    }
+    if s.draws() && (tool is .Card | .Link | .Group | .File) { return }
+    let mid = s.sheet.mid
+    let one = s.sheet.chosen.clone()
+    match tool {
+        .Card => s.add_part("text", "", mid.x, mid.y)
+        .Link => s.add_part("link", "", mid.x, mid.y)
+        .Group => s.add_part("group", "", mid.x, mid.y)
+        .File => {
+            let kept = SheetView {}
+            std.mem.swap(mut kept, mut s.sheet)
+            s.offer(.OnSheet)
+            s.sheet = move kept
+        }
+        .Fill => if !one.is_empty() { s.to_change([.Fill { ids: one }], false) }
+        .Color { n } => if s.draws() && s.sheet.pencil != .Choose { s.sheet.ink = n } else if !one.is_empty() { s.to_change([.Color { ids: one, color: if n == 0 { "" } else { "$n" } }], false) }
+        .Write => s.write_on_sheet()
+        .Drop => if !one.is_empty() { s.to_change([.Drop { ids: one }], false); s.sheet.chosen = [] }
+        .Back => s.jobs.push(.SheetStep { path: s.sheet.path.clone(), back: true })
+        .Forth => s.jobs.push(.SheetStep { path: s.sheet.path.clone(), back: false })
+        .All => { s.sheet.chosen = [p.id.clone() for p in s.sheet.sheet.parts] }
+        .Nudge { x, y } => if one.is_empty() { s.act_on_sheet(.Pan { x: x * 8.0, y: y * 8.0 }) } else { s.to_change([.Move { ids: s.moving(), x, y }], false) }
+        .Step => if s.sheet.pencil != .Choose { s.sheet.pencil = .Choose } else if one.is_empty() { s.sheet.changing = false } else { s.sheet.chosen = [] }
+        .Change | .Take { .. } => {}
+    }
+}
+
+/// Opens the words of what is chosen for writing. A card with a file opens the file.
+fn State.write_on_sheet(mut s: State) {
+    if s.sheet.chosen.len() != 1 { return }
+    let id = s.sheet.chosen[0].clone()
+    let i = s.part(id) ?? return
+    let p = s.sheet.sheet.parts[i].clone()
+    if p.kind == "file" {
+        if s.held_path(p.words, s.sheet.path) is .Some((path, part)) && !vault.is_picture(path) {
+            s.sheet = SheetView {}
+            s.open(path, part, false)
+        }
+        return
+    }
+    // A line or a picture has no words.
+    if p.kind is "line" | "freedraw" | "image" { return }
+    s.sheet.texts += 1
+    let doc = ui.SharedDocument.new(ui.key("sheet words ${s.sheet.texts}"), p.words.clone(), ui.doc.HistoryLimit {}, 1) ?? return
+    let pane = doc.mount(ui.key("sheet pane ${s.sheet.texts}"), 1) ?? return
+    let end = p.words.len()
+    let _ = doc.position(pane, doc.rev(), ui.doc.Selection { anchor: end, caret: end }, 0.0)
+    s.sheet.saved_rev = doc.rev()
+    s.sheet.writing = [Writing { id, kind: p.kind, doc: move doc, pane }]
+    s.sheet.focus = true
+}
+
+/// Saves the words that were written and not saved yet.
+priv fn State.keep_words(mut s: State) {
+    if s.sheet.writing.is_empty() { return }
+    let w = s.sheet.writing[0]
+    if w.doc.rev() == s.sheet.saved_rev { return }
+    let (id, text) = (w.id.clone(), w.doc.text().to_owned())
+    s.sheet.saved_rev = w.doc.rev()
+    s.jobs.push(.Sheet { path: s.sheet.path.clone(), edits: [.Words { id: id.clone(), text }], write: false, of: id })
+}
+
+/// Ends writing. Nothing that was typed is lost.
+fn State.end_writing(mut s: State) {
+    if s.sheet.writing.is_empty() { return }
+    // Words that were never written leave nothing behind in a drawing.
+    if s.draws() && s.sheet.writing[0].kind == "text" && s.sheet.writing[0].doc.is_empty() { s.sheet.saved_rev = s.sheet.writing[0].doc.rev() + 1 }
+    s.keep_words()
+    s.sheet.writing = []
+}
+
+fn State.type_on_sheet(mut s: State, change: ui.EditorChange) {
+    if s.sheet.writing.is_empty() { return }
+    let _ = s.sheet.writing[0].doc.apply_change(change)
+    s.sheet.typed_at = s.now
+}
+
+/// Saves words a moment after the last key, and begins to write on what was just made. True when something changed.
+fn State.tend_sheet(mut s: State) -> bool {
+    if !s.sheet.writing.is_empty() && s.sheet.writing[0].doc.rev() != s.sheet.saved_rev && s.now > s.sheet.typed_at + WRITE_AFTER_NS { s.keep_words() }
+    if !s.sheet.write_next || s.sheet.stale { return false }
+    s.sheet.write_next = false
+    s.write_on_sheet()
+    true
+}
+
+/// Where the keyboard belongs: in the box for words, or to the canvas.
+fn State.sheet_focus(mut s: State) -> ui.Id {
+    s.sheet.focus = false
+    if s.sheet.writing.is_empty() { ui.Id.none() } else { sheet_field() }
+}
+
+fn sheet_field() -> ui.Id { ui.key("root").child("sheet").child("words").child("on").child("text") }
+
+fn draw_change_keys(b: SheetView, drawing: bool, mut v: ui.View<Msg>) {
+    // Letters belong to the words while someone writes.
+    if !b.writing.is_empty() { return }
+    let (plain, ctrl) = (ui.Mods {}, ui.Mods { ctrl: true })
+    v.key(.Char { ch: 'e' }, plain, .SheetTool { tool: .Change })
+    if !b.changing { return }
+    for (key, x, y) in [(ui.KeyIn.Left, -10.0f32, 0.0f32), (.Right, 10.0, 0.0), (.Up, 0.0, -10.0), (.Down, 0.0, 10.0)] { v.key(key, plain, .SheetTool { tool: .Nudge { x, y } }) }
+    v.key(.Escape, plain, .SheetTool { tool: .Step })
+    if drawing {
+        let letters: Vec<(u32, Pencil)> = [('v', .Choose), ('p', .Pen), ('r', .Box), ('o', .Ellipse), ('d', .Diamond), ('a', .Arrow), ('l', .Line), ('t', .Words)]
+        for (ch, pencil) in letters { v.key(.Char { ch }, plain, .SheetTool { tool: .Take { pencil } }) }
+    } else { v.key(.Char { ch: 'n' }, plain, .SheetTool { tool: .Card }) }
+    v.key(.Enter, plain, .SheetTool { tool: .Write })
+    v.key(.Delete, plain, .SheetTool { tool: .Drop })
+    v.key(.Backspace, plain, .SheetTool { tool: .Drop })
+    v.key(.Char { ch: 'a' }, ctrl, .SheetTool { tool: .All })
+    v.key(.Char { ch: 'z' }, ctrl, .SheetTool { tool: .Back })
+    v.key(.Char { ch: 'y' }, ctrl, .SheetTool { tool: .Forth })
+    v.key(.Char { ch: 'z' }, ui.Mods { ctrl: true, shift: true }, .SheetTool { tool: .Forth })
+    v.key(.Char { ch: 'Z' }, ui.Mods { ctrl: true, shift: true }, .SheetTool { tool: .Forth })
+}
+
+/// What is chosen, with the points to pull at, and the arrow that is being pulled.
+fn draw_chosen(s: State, mut v: ui.View<Msg>) {
+    let blue = rgb(s.look.color.blue)
+    let ground = rgb(s.look.color.ground)
+    v.stack("chosen", ui.Box { h: .Fill }) { mut v =>
+        for id in s.sheet.chosen {
+            let p = s.sheet.sheet.parts.get_view(s.part(id) ?? continue) ?? continue
+            if !p.path.is_empty() && p.turned {
+                for q in p.path {
+                    let r = s.in_window(draw.Area { x: q.x, y: q.y })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: r.x - 3.0, y: r.y - 3.0, w: 6.0, h: 6.0 }, fill: blue, radius: 3.0 })
+                }
+                continue
+            }
+            let r = s.in_window(p.at)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: r.x - 3.0, y: r.y - 3.0, w: r.w + 6.0, h: r.h + 6.0 }, fill: ui.Color.from_rgb(0, 0.0), radius: s.look.space.corner, border_w: 2.0, border_color: blue })
+        }
+        if s.only_chosen() is .Some(i) && s.sheet.writing.is_empty() {
+            let r = s.in_window(s.sheet.sheet.parts[i].at)
+            for (x, y) in corners_of(r) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 5.0, y: y - 5.0, w: 10.0, h: 10.0 }, fill: ground, radius: 2.0, border_w: 2.0, border_color: blue }) }
+            for (x, y) in if s.draws() { Vec<(f32, f32)>.new() } else { joints_of(r) } { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 5.0, y: y - 5.0, w: 10.0, h: 10.0 }, fill: blue, radius: 5.0 }) }
+            if s.sheet.grab is .Join { side } && s.sheet.dragged {
+                let (x, y) = joints_of(r)[side]
+                for n in 0..25 {
+                    let t = n.to_f32() / 24.0
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x + (s.sheet.now.x - x) * t - 2.0, y: y + (s.sheet.now.y - y) * t - 2.0, w: 4.0, h: 4.0 }, fill: blue, radius: 2.0 })
+                }
+            }
+        }
+    }
+}
+
+/// The box to write in, as large as its card, and never too small to write in.
+fn draw_writing(s: State, w: Writing, mut v: ui.View<Msg>) {
+    let look = s.look
+    let p = s.sheet.sheet.parts.get_view(s.part(w.id) ?? return) ?? return
+    let r = s.in_window(p.at)
+    let small = (p.kind == "arrow" && !s.draws()) || p.kind == "group" || p.kind == "link"
+    let wide = std.num.min(std.num.max(r.w, 260.0), s.width - 24.0)
+    let high = if small { look.text.body.line + 20.0 } else { std.num.min(std.num.max(r.h, 120.0), s.height * 0.6) }
+    let (x, y) = (if p.kind == "arrow" { r.x + r.w / 2.0 - wide / 2.0 } else { r.x }, if p.kind == "arrow" { r.y + r.h / 2.0 - high / 2.0 } else if p.kind == "group" { r.y - high } else { r.y })
+    let at = ui.Rect { x: std.num.clamp(x, 12.0, std.num.max(s.width - wide - 12.0, 12.0)), y: std.num.clamp(y, 60.0, std.num.max(s.height - high - 110.0, 60.0)), w: wide, h: high }
+    let text = w.doc.text().to_owned()
+    let box = v.style(ui.Style { bg: .Some(rgb(look.color.panel)), radius: look.space.corner })
+    let ink = v.style(ui.Style { bg: .Some(rgb(look.color.panel)), radius: look.space.corner, border_w: 2.0, border: .Some(rgb(look.color.blue)), color: .Some(rgb(look.color.text)), caret_ink: .Some(rgb(look.color.blue)), pad: ui.Insets.all(10.0) })
+    v.stack("words", around(at)) { mut v =>
+        v.stack("on", within(at, box)) { mut v =>
+            v.editor("text", tr(look, "Text"), w.doc, w.pane, ui.EditorSpec { h: .Fixed { pt: high }, font: .Some(field_font(text, "", look.text.hit.size)), style: ink }) { move change => .SheetType { typed: Typed { change } } }
+            v.on_key(.Escape, ui.Mods {}, .SheetTool { tool: .Step })
+            v.on_key(.Enter, ui.Mods { ctrl: true }, .SheetTool { tool: .Step })
+            if small { v.on_key(.Enter, ui.Mods {}, .SheetTool { tool: .Step }) }
+        }
+    }
+}
+
+/// The tools at the bottom, in as many lines as the window needs.
+fn draw_sheet_tools(s: State, mut v: ui.View<Msg>) {
+    let look = s.look
+    // Fingers need more room.
+    let room = if s.is_slim() { 10.0f32 } else { 0.0f32 }
+    let line = look.text.small.line + room
+    let all: Vec<(str, str, SheetTool)> = if s.draws() {
+        [("choose", tr(look, "Select"), .Take { pencil: .Choose }), ("pen", tr(look, "Pen"), .Take { pencil: .Pen }), ("box", tr(look, "Rectangle"), .Take { pencil: .Box }), ("ellipse", tr(look, "Ellipse"), .Take { pencil: .Ellipse }), ("diamond", tr(look, "Diamond"), .Take { pencil: .Diamond }), ("arrow", tr(look, "Arrow"), .Take { pencil: .Arrow }), ("line", tr(look, "Line"), .Take { pencil: .Line }), ("words", tr(look, "Text"), .Take { pencil: .Words })]
+    } else { [("card", tr(look, "New card"), .Card), ("file", tr(look, "Note or picture"), .File), ("link", tr(look, "Web address"), .Link), ("group", tr(look, "Group"), .Group)] }
+    if !s.sheet.back.is_empty() { all.push(("back", tr(look, "Undo"), .Back)) }
+    if !s.sheet.chosen.is_empty() {
+        if s.sheet.chosen.len() == 1 && s.part(s.sheet.chosen[0]) is .Some(i) {
+            if s.draws() && s.sheet.sheet.parts.any({ p => s.sheet.chosen.contains(p.id) && (p.kind == "rectangle" || p.kind == "ellipse" || p.kind == "diamond") }) { all.push(("fill", tr(look, "Fill"), .Fill)) }
+            all.push(("write", if s.sheet.sheet.parts[i].kind == "file" { tr(look, "Open") } else { tr(look, "Edit text") }, .Write))
+        }
+        all.push(("drop", tr(look, "Delete"), .Drop))
+    }
+    let (rows, x) = (Vec<Vec<(f32, f32, u64)>>.new(), 0.0f32)
+    let most = s.width - 24.0
+    for i in 0..all.len() {
+        let w = s.kind.kit.width(all[i].1, look.text.small.size, .Body) + 24.0
+        if rows.is_empty() || x + w > most { rows.push([]); x = 0.0 }
+        let n = rows.len() - 1
+        rows[n].push((x, w, i))
+        x += w + 4.0
+    }
+    let draws = s.draws()
+    let colors = if draws { s.kind.kit.pen_colors() } else { s.kind.kit.card_colors() }
+    let paints = !s.sheet.chosen.is_empty() || !(s.sheet.pencil is .Choose | .Words)
+    let top = s.height - 12.0 - (rows.len() + if paints { 1 } else { 0 }).to_f32() * (line + 4.0)
+    let style = v.style(ui.Style { bg: .Some(rgb(look.color.panel)), radius: look.space.row_corner, border_w: 1.0, border: .Some(rgb(look.color.rule)), hover_bg: .Some(rgb(look.color.chosen)) })
+    let held = v.style(ui.Style { bg: .Some(rgb(look.color.chosen)), radius: look.space.row_corner, border_w: 1.0, border: .Some(rgb(look.color.blue)) })
+    if paints {
+        let left = (s.width - 7.0 * (line + 4.0)) / 2.0
+        for n in 0..7 {
+            let at = ui.Rect { x: left + n.to_f32() * (line + 4.0), y: top, w: line, h: line }
+            let fill = if draws { colors[n] } else if n == 0 { look.color.strong_rule } else { colors[n - 1] }
+            let worn = draws && s.sheet.pencil != .Choose && s.sheet.ink == n
+            let style = if worn { held } else { style }
+            v.stack("color$n", around(at)) { mut v => v.stack("on", within(at, style)) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 7.0, y: 7.0, w: line - 14.0, h: line - 14.0 }, fill: if n == 0 && !draws { ui.Color.from_rgb(0, 0.0) } else { rgb(fill) }, radius: line, border_w: 2.0, border_color: rgb(fill) })
+                v.on_click(.SheetTool { tool: .Color { n } })
+                v.cursor(.Pointer)
+            } }
+        }
+    }
+    for n in 0..rows.len() {
+        let wide = rows[n][rows[n].len() - 1].0 + rows[n][rows[n].len() - 1].1
+        for (x, w, i) in rows[n] {
+            let (key, label, tool) = all[i].clone()
+            let at = ui.Rect { x: (s.width - wide) / 2.0 + x, y: top + (n + if paints { 1 } else { 0 }).to_f32() * (line + 4.0), w, h: line }
+            let style = if draws && tool is .Take { pencil } && pencil == s.sheet.pencil { held } else { style }
+            v.stack("tool $key", around(at)) { mut v => v.stack("on", within(at, style)) { mut v =>
+                let mark = mark_to(0.0, w, look.text.small, rgb(look.color.text), .Body, .Center)
+                write_line(mut v, label, ui.PaintText { at: ui.Rect { y: mark.at.y + room / 2.0, ..mark.at }, ..mark })
+                v.on_click(.SheetTool { tool })
+                v.cursor(.Pointer)
+            } }
+        }
+    }
+}

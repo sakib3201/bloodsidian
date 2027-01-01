@@ -9,6 +9,17 @@ pub struct Calendar { on: bool = false, today: i64 = 0, day: i64 = 0 }
 @derive(Copy, Eq, Show)
 pub enum CalAct { Open, Close, Move { days: i64 }, Month { by: i64 }, Today, Pick { day: i64 }, Week { day: i64 }, Enter }
 
+/// A day and its month as people write them, such as `5 March`. In some languages the month has another form there than alone.
+fn day_in_month(look: theme.Theme, day: i64, month: i64) -> str {
+    let name = tr(look, MONTH_NAMES[(std.num.clamp(month, 1, 12) - 1).to_u64()])
+    match look.layout.language {
+        "spanish" | "portuguese" => "$day de $name"
+        "german" => "$day. $name"
+        "russian" => if name.ends_with("ь") || name.ends_with("й") { "$day ${name.replace("ь", "я").replace("й", "я")}" } else { "$day ${name}а" }
+        _ => "$day $name"
+    }
+}
+
 const MONTH_NAMES: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const DAY_NAMES: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
@@ -143,14 +154,15 @@ pub fn draw_calendar(s: State, k: Calendar, mut v: ui.View<Msg>) {
                             continue
                         }
                         let has = s.tree.find(s.diary_path(day, false)) is .Some(_)
-                        draw_day(s, "d$i", "${day - first + 1}", DayLook { w: cell, h: tall, note: has, today: day == k.today, chosen: day == k.day }, mut v, .Calendar { act: .Pick { day } })
+                        draw_day(s, "d$i", "${day - first + 1}", DayLook { w: cell, h: tall, note: has, busy: s.events_on(day) > 0, today: day == k.today, chosen: day == k.day }, mut v, .Calendar { act: .Pick { day } })
                     }
                 }
             }
+            draw_events(s, k.day, 4.0, inner - 8.0, mut v)
             v.stack("foot", ui.Box { h: .Fixed(line) }) { mut v =>
                 let has = s.tree.find(s.diary_path(k.day, false)) is .Some(_)
                 let name = file_title(s.diary_path(k.day, false))
-                let hint = if has { tr(look, "Enter opens {}.", [name]) } else if s.may_edit { tr(look, "Enter makes {}.", [name]) } else { tr(look, "There is no note for this day.") }
+                let hint = if has { tr(look, "Press Enter to open {}.", [name]) } else if s.may_edit { tr(look, "Press Enter to create {}.", [name]) } else { tr(look, "No note for this day.") }
                 write_line(mut v, s.kind.kit.cut(hint, small, .Body, inner - 8.0), mark_at(4.0, inner, theme.TextSize { size: small, line }, rgb(c.muted), .Body))
             }
         }
@@ -160,7 +172,7 @@ pub fn draw_calendar(s: State, k: Calendar, mut v: ui.View<Msg>) {
 }
 
 @derive(Copy)
-priv struct DayLook { w: f32, h: f32, note: bool = false, today: bool = false, chosen: bool = false, faint: bool = false }
+priv struct DayLook { w: f32, h: f32, note: bool = false, busy: bool = false, today: bool = false, chosen: bool = false, faint: bool = false }
 
 /// A day or the number of a week. A dot says that it has a note, and a ring that it is today.
 priv fn draw_day(s: State, key: str, label: str, d: DayLook, mut v: ui.View<Msg>, move msg: Msg) {
@@ -174,6 +186,8 @@ priv fn draw_day(s: State, key: str, label: str, d: DayLook, mut v: ui.View<Msg>
     v.stack(key, ui.Box { w: .Fixed(d.w), h: .Fixed(d.h), style }) { mut v =>
         write_line(mut v, label, mark_to(0.0, d.w, size, rgb(if d.faint { c.muted } else { c.text }), if d.note && !d.faint { .Bold } else { .Body }, .Center))
         let dot = look.space.dot * 0.8
+        // A short line says that something happens.
+        if d.busy { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: (d.w - 16.0) / 2.0, y: 4.0, w: 16.0, h: 2.0 }, fill: rgb(c.link), radius: 1.0 }) }
         if d.note { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: (d.w - dot) / 2.0, y: d.h - dot - 5.0, w: dot, h: dot }, fill: rgb(c.blue), radius: dot / 2.0 }) }
         v.on_click(move msg)
     }

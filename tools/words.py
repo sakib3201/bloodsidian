@@ -16,13 +16,28 @@ for path in sorted(glob.glob("app/**/*.blood", recursive=True)):
                 continue
             for text in [head[1]] if head[1] is not None else re.findall(r'"((?:[^"\\]|\\.)*)"', head[2]):
                 used.setdefault(text, f"{path}:{number}")
+        for call in re.finditer(r'\bs\.cmd\("((?:[^"\\]|\\.)*)"', line):
+            used.setdefault(call[1], f"{path}:{number}")
 # Texts that are looked up through a value, not written in the call.
-for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} matches", "{} place", "{} places", "There is already a folder with this name.",
+for text in ["{} note", "{} notes", "{} link", "{} links", "{} match", "{} matches", "{} place", "{} places", "A folder with this name already exists.",
              "A folder cannot go into itself.",
              "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
              "Due today", "Due tomorrow", "Due in a week", "Due in a month", "Repeat every day", "Repeat every week", "Repeat every month", "Repeat every year",
-             "Type a whole path, such as ~/Downloads/Note.html.", "Type the words to look for.", "A tag has no spaces, and not only digits.", "You", "An agent", "The file", "Type a name.", "This name cannot be used."]:
+             "Type a full path, such as ~/Downloads/Note.html.", "Type something to find.", "A tag cannot contain spaces or consist only of digits.", "You", "An agent", "The file",
+             "Name, A to Z", "Name, Z to A", "Last changed first", "Last changed last",
+             "{} change", "{} changes", "Sort by this column, A to Z", "Sort by this column, Z to A", "Add a column to the right", "Add a column to the left", "Move column right",
+             "Move column left", "Add a row below", "Add a row above", "Move row up", "Move row down", "Delete column", "Delete row",
+             "Folder", "Book", "Star", "Heart", "House", "Work", "Calendar", "Music", "Camera", "Code", "Flag", "Person", "Leaf", "Light bulb", "Pencil", "Tick",
+             "This is no longer on the canvas.", "This canvas could not be read.", "This is no longer in the drawing.", "This drawing could not be read.", "This drawing is too large to edit here.", "There is no drawing in this note, or it is damaged.", "Type a name.", "This name cannot be used.",
+             "PDFs need the package poppler-utils, which is not installed", "it took too long", "there is no such page", "it is locked with a password", "the file is damaged or of an unknown kind",
+             "Another page is still downloading.", "Another import is still running.", "Type the full path of the export, such as ~/Downloads/Export.zip.", "Type a web address, such as https://example.org/page."]:
     used.setdefault(text, "by value")
+# What can go wrong with a page is found away from the window, and translated where it is said.
+for why in re.findall(r'\.Err\((?:if .*?)?"[^\n]*', open("app/clipper.blood", encoding="utf-8").read() + open("app/browser.blood", encoding="utf-8").read().split("pub service Web {")[1]):
+    for text in re.findall(r'"([A-Z][^"$]{12,})"', why):
+        used.setdefault(text, "app/clipper.blood")
+for why in re.findall(r'(?:\.Err\(|why: )("[A-Z][^"$]{12,}")', "".join(open(f"{p}", encoding="utf-8").read() for p in ["app/bringing.blood", "lib/bring/pack.blood"])):
+    used.setdefault(why[1:-1], "app/bringing.blood")
 if "--list" in sys.argv:
     print("\n".join(used))
     sys.exit(0)

@@ -33,7 +33,7 @@ priv fn dress(mut looks: Vec<Look>, from: u64, to: u64, look: Look) {
         // Styles add up, such as bold inside italic.
         let s = looks[i].style
         looks[i] = Look {
-            style: Style { bold: s.bold || look.style.bold, italic: s.italic || look.style.italic, strike: s.strike || look.style.strike, code: s.code || look.style.code }
+            style: Style { bold: s.bold || look.style.bold, italic: s.italic || look.style.italic, strike: s.strike || look.style.strike, code: s.code || look.style.code, mark: s.mark || look.style.mark }
             tone: if look.tone is .Plain { looks[i].tone } else { look.tone }
         }
     }
@@ -62,12 +62,70 @@ priv fn front_signs(line: str) -> u64 {
     if i == quote && line[0..quote].trim_view().is_empty() { 0 } else { i }
 }
 
+/// Two signs that belong together: the bytes `from..inner` and `close..to` can be hidden while the cursor is not at `from..=to`.
+@derive(Copy)
+priv struct Pair { from: u64, inner: u64, close: u64, to: u64 }
+
 /// The marks for one line of Markdown source. Nothing in `code` is special.
 pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
     if code { return [] }
+    let pairs: Vec<Pair> = []
+    marks_of(scan(line, mut pairs))
+}
+
+/// A line of the file as it is drawn while it is written, and the place of each of its bytes. With `calm`, only the signs that the cursor
+/// touches are there. `spot` is the place of the cursor, if it is in this line.
+pub fn calm_line(line: view str, from: u64, code: bool, calm: bool, spot: Option<u64>) -> (Text, Vec<u64>) {
+    let (words, places) = raw_line(line, from)
+    if code { return (Text { plain: words }, places) }
+    let pairs: Vec<Pair> = []
+    let looks = scan(words, mut pairs)
+    let gone = hidden_in(pairs, places, spot)
+    if !calm || gone.is_empty() { return (Text { marks: marks_of(looks), plain: words }, places) }
+    let (plain, at): (str, u64) = ("", 0)
+    let left: Vec<Look> = []
+    let put: Vec<u64> = []
+    gone.push((words.len(), words.len()))
+    for (a, b) in gone {
+        if a > at {
+            plain.push(words[at..a])
+            for i in at..a { left.push(looks[i]); put.push(places[i]) }
+        }
+        at = std.num.max(at, b)
+    }
+    put.push(places[places.len() - 1])
+    (Text { marks: marks_of(left), plain }, put)
+}
+
+/// Which signs of a line the cursor opens, as a number that changes when they do. Zero when it opens none.
+pub fn opened_at(line: view str, spot: u64) -> u64 {
+    let (words, places) = raw_line(line, 0)
+    let pairs: Vec<Pair> = []
+    let _ = scan(words, mut pairs)
+    let out: u64 = 0
+    for p in pairs { if places[p.from] <= spot && spot <= places[p.to] { out = out * 31 + p.from + 1 } }
+    out
+}
+
+/// The signs to leave out, in order.
+priv fn hidden_in(pairs: Vec<Pair>, places: Vec<u64>, spot: Option<u64>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for p in pairs {
+        if spot is .Some(s) && places[p.from] <= s && s <= places[p.to] { continue }
+        out.push((p.from, p.inner))
+        if p.to > p.close { out.push((p.close, p.to)) }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.0, b.0) }
+    out
+}
+
+/// How each byte looks, and the signs that belong together.
+priv fn scan(line: str, mut pairs: Vec<Pair>) -> Vec<Look> {
     let looks: Vec<Look> = [Look {} for _ in 0..line.len()]
     let i = front_signs(line)
     dress(mut looks, 0, i, SIGN)
+    // A heading shows what it is by its size.
+    if line.starts_with("#") && i > 0 && i < line.len() { pairs.push(Pair { from: 0, inner: i, close: i, to: i }) }
     while i < line.len() {
         let c = line.byte(i)
         if c == '\\' { i += 2; continue }
@@ -85,6 +143,7 @@ pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
                 dress(mut looks, i, i + n, SIGN)
                 dress(mut looks, i + n, e, Look { style: Style { code: true } })
                 dress(mut looks, e, e + n, SIGN)
+                pairs.push(Pair { from: i, inner: i + n, close: e, to: e + n })
                 i = e + n
             } else { i += n }
             continue
@@ -93,6 +152,10 @@ pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
             dress(mut looks, i, i + 2, SIGN)
             dress(mut looks, i + 2, e, Look { tone: .Keyword })
             dress(mut looks, e, e + 2, SIGN)
+            // Only the label of a link is read, if it has one. A picture stays as it is written.
+            let inner = i + 2
+            while next_of(line[0..e], "|", inner) is .Some(bar) { inner = bar + 1 }
+            if inner < e && !(i > 0 && line.byte(i - 1) == '!') { pairs.push(Pair { from: i, inner, close: e, to: e + 2 }) }
             i = e + 2
             continue
         }
@@ -100,6 +163,7 @@ pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
             dress(mut looks, i, i + 1, SIGN)
             dress(mut looks, i + 1, m, Look { tone: .Keyword })
             dress(mut looks, m, e + 1, SIGN)
+            if m > i + 1 && !(i > 0 && line.byte(i - 1) == '!') { pairs.push(Pair { from: i, inner: i + 1, close: m, to: e + 1 }) }
             i = e + 1
             continue
         }
@@ -107,13 +171,18 @@ pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
         let run = run_at(line, i)
         let is_sign = ((c == '*' || c == '_') && run <= 3 && !inside_word) || ((c == '~' || c == '=') && run == 2)
         if is_sign && i + run < line.len() && !is_blank(line.byte(i + run)) && closes(line, run, i + run) is .Some(e) {
-            let style = if c == '~' { Style { strike: true } } else if c == '=' { Style {} } else { Style { bold: run >= 2, italic: run != 2 } }
+            let style = if c == '~' { Style { strike: true } } else if c == '=' { Style { mark: true } } else { Style { bold: run >= 2, italic: run != 2 } }
             dress(mut looks, i, i + run, SIGN)
             dress(mut looks, i + run, e, Look { style })
             dress(mut looks, e, e + run, SIGN)
+            pairs.push(Pair { from: i, inner: i + run, close: e, to: e + run })
         }
         i += run
     }
+    looks
+}
+
+priv fn marks_of(looks: Vec<Look>) -> Vec<Inline> {
     let out: Vec<Inline> = []
     let from: u64 = 0
     while from < looks.len() {
@@ -123,4 +192,12 @@ pub fn mark_raw(line: str, code: bool) -> Vec<Inline> {
         from = to
     }
     out
+}
+
+/// The line of a raw block that starts `from` bytes after the block does, as it is drawn, and the place of each of its bytes in the file.
+pub fn Block.raw_at(b: Block, from: u64) -> (Text, Vec<u64>) {
+    let (_, to) = line_around(b.text.plain, from)
+    let code = b.kind is .Raw { code, .. } && code
+    let spot: Option<u64> = if b.spot is .Some(s) && s >= from && s <= to { .Some(b.start + s) } else { .None }
+    calm_line(b.text.plain[from..to], b.start + from, code, b.spot is .Some(_), spot)
 }

@@ -19,12 +19,59 @@ priv fn draw_tool(key: str, label: str, w: f32, on: bool, look: theme.Theme, mut
 pub fn draw_vault_name(s: State, width: f32, mut v: ui.View<Msg>) {
     let look = s.look
     let size = look.text.vault
-    let tool: f32 = 84.0
+    // Only as much room as the button needs, so that more of the name can be read.
+    let open = if s.shows("quick-open") { s.kind.kit.width(tr(look, "Quick open"), look.text.small.size, .Body) + 16.0 } else { 0.0 }
+    let sort = if s.shows("sort") { s.kind.kit.width(tr(look, "Sort"), look.text.small.size, .Body) + 16.0 } else { 0.0 }
+    let tool = open + sort
     v.row("vault", ui.Box { h: .Fixed(size.line + look.space.vault_gap) }) { mut v =>
         v.stack("name", ui.Box { w: .Fixed(width - tool), h: .Fixed(size.line) }) { mut v =>
-            write_line(mut v, s.title, mark_at(look.space.row_corner * 2.0, width - tool - 12.0, size, rgb(if s.tree.onto == .Some("") { look.color.blue } else { look.color.text }), .Bold))
+            write_line(mut v, s.title, mark_at(look.space.row_corner * 2.0, width - tool - 8.0, size, rgb(if s.tree.onto == .Some("") { look.color.blue } else { look.color.text }), .Bold))
         }
-        if s.shows("quick-open") { draw_tool("quick", tr(look, "Quick open"), tool, false, look, mut v, .QuickOpen) }
+        if s.shows("sort") { draw_tool("sort", tr(look, "Sort"), sort, false, look, mut v, .Offer { what: .Order }) }
+        if s.shows("quick-open") { draw_tool("quick", tr(look, "Quick open"), open, false, look, mut v, .QuickOpen) }
+    }
+}
+
+/// The buttons below the tree, for people who do not know the keys yet: a new note, everything the app can do, and the settings.
+fn State.foot_tools(s: State, width: f32) -> Vec<(str, f32, Msg)> {
+    let all: Vec<(str, str, Msg)> = []
+    if s.may_edit { all.push(("new-note", tr(s.look, "New note"), .Ask { question: .New })) }
+    all.push(("commands", tr(s.look, "Commands"), .Offer { what: .Commands }))
+    all.push(("settings", tr(s.look, "Settings"), .Prefs { act: .Open }))
+    let out: Vec<(str, f32, Msg)> = []
+    let used: f32 = 0.0
+    // Longer words stand closer, so that no button is missing.
+    let words: f32 = 0.0
+    for a in all { if s.shows(a.0) { words += s.kind.kit.width(a.1, s.look.text.small.size, .Body) } }
+    let gap: f32 = if words + 16.0 * all.len().to_f32() > width { 8.0 } else { 16.0 }
+    for (key, name, msg) in move all {
+        let w = s.kind.kit.width(name, s.look.text.small.size, .Body) + gap
+        if !s.shows(key) || used + w > width { continue }
+        used += w
+        out.push((name, w, move msg))
+    }
+    out
+}
+
+/// How high the row with these buttons is.
+fn State.foot_height(s: State) -> f32 {
+    if !(s.shows("new-note") && s.may_edit || s.shows("commands") || s.shows("settings")) { 0.0 } else if s.is_slim() { 44.0 } else { s.look.text.small.line }
+}
+
+fn draw_foot(s: State, width: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let h = s.foot_height()
+    if h == 0.0 { return }
+    v.row("foot", ui.Box { h: .Fixed(h) }) { mut v =>
+        let n: u64 = 0
+        for (name, w, msg) in move s.foot_tools(width) {
+            let style = v.style(ui.Style { radius: look.space.row_corner, hover_bg: .Some(rgb(look.color.panel)), transition: .Curve(gentle(look)), animate: true })
+            v.stack("f$n", ui.Box { w: .Fixed(w), h: .Fill, style }) { mut v =>
+                write_line(mut v, name, mark_to(0.0, w, theme.TextSize { size: look.text.small.size, line: h }, rgb(look.color.muted), .Body, .Center))
+                v.on_click(move msg)
+            }
+            n += 1
+        }
     }
 }
 
@@ -49,16 +96,22 @@ priv fn draw_side_button(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// The room at the end of a tab for the dot, or for the button that closes it.
+const TAB_END: f32 = 20.0
+
 /// How wide each tab is. They all shrink alike when there is no room.
 pub fn tab_width(room: f32, count: u64, look: theme.Theme) -> f32 {
     std.num.clamp(room / std.num.max(count, 1).to_f32() - look.space.tab_gap, 40.0, look.space.tab_max)
 }
 
+/// The middle button closes a tab. Everything else is a click, which is heard elsewhere.
+fn tab_press(at: u64, kind: ui.InputKind) -> ui.Reply<Msg> { if kind is .Down { button: .Middle, .. } { .Send(.CloseTabAt { at }) } else { .Pass } }
+
 pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
     let look = s.look
     let c = look.color
     let sp = look.space
-    let tool: f32 = 76.0
+    let tool = std.num.max(wide_for(s.kind.kit, tr(look, "Outline"), 76.0), wide_for(s.kind.kit, tr(look, "Board"), 76.0))
     let room = s.pane_box(right).1 - 2.0 * sp.tab_gap - (if right { 0.0 } else { sp.side_button }) - (if s.may_show_sections() && s.shows("sections") { tool } else { 0.0 }) - (if p.reader.steps > 0 && s.shows("step-by-step") { STEPS_WIDE } else { 0.0 }) - (if p.reader.is_board() { tool } else { 0.0 })
     // Of two sides, only the one with the keyboard shows the blue line.
     let has_keys = s.other is .None || s.right == right
@@ -73,25 +126,38 @@ pub fn draw_tabs(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
                 let title = file_title(p.tabs[i].path)
                 // A dot tells that something is not saved yet; it turns red when that needs the user.
                 let dot: Option<u32> = if s.draft_at(p.tabs[i].path) is .Some(d) { if s.drafts[d].needs_care() { .Some(c.removed) } else if s.drafts[d].is_dirty() { .Some(c.blue) } else { .None } } else { .None }
-                let mark = if dot is .Some(_) { sp.dot * 2.0 } else { 0.0 }
-                let w = std.num.min(tab_width(room, if s.is_slim() { 1 } else { p.tabs.len() }, look), s.title_width(title) + 2.0 + mark)
+                let w = std.num.min(tab_width(room, if s.is_slim() { 1 } else { p.tabs.len() }, look), s.title_width(title) + 2.0 + TAB_END)
                 let size = look.text.tab
+                // The button to close stands on the open tab, and on others while the pointer is there.
+                let over = v.hover_within(v.scope_id().child("t$i"))
                 v.stack("t$i", ui.Box { w: .Fixed(w), h: .Fixed(size.line + sp.tab_line) }) { mut v =>
-                    write_line(mut v, title, mark_at(0.0, w - mark, size, rgb(if on { c.text } else { c.muted }), .Body))
-                    if dot is .Some(ink) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - sp.dot, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
+                    write_line(mut v, title, mark_at(0.0, w - TAB_END, size, rgb(if on { c.text } else { c.muted }), .Body))
+                    if dot is .Some(ink) && !over { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: w - (TAB_END - 4.0 + sp.dot) / 2.0, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(ink), radius: sp.dot / 2.0 }) }
                     let lit = on && has_keys
                     let line = if lit { sp.tab_line } else { sp.rule }
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: size.line, w, h: line }, fill: rgb(if lit { c.blue } else { c.strong_rule }) })
+                    if over || on && dot is .None {
+                        let box = ui.Rect { x: w - TAB_END + 4.0, y: (size.line - TAB_END + 4.0) / 2.0, w: TAB_END - 4.0, h: TAB_END - 4.0 }
+                        let style = v.style(ui.Style { radius: sp.row_corner, hover_bg: .Some(rgb(c.chosen)) })
+                        v.stack("x", around(box)) { mut v =>
+                            v.stack("close", within(box, style)) { mut v =>
+                                write_line(mut v, "×", mark_to(0.0, box.w, theme.TextSize { size: size.size, line: box.h }, rgb(if over { c.text } else { c.muted }), .Body, .Center))
+                                v.on_click(.CloseTabAt { at: i })
+                            }
+                        }
+                    }
                     v.on_click(.Tab { at: i })
                 }
+                // This belongs to the tab that was just closed.
+                v.on_input_masked(ui.InputMask.of(.Down)) { move e => tab_press(i, e.kind) }
             }
         }
         if p.reader.is_board() { draw_tool("board", tr(look, "Board"), tool, false, look, mut v, .Kanban { act: .Open }) }
         if p.reader.steps > 0 && s.shows("step-by-step") {
-            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => tr(look, "Step by step") }
+            let label = match p.reveal { .Some(q) => "${q.step + 1} of ${p.reader.steps + 1}", .None => tr(look, "Present") }
             draw_tool("steps", label, STEPS_WIDE, p.reveal is .Some(_), look, mut v, .Reveal { act: .Toggle })
         }
-        if s.may_show_sections() && s.shows("sections") { draw_tool("sections", tr(look, "Sections"), tool, s.sections, look, mut v, .Sections) }
+        if s.may_show_sections() && s.shows("sections") { draw_tool("sections", tr(look, "Outline"), tool, s.sections, look, mut v, .Sections) }
     }
 }
 
@@ -117,8 +183,14 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
         }
         if all.is_empty() {
             v.stack("none", ui.Box { h: .Fixed(size.line) }) { mut v =>
-                write_line(mut v, tr(look, "No headings."), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
+                write_line(mut v, tr(look, "This note has no headings."), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, size, rgb(look.color.muted), .Body))
             }
+        }
+        if s.events.day is .Some(d) && s.events.path == s.path() && s.events_on(d) > 0 {
+            v.stack("events", ui.Box { h: .Fixed(size.line * 1.6) }) { mut v =>
+                write_line(mut v, tr(look, "On this day"), mark_at(sp.row_corner * 2.0, sp.sections - 24.0, theme.TextSize { size: size.size, line: size.line * 2.0 }, rgb(look.color.text), .Bold))
+            }
+            draw_events(s, d, sp.row_corner * 2.0, sp.sections - sp.sidebar_pad - sp.row_corner * 2.0, mut v)
         }
     }
 }
@@ -126,9 +198,9 @@ pub fn draw_sections(s: State, mut v: ui.View<Msg>) {
 /// What the user should know now, or nothing.
 pub fn State.message(s: State) -> str {
     if !s.notice.is_empty() { return s.notice.clone() }
-    for d in s.drafts { if !d.trouble.is_empty() { return tr(s.look, "Cannot save {}: {}. What you typed is still here, and saving is tried again.", ["${file_title(d.path)}", "${d.trouble}"]) } }
+    for d in s.drafts { if !d.trouble.is_empty() { return tr(s.look, "Could not save {}: {}. Your text is still here, and saving will be retried.", ["${file_title(d.path)}", "${d.trouble}"]) } }
     let (here, there) = (s.path(), s.other_path())
-    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return tr(s.look, "Another program changed {} as well. Open it to choose a version; what you typed is not saved yet.", ["${file_title(d.path)}"]) } }
+    for d in s.drafts { if d.clash is .Some(_) && d.path != here && d.path != there { return tr(s.look, "{} was also changed by another program. Open it to choose a version. Your changes are not saved yet.", ["${file_title(d.path)}"]) } }
     ""
 }
 
@@ -141,8 +213,11 @@ pub fn draw_notice(s: State, text: str, mut v: ui.View<Msg>) {
     v.stack("notice", around(at)) { mut v =>
         let style = v.style(ui.Style { radius: look.space.row_corner, bg: .Some(rgb(look.color.panel)), border_w: look.space.rule, border: .Some(rgb(look.color.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true })
         v.stack("box", within(at, style)) { mut v =>
-            write_line(mut v, text, mark_at(12.0, w - 24.0, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
+            let undo = if s.may_revive() { s.kind.kit.width(tr(look, "Undo"), look.text.small.size, .Body) + 24.0 } else { 0.0 }
+            let room = w - 24.0 - undo
+            write_line(mut v, if undo > 0.0 { s.kind.kit.cut(text, look.text.section.size, .Body, room - 4.0) } else { text }, mark_at(12.0, room, theme.TextSize { size: look.text.section.size, line: size.line }, rgb(look.color.text), .Body))
             v.on_click(.Noted)
+            if undo > 0.0 { draw_quiet_on("undo", tr(look, "Undo"), ui.Rect { x: w - undo - 6.0, y: 4.0, w: undo, h: size.line - 8.0 }, true, look, mut v, .Revive) }
         }
     }
 }

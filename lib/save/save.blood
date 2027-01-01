@@ -21,8 +21,12 @@ pub shareable service Notes {
     fn create(path: str, text: str) -> Outcome
     /// Makes a new picture. An existing file is left alone.
     fn picture(path: str, bytes: [u8]) -> Outcome
+    /// Makes a new file of any kind, for what was copied in the program for files. An existing file is left alone.
+    fn file(path: str, bytes: [u8]) -> Outcome
     /// Makes a folder of the vault, with those above it. Done as well when it is there.
     fn folder(path: str) -> Outcome
+    /// Fails when it is there already.
+    fn new_folder(path: str) -> Outcome
     fn rename(from: str, to: str) -> Outcome
     /// Moves a note to the vault's `.trash`, as Obsidian does.
     fn trash(path: str) -> Outcome
@@ -62,8 +66,22 @@ pub layer Notes.Disk(root: str, backup: str): Notes needs { std.sys.Fs, std.sys.
             create_file(place_in(root, path)?, bytes)?
         } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
+    fn file(path: str, bytes: [u8]) -> Outcome {
+        try {
+            if !stays_inside(path) { fail std.sys.io(.Invalid, path) }
+            create_file(place_in(root, path)?, bytes)?
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
     fn folder(path: str) -> Outcome {
         try { make_folder(root, path)? } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
+    }
+    fn new_folder(path: str) -> Outcome {
+        try {
+            if !stays_inside(path) || path.contains("/") { fail std.sys.io(.Invalid, path) }
+            std.sys.Fs.create_dir("$root/$path")?
+            sync_folder(root)?
+            .Done
+        } catch { std.sys.IoError { kind, .. } => .Failed { why: say_why(kind) } }
     }
     fn rename(from: str, to: str) -> Outcome {
         try {
@@ -127,7 +145,9 @@ pub layer Notes.ReadOnly: Notes needs { std.sys.Fs } {
     fn write(_path: str, _base: str, _text: str, _keep: bool) -> Outcome { read_only() }
     fn create(_path: str, _text: str) -> Outcome { read_only() }
     fn picture(_path: str, _bytes: [u8]) -> Outcome { read_only() }
+    fn file(_path: str, _bytes: [u8]) -> Outcome { read_only() }
     fn folder(_path: str) -> Outcome { read_only() }
+    fn new_folder(_path: str) -> Outcome { read_only() }
     fn rename(_from: str, _to: str) -> Outcome { read_only() }
     fn trash(_path: str) -> Outcome { read_only() }
     fn rename_folder(_from: str, _to: str) -> Outcome { read_only() }
@@ -169,12 +189,21 @@ priv fn say_why(kind: std.sys.IoKind) -> str {
 }
 
 /// Whether `path` names a note inside the vault, outside hidden folders.
-pub fn is_plain(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".md") }
+pub fn is_plain(path: str) -> bool { stays_inside(path) && note_end(path) > 0 }
+
+/// How long the end of a note's name is, or 0 when it is no note.
+fn note_end(path: str) -> u64 {
+    let low = std.text.ascii_lower_str(path)
+    if low.ends_with(".md") { 3 } else if low.ends_with(".markdown") { 9 } else { 0 }
+}
 
 /// Whether `path` names a canvas of Obsidian. One is only changed when a note it shows gets another name.
 pub fn is_plain_canvas(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".canvas") }
 
-/// The same for a picture. Only this kind is ever written.
+/// The same for a drawing of Excalidraw in a file of its own.
+pub fn is_plain_drawing(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".excalidraw") }
+
+/// The same for a picture.
 pub fn is_plain_picture(path: str) -> bool { stays_inside(path) && std.text.lower(path).ends_with(".png") }
 
 priv fn stays_inside(path: str) -> bool {
@@ -251,7 +280,7 @@ priv struct Swap { path: str, base: str, text: str, keep: bool }
 
 priv fn write_note(root: str, backup: str, swap: Swap) -> Outcome needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let Swap { path, base, text, keep } = swap.clone()
-    let at = try { if is_plain_canvas(path) { real_file(root, path)? } else { real(root, path)? } } catch {
+    let at = try { if is_plain_canvas(path) || is_plain_drawing(path) { real_file(root, path)? } else { real(root, path)? } } catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Changed { theirs: .None }
         _ => ?
     }

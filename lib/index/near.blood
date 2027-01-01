@@ -1,0 +1,95 @@
+/// What to look for when nothing was found: words of the notes that differ in one letter from those that were typed.
+namespace index
+
+/// Shorter words have too many neighbours.
+const NEAR_LEAST: u64 = 4
+/// After so many places the best word is known well enough.
+const NEAR_PLACES: u64 = 2000
+
+priv fn chars_of(s: view str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        out.push(c.c)
+        i += std.num.max(c.len, 1)
+    }
+    out
+}
+
+/// Whether one letter more, one less, another one, or two that changed places make `b` of `a`.
+fn is_near(a: [std.text.Char], b: [std.text.Char]) -> bool {
+    if a.len > b.len + 1 || b.len > a.len + 1 { return false }
+    let i: u64 = 0
+    while i < a.len && i < b.len && a[i] == b[i] { i += 1 }
+    let (x, y) = (a.len, b.len)
+    while x > i && y > i && a[x - 1] == b[y - 1] { x -= 1; y -= 1 }
+    let (left, right) = (x - i, y - i)
+    if left <= 1 && right <= 1 { return left + right > 0 }
+    left == 2 && right == 2 && a[i] == b[i + 1] && a[i + 1] == b[i]
+}
+
+/// Whether the byte belongs to a word. Every letter outside English counts.
+priv fn in_word(b: u8) -> bool { b >= 128 || std.text.is_ascii_alnum(b) }
+
+/// Where the letter with the number `n` starts.
+priv fn place_of(word: str, n: u64) -> u64 {
+    let (at, k) = (0u64, 0u64)
+    while at < word.len() && k < n {
+        at += 1
+        while !word.is_char_boundary(at) { at += 1 }
+        k += 1
+    }
+    at
+}
+
+/// The word of the notes nearest to `word`, which stands in none of them.
+priv fn Books.near_word(l: Books, word: str) -> Option<str> {
+    let want = chars_of(word)
+    if want.len() < NEAR_LEAST { return .None }
+    for i in 0..word.len() { if !in_word(word.byte(i)) { return .None } }
+    // One wrong letter leaves the first or the last part as it is. Two letters that changed places in the middle do so for neither, and the third part finds those.
+    let half = want.len() / 2
+    let (cut, lead, tail) = (place_of(word, half), place_of(word, half - 1), place_of(word, half + 1))
+    let seen: std.Map<str, u64> = std.Map.new()
+    let places: u64 = 0
+    let parts = [word[0..cut].clone(), word[cut..].clone(), word[0..lead].clone(), word[tail..].clone()]
+    for k in 0..parts.len() {
+        // The short ones are only for letters that changed places, when nothing else was found.
+        if k >= 2 && !seen.is_empty() { break }
+        let part = parts[k].clone()
+        for d in l.docs {
+            let at: u64 = 0
+            while places < NEAR_PLACES && seek(d.low, part, at) is .Some(m) {
+                let (a, b) = (m, m + part.len())
+                while a > 0 && in_word(d.low.byte(a - 1)) && m - a <= word.len() + 4 { a -= 1 }
+                while b < d.low.len() && in_word(d.low.byte(b)) && b - m <= word.len() + 4 { b += 1 }
+                at = b
+                if b - a > word.len() + 4 || b - a + 4 < word.len() || !d.low.is_char_boundary(a) || !d.low.is_char_boundary(b) { continue }
+                places += 1
+                let found = d.low[a..b].clone()
+                if seen.get_cloned(found) is .Some(n) { seen.insert(found, n + 1) } else if is_near(want, chars_of(found)) { seen.insert(found, 1) }
+            }
+        }
+    }
+    let best: Option<(str, u64)> = .None
+    for (w, n) in seen.entries() {
+        let better = match best { .Some((had, most)) => n > most || (n == most && w < had), .None => true }
+        if better { best = .Some((w.clone(), n)) }
+    }
+    match best { .Some((w, _)) => .Some(w), .None => .None }
+}
+
+/// The same question with words that stand in the notes, and what was changed. Nothing when every word is there, or one has no neighbour.
+pub fn Books.nearest(l: Books, q: Query) -> Option<(Query, Vec<(str, str)>)> {
+    let out = q.clone()
+    let changed: Vec<(str, str)> = []
+    for i in 0..q.words.len() {
+        let w = q.words[i].clone()
+        if l.docs.any({ d => seek(d.low, w, 0) is .Some(_) || d.low_path.contains(w) }) { continue }
+        let other = l.near_word(w) ?? return .None
+        out.words[i] = other.clone()
+        changed.push((w, other))
+    }
+    if changed.is_empty() { .None } else { .Some((move out, move changed)) }
+}

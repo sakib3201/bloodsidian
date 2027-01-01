@@ -22,6 +22,8 @@ pub struct Looks {
     /// The files in the folder of themes, whether it is to be read, and the theme that is only tried on.
     themes: Vec<Themed> = []
     want_themes: bool = true
+    /// The language of the computer, if the app speaks it.
+    home: str = ""
     trying: Option<str> = .None
     /// Whether the desktop is light, as far as it said.
     light: bool = false
@@ -119,7 +121,7 @@ fn State.hear_look(mut s: State, text: str) {
 
 priv fn State.refuse_look(mut s: State, why: str) {
     s.looks.trouble = why.clone()
-    s.notice = tr(s.look, "look.json: {} The look stays as it was.", ["${why}"])
+    s.notice = tr(s.look, "look.json: {} Nothing was changed.", ["${why}"])
 }
 
 /// Goes back to a text that was worn before.
@@ -131,7 +133,7 @@ priv fn State.wear_again(mut s: State, text: str) -> bool {
             true
         }
         .Err(why) => {
-            s.notice = tr(s.look, "This look cannot be used any more. {}", ["${why}"])
+            s.notice = tr(s.look, "This appearance can no longer be used. {}", ["${why}"])
             false
         }
     }
@@ -156,8 +158,8 @@ fn State.act_on_look(mut s: State, act: LookAct) {
             if !s.looks.trouble.is_empty() {
                 // The file is damaged: the look that is worn goes back into it.
                 let text = s.looks.text.clone()
-                if s.wear_again(text) { s.notice = tr(s.look, "The last good look is in the file again.") }
-            } else if s.looks.log.now == 0 { s.notice = tr(s.look, "There is no change of the look to undo.") } else {
+                if s.wear_again(text) { s.notice = tr(s.look, "The last working appearance was restored.") }
+            } else if s.looks.log.now == 0 { s.notice = tr(s.look, "No appearance change to undo.") } else {
                 let step = s.looks.log.steps[s.looks.log.now - 1].clone()
                 if s.wear_again(step.before) {
                     s.looks.log.now -= 1
@@ -171,7 +173,7 @@ fn State.act_on_look(mut s: State, act: LookAct) {
             // Also when only the file was damaged.
             s.looks.unsaved = true
             s.looks.chosen = 0
-            s.notice = tr(s.look, "This is the default look. Ctrl+Alt+Z brings back the one before.")
+            s.notice = tr(s.look, "Default appearance restored. Press Ctrl+Alt+Z to undo.")
         }
         .Folder => {
             s.looks.show_folder = true
@@ -216,7 +218,7 @@ pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, s
     s.follow_theme()
     let disk = try { state.LookFile.read()? } catch {
         std.sys.IoError { .. } | std.Malformed { .. } => {
-            if s.looks.trouble.is_empty() { s.refuse_look(tr(s.look, "The file cannot be read.")) }
+            if s.looks.trouble.is_empty() { s.refuse_look(tr(s.look, "This file could not be read.")) }
             return true
         }
     }
@@ -226,7 +228,7 @@ pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, s
         if !s.looks.unsaved { s.looks.log = state.load_log() }
         if disk.len() > LOOK_LARGEST {
             s.looks.disk = disk.clone()
-            s.refuse_look(tr(s.look, "The file is too large."))
+            s.refuse_look(tr(s.look, "This file is too large."))
         } else { s.hear_look(disk) }
     }
     if s.looks.unsaved && s.looks.trouble.is_empty() {
@@ -236,7 +238,7 @@ pub fn State.tend_look(mut s: State, now: u64) -> bool needs { state.LookFile, s
             s.looks.disk = s.looks.text.clone()
             state.save_log(s.looks.log)
         } catch { std.sys.IoError { .. } => false }
-        if !kept { s.notice = tr(s.look, "The look cannot be saved. It stays until the app closes.") }
+        if !kept { s.notice = tr(s.look, "Could not save the appearance. It will be lost when you close the app.") }
     }
     if listed && s.quick.on && s.quick.what is .Themes {
         let text = s.quick.text.clone()
@@ -310,9 +312,11 @@ pub fn draw_look(s: State, l: Looks, mut v: ui.View<Msg>) {
             let size = look.text.hit
             let n = l.log.steps.len()
             v.stack("head", ui.Box { h: .Fixed(size.line) }) { mut v =>
-                say_in_line(tr(look, "Changes of the look"), 12.0, inner - 220.0, size, c.text, mut v)
-                draw_quiet_on("undo", tr(look, "Undo"), ui.Rect { x: inner - 184.0, y: 4.0, w: 64.0, h: size.line - 8.0 }, l.log.now > 0, look, mut v, .Look { act: .Undo })
-                draw_quiet_on("plain", tr(look, "Default look"), ui.Rect { x: inner - 114.0, y: 4.0, w: 110.0, h: size.line - 8.0 }, false, look, mut v, .Look { act: .Plain })
+                let undo = wide_for(s.kind.kit, tr(look, "Undo"), 64.0)
+                let plain = wide_for(s.kind.kit, tr(look, "Reset to default"), 110.0)
+                say_in_line(if s.is_slim() { tr(look, "Changes") } else { tr(look, "Appearance history") }, 12.0, inner - undo - plain - 32.0, size, c.text, mut v)
+                draw_quiet_on("undo", tr(look, "Undo"), ui.Rect { x: inner - plain - undo - 10.0, y: 4.0, w: undo, h: size.line - 8.0 }, l.log.now > 0, look, mut v, .Look { act: .Undo })
+                draw_quiet_on("plain", tr(look, "Reset to default"), ui.Rect { x: inner - plain - 4.0, y: 4.0, w: plain, h: size.line - 8.0 }, false, look, mut v, .Look { act: .Plain })
             }
             for row in l.first..std.num.min(l.first + LOOK_ROWS, n + 1) {
                 let i = n - row
@@ -320,19 +324,23 @@ pub fn draw_look(s: State, l: Looks, mut v: ui.View<Msg>) {
                 let style = v.style(ui.Style { radius: sp.row_corner, bg: if row == l.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(look)), animate: true })
                 v.stack("r$row", ui.Box { h: .Fixed(size.line), style }) { mut v =>
                     if worn { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 14.0, y: (size.line - sp.dot) / 2.0, w: sp.dot, h: sp.dot }, fill: rgb(c.blue), radius: sp.dot / 2.0 }) }
-                    let (what, who) = if i == 0 { (tr(look, "Before all changes"), "") } else {
+                    let (what, who) = if i == 0 { (tr(look, "Original appearance"), "") } else {
                         let step = l.log.steps.get_view(i - 1) ?? return
                         (step.what.clone(), "${tr(look, step.who)}, ${ago(step.at, l.wall, look)}")
                     }
                     let ink = if i > l.log.now { c.muted } else { c.text }
-                    write_line(mut v, s.kind.kit.cut(what, size.size, .Body, inner - 230.0), mark_at(32.0, inner - 226.0, size, rgb(ink), .Body))
-                    write_line(mut v, s.kind.kit.cut(who, look.text.small.size, .Body, 170.0), mark_to(inner - 188.0, 176.0, theme.TextSize { size: look.text.small.size, line: size.line }, rgb(c.muted), .Body, .Right))
+                    // The change gets all the room that its author leaves.
+                    let by = s.kind.kit.cut(who, look.text.small.size, .Body, 170.0)
+                    let free = inner - 32.0 - (if by.is_empty() { 8.0 } else { s.kind.kit.width(by, look.text.small.size, .Body) + 28.0 })
+                    write_line(mut v, s.kind.kit.cut(what, size.size, .Body, free - 4.0), mark_at(32.0, free, size, rgb(ink), .Body))
+                    write_line(mut v, by, mark_to(inner - 188.0, 176.0, theme.TextSize { size: look.text.small.size, line: size.line }, rgb(c.muted), .Body, .Right))
                     v.on_click(.Look { act: .Pick { row } })
                 }
             }
-            v.stack("foot", ui.Box { h: .Fixed(size.line) }) { mut v =>
-                let hint = if l.trouble.is_empty() { tr(look, "Enter goes back to a look. Ctrl+Alt+Z undoes a change, and Ctrl+Alt+0 always brings the default look.") } else { tr(look, "look.json: {}", ["${l.trouble}"]) }
-                say_in_line(s.kind.kit.cut(hint, look.text.small.size, .Body, inner - 24.0), 12.0, inner - 20.0, look.text.small, if l.trouble.is_empty() { c.muted } else { c.removed }, mut v)
+            {
+                let hint = if l.trouble.is_empty() { tr(look, "Press Enter to restore the selected appearance. Ctrl+Alt+Z undoes the last change, Ctrl+Alt+0 resets everything.") } else { tr(look, "look.json: {}", ["${l.trouble}"]) }
+                v.stack("air", ui.Box { h: .Fixed(8.0) }) { mut _v => }
+                draw_lines("foot", s.kind.kit.lines(hint, look.text.small.size, .Body, inner - 24.0), 12.0, inner - 20.0, look.text.small, if l.trouble.is_empty() { c.muted } else { c.removed }, .Body, mut v)
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, .Wheel { dy, .. } => .Send(.Look { act: .Step { down: dy > 0.0 } }), _ => .Pass } }

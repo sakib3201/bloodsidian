@@ -26,6 +26,13 @@ run 2 > "$tmp/second"
 cat "$tmp/second"
 grep -q "[1-9] pictures" "$tmp/second" || { echo "try-loop: Embeds.md was not opened again" >&2; exit 1; }
 
+# The small window for one line opens, draws, and leaves the open notes of the folder as they were.
+before=$(cat "$tmp"/state/bloodsidian/* 2>/dev/null | cksum)
+run 1 --quick-note > "$tmp/line"
+grep -q "[1-9][0-9]* frames" "$tmp/line" || { echo "try-loop: the small window drew nothing" >&2; exit 1; }
+grep -q "the field has the keyboard" "$tmp/line" || { echo "try-loop: what is typed in the small window goes nowhere" >&2; exit 1; }
+[[ $before = "$(cat "$tmp"/state/bloodsidian/* 2>/dev/null | cksum)" ]] || { echo "try-loop: the small window changed what is remembered" >&2; exit 1; }
+
 # A damaged file starts afresh.
 for f in "$tmp"/state/bloodsidian/*; do echo '{"broken' > "$f"; done
 run 1

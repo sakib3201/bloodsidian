@@ -127,9 +127,9 @@ fn State.spell_now(mut s: State) needs { Speller } {
 fn State.hear_spelling(mut s: State, said: SpellSaid) {
     match said {
         .Lists { lists, missing } => {
-            s.notice = if missing { tr(s.look, "Spell check needs the program hunspell, which is not on this computer.") }
-                else if lists.is_empty() { tr(s.look, "hunspell has no word lists on this computer. They come in packages such as hunspell-en or hunspell-bn.") }
-                else { tr(s.look, "Spelling is checked with these word lists: {}.", ["${std.text.join(lists, ", ")}"]) }
+            s.notice = if missing { tr(s.look, "Spell check needs the program hunspell. Install it and try again.") }
+                else if lists.is_empty() { tr(s.look, "No dictionaries found. Install one, such as the package hunspell-en or hunspell-bn.") }
+                else { tr(s.look, "Spell check on. Dictionaries: {}.", ["${std.text.join(lists, ", ")}"]) }
         }
         .Checked { words, wrong } => {
             let bad: std.Map<str, bool> = std.Map.new()
@@ -190,7 +190,7 @@ fn State.mark_spelling(mut s: State) needs { Ruler } {
 }
 
 /// Code, formulas, links and the signs of Markdown.
-priv fn is_no_prose(m: note.Inline) -> bool { m.style.code || m.style.math || m.style.key || !(m.tone is .Plain) || m.link is .Web { .. } || m.link is .Note { .. } || m.link is .Missing }
+priv fn is_no_prose(m: note.Inline) -> bool { m.style.code || m.style.asked || m.style.math || m.style.key || !(m.tone is .Plain) || m.link is .Web { .. } || m.link is .Note { .. } || m.link is .Missing }
 
 fn State.act_on_spelling(mut s: State, act: SpellAct) -> bool {
     if act is .Turn {
@@ -202,11 +202,11 @@ fn State.act_on_spelling(mut s: State, act: SpellAct) -> bool {
         s.spelling.known = std.Map.new()
         s.spelling.asked = std.Map.new()
         s.pane.reader.wrong = []
-        if on { s.spelling.jobs.push(.Lists { home: s.home_lang.clone(), told: true }) } else { s.notice = tr(s.look, "Spelling is not checked any more.") }
+        if on { s.spelling.jobs.push(.Lists { home: s.home_lang.clone(), told: true }) } else { s.notice = tr(s.look, "Spell check off.") }
         return false
     }
     if !s.look.layout.spelling {
-        if act is .Fix { s.notice = tr(s.look, "Spell check is off. Turn it on with Ctrl+P.") }
+        if act is .Fix { s.notice = tr(s.look, "Spell check is off. Turn it on in the settings (Ctrl+,).") }
         return false
     }
     let i = s.open_draft() ?? return false
@@ -230,7 +230,7 @@ fn State.act_on_spelling(mut s: State, act: SpellAct) -> bool {
         }
     }
     let at = match spot { .Some(p) => p, .None => first ?? {
-        if act is .Fix { s.notice = tr(s.look, "No wrong word is in view.") }
+        if act is .Fix { s.notice = tr(s.look, "No misspelled words in view.") }
         return false
     } }
     s.spelling.jobs.push(.Better { word: at.word.clone(), home: s.home_lang.clone() })
@@ -241,7 +241,7 @@ fn State.act_on_spelling(mut s: State, act: SpellAct) -> bool {
 }
 
 /// What the box offers for the wrong word: other words, and to keep it.
-priv fn State.keep_line(s: State) -> str { tr(s.look, "“{}” is a word of mine", ["${s.spelling.spot.word}"]) }
+priv fn State.keep_line(s: State) -> str { tr(s.look, "Add “{}” to your dictionary", ["${s.spelling.spot.word}"]) }
 
 fn State.better_words(s: State) -> Vec<(str, str)> {
     let all = match s.spelling.better { .Some(l) => l.clone(), .None => return [] }

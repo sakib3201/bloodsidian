@@ -1,0 +1,110 @@
+/// Finds what is untidy in a note: blanks at the end of lines, several empty lines, headings without air, different list signs, and numbers out of order.
+/// What the note shows stays the same. Code, formulas, HTML, remarks and properties are left alone.
+namespace note
+
+@derive(Copy, Eq, Show)
+pub enum Untidy { Spaces, Blanks, Heading, Title, Sign, Number }
+
+/// One thing to put right. `line` counts from 1, and `words` are the line it is about.
+@derive(Eq, Show)
+pub struct Neat { kind: Untidy, line: u64, words: str, patch: Patch }
+
+/// The parts that are not touched, in order.
+priv fn kept_parts(n: Note, src: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = [(0, n.front)]
+    for b in n.blocks { if b.kind is .Code | .Html { let (from, _) = line_around(src, b.start); out.push((from, next_line(src, std.num.max(b.end, 1) - 1))) } }
+    for r in remarks_in(src) { out.push((line_around(src, r.0).0, next_line(src, std.num.max(r.1, 1) - 1))) }
+    out
+}
+
+priv fn is_kept(kept: Vec<(u64, u64)>, from: u64, to: u64) -> bool { kept.any({ k => k.0 <= to && from < k.1 }) }
+
+/// How many `#` start a heading, or 0.
+priv fn heading_signs(line: view str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == '#' { n += 1 }
+    if n > 0 && n <= 6 && n < line.len() && line.byte(n) == ' ' { n } else { 0 }
+}
+
+priv fn short_words(line: view str) -> str {
+    let t = line.trim_view()
+    if t.len() <= 60 { return t.to_owned() }
+    let end: u64 = 60
+    while !t.is_char_boundary(end) { end -= 1 }
+    "${t[0..end]}…"
+}
+
+/// Everything untidy in `src`, in the order of the file. The patches never touch each other.
+pub fn untidy_in(src: str) -> Vec<Neat> {
+    let n = read(src)
+    let out: Vec<Neat> = []
+    if n.blocks.is_empty() { return out }
+    let kept = kept_parts(n, src)
+    let eol = if src.contains("\r\n") { "\r\n" } else { "\n" }
+    // The places of list signs, from the blocks, so that nothing else that looks like one is changed.
+    let items: std.Map<u64, Marker> = std.Map.new()
+    for b in n.blocks { if b.marker is .Bullet | .Task { .. } | .Number { .. } { items.insert(line_around(src, b.start).0, b.marker) } }
+    let at = n.front
+    let line = src[0..at].count("\n") + 1
+    // Whether the line above says something, and whether it was a heading.
+    let (above, title) = (false, false)
+    while at < src.len() {
+        let (from, to) = line_around(src, at)
+        let next = next_line(src, at)
+        if is_kept(kept, from, to) {
+            above = true
+            title = false
+            at = next
+            line += 1
+            continue
+        }
+        let words = src[from..to]
+        if words.trim_view().is_empty() {
+            // All empty lines together, as far as nothing else begins.
+            let (stop, count) = (next, 1u64)
+            while stop < src.len() && is_blank_line(src, stop) && !is_kept(kept, stop, stop) && next_line(src, stop) > stop { stop = next_line(src, stop); count += 1 }
+            // A line `---` at the very top would begin the properties, so there one empty line stays above it.
+            let want = if stop == src.len() || (!above && !(from == 0 && src[stop..].starts_with("---"))) { "" } else { eol }
+            if (count > 1 || from != to) && src[from..stop] != want { out.push(Neat { kind: if count > 1 { .Blanks } else { .Spaces }, line, words: "", patch: Patch { from, to: stop, text: want.clone() } }) }
+            above = false
+            title = false
+            line += count
+            if stop <= at { break }
+            at = stop
+            continue
+        }
+        let signs = heading_signs(words)
+        // A heading needs air on both sides.
+        if above && (signs > 0 || title) { out.push(Neat { kind: .Heading, line, words: short_words(words), patch: Patch { from, to: from, text: eol.clone() } }) }
+        if signs > 0 {
+            let a = signs
+            while a < words.len() && words.byte(a) == ' ' { a += 1 }
+            if a > signs + 1 && a < words.len() { out.push(Neat { kind: .Title, line, words: short_words(words), patch: Patch { from: from + signs + 1, to: from + a, text: "" } }) }
+        }
+        if items.get_cloned(from) is .Some(mark) {
+            let i: u64 = 0
+            while i < words.len() && (words.byte(i) == ' ' || words.byte(i) == '\t' || words.byte(i) == '>') { i += 1 }
+            if mark is .Number { n: want } {
+                let j = i
+                while j < words.len() && std.text.is_ascii_digit(words.byte(j)) { j += 1 }
+                // A number with more digits would move the text, and what belongs to it would no longer stand under it.
+                if j > i && "$want" != words[i..j] && "$want".len() == j - i { out.push(Neat { kind: .Number, line, words: short_words(words), patch: Patch { from: from + i, to: from + j, text: "$want" } }) }
+            } else if i + 1 < words.len() && (words.byte(i) == '*' || words.byte(i) == '+') && words.byte(i + 1) == ' ' {
+                out.push(Neat { kind: .Sign, line, words: short_words(words), patch: Patch { from: from + i, to: from + i + 1, text: "-" } })
+            }
+        }
+        let end = words.len()
+        while end > 0 && (words.byte(end - 1) == ' ' || words.byte(end - 1) == '\t') { end -= 1 }
+        // Two blanks before another line are a line break, and an empty list item needs the blank behind its sign.
+        let breaks = words.len() - end >= 2 && words.ends_with("  ") && signs == 0 && next < src.len() && !is_blank_line(src, next) && heading_signs(src[next..line_around(src, next).1]) == 0
+        let sign = end == 0 || (items.contains(from) && (words.byte(end - 1) == ']' || words[0..end].clone().split(" ").len() == 1))
+        let blanks: str = if breaks { "  " } else { "" }
+        if !sign && words[end..] != blanks { out.push(Neat { kind: .Spaces, line, words: short_words(words), patch: Patch { from: from + end, to, text: blanks } }) }
+        above = true
+        title = signs > 0
+        line += 1
+        if next <= at { break }
+        at = next
+    }
+    out
+}

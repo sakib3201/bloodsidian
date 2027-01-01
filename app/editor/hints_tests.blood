@@ -1,0 +1,158 @@
+/// Headings, blocks and tags on offer, addresses pasted over words, and lines that move.
+namespace bloodsidian
+
+/// A clipboard that always holds one address.
+priv layer Board.Address: Board {
+    fn read() -> str { " https://example.org/a_(b)\n" }
+    fn write(_text: str) { }
+}
+
+priv fn hint_note(text: str) -> State needs { std.sys.Fs, vault.Files } {
+    put("/f/n.md", text)
+    put("/f/Garden plan.md", "---\ntags: [beds, two words]\n---\n# Plan\n\n## Beds\n\n### South\n\nRoses ^rose\n\n## Paths\n\n### South\n\nA #garden/ক and #garden\n\n## What [is] #1|2?\n")
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/f", vault.list_all("/f"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s.open("n.md", "", false)
+    s
+}
+
+priv fn hint_step(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    turn(mut s)
+    while s.run_quick() { }
+    turn(mut s)
+}
+
+priv fn hint_type(mut s: State, text: str) needs { vault.Files, Ruler, Board } {
+    for c in text.chars() { hint_step(mut s, .Edit { op: .Type { text: std.text.from_scalar(c) } }) }
+}
+
+priv fn body(s: State) -> str { s.drafts[s.open_draft() ?? 0].doc.to_str() }
+
+test "headings and blocks are offered after the name of a note, and each leads to its place" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = hint_note("# Here\n\nx\n")
+            hint_step(mut s, .Top)
+            hint_step(mut s, .Edit { op: .Select { from: 8, to: 8 } })
+            // A `#` takes the chosen note.
+            hint_type(mut s, "[[gard#")
+            assert body(s).contains("[[Garden plan#x") && s.names.on && s.names.kind is .Part
+            assert s.names.list.hits == ["Plan", "Beds", "South", "^rose", "Paths", "Paths#South", "What is 1 2?"]
+            let n = note.read(std.sys.Fs.read_text("/f/Garden plan.md")?)
+            for h in s.names.list.hits { assert n.find_part(h) is .Some(_) }
+            hint_type(mut s, "paso")
+            hint_step(mut s, .Edit { op: .PutName { hit: 0 } })
+            assert body(s).contains("[[Garden plan#Paths#South]]x") && !s.names.on
+            // The open note itself, with what was typed a moment ago. Brackets that are there are used.
+            hint_type(mut s, " [[]]")
+            hint_step(mut s, .Edit { op: .Go { way: .Left, extend: false, word: false } })
+            hint_step(mut s, .Edit { op: .Go { way: .Left, extend: false, word: false } })
+            hint_type(mut s, "#")
+            assert s.names.list.hits == ["Here"]
+            hint_step(mut s, .Edit { op: .PutName { hit: 0 } })
+            hint_type(mut s, "!")
+            assert body(s).contains("[[#Here]]!x")
+            hint_step(mut s, .Edit { op: .Undo })
+            hint_step(mut s, .Edit { op: .Undo })
+            assert body(s).contains("[[#]]x")
+        }
+    }
+}
+
+test "tags are offered after a sign, but not where a heading may start" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = hint_note("x\n")
+            hint_step(mut s, .Top)
+            hint_step(mut s, .Edit { op: .Select { from: 0, to: 0 } })
+            hint_type(mut s, "#")
+            assert !s.names.on
+            hint_type(mut s, "den")
+            assert s.names.on && s.names.kind is .Tag && s.names.list.hits == ["garden", "garden/ক"]
+            hint_step(mut s, .Edit { op: .StepName { down: true } })
+            hint_step(mut s, .Edit { op: .PutName { hit: 1 } })
+            assert body(s) == "#garden/কx\n"
+            hint_type(mut s, " a #")
+            assert s.names.on && s.names.list.hits.contains("beds") && !s.names.list.hits.contains("two words")
+            // Nothing fits: Enter is a new line again.
+            hint_type(mut s, "zz")
+            assert s.names.list.hits.is_empty() && key_op(s, .Enter, ui.Mods {}) == .Some(.Enter)
+            hint_type(mut s, " `#")
+            assert !s.names.on
+        }
+    }
+}
+
+test "an address pasted over words makes a link of them" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, Board.Address } {
+        provide { save.Notes.Disk("/f", "/b") } {
+            let s = hint_note("See ঘর here [[x]]\n")
+            hint_step(mut s, .Top)
+            let all = body(s)
+            hint_step(mut s, .Edit { op: .Select { from: 3, to: 4 + "ঘর".len() } })
+            hint_step(mut s, .Edit { op: .Paste })
+            assert body(s) == "See [ঘর](<https://example.org/a_(b)>) here [[x]]\n"
+            let n = note.read(body(s))
+            assert n.blocks[0].text.marks.any({ m => m.link == .Web { url: "https://example.org/a_(b)" } })
+            hint_step(mut s, .Edit { op: .Undo })
+            assert body(s) == all
+            hint_step(mut s, .Edit { op: .Select { from: 3, to: 4 + "ঘর".len() } })
+            hint_step(mut s, .Edit { op: .PastePlain })
+            assert body(s) == "See https://example.org/a_(b)\n here [[x]]\n"
+            hint_step(mut s, .Edit { op: .Undo })
+            // Words with a link in them are replaced.
+            let at = all.find("[[x]]") ?? 0
+            hint_step(mut s, .Edit { op: .Select { from: at, to: at + 5 } })
+            hint_step(mut s, .Edit { op: .Paste })
+            assert !body(s).contains("](")
+        }
+    }
+}
+
+/// Moves what holds the first `‹`, or what stands between `‹` and `›`, and shows the cursor the same way.
+priv fn shifted_lines(text: str, up: bool) -> str {
+    let from = text.find("‹") ?? 0
+    let clean = text.replace("‹", "")
+    let to = clean.find("›") ?? from
+    let d = Draft.new("n.md", clean.replace("›", ""))
+    d.go(from, false)
+    d.go(to, true)
+    let was = d.doc.to_str()
+    d.move_lines(up)
+    let now = d.doc.to_str()
+    if now != was {
+        let after = d.sel
+        d.undo()
+        assert d.doc.to_str() == was && d.low() == from
+        d.redo()
+        assert d.doc.to_str() == now && d.sel == after
+    }
+    if d.has_selection() { "${now[0..d.low()]}‹${now[d.low()..d.high()]}›${now[d.high()..]}" } else { "${now[0..d.low()]}‹${now[d.low()..]}" }
+}
+
+test "items, lines, blocks and sections move up and down" {
+    // A list item takes what is below it along, and numbers stay in order.
+    assert shifted_lines("- a‹\n  - b\n  more\n- c\n  - d\n- e", false) == "- c\n  - d\n- a‹\n  - b\n  more\n- e"
+    assert shifted_lines("- a\n  - b\n- c‹ক\n", true) == "- c‹ক\n- a\n  - b\n"
+    assert shifted_lines("- a\n  - b‹\n- c", false) == "- a\n  - b‹\n- c"
+    assert shifted_lines("9. a\n10. b‹\n", true) == "9. b‹\n10. a\n"
+    assert shifted_lines("1. a\n\n2. ‹b\n3. c›\n4. d", false) == "1. a\n\n2. d\n3. ‹b\n4. c›"
+    assert shifted_lines("> - a\n>\n> - b‹\n", true) == "> - b‹\n>\n> - a\n"
+    assert shifted_lines("- [ ] a‹\r\n- [x] b\r\n", false) == "- [x] b\r\n- [ ] a‹\r\n"
+    // Lines in a paragraph, in code and in a table.
+    assert shifted_lines("one\ntw‹o\nthree", false) == "one\nthree\ntw‹o"
+    assert shifted_lines("```\na‹\nb\n```\n", false) == "```\nb\na‹\n```\n"
+    assert shifted_lines("```\na\nb‹\n```\n", false) == "```\na\nb‹\n```\n"
+    assert shifted_lines("| h |\n| - |\n| a |\n| b‹ |\n", true) == "| h |\n| - |\n| b‹ |\n| a |\n"
+    assert shifted_lines("| h |\n| - |\n| a‹ |\n", true) == "| h |\n| - |\n| a‹ |\n"
+    // A whole block goes past the next one, and never joins with a third.
+    assert shifted_lines("a‹\n\n- x\n- y\n\nz", false) == "- x\n- y\n\na‹\n\nz"
+    assert shifted_lines("p\n## h\nq‹", true) == "p\n\nq‹\n\n## h"
+    // Sections swap with those of the same rank only.
+    assert shifted_lines("# T\n## A‹\na\n### D\nd\n\n## B\nb\n", false) == "# T\n\n## B\nb\n\n## A‹\na\n### D\nd\n"
+    assert shifted_lines("# T\n\n## A\n\na\n\n## B‹\n\nb\n", true) == "# T\n\n## B‹\n\nb\n\n## A\n\na\n"
+    assert shifted_lines("# T\n\n## A‹\n\na\n\n# U\n", false) == "# T\n\n## A‹\n\na\n\n# U\n"
+    assert shifted_lines("---\nx: 1\n---\n# A\n\n# B‹", true) == "---\nx: 1\n---\n# B‹\n\n# A"
+}

@@ -72,6 +72,11 @@ test "renaming saves first, and keeps the text, the undo and the tabs" {
     }
 }
 
+test "a name keeps the ending it had, unless another one is typed" {
+    assert path_for("a/Foo.markdown", "a/Foo") == .Ok("a/Foo.markdown") && path_for("Foo.markdown", "Bar.md") == .Ok("Bar.md")
+    assert path_for("Foo.md", " Bar ") == .Ok("Bar.md") && path_for("D.excalidraw.md", "E.excalidraw") == .Ok("E.excalidraw.md") && path_for("Foo.md", " ") is .Err(_) && path_for("Foo.md", "a/") is .Err(_)
+}
+
 test "a deleted note lies in the trash and its tab closes" {
     provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
         provide { save.Notes.Disk("/e", "/b") } {
@@ -196,7 +201,7 @@ test "a conflict in a note that is no longer open is told" {
             put("/e/n.md", "Theirs")
             s.open("other.md", "", false)
             tell(mut s, .Edit { op: .Release })
-            assert s.path() == "other.md" && s.message().contains("Another program changed n")
+            assert s.path() == "other.md" && s.message().contains("n was also changed by another program")
             s.open("n.md", "", false)
             tell(mut s, .Edit { op: .Release })
             assert s.open_clash() is .Some(_) && draft_text(s) == "Mine One" && s.message().is_empty()

@@ -142,3 +142,29 @@ test "arrows pass every letter where two directions meet, and never get stuck" {
         }
     }
 }
+
+test "the app starts in the language of the computer, and a choice counts more" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        let s = tongues("/v", "# Home")
+        s.home_lang = "de-AT"
+        s.looks.home = words.by_code(s.home_lang)
+        assert s.wear([], "") is .Ok(_) && s.look.layout.language == "german" && tr(s.look, "Settings") == "Einstellungen"
+        s.choose_language("English")
+        assert s.look.layout.language == "english" && s.looks.text.contains("english")
+        let again = tongues("/w", "# Home")
+        again.looks.home = "german"
+        again.hear_look(s.looks.text)
+        assert again.look.layout.language == "english"
+        for l in words.LANGUAGES {
+            s.choose_language(l.own)
+            assert s.look.layout.language == l.id && s.language_rows().any({ r => r.0 == l.own && r.1 == tr(s.look, "in use") })
+        }
+    }
+}
+
+priv fn dated(l: str, month: i64) -> str { day_in_month(theme.Theme { layout: theme.Layout { language: l.clone() }, ..theme.Theme.dark() }, 5, month) }
+
+test "a day and its month have the form that the language wants" {
+    assert dated("english", 3) == "5 March" && dated("german", 12) == "5. Dezember" && dated("spanish", 1) == "5 de enero" && dated("french", 2) == "5 février"
+    assert dated("russian", 3) == "5 марта" && dated("russian", 5) == "5 мая" && dated("russian", 8) == "5 августа" && dated("russian", 12) == "5 декабря"
+}

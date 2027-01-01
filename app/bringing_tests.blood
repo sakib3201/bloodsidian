@@ -1,0 +1,34 @@
+namespace bloodsidian
+
+test "an export becomes notes in a folder of its own, and never changes what is there" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/p", "/b") } {
+            put("/p/n.md", "x")
+            put("/p/Evernote/mine.md", "mine")
+            put("/home/My notes.enex", "<en-export><note><title>A</title><content><![CDATA[<en-note>hi <en-crypt>x</en-crypt></en-note>]]></content><resource><data>YWJj</data><mime>image/png</mime></resource></note></en-export>")
+            put("/home/plain/sub/b.md", "[up](../a.md)")
+            put("/home/plain/a.md", "a")
+            put("/home/plain/.hidden.md", "h")
+            put("/home/bad.zip", "PK\u{3}\u{4}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            let s = asking()
+            s.places.home = "/home"
+            s.ask(.Import)
+            s.ask.text = "notes.zip"
+            assert !s.answer() && !s.ask.trouble.is_empty()
+            s.ask.text = "~/My notes.enex"
+            assert s.answer() && s.errands.bring is .Some(ask) && ask.from == "/home/My notes.enex" && s.errands.bringing
+            s.hear_bringing(BringSaid { got: bring_in(BringAsk { from: "/home/My notes.enex", zone: 0 }) })
+            assert !s.errands.bringing && s.path() == "Evernote 2/What was left out.md" && s.notice.starts_with("Imported 1 note from Evernote into the folder Evernote 2.")
+            assert std.sys.Fs.read_text("/p/Evernote 2/My notes/A.md")? == "hi (locked in Evernote)\n" && std.sys.Fs.read_text("/p/Evernote 2/My notes/files/A.png")? == "abc"
+            assert std.sys.Fs.read_text("/p/Evernote/mine.md")? == "mine" && !std.sys.Fs.exists("/p/Evernote/My notes")?
+            let .Ok(came) = bring_in(BringAsk { from: "/home/plain", zone: 0 }) else { assert false; return }
+            assert came.notes == 2 && came.left == 0 && std.sys.Fs.read_text("/p/plain/sub/b.md")? == "[[plain/a|up]]"
+            for bad in ["/home/bad.zip", "/home/none"] { assert bring_in(BringAsk { from: bad.clone(), zone: 0 }) is .Err(_) }
+        }
+    }
+}
+
+test "paths are understood as people paste them" {
+    assert typed_path(" '/a/b c.zip' ", "/h") is .Some("/a/b c.zip") && typed_path("file:///a/b%20c/", "/h") is .Some("/a/b c")
+    assert typed_path("~/x", "/h") is .Some("/h/x") && typed_path("x.zip", "/h") is .None && typed_path("/", "/h") is .None && typed_path("'", "/h") is .None
+}

@@ -62,6 +62,11 @@ try:
     said, bad = tool("insert_block", text="Again", version=here["version"])
     assert bad and "slider" in said, "an old version was accepted"
     assert tool("read_note", path="../state")[1] and tool("open_note", path="Nothing.md")[1]
+    # Searching and new notes are off until the user allows them.
+    for name, args in (("search_notes", {"query": "beans"}), ("make_note", {"path": "New.md", "text": "x"})):
+        said, bad = tool(name, **args)
+        assert bad and "not allowed" in said, said
+    assert not (vault / "New.md").exists()
     # A graph: refused with its line, then drawn in the note.
     said, bad = tool("check_graph", graph="A -- B\nB -- B")
     assert bad and "Line 2" in said, said

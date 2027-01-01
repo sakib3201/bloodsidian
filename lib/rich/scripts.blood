@@ -90,8 +90,13 @@ priv fn follows(c: u32) -> bool {
     c == 0x20 || c == 0xa0 || (c >= 0x300 && c < 0x370) || c == 0x964 || c == 0x965 || (c >= 0x200b && c <= 0x200f) || c == 0x20e3 || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0020 && c <= 0xe007f)
 }
 
-/// The system of a letter that comes after one of system `was`.
-fn script_after(was: u64, c: u32) -> u64 {
+/// The full stop of all Indian systems.
+priv fn is_danda(c: u32) -> bool { c == 0x964 || c == 0x965 }
+
+/// The system of a letter that comes after one of system `was`. `other` is the last system that was not Latin: a full stop of
+/// Indian kind belongs to it also behind a Latin word.
+fn script_after(was: u64, c: u32, other: u64 = 0) -> u64 {
+    if was == 0 && is_danda(c) && other >= 6 && other <= 15 { return other }
     // The space of an emoji font is as wide as an emoji.
     if follows(c) && was > 0 && !(was == EMOJI && (c == 0x20 || c == 0xa0)) { was } else { script_of(c) }
 }
@@ -100,6 +105,7 @@ fn script_after(was: u64, c: u32) -> u64 {
 pub fn scripts_in(text: view str) -> u64 {
     let bytes: [u8] = text
     let seen: u64 = 0
+    let danda = false
     let at: u64 = 0
     while at < bytes.len() {
         // Everything below U+0500 needs no other font, and it starts with a smaller byte than this.
@@ -109,9 +115,11 @@ pub fn scripts_in(text: view str) -> u64 {
         }
         let d = std.text.decode_char(text, at)
         if d.len == 0 { break }
-        seen |= 1 << script_of(d.c)
+        if is_danda(d.c) { danda = true } else { seen |= 1 << script_of(d.c) }
         at += d.len
     }
+    // The full stop needs a font of its own only when no Indian letters are there.
+    if danda && seen & INDIAN == 0 { seen |= 1 << script_of(0x964) }
     seen & ~1
 }
 
@@ -137,11 +145,12 @@ pub fn parts_of(text: view str) -> Vec<(u64, u64, u64)> {
         if text.len() > 0 { out.push((0, text.len(), 0)) }
         return out
     }
-    let (from, at, now) = (0u64, 0u64, 0u64)
+    let (from, at, now, other) = (0u64, 0u64, 0u64, 0u64)
     while at < text.len() {
         let d = std.text.decode_char(text, at)
         if d.len == 0 { break }
-        let n = script_after(now, d.c)
+        let n = script_after(now, d.c, other)
+        if n > 0 { other = n }
         if n != now && at > from {
             out.push((from, at, now))
             from = at
@@ -170,6 +179,9 @@ pub fn is_rtl(text: view str) -> bool {
 
 /// Whether a text has a letter that runs from right to left.
 pub fn runs_left(text: view str) -> bool { scripts_in(text) & RTL != 0 }
+
+/// The Indian systems, which share a full stop.
+const INDIAN: u64 = 0xffc0
 
 /// The systems that run from right to left.
 const RTL: u64 = 1 << ARABIC | 1 << HEBREW | 1 << 24 | 1 << 25

@@ -119,7 +119,7 @@ test "a note is shown step by step" {
 test "no key is lost during any movement" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
         let s = moving_desk()
-        let w = ui.Scene.new<Msg>(1400.0, 3000.0)
+        let w = new_scene(1400.0, 3000.0)
         w.prefer(.Full)
         let shell = ui.FakeShell {}
         let ns: u64 = 0

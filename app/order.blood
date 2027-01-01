@@ -1,0 +1,211 @@
+/// The order of the file list, and the icons and colours of folders. Both are remembered for each vault, outside of it.
+namespace bloodsidian
+
+/// How notes are sorted in their folder. Folders stand before them, by name, and from Z to A when the notes are.
+const ORDERS: [(str, str); 4] = [("name", "Name, A to Z"), ("name-back", "Name, Z to A"), ("newest", "Last changed first"), ("oldest", "Last changed last")]
+
+const FOLDER_ICONS: [(Icon, str, str); 16] = [
+    (.Folder, "folder", "Folder"), (.Book, "book", "Book"), (.Star, "star", "Star"), (.Heart, "heart", "Heart"), (.House, "house", "House"), (.Work, "work", "Work"), (.Day, "day", "Calendar"), (.Music, "music", "Music")
+    (.Camera, "camera", "Camera"), (.Code, "code", "Code"), (.Flag, "flag", "Flag"), (.Person, "person", "Person"), (.Leaf, "leaf", "Leaf"), (.Bulb, "bulb", "Light bulb"), (.Pencil, "pencil", "Pencil"), (.Check, "check", "Tick")
+]
+
+/// Notes and folders as the tree shows them. `times` says when each note was changed.
+fn in_order(all: Vec<vault.Entry>, order: str, times: std.Map<str, i64>) -> Vec<vault.Entry> {
+    let keys = [std.text.lower(e.name) for e in all]
+    let when = [times.get_cloned(e.path) ?? 0 for e in all]
+    let out: Vec<vault.Entry> = []
+    add_sorted(all, keys, when, order, 0, all.len(), mut out)
+    out
+}
+
+/// Adds the entries from `from` up to `to`, which are one folder's, each folder followed by its own.
+priv fn add_sorted(all: Vec<vault.Entry>, keys: Vec<str>, when: Vec<i64>, order: str, from: u64, to: u64, mut out: Vec<vault.Entry>) {
+    if from >= to { return }
+    let depth = all[from].depth
+    let mine: Vec<(u64, u64)> = []
+    let i = from
+    while i < to {
+        let end = i + 1
+        while end < to && all[end].depth > depth { end += 1 }
+        mine.push((i, end))
+        i = end
+    }
+    mine.sort_by { a, b =>
+        let (x, y) = (a.0, b.0)
+        let (fx, fy) = (all[x].kind is .Folder, all[y].kind is .Folder)
+        let by_name = if keys[x] == keys[y] { std.Ord.cmp(all[x].name, all[y].name) } else { std.Ord.cmp(keys[x], keys[y]) }
+        if fx != fy { if fx { std.Ordering.Less } else { std.Ordering.Greater } }
+        else if order == "name-back" { if keys[x] == keys[y] { std.Ord.cmp(all[y].name, all[x].name) } else { std.Ord.cmp(keys[y], keys[x]) } }
+        else if !fx && when[x] != when[y] && order == "newest" { std.Ord.cmp(when[y], when[x]) }
+        else if !fx && when[x] != when[y] && order == "oldest" { std.Ord.cmp(when[x], when[y]) }
+        else { by_name }
+    }
+    for (a, b) in mine {
+        out.push(all[a].clone())
+        add_sorted(all, keys, when, order, a + 1, b, mut out)
+    }
+}
+
+fn State.by_time(s: State) -> bool { s.order == "newest" || s.order == "oldest" }
+
+/// Looks up when the notes at `paths` were changed, if the order needs it.
+fn State.learn_times(mut s: State, paths: Vec<str>) needs { vault.Files } {
+    if s.by_time() { for p in paths { s.times.insert(p.clone(), vault.changed_at(s.lib.root, p)) } }
+}
+
+/// Sorts the tree again. The open folders, the cursor and the place stay.
+fn State.sort_tree(mut s: State) {
+    let folders = s.tree.open_folders()
+    let top = s.tree.list.offset()
+    let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
+    s.tree = Tree.new(in_order(s.tree.entries, s.order, s.times))
+    s.tree.set_open(folders)
+    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
+    s.fit_tree()
+    let _ = s.tree.list.scroll_to(top)
+}
+
+/// Changes the order to the one that was chosen.
+fn State.sort_all(mut s: State) needs { vault.Files } {
+    s.times = std.Map.new()
+    s.learn_times([e.path.clone() for e in s.tree.entries if !(e.kind is .Folder)])
+    s.sort_tree()
+}
+
+fn State.order_rows(s: State) -> Vec<(str, str)> { [(tr(s.look, o.1), if o.0 == s.order { tr(s.look, "in use") } else { "" }) for o in ORDERS] }
+
+fn State.choose_order(mut s: State, name: str) {
+    for o in ORDERS { if tr(s.look, o.1) == name { s.order = o.0.clone() } }
+    s.touched = true
+    s.jobs.push(.SortTree)
+}
+
+/// Closes all folders of the tree. The cursor goes to the folder it was in.
+fn State.close_folders(mut s: State) {
+    let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.split("/")[0].clone() } else { "" }
+    s.tree.set_open([])
+    s.tree.opened = .None
+    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
+    s.touched = true
+    s.follow_tree()
+}
+
+// Icons and colours.
+
+fn State.mark_of(s: State, path: str) -> Option<state.FolderMark> { s.folder_marks.get_cloned(s.folder_marks.find_index({ m => m.path == path }) ?? return .None) }
+
+/// What can be chosen for the folder `path`. A typed emoji can be its icon as well.
+fn State.icon_rows(s: State, path: str, typed: str) -> Vec<(str, str)> {
+    let look = s.look
+    let now = s.mark_of(path) ?? state.FolderMark { path: path.clone() }
+    let used = tr(look, "in use")
+    let out: Vec<(str, str)> = []
+    if is_emoji(typed) { out.push((typed.trim(), tr(look, "use as icon"))) }
+    for (_, name, words) in FOLDER_ICONS { out.push((tr(look, words), if now.icon == name { used.clone() } else { "" })) }
+    for n in 1u64..=6 { out.push((tr(look, "Colour {}", ["$n"]), if now.color == n { used.clone() } else { "" })) }
+    if !now.icon.is_empty() || now.color > 0 { out.push((tr(look, "Remove icon and colour"), "")) }
+    out
+}
+
+priv fn is_emoji(typed: str) -> bool {
+    let t = typed.trim()
+    !t.is_empty() && t.len() <= 32 && rich.scripts_in(t) == 1u64 << rich.EMOJI && !t.contains(" ")
+}
+
+/// Gives the folder what was chosen. An icon and a colour go together.
+fn State.choose_icon(mut s: State, path: str, name: str) {
+    let m = s.mark_of(path) ?? state.FolderMark { path: path.clone() }
+    if is_emoji(name) { m.icon = name.clone() }
+    for (_, icon, words) in FOLDER_ICONS { if tr(s.look, words) == name { m.icon = icon.clone() } }
+    for n in 1u64..=6 { if tr(s.look, "Colour {}", ["$n"]) == name { m.color = n } }
+    if tr(s.look, "Remove icon and colour") == name { m = state.FolderMark { path: path.clone() } }
+    s.folder_marks.retain() { f => f.path != path }
+    if !m.icon.is_empty() || m.color > 0 { s.folder_marks.push(m) }
+    s.touched = true
+}
+
+/// A folder has another name, so its mark and those of the folders in it go along.
+fn State.move_marks(mut s: State, from: str, to: str) {
+    for m in mut s.folder_marks { if m.path == from { m.path = to.clone() } else if m.path.starts_with("$from/") { m.path = "$to${m.path[from.len()..]}" } }
+}
+
+/// The colour number `n` of a folder, or `usual`.
+fn mark_color(n: u64, usual: u32, look: theme.Theme) -> u32 { if n == 0 || n > 6 { usual } else { look.color.series[n - 1] } }
+
+/// Paints a folder's icon into a square that starts at `x`. Without an icon but with a colour it is a folder.
+fn draw_mark(icon: str, ink: ui.Color, x: f32, side: f32, line: f32, mut v: ui.View<Msg>) {
+    let at = ui.Rect { x, y: ((line - side) / 2.0).floor(), w: side, h: side }
+    let known: Icon = .Folder
+    let drawn = icon.is_empty()
+    for (i, name, _) in FOLDER_ICONS { if name == icon {
+        known = i
+        drawn = true
+    } }
+    if !drawn {
+        write_line(mut v, icon, mark_at(x - 1.0, side + 6.0, theme.TextSize { size: side * 0.9, line }, ink, .Body))
+        return
+    }
+    v.stack("mark", around(at)) { mut v =>
+        v.canvas_static("i", ui.Size { w: side, h: side }) { mut ctx => draw_icon(known, side, ink, 1.4, mut ctx) }
+    }
+}
+
+// A line for today's note.
+
+/// What was typed as it goes into a note: a task after `[]`, as it is when it starts with a sign of Markdown, or else a list item.
+fn quick_line(typed: str) -> str {
+    let t = typed.replace("\r", "").replace("\n", " ").trim()
+    for box in ["[] ", "[ ] ", "- [] "] { if t.starts_with(box) { return "- [ ] ${t[box.len()..].trim_view()}" } }
+    for sign in ["- ", "* ", "+ ", "# ", "## ", "### ", "> ", "1. ", "1) "] { if t.starts_with(sign) { return t } }
+    "- $t"
+}
+
+priv fn is_item(line: view str) -> bool {
+    let g = sign_of(line)
+    g.end > g.quote
+}
+
+/// The change that puts `line` at the end of `src`. A list goes on without an empty line.
+fn append_edits(src: str, line: str) -> Vec<index.Edit> {
+    let end: str = if src.contains("\r\n") { "\r\n" } else { "\n" }
+    let at = src.len()
+    while at > 0 && (src.byte(at - 1) == '\n' || src.byte(at - 1) == '\r' || src.byte(at - 1) == ' ' || src.byte(at - 1) == '\t') { at -= 1 }
+    if at <= note.front_end(src) { return [index.Edit { from: src.len(), to: src.len(), text: if src.is_empty() || src.ends_with("\n") { "$line$end" } else { "$end$line$end" } }] }
+    let (a, b) = note.line_around(src, at)
+    let gap = if is_item(src[a..b]) && is_item(line) { end.clone() } else { "$end$end" }
+    // Spaces at the end of a line may be meant, so only what follows the line goes.
+    [index.Edit { from: b, to: src.len(), text: "$gap$line$end" }]
+}
+
+/// Puts `line` into today's note, which is made if there is none. True when files changed. What was typed comes back when it did not work.
+fn State.add_line(mut s: State, typed: str, seconds: i64) -> bool needs { save.Notes, vault.Files } {
+    let path = s.diary_path(seconds / 86400, false)
+    if s.waits_for(path) {
+        s.jobs.push(.AddLine { text: typed.clone() })
+        return false
+    }
+    let made = s.tree.find(path) is .None
+    if made {
+        let _ = save.Notes.folder(std.path.parent(path) ?? "")
+        let outcome = save.Notes.create(path, s.text_from(s.vault.day.template, path, seconds))
+        if !(outcome is .Done) && !(outcome is .Failed { why } && why.contains("exists")) {
+            s.ask(.QuickLine)
+            s.ask.text = typed.clone()
+            s.ask.trouble = tr(s.look, "Nothing was added: today's note could not be created.")
+            return false
+        }
+        s.refresh(vault.list_all(s.lib.root))
+    }
+    let missed: Vec<str> = []
+    let cause: Cause = .Bulk { what: .Append { line: quick_line(typed) } }
+    let (done, _) = s.follow_all(cause, [path.clone()], [], mut missed)
+    if done.is_empty() {
+        s.ask(.QuickLine)
+        s.ask.text = typed.clone()
+        s.ask.trouble = tr(s.look, "Nothing was added: today's note cannot be changed right now.")
+        return made
+    }
+    s.notice = tr(s.look, "Added to {}.", [file_title(path)])
+    s.renamed = .Some(Renamed { from: "", to: "", notes: done.clone(), kind: .Bulk })
+    true
+}

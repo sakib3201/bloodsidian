@@ -1,0 +1,131 @@
+/// The settings window and one's own keys.
+namespace bloodsidian
+
+priv fn prefs_desk() -> State needs { vault.Files } {
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/s", vault.list_all("/s"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn prefs_do(mut s: State, move msg: Msg) { let _ = update(mut s, move msg, ui.Cmds.new<Msg>()) }
+
+priv fn key_row(s: State, id: str) -> u64 { s.key_rows().find_index() { c => c.id == id } ?? 999 }
+
+test "pressed keys are caught, and then do what they should" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/s/n.md", "x")
+        let s = prefs_desk()
+        let w = new_scene(1200.0, 800.0)
+        let shell = ui.FakeShell {}
+        let (ctrl, both) = (ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true })
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Char { ch: ',' }, mods: ctrl }, draw, update)
+        assert s.prefs.on
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Tab }, draw, update)
+        s.prefs.chosen = key_row(s, "Show the graph")
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Enter }, draw, update)
+        assert s.prefs.waits == "Show the graph"
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Char { ch: 'Q' }, mods: both }, draw, update)
+        assert s.prefs.waits.is_empty() && s.prefs.trouble.is_empty() && s.keys_for("Show the graph", "") == "Ctrl+Shift+Q"
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Key { key: .Escape }, draw, update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        // The usual keys do nothing now, and the new ones work with a small and a large letter.
+        w.input_with(mut s, .Key { key: .Char { ch: 'g' }, mods: ctrl }, draw, update)
+        assert !s.prefs.on && !s.graph.on
+        let letters: Vec<u32> = ['q', 'Q']
+        for ch in letters {
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Char { ch }, mods: both }, draw, update)
+            assert s.graph.on
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Key { key: .Escape }, draw, update)
+            assert !s.graph.on
+        }
+    }
+}
+
+test "keys are written and read" {
+    for (text, good) in [("Ctrl+Shift+B", true), ("Ctrl+\\", true), ("Alt+Q", true), ("F5", true), ("Ctrl+Alt+Shift+.", true), ("F13", false), ("Ctrl+", false), ("Ctrl+AB", false), ("Ctrl+ক", true)] {
+        let read = keys_from(text)
+        assert read is .Some(_) == good
+        if read is .Some((key, m)) { assert keys_text(key, m) == .Some(text.clone()) }
+    }
+    assert keys_text(.Char { ch: '|' }, ui.Mods { cmd: true, shift: true }) == .Some("Ctrl+Shift+\\") && keys_text(.Char { ch: 'b' }, ui.Mods { cmd: true }) == .Some("Ctrl+B")
+    assert keys_text(.Tab, ui.Mods { cmd: true }) is .None
+}
+
+test "a command gets other keys, and its usual ones back" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        put("/s/n.md", "x")
+        let s = prefs_desk()
+        prefs_do(mut s, .Prefs { act: .Open })
+        prefs_do(mut s, .Prefs { act: .Show { part: .Keys } })
+        prefs_do(mut s, .Prefs { act: .Pick { row: key_row(s, "Show the graph") } })
+        // These are needed elsewhere, or write a letter.
+        for no in ["Ctrl+C", "Ctrl+O", "Q", "Shift+Q", "Ctrl+3", "Ctrl+P"] {
+            prefs_do(mut s, .Prefs { act: .Caught { keys: no.clone() } })
+            assert !s.prefs.trouble.is_empty() && s.prefs.keys.is_empty() && s.prefs.waits == "Show the graph"
+        }
+        prefs_do(mut s, .Prefs { act: .Caught { keys: "Ctrl+Shift+Q" } })
+        assert s.prefs.waits.is_empty() && s.prefs.unsaved && s.keys_for("Show the graph", "Ctrl+G") == "Ctrl+Shift+Q"
+        // The palette shows them, and the old ones are free for another command.
+        assert s.commands().any({ c => c.id == "Show the graph" && c.keys == "Ctrl+Shift+Q" })
+        prefs_do(mut s, .Prefs { act: .Pick { row: key_row(s, "Sort the file list") } })
+        prefs_do(mut s, .Prefs { act: .Caught { keys: "Ctrl+G" } })
+        assert s.prefs.keys.len() == 2
+        // Now the graph cannot have them back at once.
+        prefs_do(mut s, .Prefs { act: .Usual { row: key_row(s, "Show the graph") } })
+        assert !s.prefs.trouble.is_empty() && s.prefs.keys.len() == 2
+        prefs_do(mut s, .Prefs { act: .Usual { row: key_row(s, "Sort the file list") } })
+        prefs_do(mut s, .Prefs { act: .Usual { row: key_row(s, "Show the graph") } })
+        assert s.prefs.keys.is_empty()
+        // Escape ends the waiting first, and then closes the window.
+        prefs_do(mut s, .Prefs { act: .Pick { row: 0 } })
+        prefs_do(mut s, .Prefs { act: .Close })
+        assert s.prefs.on && s.prefs.waits.is_empty()
+        prefs_do(mut s, .Prefs { act: .Close })
+        assert !s.prefs.on
+    }
+}
+
+test "sizes grow together, and go back to nothing changed" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        put("/s/n.md", "x")
+        let s = prefs_desk()
+        let plain = s.look.clone()
+        prefs_do(mut s, .Prefs { act: .Open })
+        prefs_do(mut s, .Prefs { act: .Turn { row: 3, up: true } })
+        prefs_do(mut s, .Prefs { act: .Turn { row: 3, up: true } })
+        assert s.look.text.body.size > plain.text.body.size && s.look.text.title.size > plain.text.title.size && s.look.text.code.size > plain.text.code.size
+        prefs_do(mut s, .Prefs { act: .Turn { row: 3, up: false } })
+        prefs_do(mut s, .Prefs { act: .Turn { row: 3, up: false } })
+        assert s.look == plain && s.looks.changes.is_empty()
+        for _ in 0..40 { prefs_do(mut s, .Prefs { act: .Turn { row: 3, up: true } }) }
+        assert s.look.text.body.size == 32.0 && s.prefs.trouble.is_empty()
+        for _ in 0..40 { prefs_do(mut s, .Prefs { act: .Turn { row: 3, up: false } }) }
+        assert s.look.text.body.size == 12.0 && s.prefs.trouble.is_empty()
+    }
+}
+
+test "lines are no longer than wanted, and the note stays in the middle" {
+    provide { std.sys.MemFs, vault.Files.Disk } {
+        put("/s/n.md", "x")
+        let s = prefs_desk()
+        let (was, side) = (s.note_width(), s.note_side())
+        assert s.change_look("You", [theme.Change { name: "layout.line_width", value: "500" }]) is .Ok(_)
+        assert s.note_width() >= 500.0 && s.note_width() <= 502.0 && s.note_side() > side
+        // A narrow window has shorter lines anyway.
+        s.resize(390.0, 780.0)
+        assert s.note_width() < 500.0
+        s.resize(1200.0, 800.0)
+        prefs_do(mut s, .Prefs { act: .Open })
+        for _ in 0..30 { prefs_do(mut s, .Prefs { act: .Turn { row: 5, up: true } }) }
+        // Past the widest there is no limit, and the next step begins again from there.
+        assert s.look.layout.line_width == 0.0 && s.note_width() == was
+    }
+}

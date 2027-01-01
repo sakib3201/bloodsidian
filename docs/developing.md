@@ -1,6 +1,6 @@
 # Developing Bloodsidian
 
-Bloodsidian is a native Linux desktop app written in [Blood](https://github.com/anomalyco/blood) 0.0.28 with its
+Bloodsidian is a native Linux desktop app written in [Blood](https://github.com/anomalyco/blood) 0.0.30 with its
 `ui` library. This guide gets the source code building and running on your machine, then covers the commands,
 screenshots and repository layout.
 
@@ -11,12 +11,13 @@ For the product overview and feature tour, see [../README.md](../README.md).
 - **Linux x86-64**, tested on Fedora 45 (KDE Plasma, Wayland). The setup script downloads Fedora RPMs with
   `dnf download`, so another distro needs the same headers and libraries installed another way.
 - **A Vulkan driver**.
-- **Blood 0.0.28** on `PATH` (the workspace pins `toolchain: "0.0.28"` in `workspace.blood`).
+- **Blood 0.0.30** on `PATH` (the workspace pins `toolchain: "0.0.30"` in `workspace.blood`).
 - **Clang 19 or newer** and `lld`.
 - **`just`**, plus `git`, `curl`, `rpm2cpio`, `cpio`, `unzip` and `sha256sum` for setup.
 - The runtime libraries `libwayland-client`, `libxcb`, `libxkbcommon`, `freetype`, `harfbuzz`, `fontconfig` and
   `dbus-libs`. The `*-devel` headers are fetched by `just setup`; the runtime libraries must already be
   installed, because the app links against them.
+- Optional: `poppler-utils`, for PDFs.
 - Optional: `hunspell` and its word lists, for spell check. `DICPATH` names another folder with lists.
 - Optional: `wl-paste` (from `wl-clipboard`) for pasting pictures into notes with Ctrl+V.
 
@@ -28,7 +29,7 @@ Install the official installer, or use a Blood you already have:
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
 sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version   # should print blood 0.0.28
+blood --version   # should print blood 0.0.30
 ```
 
 `blood new` and `blood guide` are useful while reading the code. Blood is pre-alpha and changes quickly;
@@ -71,7 +72,8 @@ build (needs Rust and takes a few minutes).
 
 ## Build and run
 
-Always use the `just` recipes: they set `BLOOD_CC` to the `.toolchain/bin/clang` wrapper. A plain
+Always use the `just` recipes: they set `BLOOD_CC` to `tools/cc.sh`, which calls the `.toolchain/bin/clang` wrapper and adds the
+Wayland protocol for input methods from `tools/wayland/`, which Blood leaves out. A plain
 `blood build` fails without that variable.
 
 ```sh
@@ -103,7 +105,7 @@ bloodsidian [FOLDER] [--edit] [--note PATH] [--shot out.png | --check | --bench]
 
 `--show` is mainly for pictures and debugging: `split`, `props`, `graph`, `near`, `look`, `git`, `commits`,
 `run`, `output`, `playing`, `played`, `steps`, `large`, `told`, `here`, `new`, `newprop`, `rename`,
-`tasks`, `calendar`, `board`, `folded`, `focus`, `count`, `slash`, `webpage`, `replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `themes`, `savetheme`, `delete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
+`tasks`, `calendar`, `board`, `folded`, `focus`, `count`, `slash`, `webpage`, `replaceall`, `folder`, `merge`, `rowmenu`, `loose`, `themes`, `savetheme`, `delete`, `undelete`, `property`, `names`, `selection`, `conflict` and `agent`. With `--find TEXT`, `--show found`
 opens a match.
 
 ## Branches
@@ -139,6 +141,7 @@ Other tools that run without a window:
 | `just torture [SECONDS]` | Lets the app and a script change the same notes and looks for lost words. |
 | `just package` | Builds the archive, the Flatpak and the RPM into `dist/`, then installs, updates and removes the archive in a pretend home folder. |
 | `just try-systems [IMAGE...]` | Runs `dist/get.sh` on other Linux systems in containers: installs, draws a note and removes it. |
+| `just try-typing` | Types Japanese and Korean with a pretended input method, in a KWin without a screen. Needs `kwin_wayland`; opens no window. |
 | `just try-desktop` | Lets a pretended desktop turn light and dark on a D-Bus of its own, and sees whether the look follows. Opens no window. |
 | `just try-search` | Asks `bloodsidian --answer-search` what KDE's search would ask, on a D-Bus of its own. Opens no window. |
 | `just try-agent` | Lets a pretend agent work in the off-screen app through `bin/bloodsidian-mcp`. |
@@ -186,7 +189,7 @@ just screenshots
 | Path | What it is |
 |---|---|
 | `app/` | The window: state, tree, reader, live editor (`app/editor/`), tabs, two panes, search, properties, git panel, graph, look, motion and painting. |
-| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps`, `query` (answers of Dataview blocks and Bases), `spell` (which words can be checked) and `words` (the app's texts in Bengali). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
+| `lib/` | Packages without a window: `vault`, `note`, `rich`, `theme`, `index`, `state`, `save`, `draw`, `script`, `bridge`, `diff_note`, `coderef`, `repo`, `runner`, `motion_steps`, `query` (answers of Dataview blocks, Bases and blocks of the plugin Tasks), `spell` (which words can be checked) and `words` (the app's texts in other languages). The pure packages declare `caps: []`; the ones that touch the outside declare exactly the capabilities they need. |
 | `mcp/` | The `bloodsidian-mcp` program that coding agents start. |
 | `pkg/` | Unmodified copies of Blood packages used by the app (`md`, `mermaid`, `diff`, `psychoscript`, `ui`, ...). Never edit them here; use `just vendor NAME` and `just vendor --verify`. |
 | `assets/fonts/` | Inter, JetBrains Mono and STIX Two Math, with their licenses. |
@@ -208,7 +211,7 @@ just screenshots
 - `lib/script` runs Psychoscript blocks under limits on their own thread. `lib/runner` starts `sh`, `python`
   and `js` blocks only after a click and a confirmation. `lib/bridge` carries agent requests from `mcp/` to
   `app/agent.blood` through a socket.
-- `lib/repo` is the only package that starts `git`, and it never pushes. `lib/diff_note` reads diff blocks and
+- `lib/repo` is the only package that starts `git`, and it pushes only when the user clicks Push, never by force. `lib/diff_note` reads diff blocks and
   `lib/coderef` resolves live code references.
 - Movement is data: `lib/motion_steps` is the clock, `lib/draw/tween.blood` the in-between pictures, and
   `app/player.blood` decides when to move. `Pictures.still` turns it all off; `--no-motion` does the same from
@@ -221,7 +224,7 @@ For the full repository rules (agent workflow, the write boundary, vendoring and
 
 - **`run 'just setup' first` / `.toolchain` missing:** run `just setup`. Run it again after moving the repo.
 - **`could not start clang`:** make sure Clang 19+ is installed and found, or set `BLOODSIDIAN_CLANG`.
-- **A plain `blood build` fails:** use `just build`; it sets `BLOOD_CC` to the `.toolchain` wrapper.
+- **A plain `blood build` fails:** use `just build`; it sets `BLOOD_CC` to `tools/cc.sh`.
 - **`libwayland-client.so` or other library not found:** install the runtime packages (for example
   `sudo dnf install libwayland-client libxcb libxkbcommon freetype harfbuzz fontconfig dbus-libs`), then run
   `just setup` again.

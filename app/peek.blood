@@ -90,7 +90,7 @@ priv fn State.behind(s: State, at: LinkSpot) -> Option<(str, str)> {
     let .Note { target } = link else { return .None }
     let t = index.split_target(target)
     let path = s.lib.path_for(t.name, s.pane.reader.page.path_of(row.block))?
-    if vault.is_picture(path) || draw.is_sheet(path) { .None } else { .Some((path, t.part)) }
+    if vault.is_picture(path) || vault.is_pdf(path) || draw.is_sheet(path) { .None } else { .Some((path, t.part)) }
 }
 
 /// Opens and closes the view as time passes. True when something changed.
@@ -165,7 +165,7 @@ pub fn draw_peek(s: State, p: Pane, mut v: ui.View<Msg>) {
         v.stack("at", around(at)) { mut v =>
             let style = v.style(ui.Style { overlay: true, radius: look.space.quick_corner, bg: .Some(rgb(c.panel)), border_w: look.space.rule, border: .Some(rgb(c.strong_rule)), fade_enter: true, transition: .Curve(gentle(look)), animate: true, pad: ui.Insets { left: look.space.box_x, right: look.space.box_x } })
             v.col("box", within(at, style)) { mut v =>
-                draw_reader(s, p, mut v)
+                draw_reader(s, p, p.reader.width, mut v)
             }
         }
     }

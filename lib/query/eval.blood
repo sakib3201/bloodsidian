@@ -149,7 +149,7 @@ fn same(a: Val, b: Val) -> bool {
 
 priv fn rank_same(a: Val, b: Val) -> bool { a.kind() == b.kind() || (a is .Day { .. } && b is .Text { .. }) || (a is .Text { .. } && b is .Day { .. }) }
 
-priv fn link_name(to: str) -> str { std.text.lower(to.strip_suffix(".md") ?? to) }
+priv fn link_name(to: str) -> str { std.text.lower(note.bare_path(to)) }
 
 /// The value of the node at `i`.
 fn World.eval(w: World, e: Expr, i: u64, s: Scope, mut m: Meter) -> Val fails { Oops } {

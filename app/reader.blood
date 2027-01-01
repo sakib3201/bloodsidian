@@ -40,10 +40,18 @@ pub struct Extra {
     panel: Option<Panel> = .None
     /// A code change, or live code.
     diff: Option<DiffPanel> = .None
+    /// The cards of a base.
+    cards: Option<Gallery> = .None
     /// How a block that ran goes, and its output.
     how: Option<(note.Text, rich.Placed)> = .None
     output: Option<(note.Text, rich.Placed)> = .None
+    /// How much lower code stands, so that the buttons above it cover none.
+    drop: f32 = 0.0
 }
+
+/// How wide the buttons in the corner of a code block are: Copy, and Run beside it.
+fn copy_wide(kit: draw.Kit) -> f32 { std.num.max(wide_for(kit, tr(kit.look, "Copy"), 56.0), wide_for(kit, tr(kit.look, "Copied"), 56.0)) }
+fn run_wide(kit: draw.Kit) -> f32 { std.num.max(wide_for(kit, tr(kit.look, "Run"), 50.0), wide_for(kit, tr(kit.look, "Stop"), 50.0)) }
 
 /// Where a group is: its sides, and its first and last row on show.
 @derive(Copy)
@@ -113,9 +121,9 @@ priv fn insets(k: note.GroupKind, look: theme.Theme) -> (f32, f32) {
     }
 }
 
-priv fn space_above(b: note.Block, before: Option<note.Block>, look: theme.Theme) -> f32 {
+/// The space between the block `p` and the block `b` under it.
+priv fn space_between(p: note.Block, b: note.Block, look: theme.Theme) -> f32 {
     let s = look.space
-    let .Some(p) = before else { return s.note_top }
     let below = match p.kind {
         .Heading { level } => if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
         .Raw { level, .. } => if level == 0 { s.block } else if level == 1 { s.title_below } else if level == 2 { s.heading2_below } else { s.heading3_below }
@@ -137,6 +145,7 @@ priv fn guess_height(b: note.Block, look: theme.Theme) -> f32 {
         .Heading { level } => look.heading(level).line
         .Code => b.text.plain.lines().len().to_f32() * t.code.line + 2.0 * look.space.code_pad
         .Rule => look.space.rule
+        .Embed if page_in(b.target) is .Some(_) => PAGE_WIDEST
         .Table { .. } => t.table.line + 2.0 * look.space.cell_y
         .Raw { code, level } => (b.text.plain.lines().len() + 1).to_f32() * (if code { t.code.line } else if level > 0 { look.heading(level).line } else { t.body.line })
         _ => (b.text.plain.len() / 150 + 1).to_f32() * t.body.line
@@ -225,6 +234,35 @@ pub fn Reader.change(mut r: Reader, move page: Page, view: f32, look: theme.Them
     let _ = r.list.scroll_to(offset)
 }
 
+/// Shows what was typed in the raw part, when nothing else of the page changed: only its row is laid out again. Does what `change` with a
+/// new page would do, or returns false and does nothing.
+fn Reader.retype(mut r: Reader, n: note.Note, raw: RawPart, was: (u64, u64), since: Since, look: theme.Theme) -> bool {
+    if !r.message.is_empty() || !r.shut.is_empty() || r.prints.len() != r.page.note.blocks.len() { return false }
+    let offset = r.list.offset()
+    let block = r.page.retype(n, raw, was, since) ?? return false
+    r.prints[block] = print_of_block(r.page.note.blocks[block])
+    let (at, end) = (0u64, r.rows.len())
+    while at < end {
+        let mid = (at + end) / 2
+        if r.rows[mid].block < block { at = mid + 1 } else { end = mid }
+    }
+    if at < r.rows.len() && r.rows[at].block == block {
+        let row = r.rows[at]
+        let fresh = Row { block, line: row.line, step: row.step, above: row.above, pad_top: row.pad_top, pad_bottom: row.pad_bottom }
+        let _ = r.list.resize(at, fresh.above + fresh.pad_top + fresh.pad_bottom + guess_height(r.page.note.blocks[block], look))
+        r.rows[at] = move fresh
+    }
+    let _ = r.list.scroll_to(offset)
+    true
+}
+
+/// The cursor moved within the raw part, and other signs are open now: only that row is laid out again.
+fn Reader.respot(mut r: Reader, spot: Option<u64>) {
+    let block = r.page.note.blocks.find_index({ b => b.kind is .Raw { .. } }) ?? return
+    r.page.note.blocks[block].spot = spot
+    for i in 0..r.rows.len() { if r.rows[i].block == block { r.rows[i].laid = false } }
+}
+
 /// Whether a folded callout hides this block. Its own title stays on show.
 priv fn Reader.hidden(r: Reader, b: note.Block) -> bool {
     let at = b.group
@@ -243,7 +281,7 @@ fn Reader.build(mut r: Reader, view: f32, look: theme.Theme) {
 }
 
 priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
-    let rows: Vec<Row> = []
+    let rows: Vec<Row> = Vec.with_capacity(r.page.note.blocks.len())
     let groups = r.page.note.groups.len()
     let spans: Vec<Span> = [Span {} for _ in 0..groups]
     for g in 0..groups {
@@ -267,7 +305,7 @@ priv fn Reader.build_rows(mut r: Reader, look: theme.Theme) {
         let b = r.page.note.blocks.get_view(i) ?? break
         if is_step_mark(b) { step += 1 }
         if r.is_away(i) || r.hidden(b) { continue }
-        let above = space_above(b, match before { .Some(p) => r.page.note.blocks.get_cloned(p), .None => .None }, look) + if before is .None { r.head } else { 0.0 }
+        let above = match before { .Some(p) => space_between(r.page.note.blocks[p], b, look), .None => look.space.note_top + r.head }
         before = .Some(i)
         let lines = if b.kind is .Table { cols } { b.cells.len() / std.num.max(cols, 1) } else { 1 }
         for line in 0..lines {
@@ -386,8 +424,13 @@ fn place(text: note.Text, set: rich.Setting, width: f32, kind: Type, formulas: V
     p
 }
 
-/// Where the columns start. They are as wide as their text if that fits. Otherwise the widest ones share what is left.
-fn column_edges(natural: Vec<f32>, width: f32) -> Vec<f32> {
+/// Where the columns start. They are as wide as their text if that fits. Otherwise the widest ones share what is left, but none gets
+/// narrower than `least`, its longest word, if there is room for all of those.
+fn column_edges(natural: Vec<f32>, width: f32, least: Vec<f32> = []) -> Vec<f32> {
+    let wide = natural.clone()
+    let all: f32 = 0.0
+    for w in least { all += w }
+    let whole = least.len() == natural.len() && all <= width
     let left = width
     let open: Vec<bool> = [true for _ in natural]
     let count = natural.len()
@@ -406,11 +449,22 @@ fn column_edges(natural: Vec<f32>, width: f32) -> Vec<f32> {
                 share = left / count.to_f32()
             }
         }
+        if !settled || !whole { continue }
+        for i in 0..natural.len() {
+            if open[i] && least[i] > share {
+                open[i] = false
+                wide[i] = least[i]
+                left -= least[i]
+                count -= 1
+                settled = false
+                break
+            }
+        }
     }
     let edges: Vec<f32> = [0.0]
     let x: f32 = 0.0
     for i in 0..natural.len() {
-        x += if open[i] { share } else { natural[i] }
+        x += if open[i] { share } else { wide[i] }
         edges.push(x)
     }
     edges
@@ -427,7 +481,19 @@ priv fn table_columns(b: note.Block, cols: u64, width: f32, kind: Type, look: th
         let w = rich.place(cell, set, 100000.0, kind.kit.adv, wide).width * 1.02 + 2.0 * look.space.cell_x + 2.0
         natural[i % cols] = std.num.max(natural[i % cols], w)
     }
-    column_edges(natural, width)
+    let all: f32 = 0.0
+    for w in natural { all += w }
+    if all <= width { return column_edges(natural, width) }
+    let least: Vec<f32> = [0.0 for _ in 0..cols]
+    for i in 0..b.cells.len() {
+        let cell = b.cells.get_view(i) ?? continue
+        let set = setting_of(b, i / cols, look)
+        for word in cell.plain.replace("-", "- ").split(" ") {
+            let w = kind.kit.width(word, set.size.size, if set.bold { .Bold } else { .Body }) * 1.02 + 2.0 * look.space.cell_x + 2.0
+            least[i % cols] = std.num.max(least[i % cols], std.num.min(w, natural[i % cols]))
+        }
+    }
+    column_edges(natural, width, least)
 }
 
 fn points_in(s: str) -> f32 {
@@ -453,7 +519,7 @@ priv struct Laid { placed: Vec<rich.Placed> = [], cols: Vec<f32> = [], height: f
 /// What stands in for a picture that is not there.
 fn picture_note(b: note.Block, pics: Pictures, look: theme.Theme) -> str {
     match pics.items.get_view(b.target) {
-        .Some(.Bad { why }) => tr(look, "Cannot show {}: {}.", [b.target.clone(), why.clone()])
+        .Some(.Bad { why }) => tr(look, "Could not show {}: {}.", [b.target.clone(), why.clone()])
         _ => tr(look, "Loading {}…", [b.target.clone()])
     }
 }
@@ -490,7 +556,14 @@ priv fn lay(b: note.Block, line: u64, known: Vec<f32>, room: f32, pics: Pictures
         let pad = if b.kind is .Code { look.space.code_pad } else { 0.0 }
         let formulas = formulas_in(b.text, set, kind)
         let p = place(b.text, set, width - 2.0 * pad, kind, formulas)
-        out.height = p.height() + 2.0 * pad
+        if b.kind is .Code {
+            // A long first line stands below the buttons in the corner, which would cover its end.
+            let reach: f32 = 0.0
+            let (_, end) = p.runs_between(0, 1)
+            for i in 0..end { reach = std.num.max(reach, p.runs[i].x + p.runs[i].w) }
+            if reach > width - pad - (copy_wide(kind.kit) + 4.0 + if can_run(b) { run_wide(kind.kit) + 4.0 } else { 0.0 }) { out.extra.drop = look.text.code.line }
+        }
+        out.height = p.height() + 2.0 * pad + out.extra.drop
         out.placed.push(move p)
         out.extra.formulas.push(move formulas)
     }
@@ -533,13 +606,14 @@ priv fn lay_raw(b: note.Block, room: f32, mut known: std.Map<str, rich.Placed>, 
     let width = std.num.max(room, 80.0) - 2.0 * pad
     let out = Laid { height: 2.0 * pad }
     if known.len() > 20000 { known = std.Map.new() }
+    let from: u64 = 0
     for part in b.text.plain.split("\n") {
-        let (line, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
-        let key = "${set.size.size} $width $line"
-        if !known.contains(key) {
-            let text = note.Text { plain: line, marks: note.mark_raw(line, set.code) }
-            known.insert(key.clone(), place(text, set, width, kind))
-        }
+        let line = part.strip_suffix("\r") ?? part
+        // The line with the cursor also depends on the signs that are open.
+        let open = match b.spot { .Some(at) => if at >= from && at <= from + line.len() { "+${note.opened_at(line, at - from)}" } else { "+0" }, .None => "" }
+        let key = "${set.size.size} $width$open $line"
+        if !known.contains(key) { known.insert(key.clone(), place(b.raw_at(from).0, set, width, kind)) }
+        from += part.len() + 1
         let p = known.get_cloned(key) ?? continue
         out.height += p.height()
         out.placed.push(move p)
@@ -566,6 +640,9 @@ fn Reader.lay_row(mut r: Reader, at: u64, pics: Pictures, kind: Type, look: them
     let laid = if changed is .Some(d) { Laid { height: d.h, extra: Extra { diff: .Some(d.clone()) } } } else if b.kind is .Raw { .. } { lay_raw(b, room, mut r.lines, kind, look) } else if is_script(b) {
         let p = lay_panel(r.page, r.rows[at].block, std.num.max(room, 80.0), pics, kind, look)
         Laid { height: p.h, extra: Extra { panel: .Some(p) } }
+    } else if b.info == CARDS && b.kind is .Code {
+        let q = lay_gallery(r.page, r.rows[at].block, std.num.max(room, 80.0), kind, look)
+        Laid { height: q.h, extra: Extra { cards: .Some(q) } }
     } else if draws_picture(b) { lay_picture(r.page, r.rows[at].block, room, pics, kind, look) }
         else { lay(b, line, r.rows[first].cols, room, pics, kind, look) }
     if can_run(b) && run_output(r.page, r.rows[at].block, pics, look) is .Some((how, said)) {
@@ -658,7 +735,10 @@ pub fn Reader.picture_changed(mut r: Reader, path: str) {
 /// The pictures this note shows.
 pub fn Reader.pictures(r: Reader) -> Vec<str> {
     let out: Vec<str> = []
+    // A PDF can have thousands of pages. Only those near the view are kept, by `State.drop_far_pages`.
+    if vault.is_pdf(r.page.path) { r.near_pages(mut out); return out }
     for b in r.page.note.blocks { if b.kind is .Embed && !b.target.is_empty() && !out.contains(b.target) { out.push(b.target.clone()) } }
+    for (_, _, g) in r.page.grids { for p in g.images { if !p.is_empty() && !out.contains(p) { out.push(p.clone()) } } }
     out
 }
 
@@ -696,6 +776,10 @@ pub fn Reader.want_pictures(r: Reader, mut pics: Pictures) {
     for i in at.first..std.num.min(at.end, r.rows.len()) {
         let b = r.page.note.blocks.get_view(r.rows[i].block) ?? continue
         if b.kind is .Embed && !b.target.is_empty() { pics.want(b.target) }
+        if r.rows[i].extra.cards is .Some(q) {
+            let top = ui.engine.points(r.list.offset() - r.list.rows.top(i)) - r.rows[i].above - r.rows[i].pad_top
+            for c in q.cards { if !c.picture.is_empty() && c.at.y + c.at.h > top && c.at.y < top + ui.engine.points(r.list.view) { pics.want(c.picture) } }
+        }
     }
 }
 

@@ -42,8 +42,8 @@ test "a canvas opens over the notes, leads to them, and is never changed" {
         assert r is .Ok(t) && t == MAP
         s.open("Bad.canvas", "", false)
         let _ = s.run_sheet()
-        assert s.sheet.trouble == "This canvas cannot be read."
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        assert s.sheet.trouble == "This canvas could not be read."
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
     }
@@ -67,7 +67,9 @@ test "a canvas follows its file, shows in a note, and keeps its pictures in use"
         let names = [e.0.clone() for e in s.loose_ends()]
         assert names.contains("loose.png") && !names.contains("used.png") && !names.contains("Map.canvas")
         // Renaming and moving are for notes.
-        assert s.row_commands("Map.canvas").len() == 1 && s.row_commands("n.md").len() == 3
+        let (sheet, page) = ([c.name.clone() for c in s.row_commands("Map.canvas")], [c.name.clone() for c in s.row_commands("n.md")])
+        for name in ["Rename or move this note", "Duplicate this note", "Delete this note"] { assert page.contains(name) && !sheet.contains(name) }
+        assert sheet.len() == 3 && page.len() == 6 && sheet.contains("Copy link to this note")
     }
 }
 

@@ -36,7 +36,7 @@ fn paint_runs(p: rich.Placed, text: note.Text, at: Pen, set: rich.Setting, kind:
         let mark = text.marks.get_view(m.to_u64()) ?? continue
         let line_y = at.y + r.line.to_f32() * p.line
         if mark.style.mark {
-            let box = ui.Rect { x: at.x + r.x - s.highlight, y: line_y + s.highlight, w: r.w + 2.0 * s.highlight, h: p.line - 2.0 * s.highlight }
+            let box = ui.Rect { x: at.x + r.x - s.highlight / 2.0, y: line_y + s.highlight, w: r.w + s.highlight, h: p.line - 2.0 * s.highlight }
             let _ = v.paint_rect(ui.PaintRect { at: box, fill: rgb(look.color.blue), radius: s.row_corner })
         } else if mark.style.code && !set.code {
             let box = ui.Rect { x: at.x + r.x - s.tight / 2.0, y: line_y + s.tight, w: r.w + s.tight, h: p.line - 2.0 * s.tight }
@@ -205,7 +205,7 @@ fn around(at: ui.Rect) -> ui.Box { ui.Box { h: .Fill, pad: ui.Insets { left: at.
 fn within(at: ui.Rect, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style } }
 
 /// Makes the links in some text clickable.
-priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {
+fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64, over: bool, look: theme.Theme, mut v: ui.View<Msg>) {
     let (first, end) = lines_in_view(p, at.y, at.top, at.bottom)
     let (from, to) = p.runs_between(first, end)
     for i in from..to {
@@ -221,6 +221,7 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
             v.on_input() { move e =>
                 match e.kind {
                     .Down { button: .Left, .. } => .Take
+                    .Down { button: .Middle, .. } => .Send(.Follow { row, cell, mark: m.to_u64(), tab: true })
                     .Up { button: .Left } => if is_inside(e.x, e.y, e.rect) {
                         .Send(.Follow { row, cell, mark: m.to_u64(), tab: e.mods.cmd })
                     } else { .Take }
@@ -230,6 +231,7 @@ priv fn put_links(p: rich.Placed, text: note.Text, at: Pen, row: u64, cell: u64,
                     _ => .Pass
                 }
             }
+            v.cursor(.Pointer)
         }
     }
 }
@@ -275,28 +277,30 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         if code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: height - y - row.pad_bottom }, fill: rgb(c.code_ground), radius: sp.corner }) }
         draw_glow(r, at, look, mut v)
         let line_y = y + pad
-        let lines = b.text.plain.split("\n")
+        let from: u64 = 0
         for i in 0..row.placed.len() {
             let q = row.placed.get_view(i) ?? break
             if line_y > bottom { break }
             if line_y + q.height() >= top {
-                let part = lines.get_view(i) ?? break
-                let (words, _) = note.raw_line(part.strip_suffix("\r") ?? part, 0)
-                paint_runs(q, note.Text { plain: words, marks: note.mark_raw(words, code) }, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
+                let (words, _) = b.raw_at(from)
+                paint_runs(q, words, Pen { x: x + pad, y: line_y, ..here }, set, kind, look, mut v)
             }
             line_y += q.height()
+            from = note.next_line(b.text.plain, from)
         }
     } else if row.extra.diff is .Some(q) {
         draw_diff(q, at, ui.Rect { x, y, w, h: q.h }, s, (top, bottom), mut v)
     } else if row.extra.panel is .Some(q) {
         draw_panel(q, at, ui.Rect { x, y, w, h: q.h }, b, s, p, (top, bottom), mut v)
+    } else if row.extra.cards is .Some(q) {
+        if r.page.grid_at(row.block) is .Some((_, g)) { draw_gallery(q, b, g, at, row.block, here, s, mut v) }
     } else if row.extra.picture is .Some(d) {
         draw_glow(r, at, look, mut v)
         draw_picture(moving_picture(row, d, r.page, s), at, ui.Rect { x, y, w: d.w, h: d.h }, s, p, mut v)
         if !row.extra.stages.is_empty() { draw_building(row, r.page, ui.Rect { x, y, w, h: d.h }, d.w, s, mut v) }
     } else if b.kind is .Code {
         let pad = sp.code_pad
-        let box_h = row.placed[0].height() + 2.0 * pad
+        let box_h = row.placed[0].height() + 2.0 * pad + row.extra.drop
         if row.extra.why is .Some((text, q)) { paint_runs(q, text, Pen { x, y: y + box_h + sp.tight, ink: c.muted, ..here }, why_setting(look), kind, look, mut v) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h: box_h }, fill: rgb(c.code_ground), radius: sp.corner })
         if row.extra.how is .Some((text, q)) {
@@ -308,16 +312,24 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
             }
         }
         draw_glow(r, at, look, mut v)
-        draw_diff_lines(row.placed[0], b, x, y + pad, w, top, bottom, look, mut v)
-        paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad, ..here }, set, kind, look, mut v)
-        draw_copy(ui.Rect { x: x + w - 60.0, y: y + 2.0, w: 56.0, h: look.text.code.line }, row.block, p.copied, look, mut v)
-        draw_run(ui.Rect { x: x + w - 114.0, y: y + 2.0, w: 50.0, h: look.text.code.line }, row.block, s, r.page, mut v)
+        draw_diff_lines(row.placed[0], b, x, y + pad + row.extra.drop, w, top, bottom, look, mut v)
+        paint_runs(row.placed[0], b.text, Pen { x: x + pad, y: y + pad + row.extra.drop, ..here }, set, kind, look, mut v)
+        let (copy, run) = (copy_wide(kind.kit), run_wide(kind.kit))
+        draw_copy(ui.Rect { x: x + w - copy - 4.0, y: y + 2.0, w: copy, h: look.text.code.line }, row.block, p.copied, look, mut v)
+        draw_run(ui.Rect { x: x + w - copy - run - 8.0, y: y + 2.0, w: run, h: look.text.code.line }, row.block, s, r.page, mut v)
     } else if b.kind is .Table { cols } {
         let line = height - row.pad_bottom - sp.rule
         rule(x, line, row.cols[cols], if row.line == 0 { c.strong_rule } else { c.rule }, look, mut v)
         let ink = if row.line == 0 { c.muted } else { here.ink }
         for i in 0..row.placed.len() {
             paint_runs(row.placed[i], b.cells[row.line * cols + i], Pen { x: x + row.cols[i] + sp.cell_x, y: y + sp.cell_y, ink, ..here }, set, kind, look, mut v, row.extra.formulas[i])
+        }
+        if r.page.grid_at(row.block) is .Some((_, g)) {
+            for i in 0..row.placed.len() {
+                let spot = ui.Rect { x: x + row.cols[i], y, w: row.cols[i + 1] - row.cols[i], h: line - y }
+                if row.line == 0 { put_act(i, spot, .Sort { block: row.block, col: i }, look, mut v) }
+                else if s.may_edit && i < g.cols.len() && is_own_field(g.cols[i]) { put_act(i, spot, .Change { block: row.block, row: row.line - 1, col: i }, look, mut v) }
+            }
         }
         for i in 0..row.placed.len() {
             let n = row.line * cols + i
@@ -345,12 +357,16 @@ priv fn draw_block(r: Reader, at: u64, row: Row, b: note.Block, s: State, p: Pan
         }
         put_links(row.placed[0], b.text, here, at, 0, s.over, look, mut v)
     }
+    if s.may_edit && b.marker is .Task { .. } && r.page.tasks.any({ t => t.0 == row.block }) {
+        let spot = ui.Rect { x: if starts_right(b) { x + w } else { x - sp.list_indent }, y, w: sp.list_indent, h: look.text.body.line }
+        put_act(0, spot, .Tick { block: row.block }, look, mut v)
+    }
     // After everything painted, like links.
     if s.may_edit && b.marker is .Task { .. } && !r.page.note.is_embedded(b) {
         let start = b.start
         let spot = ui.Rect { x: if starts_right(b) { x + w } else { (if b.kind is .Title && b.group is .Some(own) { r.spans[own].left } else { x }) - sp.list_indent }, y, w: sp.list_indent, h: look.text.body.line }
         v.stack("task", around(spot)) { mut v =>
-            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }) }
+            v.stack("on", within(spot, ui.StyleId.none())) { mut v => v.on_click(.Tick { start }); v.cursor(.Pointer) }
         }
     }
 }
@@ -366,6 +382,7 @@ priv fn draw_copy(at: ui.Rect, block: u64, copied: Option<u64>, look: theme.Them
         v.stack("on", within(at, style)) { mut v =>
             write_line(mut v, if done { tr(look, "Copied") } else { tr(look, "Copy") }, mark_to(0.0, at.w, size, rgb(if done { c.text } else { c.muted }), .Body, .Center))
             v.on_click(.Copy { block })
+            v.cursor(.Default)
         }
     }
 }
@@ -395,6 +412,7 @@ priv fn draw_callout_title(r: Reader, g: u64, style: str, folds: bool, row: Row,
         v.stack("fold", around(spot)) { mut v =>
             v.stack("on", within(spot, ui.StyleId.none())) { mut v =>
                 v.on_click(.Fold { group: g })
+                v.cursor(.Pointer)
             }
         }
     }
@@ -432,13 +450,16 @@ fn draw_agent_marks(s: State, p: Pane, gap: f32, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn draw_reader(s: State, p: Pane, mut v: ui.View<Msg>) {
+/// `w` is the room for a message in place of the note.
+pub fn draw_reader(s: State, p: Pane, w: f32, mut v: ui.View<Msg>) {
     let look = s.look
     let r = p.reader
     if !r.message.is_empty() {
         v.stack("message", ui.Box { h: .Fill }) { mut v =>
-            let mark = mark_at(0.0, std.num.max(p.reader.width, 300.0), look.text.body, rgb(look.color.muted), .Body)
-            write_line(mut v, r.message, ui.PaintText { at: ui.Rect { y: look.space.note_top + r.head, ..mark.at }, ..mark })
+            let size = look.text.body
+            let mark = mark_at(0.0, w, size, rgb(look.color.muted), .Body)
+            let lines = s.kind.kit.lines(r.message, size.size, .Body, w - 4.0)
+            for i in 0..lines.len() { write_line(mut v, lines[i], ui.PaintText { at: ui.Rect { y: look.space.note_top + r.head + i.to_f32() * size.line, ..mark.at }, ..mark }) }
             draw_props(s, r, 0.0, mut v)
         }
         return

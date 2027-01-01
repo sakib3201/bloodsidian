@@ -16,6 +16,8 @@ pub enum Msg {
     Edge { x: f32 }
     /// A link was clicked. `cell` is 0 for a block's own text, or one more than the table cell.
     Follow { row: u64, cell: u64, mark: u64, tab: bool }
+    /// The pointer is over an arrow that folds a part, or left it.
+    OverArrow { on: bool }
     /// The pointer is over a link, or left it.
     Over { at: Option<LinkSpot> }
     /// The small view of the note behind a link.
@@ -52,12 +54,16 @@ pub enum Msg {
     Past { act: PastAct }
     /// Changes of the look.
     Look { act: LookAct }
+    Prefs { act: PrefAct }
     Graph { act: GraphAct }
     CopyDone
     Travel { back: bool }
     Tab { at: u64 }
     NextTab { back: bool }
     CloseTab
+    CloseTabAt { at: u64 }
+    /// Makes the text of notes larger (1), smaller (-1) or as large as usual (0).
+    TextSize { by: i64 }
     /// Brings back the tab that was closed last.
     Reopen
     /// Keeps the open note in the list above the tree, or takes it out.
@@ -69,13 +75,15 @@ pub enum Msg {
     QuickOpen
     Offer { what: Offer }
     Spell { act: SpellAct }
+    /// Turns on or off that the desktop tells about tasks.
+    Remind
+    /// Keeps the search that is typed, or drops it when it was kept.
+    KeepSearch
     /// The notes that lead to the open one.
     Backlinks
     QuickType { text: str }
     /// Unfinished letters of an input method.
     Compose { text: str }
-    /// The app speaks English or Bengali.
-    Language
     QuickStep { down: bool }
     QuickPick { hit: u64 }
     QuickEnter
@@ -94,6 +102,8 @@ pub enum Msg {
     /// Hides everything but the note, or brings it back.
     Focus
     /// Says how long the note is.
+    /// Copy a link to the page of a PDF.
+    PageLink
     Count
     OpenPath { path: str, tab: bool }
     /// The search in all notes.
@@ -103,14 +113,27 @@ pub enum Msg {
     FindScroll { dy: f32 }
     FindPick { row: u64 }
     FindEnter
+    /// Makes a note with the name that was not found.
+    NewNamed
+    /// Brings back the note that was deleted last.
+    Revive
+    CopyNote { path: str }
+    CopyLink { path: str }
+    ShowPlace { path: str }
+    /// A bar that scrolls was taken or pulled. `y` counts from the top of the window.
+    Rail { rail: Rail, y: f32, start: bool }
     FindClose
     /// All tasks in one list. The box shows the open ones or those that are done.
     Tasks
     TasksDone
     TickFound { row: u64 }
     Calendar { act: CalAct }
+    Cards { act: CardAct }
+    /// Closes all folders of the tree.
+    CloseFolders
     Kanban { act: KanbanAct }
     Sheet { act: SheetAct }
+    SheetTool { tool: SheetTool }, SheetType { typed: Typed }, SheetPress { x: f32, y: f32, clicks: u32, more: bool }, SheetPull { x: f32, y: f32 }, SheetRelease, SheetFocus
     /// Shows or hides the properties of notes.
     Props
     /// Something done to the text. It waits until the next frame, because it may need to know where letters are.
@@ -119,6 +142,8 @@ pub enum Msg {
     Begin
     /// The box of the task at byte `start` was clicked.
     Tick { start: u64 }
+    /// Something in the table or the cards of an answer.
+    Grid { act: GridAct }
     Ask { question: Question }
     AskType { text: str }
     /// Another template for the new note.
@@ -150,10 +175,12 @@ pub enum Msg {
 pub struct Goal { path: str, part: str = "", spot: Option<state.Spot> = .None, found: Option<(u64, u64)> = .None }
 
 /// Things that only the window loop can do.
-pub struct Errands { url: str = "", folder: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None }
+pub struct Errands { url: str = "", folder: str = "", clip: Option<str> = .None, picture: Option<ClipAsk> = .None, page: Option<str> = .None, waits: bool = false, bring: Option<BringAsk> = .None, bringing: bool = false }
 
 pub struct State {
     lib: Library
+    /// The window is only for a line for today's note.
+    only_line: bool = false
     /// The vault's name.
     title: str
     tree: Tree
@@ -170,6 +197,12 @@ pub struct State {
     /// Nothing but the note is shown.
     focus: bool = false
     recent: Vec<str> = []
+    /// The commands used last, newest first.
+    used: Vec<str> = []
+    /// The note that was deleted last.
+    lost: str = ""
+    /// Where the pointer holds the bar that scrolls, from its top.
+    grip: f32 = 0.0
     pics: Pictures = Pictures {}
     errands: Errands = Errands {}
     places: Places = Places {}
@@ -180,6 +213,10 @@ pub struct State {
     named: Option<u64> = .None
     /// The notes in the list above the tree, and the tabs that were closed, the last one at the end.
     marks: Vec<str> = []
+    /// How the tree is sorted, when notes were changed if that matters, and how folders look.
+    order: str = "name"
+    times: std.Map<str, i64> = std.Map.new()
+    folder_marks: Vec<state.FolderMark> = []
     closed: Vec<str> = []
     peek: Peek = Peek {}
     /// The picture that fills the window.
@@ -195,6 +232,8 @@ pub struct State {
     /// The sidebar's width once it was dragged; until then the look decides.
     side: Option<f32> = .None
     over: bool = false
+    /// Whether it is over an arrow that folds a part.
+    over_arrow: bool = false
     /// Something worth saving has changed.
     touched: bool = false
     /// Whether notes may be changed at all.
@@ -218,6 +257,8 @@ pub struct State {
     git: Git = Git {}
     past: Past = Past {}
     calendar: Calendar = Calendar {}
+    cards: Cards = Cards {}
+    events: Events = Events {}
     /// Counted from 1970, on the clock in the room. 0 until it is known.
     today: i64 = 0
     /// The same clock in seconds.
@@ -228,9 +269,13 @@ pub struct State {
     kanban: Kanban = Kanban {}
     sheet: SheetView = SheetView {}
     spelling: Spelling = Spelling {}
+    remind: Reminding = Reminding {}
+    /// Searches that were kept, newest first.
+    searches: Vec<str> = []
     /// The files that lie on canvases, so that they do not count as unused.
     on_canvas: Vec<str> = []
     looks: Looks = Looks {}
+    prefs: Prefs = Prefs {}
     graph: Graph = Graph {}
     /// The folders whose code notes may show.
     folders: Vec<coderef.Folder> = []
@@ -256,15 +301,15 @@ pub struct State {
     kind: Type
 }
 
-priv fn hint_for(root: str, all: vault.Listing, look: theme.Theme) -> str {
-    if root.is_empty() { return tr(look, "Choose the folder with your notes: Ctrl+Alt+O.") }
-    if all.entries.is_empty() { return tr(look, "There are no notes in this folder.") }
-    if !all.entries[0].error.is_empty() && all.entries[0].path.is_empty() { return tr(look, "Cannot open {}: {}.", [root.clone(), all.entries[0].error.clone()]) }
-    tr(look, "Choose a note on the left, or press Ctrl+O.")
+priv fn hint_for(root: str, entries: Vec<vault.Entry>, look: theme.Theme) -> str {
+    if root.is_empty() { return tr(look, "Press Ctrl+Alt+O to choose your notes folder.") }
+    if entries.is_empty() { return tr(look, "This folder has no notes yet.") }
+    if !entries[0].error.is_empty() && entries[0].path.is_empty() { return tr(look, "Could not open {}: {}.", [root.clone(), entries[0].error.clone()]) }
+    tr(look, "Choose a note from the sidebar, or press Ctrl+O.")
 }
 
 pub fn State.new(root: str, move all: vault.Listing, move kind: Type, width: f32, height: f32) -> State {
-    let hint = hint_for(root, all, theme.Theme.dark())
+    let hint = hint_for(root, all.entries, theme.Theme.dark())
     let lib = Library.new(root, all)
     let title = std.path.file_name(root) ?? root.clone()
     let s = State { lib: move lib, title, tree: Tree.new(move all.entries), pane: Pane { reader: Reader.say(hint) }, kind: move kind, width, height }
@@ -285,10 +330,15 @@ fn State.note_lang(s: State) -> str {
 
 /// The writing systems of everything that may be on screen, one bit for each.
 fn State.scripts_on_show(s: State) -> u64 {
-    let seen = s.lib.scripts | (if s.look.layout.language == "bengali" { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
+    let seen = s.lib.scripts | (if s.look.layout.language == "bengali" || s.quick.on && s.quick.what is .Languages { rich.scripts_in("ক") } else { 0u64 }) | s.pane.reader.scripts | rich.scripts_in(s.quick.text) | rich.scripts_in(s.find.text) | rich.scripts_in(s.ask.text) | rich.scripts_in(s.here.text) | rich.scripts_in(s.here.with) | rich.scripts_in(s.git.message)
     if s.other is .Some(p) { seen |= p.reader.scripts }
     if s.peek.pane is .Some(p) { seen |= p.reader.scripts }
+    if s.cards.pane is .Some(p) { seen |= p.reader.scripts }
+    if s.calendar.on || s.sections { seen |= s.scripts_of_events() }
+    for d in s.cards.decks { seen |= rich.scripts_in(d.name) }
     seen |= s.sheet.scripts
+    for w in s.sheet.writing { seen |= rich.scripts_in(w.doc.text()) }
+    for m in s.folder_marks { seen |= rich.scripts_in(m.icon) }
     if s.quick.on && s.quick.what is .Folders { seen |= rich.scripts_in(s.places.home) }
     if s.quick.on { for t in s.quick.sides { seen |= rich.scripts_in(t) } }
     if s.quick.on { for t in s.quick.hits { seen |= rich.scripts_in(t) } }
@@ -319,7 +369,20 @@ pub fn State.may_show_sections(s: State) -> bool { !s.focus && s.width >= s.look
 
 fn State.shows_sections(s: State) -> bool { s.sections && s.may_show_sections() && s.pane.reader.message.is_empty() }
 
-fn State.note_side(s: State) -> f32 { if s.is_slim() { s.look.space.side_slim } else if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side } }
+fn State.note_side(s: State) -> f32 { s.side_in(s.right) }
+
+/// The empty space beside a note, on one side of the window. Lines that may not grow longer leave more of it.
+fn State.side_in(s: State, right: bool) -> f32 {
+    if vault.is_pdf(if right == s.right { s.path() } else { s.other_path() }) {
+        let most = s.pane_box(right).1 - if s.shows_sections() { s.look.space.sections } else { 0.0 }
+        return std.num.max(s.look.space.side_slim, ((most - PAGE_WIDEST) / 2.0).floor())
+    }
+    let least = if s.is_slim() { s.look.space.side_slim } else if s.width < s.look.space.narrow || s.other is .Some(_) { s.look.space.side_narrow } else { s.look.space.side }
+    let most = s.look.layout.line_width
+    if most == 0.0 { return least }
+    let room = s.pane_box(right).1 - if s.shows_sections() { s.look.space.sections } else { 0.0 }
+    std.num.max(least, ((room - most) / 2.0).floor())
+}
 
 /// Where a side of the window starts, and how wide it is.
 pub fn State.pane_box(s: State, right: bool) -> (f32, f32) {
@@ -342,14 +405,14 @@ pub fn State.note_view(s: State) -> f32 { std.num.max(s.height - s.look.space.ta
 /// Roughly how wide a tab's title is.
 pub fn State.title_width(s: State, title: str) -> f32 { rich.plain_width(title, .Body, s.kind.kit.adv) * s.look.text.tab.size }
 
-priv fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap - s.marks_height(), 0.0) }
+fn State.tree_view(s: State) -> f32 { std.num.max(s.height - 2.0 * s.look.space.sidebar_pad - s.look.text.vault.line - s.look.space.vault_gap - s.marks_height() - s.foot_height(), 0.0) }
 
 fn State.fit_tree(mut s: State) {
     let view = s.tree_view()
     s.tree.fit(s.tree_row(), view)
 }
 
-priv fn State.follow_tree(mut s: State) {
+fn State.follow_tree(mut s: State) {
     s.fit_tree()
     let view = s.tree_view()
     s.tree.follow(s.tree_row(), view)
@@ -439,11 +502,24 @@ fn State.close_tab(mut s: State) {
     if s.pane.tabs.is_empty() {
         s.pane.active = 0
         s.pane.wanted = .None
-        s.pane.reader = Reader.say(tr(s.look, "Choose a note on the left, or press Ctrl+O."))
+        s.pane.reader = Reader.say(tr(s.look, "Choose a note from the sidebar, or press Ctrl+O."))
         return
     }
     if s.pane.active == s.pane.tabs.len() { s.pane.active -= 1 }
     s.want_active()
+}
+
+/// Closes a tab with the mouse, also one that is not open now.
+priv fn State.close_tab_at(mut s: State, at: u64) {
+    if at == s.pane.active { s.close_tab(); return }
+    if at >= s.pane.tabs.len() { return }
+    try {
+        let gone = s.pane.tabs.remove(at)?
+        s.closed.push(gone.path.clone())
+    } catch { std.NotFound { .. } => return }
+    if s.closed.len() > 30 { s.closed = s.closed.slice(1, s.closed.len()) }
+    if at < s.pane.active { s.pane.active -= 1 }
+    s.touched = true
 }
 
 priv fn State.follow_link(mut s: State, row: u64, cell: u64, mark: u64, tab: bool) {
@@ -480,8 +556,14 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
     if s.pane.reader.page.path != goal.path { s.pane.reveal = .None }
     // A jump inside the open note needs no reading.
     if s.pane.reader.page.path != goal.path || !s.pane.reader.message.is_empty() { s.read_into_reader(goal.path, view) }
-    if !s.pane.reader.message.is_empty() { return true }
-    if goal.found is .Some((from, to)) { s.show_found(from, to) } else if !goal.part.is_empty() {
+    if !s.pane.reader.message.is_empty() {
+        if vault.is_pdf(goal.path) { s.pane.waits = .Some(goal.clone()) }
+        return true
+    }
+    if goal.found is .Some((from, to)) { s.show_found(from, to) } else if vault.is_pdf(goal.path) && !goal.part.is_empty() {
+        let at = std.num.min(page_of_part(goal.part), s.pane.reader.page.note.blocks.len()) - 1
+        s.pane.reader.goal = .Some(s.pane.reader.spot_at(at, s.look))
+    } else if !goal.part.is_empty() {
         if s.pane.reader.page.note.find_part(goal.part) is .Some((block, _)) { s.pane.reader.goal = .Some(s.pane.reader.spot_at(block, s.look)) }
         else { let _ = s.pane.reader.list.scroll_to(0) }
     } else if goal.spot is .Some(spot) {
@@ -500,7 +582,7 @@ pub fn State.load(mut s: State) -> bool needs { vault.Files } {
 
 priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault.Files } {
     // A base is only looked at, so it never gets a draft.
-    if s.may_edit && !is_base(path) { s.read_draft(path, view) } else {
+    if vault.is_pdf(path) { s.open_pdf(path, view) } else if s.may_edit && !is_base(path) { s.read_draft(path, view) } else {
         s.pane.reader = match vault.read_note(s.lib.root, path) {
             .Ok(src) => {
                 let r = Reader.open(read_page(src, path, s.lib), view, s.look, s.shut.get_cloned(path) ?? [])
@@ -515,8 +597,8 @@ priv fn State.read_into_reader(mut s: State, path: str, view: f32) needs { vault
 
 fn cannot_show(why: vault.ReadError, look: theme.Theme) -> str {
     match why {
-        .Missing { why: reason } => tr(look, "Cannot show this note: {}.", [reason.clone()])
-        .NotText => tr(look, "Cannot show this note: it is not valid text.")
+        .Missing { why: reason } => tr(look, "Could not show this note: {}.", [reason.clone()])
+        .NotText => tr(look, "Could not show this note: it is not a text file.")
     }
 }
 
@@ -525,45 +607,91 @@ pub fn State.refresh(mut s: State, move all: vault.Listing) needs { vault.Files 
     let folders = s.tree.open_folders()
     let top = s.tree.list.offset()
     let at = if s.tree.cursor < s.tree.rows.len() { s.tree.entries[s.tree.rows[s.tree.cursor]].path.clone() } else { "" }
-    let hint = hint_for(s.lib.root, all, s.look)
+    let hint = hint_for(s.lib.root, all.entries, s.look)
     let answers: std.Map<str, Answered> = std.Map.new()
     std.mem.swap(mut answers, mut s.lib.answers)
     s.lib = Library.new(s.lib.root, all)
     s.lib.answers = move answers
+    s.times = std.Map.new()
+    s.learn_times([e.path.clone() for e in all.entries if !(e.kind is .Folder)])
+    s.tree = Tree.new(if s.order == "name" { all.entries.clone() } else { in_order(all.entries, s.order, s.times) })
+    s.tree.set_open(folders)
+    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
+    s.fit_tree()
+    let _ = s.tree.list.scroll_to(top)
+    s.look_again(hint, .None)
+}
+
+/// Takes in that the files at `paths` changed. When all of them were there before and still are, such as after saving a note, the tree and
+/// the names that links lead to stay as they are, and the vault is not listed again.
+pub fn State.take_in(mut s: State, paths: Vec<str>) needs { vault.Files } {
+    // Many changes at once, or too many to name.
+    let few = paths.len() <= 8 && !paths.any({ p => p.is_empty() })
+    for p in paths {
+        if few && s.lib.index.paths.contains(p) && vault.is_still_there(s.lib.root, p) { continue }
+        s.refresh(vault.list_all(s.lib.root))
+        return
+    }
+    if s.by_time() {
+        s.learn_times(paths)
+        s.sort_tree()
+    }
+    s.look_again(hint_for(s.lib.root, s.tree.entries, s.look), .Some(paths.clone()))
+}
+
+/// Shows what the files say now. `only` names the files that changed when no name came or went.
+priv fn State.look_again(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     s.inside = Inside {}
+    s.events.stale = true
     s.find.check = true
     s.here.stale = true
     s.sheet.stale = true
     s.named = .None
     s.vault = vault.read_settings(s.lib.root)
-    s.tree = Tree.new(move all.entries)
-    s.tree.set_open(folders)
-    if s.tree.find(at) is .Some(e) && s.tree.row_of(e) is .Some(row) { s.tree.cursor = row }
-    s.fit_tree()
-    let _ = s.tree.list.scroll_to(top)
-    s.refresh_side(hint)
+    s.refresh_side(hint, only)
     if s.other is .Some(_) {
         s.flip()
-        s.refresh_side(hint)
+        s.refresh_side(hint, only)
         s.flip()
     }
 }
 
 /// Reads the open note again, if it changed.
-fn State.refresh_side(mut s: State, hint: str) needs { vault.Files } {
+/// Reads the note on show once more. What did not change keeps its layout. False when the note must be opened anew.
+priv fn State.read_again(mut s: State, path: str, view: f32) -> bool needs { vault.Files } {
+    if s.may_edit { return false }
+    let .Ok(src) = vault.read_note(s.lib.root, path) else { return false }
+    let page = read_page(src, path, s.lib)
+    if page.note.blocks.is_empty() { return false }
+    s.pane.reader.props = note.read_props(src, page.note.front)
+    s.pane.reader.change(move page, view, s.look)
+    true
+}
+
+fn State.refresh_side(mut s: State, hint: str, only: Option<Vec<str>>) needs { vault.Files } {
     if s.pane.tabs.is_empty() {
         s.pane.reader = Reader.say(hint)
         return
     }
     if s.pane.wanted is .Some(_) { return }
-    if s.may_edit && s.hear_disk() { return }
+    // A page that shows nothing of other files stays as it is while only those change.
+    let calm = only is .Some(_) && s.pane.reader.message.is_empty() && s.pane.reader.page.path == s.path() && s.pane.reader.page.stands_alone()
+    if s.may_edit && s.hear_disk(calm) { return }
+    if calm && only is .Some(paths) && !paths.contains(s.path()) { return }
     let spot = s.pane.reader.spot()
     let folded = s.pane.reader.folded.clone()
     let was_shown = s.pane.reader.message.is_empty()
     let path = s.path()
     let view = s.note_view()
+    if was_shown && s.pane.reader.page.path == path && !is_read_only(path) && s.read_again(path, view) {
+        s.pane.reader.goal = .Some(spot.find_in(s.pane.reader.prints))
+        return
+    }
     s.read_into_reader(path, view)
-    if !s.pane.reader.message.is_empty() { return }
+    if !s.pane.reader.message.is_empty() {
+        if vault.is_pdf(path) && was_shown { s.pane.waits = .Some(Goal { path: path.clone(), spot: .Some(spot) }) }
+        return
+    }
     if !was_shown { spot = s.readings.get_cloned(path) ?? state.Spot {} }
     if s.pane.reader.folded.len() == folded.len() {
         for g in 0..folded.len() { if folded[g] != s.pane.reader.folded[g] { s.pane.reader.fold(g, view, s.look) } }
@@ -602,7 +730,9 @@ pub fn State.to_save(mut s: State) -> state.Saved {
     state.Saved {
         width: s.width, height: s.height, side: s.side ?? 0.0, sidebar: s.sidebar, sections: s.sections, props: s.props, still: s.pics.still
         tabs: [t.path.clone() for t in s.pane.tabs], active: s.pane.active, second, second_active, right: s.right, share: s.share, folders: s.tree.open_folders()
-        recent: [p.clone() for p in s.recent if exists.contains(p)], marks: [p.clone() for p in s.marks if exists.contains(p)], readings
+        recent: [p.clone() for p in s.recent if exists.contains(p)], used: s.used.clone(), marks: [p.clone() for p in s.marks if exists.contains(p)], readings
+        order: s.order.clone(), folder_marks: [m.clone() for m in s.folder_marks if s.tree.find(m.path) is .Some(_)]
+        searches: s.searches.clone(), reminded: s.remind.told
     }
 }
 
@@ -624,7 +754,13 @@ pub fn State.restore(mut s: State, saved: state.Saved) {
     s.pics.still = saved.still
     s.side = if saved.side > 0.0 { .Some(s.side_within(saved.side)) } else { .None }
     s.recent = saved.recent.clone()
+    s.used = saved.used.clone()
     s.marks = saved.marks.clone()
+    s.folder_marks = saved.folder_marks.clone()
+    s.searches = saved.searches.clone()
+    s.remind.told = saved.reminded
+    if ORDERS.any({ o => o.0 == saved.order }) { s.order = saved.order.clone() }
+    if s.order != "name" { s.jobs.push(.SortTree) }
     for r in saved.readings { s.readings.insert(r.path.clone(), r.spot) }
     s.pane.restore(saved.tabs, saved.active, s.tree)
     if !s.pane.tabs.is_empty() { s.want_active() }
@@ -654,7 +790,9 @@ fn State.search(mut s: State, text: str) {
     s.quick.what = what.clone()
     s.quick.on = true
     if what is .Commands {
-        s.quick.pick_from(typed, [(c.name.clone(), c.keys.clone()) for c in s.commands()])
+        let all = s.commands()
+        s.quick.pick_from(typed, [(c.name.clone(), c.keys.clone()) for c in all])
+        if typed.trim_view().is_empty() { s.quick.put_first(s.used_rows(all)) }
         return
     }
     if what is .Tags {
@@ -669,12 +807,23 @@ fn State.search(mut s: State, text: str) {
         .OwnWords => .Some([(w.clone(), "") for w in s.spelling.own])
         .Loose => .Some(s.loose_ends())
         .Themes => .Some(s.theme_rows())
+        .Order => .Some(s.order_rows())
+        .Languages => .Some(s.language_rows())
+        .Table => .Some(s.table_rows())
+        .Tidy => .Some(s.neat_rows())
+        .Searches => .Some([(q.clone(), "") for q in s.searches])
+        .Icon { path } => .Some(s.icon_rows(path, typed))
         .Dirs => .Some([(e.path.clone(), "") for e in s.tree.entries if e.kind is .Folder && !e.path.is_empty()])
         _ => .None
     }
     if listed is .Some(all) {
         s.quick.pick_from(typed, all)
         if what is .Themes && typed.trim_view().is_empty() { s.quick.chosen = s.theme_row() }
+        return
+    }
+    if what is .OnSheet {
+        let all = [p.clone() for p in s.lib.index.paths if p != s.sheet.path]
+        s.quick.search(text, all, s.recent, s.aliases)
         return
     }
     if what is .Merge {
@@ -722,6 +871,11 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
             s.go_to_folder(name)
             cmds
         }
+        .OnSheet => {
+            s.quick.on = false
+            s.add_part("file", name, s.sheet.mid.x, s.sheet.mid.y)
+            cmds
+        }
         .Merge => take(mut s, .Ask { question: .Merge { from: s.path(), into: name } }, move cmds)
         .TagNames => take(mut s, .Ask { question: .RenameTag { name } }, move cmds)
         .PropNames => take(mut s, .Ask { question: .RenameProp { name } }, move cmds)
@@ -750,10 +904,45 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
             if s.pane.editing { cmds.focus(s.note_field()) }
             cmds
         }
+        .Languages => {
+            s.quick.on = false
+            s.choose_language(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Order => {
+            s.quick.on = false
+            s.choose_order(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Icon { path } => {
+            s.quick.on = false
+            s.choose_icon(path, name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
         .OwnWords => {
             s.quick.on = false
             s.drop_word(name)
             cmds
+        }
+        .Table => {
+            s.quick.on = false
+            s.pick_table(name)
+            if s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Tidy => {
+            s.pick_neat(name)
+            if !s.quick.on && s.pane.editing { cmds.focus(s.note_field()) }
+            cmds
+        }
+        .Searches => {
+            s.quick.on = false
+            let out = take(mut s, .FindOpen, move cmds)
+            s.find.text = name
+            out
         }
         .Tags => {
             s.quick.on = false
@@ -765,7 +954,11 @@ priv fn State.pick_any(mut s: State, hit: u64, move cmds: ui.Cmds<Msg>) -> ui.Cm
             s.quick.on = false
             if s.pane.editing { cmds.focus(s.note_field()) }
             let all = s.commands()
-            for c in move all { if c.name == name { return take(mut s, move c.msg, move cmds) } }
+            for c in move all {
+                if c.name != name { continue }
+                s.used_command(c)
+                return take(mut s, move c.msg, move cmds)
+            }
             cmds
         }
     }
@@ -778,8 +971,11 @@ fn State.close_panels(mut s: State) {
     s.graph.on = false
     s.looks.on = false
     s.past.on = false
+    s.prefs.on = false
     s.calendar.on = false
+    s.cards = Cards {}
     s.kanban.on = false
+    s.end_writing()
     s.sheet = SheetView {}
     s.peek = Peek {}
 }
@@ -841,6 +1037,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.touched = true
             s.follow_tree()
         }
+        .CloseFolders => s.close_folders()
         .ScrollTree { dy } => {
             s.tree.opened = .None
             let _ = s.tree.list.scroll_by(dy)
@@ -870,12 +1067,14 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Over { at } => s.rest_on(at)
         .Peek { act } => s.act_on_peek(act)
         .FoldPart { act } => s.fold(act)
+        .OverArrow { on } => { s.over_arrow = on }
         .Focus => {
             s.focus = !s.focus
             s.drawer = false
-            if s.focus && !s.pane.editing { s.notice = tr(s.look, "Only the note is shown. F11 brings the rest back.") }
+            if s.focus && !s.pane.editing { s.notice = tr(s.look, "Focus mode. Press F11 to leave it.") }
         }
         .Count => s.count_words()
+        .PageLink => s.copy_page_link()
         .Fold { group } => s.pane.reader.fold(group, view, s.look)
         .Copy { block } => {
             if block < s.pane.reader.page.note.blocks.len() {
@@ -901,6 +1100,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .SlideEnd => { s.pane.sliding = .None }
         .Control { row, item, at } => s.click_control(row, item, at)
         .Diff { row, act } => s.act_on_diff(row, act)
+        .Grid { act } => s.act_on_grid(act)
         .Play { key, count, act } => s.act_on_play(key, count, act)
         .Reveal { act } => {
             let was = s.pane.editing
@@ -910,7 +1110,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Motion => {
             s.pics.still = !s.pics.still
             s.touched = true
-            s.notice = if s.pics.still { tr(s.look, "Movement is off. Ctrl+Shift+M turns it on again.") } else { tr(s.look, "Movement is on.") }
+            s.notice = if s.pics.still { tr(s.look, "Animations off. Press Ctrl+Shift+M to turn them on.") } else { tr(s.look, "Animations on.") }
         }
         .Run { block } => {
             s.want_run(block)
@@ -931,6 +1131,12 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.past.on && !was { cmds.focus(ui.Id.none()) }
             if was && !s.past.on && s.pane.editing { cmds.focus(s.note_field()) }
         }
+        .Prefs { act } => {
+            let was = s.prefs.on
+            s.act_on_prefs(act)
+            if s.prefs.on { cmds.focus(if s.prefs.waits.is_empty() { ui.Id.none() } else { prefs_box() }) }
+            if was && !s.prefs.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
         .Look { act } => {
             let was = s.looks.on
             s.act_on_look(act)
@@ -943,6 +1149,17 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if s.graph.on && !was { cmds.focus(ui.Id.none()) }
             if was && !s.graph.on && s.pane.editing { cmds.focus(s.note_field()) }
         }
+        .SheetTool { tool } => {
+            if tool is .File {
+                s.use_sheet_tool(tool)
+                cmds.focus(quick_field())
+            } else { s.use_sheet_tool(tool); cmds.focus(s.sheet_focus()) }
+        }
+        .SheetType { typed } => s.type_on_sheet(typed.change)
+        .SheetPress { x, y, clicks, more } => { s.press_sheet(x, y, clicks, more); cmds.focus(s.sheet_focus()) }
+        .SheetFocus => cmds.focus(s.sheet_focus())
+        .SheetPull { x, y } => s.pull_sheet(x, y)
+        .SheetRelease => s.release_sheet()
         .Sheet { act } => {
             let was = s.sheet.on
             s.act_on_sheet(act)
@@ -965,6 +1182,8 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             if n > 1 { s.switch_to((s.pane.active + if back { n - 1 } else { 1 }) % n) }
         }
         .CloseTab => s.close_tab()
+        .CloseTabAt { at } => s.close_tab_at(at)
+        .TextSize { by } => s.size_text(by)
         .Reopen => s.reopen()
         .Bookmark => s.bookmark()
         .OpenMark { at, tab } => {
@@ -1007,16 +1226,24 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             cmds.focus(find_field())
         }
         .QuickType { text } => s.search(text)
-        .Language => {
-            let all = s.looks.changes.clone()
-            all.retain() { c => c.name != "layout.language" }
-            all.push(theme.Change { name: "layout.language", value: if s.look.layout.language == "english" { "bengali" } else { "english" } })
-            if s.change_look("You", all) is .Err(why) { s.notice = why }
-        }
         .Compose { text } => { s.composing = text.clone() }
         .QuickStep { down } => s.quick.step(down)
         .QuickPick { hit } => return s.pick_any(hit, move cmds)
+        .NewNamed => {
+            let name = s.new_name()
+            if !name.is_empty() {
+                let out = take(mut s, .Ask { question: .New }, move cmds)
+                s.ask.text = "${s.ask.text}$name"
+                return out
+            }
+        }
+        .Revive => { if s.may_revive() { s.jobs.push(.Revive { path: s.lost.clone() }) } }
+        .CopyNote { path } => s.jobs.push(.CopyNote { path })
+        .CopyLink { path } => s.copy_link(path)
+        .ShowPlace { path } => s.show_place(path)
+        .Rail { rail, y, start } => s.pull_rail(rail, y, start)
         .QuickEnter => {
+            if !s.new_name().is_empty() { return take(mut s, .NewNamed, move cmds) }
             let hit = s.quick.chosen
             return s.pick_any(hit, move cmds)
         }
@@ -1044,6 +1271,12 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             let was = s.kanban.on
             if s.act_on_kanban(act) { cmds.focus(ask_field()) } else if s.kanban.on && !was { cmds.focus(ui.Id.none()) }
         }
+        .Cards { act } => {
+            let was = s.cards.on
+            s.act_on_cards(act)
+            if s.cards.on && !was { cmds.focus(ui.Id.none()) }
+            if was && !s.cards.on && s.pane.editing { cmds.focus(s.note_field()) }
+        }
         .Calendar { act } => {
             let was = s.calendar.on
             s.act_on_calendar(act)
@@ -1054,6 +1287,8 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
             s.find.text = text
             s.find.stale = true
         }
+        .Remind => s.turn_reminders()
+        .KeepSearch => s.keep_search()
         .FindStep { down } => {
             let n = s.find_rows()
             s.find.step(down, n)
@@ -1064,6 +1299,7 @@ priv fn take(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         }
         .FindPick { row } => s.pick_found(row)
         .FindEnter => {
+            if !s.new_name().is_empty() { return take(mut s, .NewNamed, move cmds) }
             let row = s.find.chosen
             s.pick_found(row)
         }
@@ -1158,24 +1394,25 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
     let ctrl_alt = ui.Mods { cmd: true, opt: true }
     v.key(.Char { ch: 'z' }, ctrl_alt, .Look { act: .Undo })
     v.key(.Char { ch: '0' }, ctrl_alt, .Look { act: .Plain })
-    v.key(.Char { ch: 'o' }, ctrl, .QuickOpen)
+    s.key(mut v, .Char { ch: 'o' }, ctrl, .QuickOpen)
     v.key(.Char { ch: 'p' }, ctrl, .Offer { what: .Commands })
-    if !s.in_page { v.key(.Char { ch: 'o' }, ui.Mods { cmd: true, opt: true }, .Offer { what: .Folders }) }
-    v.key(.Char { ch: 't' }, ctrl, .Offer { what: .Tags })
-    v.key(.Char { ch: 'b' }, ctrl_shift, .Backlinks)
-    v.key(.Char { ch: 'B' }, ctrl_shift, .Backlinks)
-    v.key(.Char { ch: '\\' }, ctrl, .Sidebar)
-    v.key(.Char { ch: 'o' }, ctrl_shift, .Sections)
-    v.key(.Char { ch: 'O' }, ctrl_shift, .Sections)
-    v.key(.Char { ch: 'g' }, ctrl_shift, .Git { act: .Open })
-    v.key(.Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
-    v.key(.Char { ch: 'f' }, ctrl_shift, .FindOpen)
-    v.key(.Char { ch: 'F' }, ctrl_shift, .FindOpen)
-    v.key(.Char { ch: 'j' }, ctrl, .Tasks)
-    v.key(.Char { ch: 'j' }, ctrl_shift, .Calendar { act: .Open })
-    v.key(.Char { ch: 'J' }, ctrl_shift, .Calendar { act: .Open })
-    v.key(.Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
-    v.key(.Char { ch: 'Y' }, ctrl_shift, .Past { act: .Open })
+    if !s.in_page { s.key(mut v, .Char { ch: 'o' }, ctrl_alt, .Offer { what: .Folders }) }
+    s.key(mut v, .Char { ch: 't' }, ctrl, .Offer { what: .Tags })
+    s.key(mut v, .Char { ch: 'b' }, ctrl_shift, .Backlinks)
+    s.key(mut v, .Char { ch: 'B' }, ctrl_shift, .Backlinks)
+    s.key(mut v, .Char { ch: '\\' }, ctrl, .Sidebar)
+    s.key(mut v, .Char { ch: 'o' }, ctrl_shift, .Sections)
+    s.key(mut v, .Char { ch: 'O' }, ctrl_shift, .Sections)
+    s.key(mut v, .Char { ch: 'g' }, ctrl_shift, .Git { act: .Open })
+    s.key(mut v, .Char { ch: 'G' }, ctrl_shift, .Git { act: .Open })
+    s.key(mut v, .Char { ch: 'f' }, ctrl_shift, .FindOpen)
+    s.key(mut v, .Char { ch: 'F' }, ctrl_shift, .FindOpen)
+    s.key(mut v, .Char { ch: 'j' }, ctrl, .Tasks)
+    s.key(mut v, .Char { ch: 'j' }, ui.Mods { cmd: true, opt: true }, .Cards { act: .Open })
+    s.key(mut v, .Char { ch: 'j' }, ctrl_shift, .Calendar { act: .Open })
+    s.key(mut v, .Char { ch: 'J' }, ctrl_shift, .Calendar { act: .Open })
+    s.key(mut v, .Char { ch: 'y' }, ctrl_shift, .Past { act: .Open })
+    s.key(mut v, .Char { ch: 'Y' }, ctrl_shift, .Past { act: .Open })
     if s.large is .Some(_) {
         v.key(.Escape, plain, .Shrink)
         return
@@ -1185,6 +1422,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .FindStep { down: false })
         v.key(.Down, plain, .FindStep { down: true })
         v.key(.Enter, plain, .FindEnter)
+        if s.find.for_words() {
+            v.key(.Enter, ctrl, .KeepSearch)
+            v.key(.Tab, plain, .Offer { what: .Searches })
+        }
         if s.find.tasks.on { v.key(.Tab, plain, .TasksDone) }
         return
     }
@@ -1199,6 +1440,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         draw_past_keys(s.past.deleted, mut v)
         return
     }
+    if s.cards.on {
+        draw_cards_keys(s, mut v)
+        return
+    }
     if s.calendar.on {
         draw_calendar_keys(mut v)
         return
@@ -1208,6 +1453,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Up, plain, .Look { act: .Step { down: false } })
         v.key(.Down, plain, .Look { act: .Step { down: true } })
         v.key(.Enter, plain, .Look { act: .Enter })
+        return
+    }
+    if s.prefs.on {
+        draw_prefs_keys(s, mut v)
         return
     }
     if s.graph.on {
@@ -1226,8 +1475,10 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Down, plain, .Graph { act: .Pan { x: 0.0, y: 80.0 } })
         return
     }
-    if s.sheet.on {
-        draw_sheet_keys(mut v)
+    if s.sheet.on && !s.quick.on {
+        if !s.sheet.changing { draw_sheet_arrows(mut v) }
+        if s.sheet.writing.is_empty() { draw_sheet_keys(mut v) }
+        draw_change_keys(s.sheet, s.draws(), mut v)
         return
     }
     if s.quick.on {
@@ -1253,45 +1504,50 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         v.key(.Escape, plain, .Sidebar)
         return
     }
+    s.draw_own_keys(mut v)
+    v.key(.Char { ch: ',' }, ctrl, .Prefs { act: .Open })
     if s.may_edit {
-        v.key(.Char { ch: 'e' }, ctrl, .Begin)
-        v.key(.Char { ch: 'n' }, ctrl, .Ask { question: .New })
-        v.key(.Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
-        v.key(.Char { ch: 'N' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
-        v.key(.Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
-        v.key(.Char { ch: 'H' }, ctrl_shift, .Ask { question: .FindAll })
+        s.key(mut v, .Char { ch: 'e' }, ctrl, .Begin)
+        s.key(mut v, .Char { ch: 'n' }, ctrl, .Ask { question: .New })
+        s.key(mut v, .Char { ch: 'n' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        s.key(mut v, .Char { ch: 'N' }, ctrl_shift, .Ask { question: .NewFolder { inside: "" } })
+        s.key(mut v, .Char { ch: 'a' }, ctrl_shift, .Ask { question: .QuickLine })
+        s.key(mut v, .Char { ch: 'A' }, ctrl_shift, .Ask { question: .QuickLine })
+        if !s.pane.editing && s.may_revive() { s.key(mut v, .Char { ch: 'z' }, ctrl, .Revive) }
+        s.key(mut v, .Char { ch: 'h' }, ctrl_shift, .Ask { question: .FindAll })
+        s.key(mut v, .Char { ch: 'H' }, ctrl_shift, .Ask { question: .FindAll })
         let here = s.path()
         if !here.is_empty() && s.pane.reader.page.path == here {
             v.key(.F { n: 2 }, plain, .Ask { question: .Rename { path: here.clone() } })
             // Properties, ticks, replaced words and what agents wrote are changed without the cursor in the note.
-            if !s.pane.editing && s.renamed is .None && s.open_draft() is .Some(i) && s.drafts[i].may_undo() { v.key(.Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
+            if !s.pane.editing && s.renamed is .None && s.open_draft() is .Some(i) && s.drafts[i].may_undo() { s.key(mut v, .Char { ch: 'z' }, ctrl, .Edit { op: .Undo }) }
             if !s.pane.editing && !s.here.on { v.key(.Delete, plain, .Ask { question: .Delete { path: here } }) }
         }
-        if !s.pane.editing && s.renamed is .Some(_) { v.key(.Char { ch: 'z' }, ctrl, .Unrename) }
-        v.key(.Char { ch: 'h' }, ctrl, .Here { act: .Open { replace: true } })
+        if !s.pane.editing && s.renamed is .Some(_) { s.key(mut v, .Char { ch: 'z' }, ctrl, .Unrename) }
+        s.key(mut v, .Char { ch: 'h' }, ctrl, .Here { act: .Open { replace: true } })
         if s.open_clash() is .Some(c) {
-            v.key(.Char { ch: '1' }, ctrl, .Settle { choice: .Mine })
-            v.key(.Char { ch: '2' }, ctrl, .Settle { choice: .Theirs })
-            if c.theirs is .Some(_) { v.key(.Char { ch: '3' }, ctrl, .Settle { choice: .Both }) }
+            s.key(mut v, .Char { ch: '1' }, ctrl, .Settle { choice: .Mine })
+            s.key(mut v, .Char { ch: '2' }, ctrl, .Settle { choice: .Theirs })
+            if c.theirs is .Some(_) { s.key(mut v, .Char { ch: '3' }, ctrl, .Settle { choice: .Both }) }
         }
     }
-    v.key(.Char { ch: 'f' }, ctrl, .Here { act: .Open { replace: false } })
-    v.key(.Char { ch: 'd' }, ctrl, .Diary { week: false })
-    v.key(.Char { ch: 'd' }, ctrl_shift, .Diary { week: true })
-    v.key(.Char { ch: 'D' }, ctrl_shift, .Diary { week: true })
-    v.key(.Char { ch: 'l' }, ctrl_shift, .Look { act: .Open })
-    v.key(.Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
-    v.key(.Char { ch: 'g' }, ctrl, .Graph { act: .Open })
+    s.key(mut v, .Char { ch: 'f' }, ctrl, .Here { act: .Open { replace: false } })
+    s.key(mut v, .Char { ch: 'd' }, ctrl, .Diary { week: false })
+    s.key(mut v, .Char { ch: 'd' }, ctrl_shift, .Diary { week: true })
+    s.key(mut v, .Char { ch: 'D' }, ctrl_shift, .Diary { week: true })
+    s.key(mut v, .Char { ch: 'l' }, ctrl_shift, .Look { act: .Open })
+    s.key(mut v, .Char { ch: 'L' }, ctrl_shift, .Look { act: .Open })
+    s.key(mut v, .Char { ch: 'g' }, ctrl, .Graph { act: .Open })
     v.key(.F { n: 5 }, plain, .Reveal { act: .Toggle })
     v.key(.F { n: 7 }, plain, .Spell { act: .Fix })
     v.key(.F { n: 11 }, plain, .Focus)
-    v.key(.Char { ch: 'e' }, ctrl_shift, .Kanban { act: .Open })
-    v.key(.Char { ch: 'E' }, ctrl_shift, .Kanban { act: .Open })
-    v.key(.Char { ch: '.' }, ctrl, .FoldPart { act: .Here })
-    v.key(.Char { ch: 'u' }, ctrl_shift, .Count)
-    v.key(.Char { ch: 'U' }, ctrl_shift, .Count)
-    v.key(.Char { ch: 'm' }, ctrl_shift, .Motion)
-    v.key(.Char { ch: 'M' }, ctrl_shift, .Motion)
+    s.key(mut v, .Char { ch: 'e' }, ctrl_shift, .Kanban { act: .Open })
+    s.key(mut v, .Char { ch: 'E' }, ctrl_shift, .Kanban { act: .Open })
+    s.key(mut v, .Char { ch: '.' }, ctrl, .FoldPart { act: .Here })
+    s.key(mut v, .Char { ch: 'u' }, ctrl_shift, .Count)
+    s.key(mut v, .Char { ch: 'U' }, ctrl_shift, .Count)
+    s.key(mut v, .Char { ch: 'm' }, ctrl_shift, .Motion)
+    s.key(mut v, .Char { ch: 'M' }, ctrl_shift, .Motion)
     if s.pane.reveal is .Some(_) && !s.pane.editing && !s.here.on {
         v.key(.Escape, plain, .Reveal { act: .End })
         v.key(.Right, plain, .Reveal { act: .Next })
@@ -1305,26 +1561,32 @@ fn draw_keys(s: State, mut v: ui.View<Msg>) {
         return
     }
     if !s.notice.is_empty() && !s.pane.editing && !s.here.on { v.key(.Escape, plain, .Noted) }
-    v.key(.Char { ch: 'p' }, ctrl_shift, .Props)
-    v.key(.Char { ch: 'P' }, ctrl_shift, .Props)
-    v.key(.Char { ch: '\\' }, ctrl_shift, .Split)
-    v.key(.Char { ch: '|' }, ctrl_shift, .Split)
-    v.key(.Char { ch: '1' }, alt, .Side { right: false })
-    v.key(.Char { ch: '2' }, alt, .Side { right: true })
-    v.key(.Tab, ctrl, .NextTab { back: false })
-    v.key(.Tab, ctrl_shift, .NextTab { back: true })
-    v.key(.Char { ch: 'w' }, ctrl, .CloseTab)
-    v.key(.Char { ch: 't' }, ctrl_shift, .Reopen)
-    v.key(.Char { ch: 'T' }, ctrl_shift, .Reopen)
-    v.key(.Char { ch: 'k' }, ctrl_shift, .Bookmark)
-    v.key(.Char { ch: 'K' }, ctrl_shift, .Bookmark)
+    s.key(mut v, .Char { ch: 'p' }, ctrl_shift, .Props)
+    s.key(mut v, .Char { ch: 'P' }, ctrl_shift, .Props)
+    s.key(mut v, .Char { ch: '\\' }, ctrl_shift, .Split)
+    s.key(mut v, .Char { ch: '|' }, ctrl_shift, .Split)
+    s.key(mut v, .Char { ch: '1' }, alt, .Side { right: false })
+    s.key(mut v, .Char { ch: '2' }, alt, .Side { right: true })
+    s.key(mut v, .Tab, ctrl, .NextTab { back: false })
+    s.key(mut v, .Tab, ctrl_shift, .NextTab { back: true })
+    s.key(mut v, .Char { ch: 'w' }, ctrl, .CloseTab)
+    // On many keyboards the plus needs Shift, and without it the same key writes an equals sign.
+    s.key(mut v, .Char { ch: '+' }, ctrl, .TextSize { by: 1 })
+    s.key(mut v, .Char { ch: '+' }, ctrl_shift, .TextSize { by: 1 })
+    s.key(mut v, .Char { ch: '=' }, ctrl, .TextSize { by: 1 })
+    s.key(mut v, .Char { ch: '-' }, ctrl, .TextSize { by: -1 })
+    s.key(mut v, .Char { ch: '0' }, ctrl, .TextSize { by: 0 })
+    s.key(mut v, .Char { ch: 't' }, ctrl_shift, .Reopen)
+    s.key(mut v, .Char { ch: 'T' }, ctrl_shift, .Reopen)
+    s.key(mut v, .Char { ch: 'k' }, ctrl_shift, .Bookmark)
+    s.key(mut v, .Char { ch: 'K' }, ctrl_shift, .Bookmark)
     // While a version has to be chosen, these keys choose it.
     if s.open_clash() is .None {
-        for n in 1u32..9 { v.key(.Char { ch: '0' + n }, ctrl, .Tab { at: n.to_u64() - 1 }) }
-        if !s.pane.tabs.is_empty() { v.key(.Char { ch: '9' }, ctrl, .Tab { at: s.pane.tabs.len() - 1 }) }
+        for n in 1u32..9 { s.key(mut v, .Char { ch: '0' + n }, ctrl, .Tab { at: n.to_u64() - 1 }) }
+        if !s.pane.tabs.is_empty() { s.key(mut v, .Char { ch: '9' }, ctrl, .Tab { at: s.pane.tabs.len() - 1 }) }
     }
-    v.key(.Left, alt, .Travel { back: true })
-    v.key(.Right, alt, .Travel { back: false })
+    s.key(mut v, .Left, alt, .Travel { back: true })
+    s.key(mut v, .Right, alt, .Travel { back: false })
     if s.here.on {
         // The bar has the keyboard, and what is typed there must not move the note.
         if !s.pane.editing { v.key(.Escape, plain, .Here { act: .Close }) }
@@ -1350,7 +1612,8 @@ priv fn draw_sidebar(s: State, side: f32, mut v: ui.View<Msg>) {
         draw_vault_name(s, inside, mut v)
         if !s.marks.is_empty() { draw_marks(s, inside, mut v) }
         let here = s.path()
-        draw_tree(s.tree, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
+        draw_tree(s.tree, s.folder_marks, if here.is_empty() { .None } else { s.tree.find(here) }, inside, s.tree_row(), s.look, mut v)
+        draw_foot(s, inside, mut v)
     }
     v.on_input() { move e => match e.kind { .Wheel { dy, .. } => .Send(.ScrollTree { dy }), _ => .Pass } }
 }
@@ -1364,7 +1627,10 @@ priv fn draw_drawer(s: State, mut v: ui.View<Msg>) {
     v.row("drawer", ui.Box { h: .Fill, pad: ui.Insets { left: if right { s.width - side } else { 0.0 } }, style: veil }) { mut v =>
         draw_keys(s, mut v)
         let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.panel)) })
-        v.stack("sheet", ui.Box { w: .Fixed(side), h: .Fill, style: ground }) { mut v => draw_sidebar(s, side + sp.grip, mut v) }
+        v.stack("sheet", ui.Box { w: .Fixed(side), h: .Fill, style: ground }) { mut v =>
+            draw_sidebar(s, side + sp.grip, mut v)
+            draw_tree_rail(s, mut v)
+        }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }
     }
     v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Sidebar), .Wheel { .. } => .Take, _ => .Pass } }
@@ -1377,9 +1643,19 @@ priv fn draw_edge(s: State, mut v: ui.View<Msg>) {
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: if s.look.layout.sidebar_right { 0.0 } else { sp.grip - sp.rule }, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
     }
     v.on_drag() { e => .Some(.Edge { x: e.x }) }
+    v.cursor(.ResizeEW)
 }
 
+/// What the window is drawn into. Keys and things to click share its room, which grows only with what is drawn. Keys that find no room
+/// do nothing, and nothing says so, so it starts with more than the app ever needs.
+pub fn new_scene(w: f32, h: f32) -> ui.Scene<Msg> { ui.Scene.open<Msg>(512, w, h) }
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.only_line {
+        let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.ground)) })
+        v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v => if s.ask.on is .Some(q) { draw_ask(s, q, mut v) } }
+        return
+    }
     draw_keys(s, mut v)
     let ground = v.style(ui.Style { bg: .Some(rgb(s.look.color.ground)) })
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
@@ -1396,13 +1672,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 draw_sidebar(s, s.side_width(), mut v)
             }
         }
+        draw_note_rails(s, mut v)
+        if s.side_width() > 0.0 { draw_tree_rail(s, mut v) }
         if !s.composing.is_empty() && s.pane.editing && !s.has_panel() { draw_composing(s, mut v) }
-        if s.names.on && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
+        if s.names.on && !s.names.list.hits.is_empty() && s.pane.editing && s.open_clash() is .None { draw_names(s, s.names, mut v) }
+        draw_bar(s, mut v)
         if s.peek.pane is .Some(p) && !s.has_panel() { draw_peek(s, p, mut v) }
         if s.here.on && !s.has_panel() { draw_here(s, s.here, mut v) }
         if s.kanban.on { draw_kanban(s, s.kanban, mut v) }
         if s.graph.on { draw_graph(s, s.graph, mut v) }
         if s.sheet.on { draw_sheet(s, s.sheet, mut v) }
+        if s.prefs.on { draw_prefs(s, s.prefs, mut v) }
         if s.looks.on { draw_look(s, s.looks, mut v) }
         if s.drawer { draw_drawer(s, mut v) }
         let said = s.message()
@@ -1411,6 +1691,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.find.on { draw_find(s, s.find, mut v) }
         if s.git.on { draw_git(s, s.git, mut v) }
         if s.past.on { draw_past(s, s.past, mut v) }
+        if s.cards.on { draw_cards(s, s.cards, mut v) }
         if s.calendar.on { draw_calendar(s, s.calendar, mut v) }
         if s.ask.on is .Some(q) { draw_ask(s, q, mut v) }
         if s.large is .Some(d) { draw_large(s, d, mut v) }

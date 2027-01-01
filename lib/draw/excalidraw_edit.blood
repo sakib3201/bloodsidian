@@ -1,0 +1,426 @@
+/// Changes to a drawing of Excalidraw. As in `canvas_edit.blood`, only the bytes of what changes are replaced. In a note of the plugin the
+/// words stand a second time under `## Text Elements`, and those count for the plugin, so both are changed.
+namespace draw
+
+/// The colours to draw with, as Excalidraw names them: the first is black, or white on a dark ground.
+const PEN_COLORS: [str; 7] = ["#1e1e1e", "#e03131", "#f08c00", "#2f9e44", "#0c8599", "#1971c2", "#9c36b5"]
+/// The same in pale, to fill shapes with.
+const PALE_COLORS: [str; 7] = ["#e9ecef", "#ffc9c9", "#ffec99", "#b2f2bb", "#99e9f2", "#a5d8ff", "#eebefa"]
+const WORDS_SIZE: f32 = 20.0
+/// Room between a shape and the words or the tip at its edge.
+const HOLD_GAP: f32 = 5.0
+
+/// The colours of the pens as they are seen on the ground of the app.
+pub fn Kit.pen_colors(k: Kit) -> Vec<u32> {
+    let dark = !is_light(ink(k.look.color.ground))
+    [if dark { on_dark(hex_color(c) ?? 0) } else { hex_color(c) ?? 0 } for c in PEN_COLORS]
+}
+
+priv fn color_at(name: str) -> u64 { std.num.min(name.parse_u64() ?? 0, 6) }
+
+/// Two places behind the point are enough for a drawing.
+priv fn num_text(x: f32) -> str {
+    let n = (std.num.clamp(x.to_f64(), -1e9, 1e9) * 100.0).round().to_i64()
+    let (sign, n) = if n < 0 { ("-", -n) } else { ("", n) }
+    let rest = n % 100
+    if rest == 0 { "$sign${n / 100}" } else { "$sign${n / 100}.${if rest < 10 { "0" } else { "" }}$rest" }
+}
+
+priv fn points_text(points: Vec<Pt>) -> str { "[${std.text.join(["[${num_text(p.x)},${num_text(p.y)}]" for p in points], ",")}]" }
+
+/// New values for the things of a drawing, gathered so that each thing is written once.
+priv struct Work { all: Vec<Element>, k: Kit, sets: Vec<(str, Vec<(str, str)>)> = [], words: Vec<(str, str)> = [], gone: Vec<str> = [], added: Vec<str> = [], ids: Vec<str> }
+
+priv fn Work.set(mut w: Work, id: str, name: str, move value: str) {
+    for s in mut w.sets {
+        if s.0 != id { continue }
+        for f in mut s.1 { if f.0 == name { f.1 = value; return } }
+        s.1.push((name.clone(), value))
+        return
+    }
+    w.sets.push((id.clone(), [(name.clone(), value)]))
+}
+
+priv fn Work.find(w: Work, id: str) -> Option<u64> { w.all.find_index() { e => e.id == id } }
+
+priv fn can_hold(kind: str) -> bool { kind == "rectangle" || kind == "ellipse" || kind == "diamond" }
+
+/// The area of a thing. Lines may go to the left of where they begin.
+fn Element.reach(e: Element) -> Area {
+    if e.points.is_empty() { return e.at }
+    let r = around(e.points, 0.0)
+    Area { x: e.at.x + r.x, y: e.at.y + r.y, w: r.w, h: r.h }
+}
+
+priv fn Work.place(mut w: Work, id: str, x: f32, y: f32) {
+    w.set(id, "x", num_text(x))
+    w.set(id, "y", num_text(y))
+}
+
+/// Moves one end of an arrow whose shape moved.
+priv fn Work.follow(mut w: Work, i: u64, first: bool, dx: f32, dy: f32) {
+    let e = w.all.get_cloned(i) ?? return
+    let n = e.points.len()
+    if n < 2 { return }
+    let points = e.points.clone()
+    if first {
+        for k in 1..n { points[k] = Pt { x: points[k].x - dx, y: points[k].y - dy } }
+        w.place(e.id, e.at.x + dx, e.at.y + dy)
+    } else { points[n - 1] = Pt { x: points[n - 1].x + dx, y: points[n - 1].y + dy } }
+    let r = around(points, 0.0)
+    w.set(e.id, "points", points_text(points))
+    w.set(e.id, "width", num_text(r.w))
+    w.set(e.id, "height", num_text(r.h))
+    for t in w.all.clone() { if t.holder == e.id { w.place(t.id, t.at.x + dx / 2.0, t.at.y + dy / 2.0) } }
+}
+
+/// The words as they stand in a shape: in lines that fit, in the middle.
+priv fn Work.write_in(mut w: Work, id: str, words: str, size: f32, holder: Element) -> Area {
+    let line = holder.kind == "arrow" || holder.kind == "line"
+    let reach = holder.reach()
+    let share: f32 = if holder.kind == "ellipse" { 0.7 } else if holder.kind == "diamond" { 0.5 } else { 1.0 }
+    let room = if line { 400.0 } else { std.num.max(reach.w * share - 2.0 * HOLD_GAP, size) }
+    let lines = w.k.lines(words, size, .Body, room)
+    let wide: f32 = 1.0
+    for t in lines { wide = std.num.max(wide, w.k.width(t, size, .Body)) }
+    let high = lines.len().to_f32() * size * 1.25
+    if !line && high / share + 2.0 * HOLD_GAP > reach.h { w.set(holder.id, "height", num_text(high / share + 2.0 * HOLD_GAP)) }
+    let tall = if line { reach.h } else { std.num.max(reach.h, high / share + 2.0 * HOLD_GAP) }
+    w.set(id, "text", json_text(std.text.join(lines, "\n")))
+    Area { x: reach.x + (reach.w - wide) / 2.0, y: reach.y + (tall - high) / 2.0, w: wide, h: high }
+}
+
+priv fn Work.size_of(w: Work, words: str, size: f32) -> (f32, f32) {
+    let (wide, lines): (f32, f32) = (10.0, 0.0)
+    for t in words.split("\n") {
+        wide = std.num.max(wide, w.k.width(t, size, .Body) * 1.05)
+        lines += 1.0
+    }
+    (wide, lines * size * 1.25)
+}
+
+/// What every thing in a drawing says, for a new one.
+priv fn fresh_thing(id: str, kind: str, at: Area, color: str, round: str, rest: str) -> str {
+    let seed = seed_of(id)
+    "{\"id\":\"$id\",\"type\":\"$kind\",\"x\":${num_text(at.x)},\"y\":${num_text(at.y)},\"width\":${num_text(at.w)},\"height\":${num_text(at.h)},\"angle\":0,\"strokeColor\":\"${PEN_COLORS[color_at(color)]}\",\"backgroundColor\":\"transparent\",\"fillStyle\":\"solid\",\"strokeWidth\":2,\"strokeStyle\":\"solid\",\"roughness\":1,\"opacity\":100,\"groupIds\":[],\"frameId\":null,\"roundness\":$round,\"seed\":$seed,\"version\":1,\"versionNonce\":$seed,\"isDeleted\":false,\"boundElements\":[],\"updated\":1,\"link\":null,\"locked\":false$rest}"
+}
+
+priv fn seed_of(s: str) -> u64 {
+    let n: u64 = 7
+    for i in 0..s.len() { n = (n * 131 + s.byte(i).to_u64()) % 2147483647 }
+    n
+}
+
+priv fn words_rest(words: str, shown: str, size: f32, holder: str) -> str {
+    let (side, high, held) = if holder.is_empty() { ("left", "top", "null") } else { ("center", "middle", "\"$holder\"") }
+    ",\"text\":${json_text(shown)},\"fontSize\":${num_text(size)},\"fontFamily\":1,\"textAlign\":\"$side\",\"verticalAlign\":\"$high\",\"containerId\":$held,\"originalText\":${json_text(words)},\"autoResize\":true,\"lineHeight\":1.25"
+}
+
+priv fn Work.new_id(mut w: Work, src: str) -> str {
+    let id = new_id(src, w.ids, 8)
+    w.ids.push(id.clone())
+    id
+}
+
+/// Adds to what a shape says is bound to it.
+priv fn Work.bind(mut w: Work, holder: Element, id: str, kind: str) {
+    let all = [b.clone() for b in holder.bound]
+    all.push((id.clone(), kind.clone()))
+    w.set(holder.id, "boundElements", bound_text(all))
+}
+
+priv fn bound_text(all: Vec<(str, str)>) -> str { "[${std.text.join(["{\"id\":${json_text(b.0)},\"type\":${json_text(b.1)}}" for b in all], ",")}]" }
+
+/// The shape on top at a point, for the end of an arrow.
+priv fn Work.shape_at(w: Work, p: Pt) -> Option<u64> {
+    for n in 0..w.all.len() {
+        let i = w.all.len() - 1 - n
+        if can_hold(w.all[i].kind) && !w.all[i].locked && w.all[i].at.holds(p.x, p.y) { return .Some(i) }
+    }
+    .None
+}
+
+/// Where the way from inside an area to `to` leaves it, a little beyond the edge.
+priv fn leaves(a: Area, to: Pt) -> Pt {
+    let mid = Pt { x: a.x + a.w / 2.0, y: a.y + a.h / 2.0 }
+    let (dx, dy) = (to.x - mid.x, to.y - mid.y)
+    let t = std.num.min((a.w / 2.0 + HOLD_GAP) / std.num.max(std.f32.abs(dx), 0.01), (a.h / 2.0 + HOLD_GAP) / std.num.max(std.f32.abs(dy), 0.01))
+    if t >= 1.0 { to } else { Pt { x: mid.x + dx * t, y: mid.y + dy * t } }
+}
+
+priv fn Work.draw(mut w: Work, src: str, kind: str, points: Vec<Pt>, color: str) -> str {
+    if points.is_empty() { return "" }
+    let id = w.new_id(src)
+    let (a, b) = (points[0], points[points.len() - 1])
+    if can_hold(kind) {
+        let at = Area { x: std.num.min(a.x, b.x), y: std.num.min(a.y, b.y), w: std.f32.abs(a.x - b.x), h: std.f32.abs(a.y - b.y) }
+        w.added.push(fresh_thing(id, kind, at, color, match kind { "rectangle" => "{\"type\":3}", "diamond" => "{\"type\":2}", _ => "null" }, ""))
+        return id
+    }
+    let all = points.clone()
+    let (start, end) = ("null", "null")
+    if kind == "arrow" {
+        // An arrow that begins or ends on a shape holds on to it.
+        let (i, j) = (w.shape_at(a), w.shape_at(b))
+        if i != j {
+            if i is .Some(n) {
+                let e = w.all[n].clone()
+                all[0] = leaves(e.at, b)
+                start = "{\"elementId\":${json_text(e.id)},\"focus\":0,\"gap\":${num_text(HOLD_GAP)}}"
+                w.bind(e, id, "arrow")
+            }
+            if j is .Some(n) {
+                let e = w.all[n].clone()
+                all[all.len() - 1] = leaves(e.at, a)
+                end = "{\"elementId\":${json_text(e.id)},\"focus\":0,\"gap\":${num_text(HOLD_GAP)}}"
+                w.bind(e, id, "arrow")
+            }
+        }
+    }
+    let first = all[0]
+    let own = [Pt { x: p.x - first.x, y: p.y - first.y } for p in all]
+    let r = around(own, 0.0)
+    let rest = if kind == "freedraw" { ",\"points\":${points_text(own)},\"pressures\":[],\"simulatePressure\":true,\"lastCommittedPoint\":null" } else {
+        ",\"points\":${points_text(own)},\"lastCommittedPoint\":null,\"startBinding\":$start,\"endBinding\":$end,\"startArrowhead\":null,\"endArrowhead\":${if kind == "arrow" { "\"arrow\"" } else { "null" }}"
+    }
+    w.added.push(fresh_thing(id, kind, Area { x: first.x, y: first.y, w: r.w, h: r.h }, color, if kind == "freedraw" { "null" } else { "{\"type\":2}" }, rest))
+    id
+}
+
+priv fn Work.write(mut w: Work, src: str, id: str, words: str) {
+    let i = w.find(id) ?? return
+    let e = w.all.get_cloned(i) ?? return
+    if e.kind == "frame" || e.kind == "magicframe" {
+        w.set(id, "name", if words.is_empty() { "null" } else { json_text(words) })
+        return
+    }
+    if e.kind != "text" {
+        let held = w.all.find_index() { t => t.holder == id && t.kind == "text" }
+        if held is .Some(t) {
+            let own = w.all[t].id.clone()
+            w.write(src, own, words)
+            return
+        }
+        if words.is_empty() || !(can_hold(e.kind) || e.kind == "arrow") { return }
+        let own = w.new_id(src)
+        let at = w.write_in(own, words, WORDS_SIZE, e)
+        // It is no change of something that is there, but part of the new thing.
+        let shown = std.text.join(w.k.lines(words, WORDS_SIZE, .Body, if e.kind == "arrow" { 400.0 } else { std.num.max(e.at.w * if e.kind == "ellipse" { 0.7 } else if e.kind == "diamond" { 0.5 } else { 1.0 } - 2.0 * HOLD_GAP, WORDS_SIZE) }), "\n")
+        w.sets.retain() { s => s.0 != own }
+        w.added.push(fresh_thing(own, "text", at, "", "null", words_rest(words, shown, WORDS_SIZE, id)))
+        w.bind(e, own, "text")
+        w.words.push((own, words.clone()))
+        return
+    }
+    if words.trim_view().is_empty() {
+        w.remove([id.clone()])
+        return
+    }
+    let at = e.at
+    if w.find(e.holder) is .Some(h) {
+        let holder = w.all[h].clone()
+        at = w.write_in(id, words, e.size, holder)
+    } else {
+        let (wide, high) = w.size_of(words, e.size)
+        w.set(id, "text", json_text(words))
+        at = Area { x: match e.side { .Center => at.x + (at.w - wide) / 2.0, .Right => at.right() - wide, .Left => at.x }, y: at.y, w: wide, h: high }
+    }
+    w.place(id, at.x, at.y)
+    w.set(id, "width", num_text(at.w))
+    w.set(id, "height", num_text(at.h))
+    w.set(id, "originalText", json_text(words))
+    w.words.push((id.clone(), words.clone()))
+}
+
+priv fn Work.remove(mut w: Work, ids: Vec<str>) {
+    let all = w.all.clone()
+    for e in all { if ids.contains(e.id) || (!e.holder.is_empty() && ids.contains(e.holder)) { w.gone.push(e.id.clone()) } }
+    for e in all {
+        if w.gone.contains(e.id) { continue }
+        if w.gone.contains(e.begins) { w.set(e.id, "startBinding", "null") }
+        if w.gone.contains(e.ends) { w.set(e.id, "endBinding", "null") }
+        if w.gone.contains(e.frame) { w.set(e.id, "frameId", "null") }
+        if e.bound.any({ b => w.gone.contains(b.0) }) { w.set(e.id, "boundElements", bound_text([b.clone() for b in e.bound if !w.gone.contains(b.0)])) }
+    }
+}
+
+priv fn Work.move_all(mut w: Work, ids: Vec<str>, x: f32, y: f32) {
+    let goes = ids.clone()
+    let all = w.all.clone()
+    // Words go with their shape, and everything in a frame with the frame.
+    for _ in 0..2 { for e in all { if !goes.contains(e.id) && ((!e.holder.is_empty() && goes.contains(e.holder)) || (!e.frame.is_empty() && goes.contains(e.frame))) { goes.push(e.id.clone()) } } }
+    for i in 0..all.len() {
+        let e = all.get_view(i) ?? break
+        if goes.contains(e.id) { w.place(e.id, e.at.x + x, e.at.y + y); continue }
+        let (a, b) = (!e.begins.is_empty() && goes.contains(e.begins), !e.ends.is_empty() && goes.contains(e.ends))
+        if a && b {
+            w.place(e.id, e.at.x + x, e.at.y + y)
+            for t in all { if t.holder == e.id { w.place(t.id, t.at.x + x, t.at.y + y) } }
+        } else if a || b { w.follow(i, a, x, y) }
+    }
+}
+
+priv fn Work.resize(mut w: Work, id: str, at: Area) {
+    let e = w.all.get_cloned(w.find(id) ?? return) ?? return
+    let was = e.reach()
+    let (fx, fy) = (if was.w < 0.5 { 1.0 } else { at.w / was.w }, if was.h < 0.5 { 1.0 } else { at.h / was.h })
+    if e.kind == "text" {
+        // Letters keep their shape.
+        w.place(id, at.x, at.y)
+        w.set(id, "width", num_text(was.w * fy))
+        w.set(id, "height", num_text(at.h))
+        w.set(id, "fontSize", num_text(e.size * fy))
+        return
+    }
+    w.place(id, at.x + (e.at.x - was.x) * fx, at.y + (e.at.y - was.y) * fy)
+    w.set(id, "width", num_text(was.w * fx))
+    w.set(id, "height", num_text(was.h * fy))
+    if !e.points.is_empty() { w.set(id, "points", points_text([Pt { x: p.x * fx, y: p.y * fy } for p in e.points])) }
+    for t in w.all.clone() {
+        if t.holder != id || t.kind != "text" { continue }
+        let now = w.write_in(t.id, t.words, t.size, Element { at, points: [], ..e.clone() })
+        w.place(t.id, now.x, now.y)
+        w.set(t.id, "width", num_text(now.w))
+        w.set(t.id, "height", num_text(now.h))
+    }
+}
+
+/// The drawing after the change, the `id` of what is new, and the words that changed: nothing for those that are gone.
+priv fn change_elements(src: str, edit: SheetEdit, k: Kit) -> Result<(str, str, Vec<(str, Option<str>)>), Trouble> {
+    let bad = Trouble { why: "This drawing could not be read." }
+    let all = try { elements_of(src, false)? } catch { std.json.Bad { .. } => return .Err(bad) }
+    if all.len() >= ELEMENTS_MOST { return .Err(Trouble { why: "This drawing is too large to edit here." }) }
+    let list = JsonList.read(src, "elements") ?? return .Err(bad)
+    let w = Work { all: move all, k: k.clone(), ids: list.ids.clone() }
+    let id = ""
+    match edit {
+        .Add { words, at, .. } => {
+            id = w.new_id(src)
+            let (wide, high) = w.size_of(words, WORDS_SIZE)
+            w.added.push(fresh_thing(id, "text", Area { x: at.x, y: at.y, w: wide, h: high }, "", "null", words_rest(words, words, WORDS_SIZE, "")))
+            w.words.push((id.clone(), words.clone()))
+        }
+        .Draw { kind, points, color } => { id = w.draw(src, kind, points, color) }
+        .Move { ids, x, y } => w.move_all(ids, x, y)
+        .Size { id: which, at } => w.resize(which, at)
+        .Words { id: which, text } => {
+            if w.find(which) is .None { return .Err(Trouble { why: "This is no longer in the drawing." }) }
+            w.write(src, which, text)
+        }
+        .Color { ids, color } => {
+            let n = color_at(color)
+            for e in w.all.clone() {
+                if !ids.contains(e.id) { continue }
+                w.set(e.id, "strokeColor", "\"${PEN_COLORS[n]}\"")
+                if e.fill.alpha > 0.0 { w.set(e.id, "backgroundColor", "\"${PALE_COLORS[n]}\"") }
+            }
+        }
+        .Fill { ids } => {
+            for e in w.all.clone() {
+                if !ids.contains(e.id) || !can_hold(e.kind) { continue }
+                let n = PEN_COLORS.find_index() { c => hex_color(c) == .Some(e.stroke.rgb) } ?? 0
+                w.set(e.id, "backgroundColor", if e.fill.alpha > 0.0 { "\"transparent\"" } else { "\"${PALE_COLORS[n]}\"" })
+                if e.fill.alpha <= 0.0 { w.set(e.id, "fillStyle", "\"solid\"") }
+            }
+        }
+        .Drop { ids } => w.remove(ids)
+        .Join { .. } => {}
+    }
+    let out: Vec<Patch> = []
+    for (which, values) in w.sets {
+        if w.gone.contains(which) { continue }
+        let more = values.clone()
+        // Open views of the plugin take what has the higher number.
+        if w.find(which) is .Some(i) { more.push(("version", "${w.all[i].version + 1}")) }
+        list.set(which, more, mut out)
+    }
+    if !w.gone.is_empty() { list.drop(w.gone, mut out) }
+    if !w.added.is_empty() { list.add("elements", std.text.join(w.added, ",\n\t\t"), false, mut out) }
+    let said: Vec<(str, Option<str>)> = [(t.0.clone(), .Some(t.1.clone())) for t in w.words]
+    for g in w.gone { said.push((g.clone(), .None)) }
+    if out.is_empty() { return .Ok((src.clone(), "", [])) }
+    .Ok((patched(src, out), id, said))
+}
+
+/// The number at the end of a line of the list, such as `^abcdefgh`.
+priv fn number_at(src: str, from: u64, stop: u64) -> Option<str> {
+    if stop < from + 9 || src.byte(stop - 9) != '^' || !src.is_char_boundary(stop - 8) { return .None }
+    .Some(src[stop - 8..stop].clone())
+}
+
+/// Where the list of words that begins at `from` ends. A text in it may say `# so` in a line of its own, so the last number before the drawing counts,
+/// and only behind it what looks like the next part of the note.
+priv fn list_end(src: str, from: u64) -> u64 {
+    let most = if drawing_place(src) is .Some((fence, _, _, _)) && fence >= from { fence } else { src.len() }
+    let (last, at) = (from, from)
+    while at < most {
+        let stop = std.num.min(find(src, "\n", at) ?? most, most)
+        if number_at(src, at, stop) is .Some(_) { last = stop }
+        at = stop + 1
+    }
+    let end = most
+    for sign in ["\n%%", "\n## ", "\n# ", "\n```"] { if find(src, sign, if last > from { last } else { from - 1 }) is .Some(n) && n + 1 < end { end = n + 1 } }
+    end
+}
+
+/// The list of words in a note of the plugin: what changed, was added or is gone.
+priv fn change_word_list(src: str, said: Vec<(str, Option<str>)>) -> str {
+    let out = src.clone()
+    for (id, words) in said {
+        let head = find(out, "## Text Elements\n", 0) ?? return out
+        let from = head + 17
+        let end = list_end(out, from)
+        // Each text goes up to the line that ends with its number, and the empty lines behind it.
+        let (a, b) = (end, end)
+        let (begin, at) = (from, from)
+        while at < end {
+            let stop = std.num.min(find(out, "\n", at) ?? end, end)
+            let after = std.num.min(std.text.skip_bytes(out, stop, |c| -> bool { c == '\n' }), end)
+            let own = number_at(out, at, stop)
+            if own is .Some(n) && n == id { a = begin; b = after; break }
+            at = if own is .Some(_) { after } else { stop + 1 }
+            if own is .Some(_) { begin = after }
+        }
+        let entry = if words is .Some(t) && !t.is_empty() { "$t ^$id\n\n" } else { "" }
+        out = "${out[0..a]}$entry${out[b..]}"
+    }
+    out
+}
+
+/// The same note with its drawing as plain JSON, which is quicker to change again and again. Any other text stays as it is.
+pub fn unpacked(path: str, src: str) -> str {
+    if kind_of(path) != .ExcalidrawNote { return src.clone() }
+    let (fence, from, to, packed) = drawing_place(src) ?? return src.clone()
+    if !packed { return src.clone() }
+    let json = unpack(src[from..to].clone()) ?? return src.clone()
+    "${src[0..fence]}```json\n$json${src[to..]}"
+}
+
+fn change_excalidraw_note(src: str, edit: SheetEdit, k: Kit) -> Result<(str, str), Trouble> {
+    let (_, from, to, packed) = drawing_place(src) ?? return .Err(Trouble { why: "There is no drawing in this note, or it is damaged." })
+    let body = src[from..to].clone()
+    let json = if packed { unpack(body) ?? return .Err(Trouble { why: "There is no drawing in this note, or it is damaged." }) } else { body }
+    match change_elements(json, edit, k) {
+        .Ok((t, id, said)) => {
+            if t == json { return .Ok((src.clone(), "")) }
+            // Three signs in a row would end the part of the note too early. They can only stand in a text.
+            let plain = t.replace("```", "`\\u0060`")
+            let whole = "${src[0..from]}${if packed { pack(t) } else { plain }}${src[to..]}"
+            .Ok((change_word_list(whole, said), id))
+        }
+        .Err(t) => .Err(t)
+    }
+}
+
+/// The lines of a shape that is just being drawn, in the places of the file.
+pub fn drawn_so_far(kind: str, points: Vec<Pt>, color: str, k: Kit) -> Drawing {
+    match change_elements("{\"elements\":[]}", .Draw { kind: kind.clone(), points: points.clone(), color: color.clone() }, k) {
+        .Ok((json, _, _)) => match read_excalidraw(json, std.Map.new(), k) { .Ok(s) => s.drawing.clone(), .Err(_) => Drawing {} }
+        .Err(_) => Drawing {}
+    }
+}
+
+/// An empty drawing as the plugin for Obsidian keeps it.
+pub fn blank_drawing() -> str {
+    "---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n\n---\n\n# Excalidraw Data\n\n## Text Elements\n%%\n## Drawing\n```json\n{\"type\":\"excalidraw\",\"version\":2,\"source\":\"\",\"elements\":[],\"appState\":{\"gridSize\":null,\"viewBackgroundColor\":\"#ffffff\"},\"files\":{}}\n```\n%%\n"
+}

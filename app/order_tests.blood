@@ -1,0 +1,107 @@
+/// The order of the file list, icons of folders, and a line for today's note.
+namespace bloodsidian
+
+priv fn sorted_vault() -> State needs { std.sys.Fs, vault.Files } {
+    for (path, text) in [("b.md", "b"), ("A.md", "a"), ("ঘর.md", "x"), ("z/n.md", "n"), ("c/one/two.md", "t"), ("c/k.md", "k"), ("c/L.md", "l")] { put("/v/$path", text) }
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/v", vault.list_all("/v"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn order_step(mut s: State, move msg: Msg) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+    turn(mut s)
+    for _ in 0..3 { let _ = s.run_jobs() }
+    turn(mut s)
+}
+
+priv fn tree_names(s: State) -> str { std.text.join([e.name.clone() for e in s.tree.entries], " ") }
+
+test "the file list is sorted in four ways, and folders stay first" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/v", "/b") } {
+            let s = sorted_vault()
+            assert tree_names(s) == "c one two k L z n A b ঘর"
+            s.tree.set_open(["c"])
+            order_step(mut s, .Offer { what: .Order })
+            order_step(mut s, .QuickPick { hit: 1 })
+            assert tree_names(s) == "z n c one two L k ঘর b A" && s.tree.open_folders() == ["c"]
+            // The newest comes first, and a note that is saved moves up.
+            s.order = "newest"
+            s.sort_all()
+            let times: std.Map<str, i64> = std.Map.new()
+            for (p, t) in [("b.md", 5i64), ("A.md", 1), ("ঘর.md", 3), ("c/k.md", 9), ("c/L.md", 2)] { times.insert(p.clone(), t) }
+            s.times = move times
+            s.sort_tree()
+            assert tree_names(s) == "c one two k L z n b ঘর A"
+            s.order = "oldest"
+            s.sort_tree()
+            assert tree_names(s) == "c one two L k z n A ঘর b"
+            // Links and the next start know the order as well.
+            let saved = s.to_save()
+            let later = sorted_vault()
+            later.restore(saved)
+            assert later.order == "oldest"
+            s.order = "name"
+            s.sort_tree()
+            assert tree_names(s) == "c one two k L z n A b ঘর"
+            order_step(mut s, .CloseFolders)
+            assert s.tree.open_folders().is_empty() && s.tree.rows.len() == 5
+        }
+    }
+}
+
+test "a folder gets an icon and a colour, which go along when it is renamed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/v", "/b") } {
+            let s = sorted_vault()
+            let pick = [("Book", "book", 0u64), ("Colour 3", "book", 3), ("🌱", "🌱", 3)]
+            for (typed, icon, color) in pick {
+                order_step(mut s, .Offer { what: .Icon { path: "c" } })
+                order_step(mut s, .QuickType { text: typed.clone() })
+                order_step(mut s, .QuickEnter)
+                assert s.mark_of("c") == .Some(state.FolderMark { path: "c", icon: icon.clone(), color })
+            }
+            s.choose_icon("c/one", "Star")
+            order_step(mut s, .Ask { question: .RenameFolder { path: "c" } })
+            order_step(mut s, .AskType { text: "d" })
+            order_step(mut s, .AskEnter)
+            assert s.mark_of("c") is .None && s.mark_of("d") is .Some(_) && s.mark_of("d/one") is .Some(_)
+            assert s.to_save().folder_marks.len() == 2
+            s.choose_icon("d", "Remove icon and colour")
+            assert s.mark_of("d") is .None
+            // Words in another language are no icon.
+            assert !s.icon_rows("d", "বই").any({ r => r.0 == "বই" })
+        }
+    }
+}
+
+test "a line goes to the end of today's note, and the open note stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/v", "/b") } {
+            let s = sorted_vault()
+            s.tell_time()
+            let day = s.diary_path(s.today, false)
+            s.open("b.md", "", false)
+            order_step(mut s, .Top)
+            for typed in ["[] দুধ কিনুন", "a thought", "> said"] {
+                order_step(mut s, .Ask { question: .QuickLine })
+                order_step(mut s, .AskType { text: typed.clone() })
+                order_step(mut s, .AskEnter)
+            }
+            assert std.sys.Fs.read_text("/v/$day")? == "- [ ] দুধ কিনুন\n- a thought\n\n> said\n"
+            assert s.path() == "b.md" && s.notice.contains("Added to")
+            // It can be taken back.
+            order_step(mut s, .Unrename)
+            assert std.sys.Fs.read_text("/v/$day")? == "- [ ] দুধ কিনুন\n- a thought\n"
+        }
+    }
+}
+
+test "what is added never touches what was written" {
+    for (src, want) in [("", "- x\n"), ("a", "a\n\n- x\n"), ("- a\n\n\n", "- a\n- x\n"), ("- a  ", "- a  \n- x\n"), ("---\nk: 1\n---\n", "---\nk: 1\n---\n- x\n"), ("# ক\r\n", "# ক\r\n\r\n- x\r\n")] {
+        assert index.apply(src, append_edits(src, "- x")) == want
+    }
+    assert quick_line(" - [x] done\n") == "- [x] done" && quick_line("[ ] a") == "- [ ] a" && quick_line("#tag") == "- #tag"
+}

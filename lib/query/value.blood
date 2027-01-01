@@ -210,7 +210,7 @@ fn link_label(to: str, label: str) -> str {
     if !label.is_empty() { return label.clone() }
     let cut = to.find("#") ?? to.len()
     let name = std.path.file_name(to[0..cut].clone()) ?? to.clone()
-    let bare = name.strip_suffix(".md") ?? name.clone()
+    let bare = note.bare_path(name)
     if cut < to.len() { "$bare › ${to[cut + 1..]}" } else { bare }
 }
 

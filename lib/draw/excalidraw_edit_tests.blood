@@ -1,0 +1,132 @@
+namespace draw
+
+priv fn drawn(src: str, e: SheetEdit) -> str {
+    match change_elements(src, e, a_kit()) { .Ok((t, _, _)) => t, .Err(t) => "!${t.text()}" }
+}
+priv fn things(src: str) -> Vec<Element> { try { elements_of(src, false)? } catch { std.json.Bad { .. } => { assert src == ""; [] } } }
+priv fn thing(src: str, id: str) -> Element {
+    let all = things(src)
+    let i = all.find_index() { e => e.id == id }
+    assert i is .Some(_)
+    all[i ?? 0].clone()
+}
+priv fn close(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.02 }
+
+priv fn p(x: f32, y: f32) -> Pt { Pt { x, y } }
+
+/// Two boxes, and an arrow from the first to the second.
+priv fn two_boxes() -> (str, str, str, str) {
+    let src = "{\"type\":\"excalidraw\",\"elements\":[],\"files\":{\"k\":1}}"
+    for (a, b) in [(p(0.0, 0.0), p(100.0, 60.0)), (p(400.0, 60.0), p(300.0, 0.0))] { src = drawn(src, .Draw { kind: "rectangle", points: [a, b], color: "1" }) }
+    src = drawn(src, .Draw { kind: "arrow", points: [p(50.0, 30.0), p(200.0, 31.0), p(350.0, 30.0)], color: "" })
+    let all = things(src)
+    assert all.len() == 3
+    (src, all[0].id.clone(), all[1].id.clone(), all[2].id.clone())
+}
+
+test "packed text can be read back, whatever it says" (seed: u64) {
+    assert pack("beans beans beans, বীজ 🌱") == "EYUwhgdgzgBKm3tANDQNZCAHIQOZA0DwbhGfaA=="
+    let d = std.rand.seeded(seed)
+    let words = ["\"id\":", "0", "1", "abc", "\n", "ü", "ক", "🌱", "{", "}", " ", "\\"]
+    let text = ""
+    for _ in 0..d.below(3000) { text.push(words[d.below(words.len())]) }
+    assert unpack(pack(text)) == .Some(text)
+}
+
+test "shapes are drawn, and an arrow holds on to them and follows" {
+    let (src, a, b, arrow) = two_boxes()
+    assert src.contains("\"files\":{\"k\":1}") && src.contains("\"strokeColor\":\"#e03131\"") && a.len() == 8
+    let e = thing(src, arrow)
+    // From edge to edge, with a little room.
+    assert e.begins == a && e.ends == b && close(e.at.x, 105.0) && close(e.reach().right(), 295.0) && e.points.len() == 3
+    assert thing(src, a).bound == [(arrow.clone(), "arrow")]
+    let moved = drawn(src, .Move { ids: [b.clone()], x: 50.0, y: 10.0 })
+    let after = thing(moved, arrow)
+    assert close(after.at.x, 105.0) && close(after.reach().right(), 345.0) && close(after.at.y + after.points[2].y, 40.0) && thing(moved, b).version == 3
+    let both = thing(drawn(src, .Move { ids: [a.clone(), b.clone()], x: 7.0, y: 0.0 }), arrow)
+    assert close(both.at.x, 112.0) && both.points == e.points
+    let first = thing(drawn(src, .Move { ids: [a.clone()], x: -20.0, y: 0.0 }), arrow)
+    assert close(first.at.x, 85.0) && close(first.at.x + first.points[2].x, 295.0)
+    let gone = drawn(src, .Drop { ids: [a.clone()] })
+    assert things(gone).len() == 2 && thing(gone, arrow).begins == "" && thing(gone, arrow).ends == b
+    assert thing(drawn(src, .Drop { ids: [arrow.clone()] }), a).bound.is_empty()
+}
+
+test "words stand in their shape, move with it and go with it" {
+    let (src, a, _, _) = two_boxes()
+    let said = drawn(src, .Words { id: a.clone(), text: "many words in a small box" })
+    let words = things(said).find({ e => e.kind == "text" })
+    assert words is .Some(_)
+    let id = (words ?? return).id.clone()
+    let (t, holder) = (thing(said, id), thing(said, a))
+    assert t.holder == a && t.words == "many words in a small box" && t.text.contains("\n") && holder.at.h >= t.at.h && close(t.at.x + t.at.w / 2.0, 50.0) && holder.bound.len() == 2
+    let moved = drawn(said, .Move { ids: [a.clone()], x: 5.0, y: 5.0 })
+    assert close(thing(moved, id).at.x, t.at.x + 5.0)
+    // Written again, it is the same text.
+    let again = drawn(moved, .Words { id: a.clone(), text: "ü" })
+    assert things(again).len() == 4 && thing(again, id).text == "ü"
+    assert things(drawn(again, .Words { id: a.clone(), text: "" })).len() == 3 && things(drawn(again, .Drop { ids: [a.clone()] })).len() == 2
+    let wide = drawn(again, .Size { id: a.clone(), at: Area { x: 0.0, y: 0.0, w: 300.0, h: 100.0 } })
+    assert close(thing(wide, id).at.x + thing(wide, id).at.w / 2.0, 150.0) && close(thing(wide, id).at.y + thing(wide, id).at.h / 2.0, 50.0)
+    let full = drawn(src, .Fill { ids: [a.clone()] })
+    assert full.contains("\"backgroundColor\":\"#ffc9c9\"") && drawn(full, .Color { ids: [a.clone()], color: "3" }).contains("\"backgroundColor\":\"#b2f2bb\"") && drawn(full, .Fill { ids: [a] }).contains("\"backgroundColor\":\"transparent\"")
+}
+
+test "a note of the plugin keeps its words twice, its packing, and everything else" {
+    let k = a_kit()
+    let json = "{\"elements\":[{\"id\":\"abcd1234\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":50,\"height\":25,\"text\":\"old\",\"fontSize\":20}]}"
+    let head = "---\nexcalidraw-plugin: parsed\n---\nmine\n\n# Excalidraw Data\n## Text Elements\nold\nsecond line ^abcd1234\n\nother ^wxyz1234\n\n## Embedded Files\nf: [[a.png]]\n\n%%\n## Drawing\n```compressed-json\n"
+    let src = "$head${pack(json)}\n```\n%%"
+    let .Ok((words, _)) = change_sheet("a.excalidraw.md", src, .Words { id: "abcd1234", text: "new ^x\nক" }, k) else { assert false; return }
+    assert words.contains("## Text Elements\nnew ^x\nক ^abcd1234\n\nother ^wxyz1234\n\n## Embedded") && words.contains("mine") && words.ends_with("\n```\n%%") && drawing_in(words) is .Some(t) && t.contains("\"originalText\":\"new ^x\\nক\"")
+    let .Ok((more, id)) = change_sheet("a.excalidraw.md", words, .Add { kind: "text", words: "third", at: Area {} }, k) else { assert false; return }
+    assert more.contains("other ^wxyz1234\n\nthird ^$id\n\n## Embedded") && id.len() == 8
+    let .Ok((less, _)) = change_sheet("a.excalidraw.md", more, .Drop { ids: ["abcd1234"] }, k) else { assert false; return }
+    assert less.contains("## Text Elements\nother ^wxyz1234\n\nthird")
+    let plain = unpacked("a.excalidraw.md", src)
+    assert plain.contains("```json\n$json\n```") && plain.starts_with("---\nexcalidraw-plugin")
+    // An empty one can be drawn on.
+    assert is_blank_sheet("a.excalidraw.md", blank_drawing()) && !is_blank_sheet("a.excalidraw.md", src)
+    let .Ok((began, _)) = change_sheet("a.excalidraw.md", blank_drawing(), .Add { kind: "text", words: "```", at: Area {} }, k) else { assert false; return }
+    assert drawing_in(began) is .Some(t) && things(t)[0].words == "```"
+    assert change_sheet("a.excalidraw.md", "# no drawing", .Drop { ids: [] }, k) is .Err(_)
+}
+
+test "any chain of changes leaves a drawing that can be read" (seed: u64) {
+    let d = std.rand.seeded(seed)
+    let src = "{}"
+    let kinds = ["rectangle", "ellipse", "diamond", "arrow", "line", "freedraw"]
+    for n in 0..60 {
+        let all = things(src)
+        let pick = (if all.is_empty() { "none" } else { all[d.below(all.len())].id.clone() })
+        let other = (if all.is_empty() { "none" } else { all[d.below(all.len())].id.clone() })
+        let points = [Pt { x: d.below(600).to_f32(), y: d.below(600).to_f32() } for _ in 0..2 + d.below(3)]
+        src = drawn(src, match d.below(8) {
+            0 | 1 => SheetEdit.Draw { kind: kinds[d.below(6)].clone(), points, color: "${n % 7}" }
+            2 => .Move { ids: [pick], x: -3.5, y: 4.0 }
+            3 if !all.is_empty() => .Words { id: pick, text: if n % 4 == 0 { "" } else { "{[\"ü \\ two" } }
+            4 => .Color { ids: [pick, other], color: "${n % 7}" }
+            5 if n % 3 == 0 => .Drop { ids: [pick, other] }
+            6 => .Fill { ids: [pick] }
+            7 => .Add { kind: "text", words: "w$n", at: Area { x: 5.0, y: 5.0 } }
+            _ => .Size { id: pick, at: Area { x: 1.0, y: 2.0, w: 50.0, h: 70.0 } }
+        })
+        assert !src.starts_with("!")
+        // Nothing holds on to what is gone, and no number is there twice.
+        let now = things(src)
+        for e in now {
+            for to in [e.begins.clone(), e.ends.clone(), e.holder.clone()] { assert to.is_empty() || now.any({ x => x.id == to }) }
+            assert now.filter({ x => x.id == e.id }).len() == 1
+        }
+    }
+}
+
+test "a text that looks like a heading does not end the list of words" {
+    let k = a_kit()
+    let json = "{\"elements\":[{\"id\":\"abcd1234\",\"type\":\"text\",\"x\":0,\"y\":0,\"width\":50,\"height\":25,\"text\":\"Plan\",\"fontSize\":20}]}"
+    let src = "---\nexcalidraw-plugin: parsed\n---\n## Text Elements\nPlan\n# Next\n%%\n## So ^abcd1234\n\nother ^wxyz1234\n\n## Embedded Files\nf: [[a.png]]\n\n%%\n## Drawing\n```json\n$json\n```\n%%"
+    let .Ok((words, _)) = change_sheet("a.excalidraw.md", src, .Words { id: "abcd1234", text: "New" }, k) else { assert false; return }
+    assert words.contains("## Text Elements\nNew ^abcd1234\n\nother ^wxyz1234\n\n## Embedded") && !words.contains("# Next")
+    let .Ok((less, _)) = change_sheet("a.excalidraw.md", src, .Drop { ids: ["abcd1234"] }, k) else { assert false; return }
+    assert less.contains("## Text Elements\nother ^wxyz1234\n\n## Embedded")
+}

@@ -38,6 +38,49 @@ priv fn raw_arg(params: str, name: str) -> Option<str> {
     } catch { std.json.Bad { .. } => .None }
 }
 
+/// Says no, and tells the user where it can be allowed.
+priv fn State.not_allowed(mut s: State, what: str) -> Result<str, bridge.Trouble> {
+    s.notice = tr(s.look, "An agent's request was blocked. You can change its permissions in the settings (Ctrl+,).")
+    refused("The user has not allowed agents to $what. They can allow it in Bloodsidian's settings (Ctrl+,). Ask them, and do not look for another way.")
+}
+
+/// How much of what a search found is told.
+const AGENT_HITS: u64 = 40
+
+priv fn State.agent_searches(mut s: State, words: str) -> Result<str, bridge.Trouble> needs { vault.Files } {
+    if !s.prefs.agents.search { return s.not_allowed("search the notes") }
+    if index.unknown_in(words) is .Some(part) { return refused("This part of the search is not known here: $part") }
+    let want = index.read_query(words)
+    if want.is_empty() { return refused("search_notes needs words to look for.") }
+    s.find.used = s.now
+    while s.read_books() {}
+    s.sync_books()
+    let hits = s.books.search(want)
+    let all = hits.len()
+    hits.truncate(AGENT_HITS)
+    .Ok("{\"notes\":${tell_hits(hits)},\"more\":${all - hits.len()}}")
+}
+
+/// Makes a note with the text of an agent. What exists is never replaced.
+fn State.agent_makes(mut s: State, params: str) -> Result<str, bridge.Trouble> needs { save.Notes, vault.Files } {
+    if !s.may_edit { return refused("Bloodsidian was opened for reading only, so notes cannot be made.") }
+    if !s.prefs.agents.make { return s.not_allowed("make notes") }
+    let path = match path_from(arg(params, "path") ?? "") { .Ok(p) => p, .Err(why) => return refused(why) }
+    if s.tree.find(path) is .Some(_) { return refused("There is already a note $path. Nothing was written.") }
+    let text = (arg(params, "text") ?? "").replace("\r\n", "\n").replace("\u{0}", "")
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() && s.tree.find(dir) is .None && save.Notes.folder(dir) is .Failed { why } { return refused("The folder $dir cannot be made: $why") }
+    match save.Notes.create(path, text) {
+        .Done => ()
+        .Failed { why } => return refused("The note $path cannot be made: $why")
+        _ => return refused("The note $path cannot be made.")
+    }
+    s.refresh(vault.list_all(s.lib.root))
+    s.heard([path.clone()])
+    s.notice = tr(s.look, "An agent created the note {}.", [file_title(path)])
+    .Ok("{\"path\":${std.json.encode(path)},\"version\":\"${version_of(text)}\"}")
+}
+
 /// Does what an agent asked for. The answer is JSON.
 pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str, bridge.Trouble> needs { vault.Files, Ruler, Board } {
     // What was typed before counts first.
@@ -47,6 +90,7 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
         "read_note" => {
             let path = arg(params, "path") ?? s.path()
             if path.is_empty() { return refused("No note is open.") }
+            if !s.prefs.agents.read && path != s.path() && path != s.other_path() { return s.not_allowed("read other notes") }
             match s.text_at(path) {
                 .Some(text) => .Ok("{\"path\":${std.json.encode(path)},\"version\":\"${version_of(text)}\",\"text\":${std.json.encode(text)}}")
                 .None => refused("There is no note $path in this vault.")
@@ -54,7 +98,9 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
         }
         "open_note" => {
             let path = arg(params, "path") ?? return refused("open_note needs a path.")
-            if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return refused("There is no note $path in this vault.") }
+            if s.tree.find(path) is .None || !note.is_note_file(path) { return refused("There is no note $path in this vault.") }
+            // What is open can be read.
+            if !s.prefs.agents.read && path != s.path() && path != s.other_path() { return s.not_allowed("open other notes") }
             s.open(path, arg(params, "heading") ?? "", false)
             .Ok("{\"opened\":${std.json.encode(path)}}")
         }
@@ -65,12 +111,20 @@ pub fn State.answer_agent(mut s: State, method: str, params: str) -> Result<str,
             s.open(path, "", false)
             .Ok("{}")
         }
+        // For the small window of `--quick-note`. Agents are not told of it.
+        "add_line" => {
+            if !s.may_edit || (arg(params, "root") ?? "") != s.lib.root { return refused("This window cannot write in that folder.") }
+            s.jobs.push(.AddLine { text: arg(params, "text") ?? return refused("add_line needs a text.") })
+            .Ok("{}")
+        }
         "get_backlinks" => {
             let path = arg(params, "path") ?? s.path()
             if path.is_empty() { return refused("No note is open.") }
-            if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return refused("There is no note $path in this vault.") }
+            if s.tree.find(path) is .None || !note.is_note_file(path) { return refused("There is no note $path in this vault.") }
+            if !s.prefs.agents.read { return s.not_allowed("read other notes") }
             .Ok(s.tell_leads(path))
         }
+        "search_notes" => s.agent_searches(arg(params, "query") ?? "")
         "replace_selection" => s.agent_replaces(params)
         "insert_block" => s.agent_inserts(params)
         "get_look" => .Ok(s.tell_look())
@@ -94,7 +148,7 @@ priv fn tell_hits(all: Vec<index.Hit>) -> str {
 /// A note of this vault as it is now, with what is not saved yet.
 priv fn State.text_at(s: State, path: str) -> Option<str> needs { vault.Files } {
     if s.may_edit && s.draft_at(path) is .Some(i) { return .Some(s.drafts[i].doc.to_str()) }
-    if s.tree.find(path) is .None || !std.text.lower(path).ends_with(".md") { return .None }
+    if s.tree.find(path) is .None || !note.is_note_file(path) { return .None }
     match vault.read_note(s.lib.root, path) { .Ok(text) => .Some(text), .Err(_) => .None }
 }
 

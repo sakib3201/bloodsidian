@@ -1,0 +1,177 @@
+/// Lets the desktop tell when a task is due. It is off until the user turns it on. A thread of its own reads the notes, keeps only the open tasks with
+/// a time, and sends the message. A task is due at its day, or at the minute in `⏰ 2027-01-31 14:30` or `(@2027-01-31 14:30)`.
+namespace bloodsidian
+
+/// A task and its time, in seconds on the clock in the room. `timed` when it names a minute.
+@derive(Eq, Show)
+struct Due { at: i64, timed: bool = false, text: str }
+
+/// What to look for: the tasks that came due after `since`, up to `now`. `paths` changed since the last time; an empty one stands for all.
+@derive(Eq, Show)
+pub struct RemindAsk { since: i64, now: i64, paths: Vec<str>, one: str, many: str }
+
+/// `sent` is how many tasks were told. `failed` when the desktop did not take the message.
+@derive(Eq, Show)
+pub struct RemindSaid { now: i64, sent: u64, failed: bool }
+
+pub struct Reminding {
+    asks: Vec<RemindAsk> = []
+    changed: Vec<str> = []
+    /// An answer is on its way.
+    waits: bool = false
+    /// Nothing was asked since it was turned on.
+    first: bool = true
+    next: u64 = 0
+    /// Everything due up to here was told.
+    told: i64 = 0
+    failed: bool = false
+}
+
+const REMIND_EVERY_NS: u64 = 15_000_000_000
+/// After a longer time without the app, only this much is told.
+const REMIND_BACK: i64 = 7 * 86400
+const REMIND_LINES: u64 = 6
+
+/// The minute that a task names, and its text without it. `00:00` of the day when it names only that.
+fn alarm_in(text: str) -> Option<(i64, bool, str)> {
+    for (sign, close) in [("⏰", ""), ("(@", ")")] {
+        let from = text.find(sign) ?? continue
+        let i = from + sign.len()
+        while i < text.len() && text.byte(i) == ' ' { i += 1 }
+        if i + 10 > text.len() || !text.is_char_boundary(i + 10) { continue }
+        let at = (note.day_of(text[i..i + 10].clone()) ?? continue) * 86400
+        i += 10
+        let timed = false
+        if i + 6 <= text.len() && text.is_char_boundary(i + 6) && (text.byte(i) == ' ' || text.byte(i) == 'T') {
+            if clock_in(text[i + 1..i + 6].clone()) is .Some(s) {
+                at += s
+                timed = true
+                i += 6
+            }
+        }
+        if !text[i..].starts_with(close) { continue }
+        let rest = "${text[0..from].clone().trim()} ${text[i + close.len()..].clone().trim()}".trim()
+        return .Some((at, timed, if rest.is_empty() { text.clone() } else { rest }))
+    }
+    .None
+}
+
+/// `14:30` as seconds.
+priv fn clock_in(t: str) -> Option<i64> {
+    for i in 0u64..5 { if (i == 2) != (t.byte(i) == ':') || (i != 2 && !std.text.is_ascii_digit(t.byte(i))) { return .None } }
+    let d = [(t.byte(i) - '0').to_i64() for i in 0u64..5 if i != 2]
+    let (h, m) = (d[0] * 10 + d[1], d[2] * 10 + d[3])
+    if h > 23 || m > 59 { .None } else { .Some(h * 3600 + m * 60) }
+}
+
+fn dues_of(path: str, src: str) -> Vec<Due> {
+    if !src.contains("] ") { return [] }
+    let out: Vec<Due> = []
+    for l in tasks_of(path, src).lines {
+        if is_closed(l.sign) { continue }
+        if alarm_in(l.text) is .Some((at, timed, text)) { out.push(Due { at, timed, text }) } else if l.day is .Some(d) { out.push(Due { at: d * 86400, text: l.text.clone() }) }
+    }
+    out
+}
+
+/// What is known about the notes. `stamp` is when the file was changed.
+struct Dues { known: std.Map<str, (i64, Vec<Due>)> = std.Map.new() }
+
+fn Dues.update(mut d: Dues, root: str, paths: Vec<str>) needs { vault.Files } {
+    // A folder that moved is told only by its own name.
+    let all = paths.any({ p => p.is_empty() || !(note.is_note_file(p) || vault.is_picture(p)) })
+    if !all {
+        for p in paths { if note.is_note_file(p) { if vault.read_note(root, p) is .Ok(src) { d.known.insert(p.clone(), (vault.changed_at(root, p), dues_of(p, src))) } else { d.known.remove(p) } } }
+        return
+    }
+    let was: std.Map<str, (i64, Vec<Due>)> = std.Map.new()
+    std.mem.swap(mut was, mut d.known)
+    for e in vault.list_all(root).entries {
+        if !(e.kind is .Note) { continue }
+        let stamp = vault.changed_at(root, e.path)
+        if !paths.contains(e.path) && was.get_cloned(e.path) is .Some(k) && k.0 == stamp {
+            d.known.insert(e.path.clone(), k)
+            continue
+        }
+        if vault.read_note(root, e.path) is .Ok(src) { d.known.insert(e.path.clone(), (stamp, dues_of(e.path, src))) }
+    }
+}
+
+/// What came due after `since`, the earliest first, each with its note.
+fn Dues.between(d: Dues, since: i64, now: i64) -> Vec<(Due, str)> {
+    let out: Vec<(Due, str)> = []
+    for path in d.known.keys() { if d.known.get_view(path) is .Some(k) { for x in k.1 { if x.at > since && x.at <= now { out.push((x.clone(), path.clone())) } } } }
+    out.sort_by { a, b => if a.0.at != b.0.at { std.Ord.cmp(a.0.at, b.0.at) } else if a.1 != b.1 { std.Ord.cmp(a.1, b.1) } else { std.Ord.cmp(a.0.text, b.0.text) } }
+    out
+}
+
+/// The title and the lines of the message.
+fn remind_words(all: Vec<(Due, str)>, one: str, many: str) -> (str, str) {
+    let lines: Vec<str> = []
+    for (d, path) in all {
+        if lines.len() == REMIND_LINES { lines.push("…"); break }
+        lines.push("${if d.timed { "${note.date_text(d.at, "HH:mm")} " } else { "" }}${d.text} · ${file_title(path)}")
+    }
+    (if all.len() == 1 { one.clone() } else { many.replace("{}", "${all.len()}") }, std.text.join(lines, "\n"))
+}
+
+/// Runs on its own thread until the channel closes.
+pub fn serve_reminders(root: str, place: str, asks: std.sync.Channel<RemindAsk>, said: std.sync.Channel<RemindSaid>) needs { vault.Files, std.os.Libc, std.sys.Unix } {
+    let d = Dues {}
+    loop {
+        let ask = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if !ask.paths.is_empty() { d.update(root, ask.paths) }
+        let all = d.between(ask.since, ask.now)
+        let ok = true
+        if !all.is_empty() {
+            let (title, body) = remind_words(all, ask.one, ask.many)
+            ok = bus.tell(place, title, body, APP_ICON)
+        }
+        if said.send(RemindSaid { now: ask.now, sent: if ok { all.len() } else { 0 }, failed: !ok }) is .Err(_) { return }
+    }
+}
+
+/// Asks now and then, while it is turned on.
+fn State.tend_reminders(mut s: State) {
+    if !s.look.layout.reminders || s.lib.root.is_empty() {
+        s.remind.first = true
+        s.remind.changed = []
+        return
+    }
+    if s.remind.waits || s.now < s.remind.next { return }
+    s.remind.next = s.now + REMIND_EVERY_NS
+    s.remind.waits = true
+    let paths: Vec<str> = []
+    std.mem.swap(mut paths, mut s.remind.changed)
+    if s.remind.first { paths = [""] }
+    s.remind.first = false
+    // The first time of all, what is due today counts as new.
+    let since = if s.remind.told == 0 { s.today * 86400 - 1 } else { std.num.max(std.num.min(s.remind.told, s.clock), s.clock - REMIND_BACK) }
+    s.remind.asks.push(RemindAsk { since, now: s.clock, paths, one: tr(s.look, "A task is due"), many: tr(s.look, "{} tasks are due", ["{}"]) })
+}
+
+/// True when something new is to be seen.
+fn State.hear_reminder(mut s: State, a: RemindSaid) -> bool {
+    s.remind.waits = false
+    if a.failed {
+        // It is tried again, but said only once.
+        let known = s.remind.failed
+        s.remind.failed = true
+        if !known { s.notice = tr(s.look, "Could not show the task reminder.") }
+        return !known
+    }
+    s.remind.failed = false
+    s.remind.told = a.now
+    if a.sent > 0 { s.touched = true }
+    false
+}
+
+fn State.turn_reminders(mut s: State) {
+    let all = s.looks.changes.clone()
+    let on = !s.look.layout.reminders
+    all.retain() { c => c.name != "layout.reminders" }
+    if on { all.push(theme.Change { name: "layout.reminders", value: "on" }) }
+    if s.change_look("You", all) is .Err(why) { s.notice = why; return }
+    s.remind.next = 0
+    s.notice = if on { tr(s.look, "Task reminders on. They appear while the app is running.") } else { tr(s.look, "Task reminders off.") }
+}

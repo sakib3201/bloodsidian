@@ -1,0 +1,131 @@
+/// Brings in notes that another app exported. What is made lies in a new folder, and nothing that is there changes.
+namespace bloodsidian
+
+/// The file or folder with the export, as the user typed it, and how far the clock here is ahead.
+@derive(Eq, Show)
+pub struct BringAsk { from: str, zone: i64 }
+
+/// What a brought export became. `first` is the note to open.
+@derive(Eq, Show)
+pub struct Came { app: str, root: str, notes: u64, files: u64, left: u64, first: str }
+pub struct BringSaid { got: Result<Came, str> }
+
+/// Runs on its own thread, because an export may hold thousands of notes.
+pub fn serve_bringing(asks: std.sync.Channel<BringAsk>, said: std.sync.Channel<BringSaid>) needs { std.sys.Fs, save.Notes } {
+    loop {
+        let ask = try { asks.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if said.send(BringSaid { got: bring_in(ask) }) is .Err(_) { return }
+    }
+}
+
+/// A path as people type or paste it.
+fn typed_path(text: str, home: str) -> Option<str> {
+    let t = text.trim()
+    if t.len() > 1 && ((t.starts_with("'") && t.ends_with("'")) || (t.starts_with("\"") && t.ends_with("\""))) { t = t[1..t.len() - 1].clone() }
+    if t.starts_with("file://") {
+        let plain = ""
+        std.enc.push_percent_decode_lossy(mut plain, t[7..])
+        t = plain
+    }
+    if t.starts_with("~/") { t = "$home${t[1..]}" }
+    while t.len() > 1 && t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+    if t.starts_with("/") && t.len() > 1 { .Some(t) } else { .None }
+}
+
+/// Reads the whole export before anything is written.
+fn bring_in(ask: BringAsk) -> Result<Came, str> needs { std.sys.Fs, save.Notes } {
+    let all = match read_export(ask.from) { .Ok(a) => a, .Err(why) => return .Err(why) }
+    let app = bring.app_of(all)
+    if app.is_empty() { return .Err("No notes found there. You can import from Notion, Evernote, Joplin, Google Keep, Markdown and HTML.") }
+    let want = match app { "Google Keep" => "Keep", "Notes" => from_html.file_name(stem_of(ask.from), 60), _ => app.clone() }
+    if want.is_empty() { want = "Notes" }
+    let root = want.clone()
+    for n in 2..1000 {
+        match save.Notes.new_folder(root) {
+            .Done => break
+            .Failed { why } if why.contains("exists") => { root = "$want $n" }
+            .Failed { .. } | .Changed { .. } => return .Err("Could not write the notes into this vault.")
+        }
+    }
+    let got = bring.read(all, root, ask.zone)
+    let (left, folders, notes, files) = (got.left.clone(), std.Map<str, bool>.new(), 0u64, 0u64)
+    let first = ""
+    // Files come first, so that no note shows an empty place.
+    for f in got.files {
+        make_way(f.path, mut folders)
+        match save.Notes.file(f.path, f.bytes.view_of()) { .Done => { files += 1 }, .Failed { why } => left.push("${f.path}: $why"), .Changed { .. } => left.push("${f.path}: not written") }
+    }
+    for p in got.pages {
+        make_way(p.path, mut folders)
+        match save.Notes.create(p.path, p.text) { .Done => { notes += 1; if first.is_empty() { first = p.path.clone() } }, .Failed { why } => left.push("${p.path}: $why"), .Changed { .. } => left.push("${p.path}: not written") }
+    }
+    if !left.is_empty() {
+        let path = "$root/What was left out.md"
+        let text = "These could not be brought from ${got.app}. Keep the export until you have looked at them.\n\n${std.text.join(["- ${l.replace("\n", " ")}" for l in left], "\n")}\n"
+        if save.Notes.create(path, text) is .Done { first = path }
+    }
+    .Ok(Came { app: got.app.clone(), root, notes, files, left: left.len(), first })
+}
+
+priv fn stem_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? ""
+    let dot = name.rfind(".") ?? name.len()
+    name[0..dot].clone()
+}
+
+/// Makes the folder of a file once. When that fails, writing the file says why.
+priv fn make_way(path: str, mut made: Map<str, bool>) needs { save.Notes } {
+    let folder = std.path.parent(path) ?? ""
+    if folder.is_empty() || made.contains(folder) { return }
+    let _ = save.Notes.folder(folder)
+    made.insert(folder, true)
+}
+
+/// A file that was exported, or the folder that someone unpacked.
+priv fn read_export(from: str) -> Result<Vec<bring.Entry>, str> needs { std.sys.Fs } {
+    try {
+        let about = std.sys.Fs.stat(from)?
+        if about.kind is .Dir { return read_folder(from) }
+        if about.len > bring.MOST { return .Err("This export is too large.") }
+        .Ok(bring.unpack(std.path.file_name(from) ?? "", std.sys.Fs.read(from)?)?)
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .Err("This file or folder does not exist.")
+        std.sys.IoError { .. } => .Err("Could not read the export.")
+        bring.Broken { why } => .Err(why)
+    }
+}
+
+/// Links to other places are not followed, and hidden files are no notes.
+priv fn read_folder(from: str) -> Result<Vec<bring.Entry>, str> needs { std.sys.Fs } {
+    let (out, size, dirs) = (Vec<bring.Entry>.new(), 0u64, Vec<str>.new())
+    dirs.push("")
+    while !dirs.is_empty() {
+        let dir = dirs.pop() ?? break
+        let lead = if dir.is_empty() { "" } else { "$dir/" }
+        try {
+            let names = [e.name.clone() for e in std.sys.Fs.list("$from/$dir")? if !e.name.starts_with(".")]
+            names.sort()
+            for name in names {
+                let about = std.sys.Fs.lstat("$from/$lead$name")?
+                if about.kind is .Dir { dirs.push("$lead$name"); continue }
+                if !(about.kind is .File) { continue }
+                size += about.len
+                if size > bring.MOST || out.len() > 200000 { return .Err("This export is too large.") }
+                out.push(bring.Entry { path: "$lead$name", bytes: std.sys.Fs.read("$from/$lead$name")? })
+            }
+        } catch { std.sys.IoError { .. } => return .Err("Could not read the export.") }
+    }
+    .Ok(out)
+}
+
+pub fn State.hear_bringing(mut s: State, move said: BringSaid) needs { vault.Files } {
+    s.errands.bringing = false
+    match move said.got {
+        .Ok(c) => {
+            s.refresh(vault.list_all(s.lib.root))
+            if !c.first.is_empty() { s.open(c.first, "", false) }
+            s.notice = if c.left == 0 { tr(s.look, "Imported {} from {} into the folder {}.", [count_of(s.look, c.notes, "note"), c.app.clone(), c.root.clone()]) } else { tr(s.look, "Imported {} from {} into the folder {}. This note lists what was left out.", [count_of(s.look, c.notes, "note"), c.app.clone(), c.root.clone()]) }
+        }
+        .Err(why) => { s.notice = tr(s.look, why) }
+    }
+}

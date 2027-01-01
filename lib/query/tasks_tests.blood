@@ -1,0 +1,100 @@
+namespace query
+
+/// The last day of 2026 is a Thursday.
+priv fn todo_world() -> World {
+    let w = World.new([
+        page_of("Work/Plan.md", "# Plan\n- [ ] Call Ana 📅 2027-01-02 ⏫ #phone\n- [/] Draft 📅 2026-12-20\n## Later\n- [ ] Paint ⏳ 2027-02-10 🔁 every week\n    - [ ] Brush\n")
+        page_of("Home.md", "- [x] Sweep ✅ 2026-12-30\n- [-] Skip\n- [ ] বাগান 🛫 2027-03-01\n- no task\n"),
+    ], (note.day_of("2026-12-31") ?? 0) * 86400 + 3600)
+    w.ask_from("Work/Plan.md")
+    w
+}
+
+priv fn todo(q: str) -> str { told(tasks(q, todo_world(), Words {})) }
+
+/// Only the first word of each task.
+priv fn firsts(q: str) -> str {
+    let out: Vec<str> = []
+    for l in todo(q).split("\n") { if l.starts_with("- [") { let t = l[6..].clone(); out.push(t[0..t.find(" ") ?? t.len()].clone()) } else if l.starts_with("!") { out.push(l.clone()) } }
+    std.text.join(out, " ")
+}
+
+priv fn finds(q: str, right: str) {
+    let got = firsts(q)
+    if got != right { let _ = dbg((q.clone(), got.clone())) }
+    assert got == right
+}
+
+test "filters of tasks" {
+    finds("not done", "Draft Call Paint Brush বাগান")
+    finds("done", "Sweep Skip")
+    finds("not done\ndue before tomorrow", "Draft")
+    finds("due after 2026-12-31", "Call")
+    finds("due this week", "Call")
+    finds("due on or before 2027-01-02\nsort by due reverse", "Call Draft")
+    finds("due 2026-12-01 2026-12-31", "Draft")
+    finds("scheduled 2027-02", "Paint")
+    finds("scheduled in 2027-W06", "Paint")
+    finds("scheduled 2027-Q1", "Paint")
+    finds("starts before 2027-01-01\nnot done", "Draft Call Paint Brush")
+    finds("happens next month", "Call")
+    finds("no due date\nnot done", "Paint Brush বাগান")
+    finds("done yesterday", "Sweep")
+    finds("is recurring", "Paint")
+    finds("priority is above none", "Call")
+    finds("priority is not none", "Call")
+    finds("heading includes later", "Paint Brush")
+    finds("tags include #PHONE", "Call")
+    finds("description includes বাগান", "বাগান")
+    finds("path does not include Work\nnot done", "বাগান")
+    finds("description regex matches /^(call|draft)/i", "Draft Call")
+    finds("status.type is IN_PROGRESS", "Draft")
+    finds("exclude sub-items\nheading includes later", "Paint")
+    finds("path includes {{query.file.path}}\nlimit 2", "Draft Call")
+}
+
+test "filters with and, or and not" {
+    finds("(description includes call) OR (description includes sweep)", "Call Sweep")
+    finds("(not done) AND NOT (path includes Work)", "বাগান")
+    finds("NOT ((done) OR (has due date))\nsort by description", "Brush Paint বাগান")
+    finds("(has due date) XOR (is recurring)", "Draft Call Paint")
+    finds("(description includes \\\n  call)", "Call")
+    // Letters that take more than a byte, outside of the brackets.
+    for odd in ["NOT über", "(done) или (not done)", "(done) OR ক", "NOT 🌱 (done)"] { assert(todo(odd).starts_with("! ")) }
+}
+
+test "tasks in groups" {
+    want(todo("not done\nhas due date\ngroup by due\nhide edit button\n# a remark\nshort mode"), "\n**2026-12-20 Sunday**\n\n- [/] Draft 📅 2026-12-20 · [[Work/Plan.md|Plan]]\n\n**2027-01-02 Saturday**\n\n- [ ] Call Ana 📅 2027-01-02 ⏫ #phone · [[Work/Plan.md|Plan]]\n")
+    assert(todo("group by filename\nlimit groups 1").split("- [").len() == 3)
+    want(todo("description includes nothing like it"), "*No results*\n")
+}
+
+test "what Tasks can and this cannot is said with its line" {
+    assert(todo("not done\nfilter by function task.due").starts_with("! Line 2: ") && todo("sort by function x").contains("JavaScript"))
+    for bad in ["due before someday", "(done", "(done) AND", "done AND (x)", "priority is big", "limit many", "nonsense", "status.type is X", "sort by mood", "path includes", "(((", "NOT", "description regex matches abc", "description regex matches /(/"] { let t = todo(bad); if t.starts_with("- ") { let _ = dbg(bad.clone()) } }
+    assert(todo("nonsense").contains("nonsense") && todo("(done").contains("closed") && todo("due before someday").contains("someday"))
+}
+
+priv fn one(w: World, q: str) -> str { match inline_value(q, w) { .Ok(t) => t, .Err(o) => "! ${o.text()}" } }
+
+test "one value within a line" {
+    let w = sample()
+    w.ask_from("Books/Dune.md")
+    want(one(w, "this.rating + 1"), "6")
+    want(one(w, "this.file.name"), "Dune")
+    want(one(w, "[[Emma]].rating"), "4")
+    want(one(w, "this.nothing"), "–")
+    want(one(w, "date(today)"), "2026-12-31")
+    assert(one(w, "foo(").starts_with("! "))
+}
+
+test "answers know where their rows come from" {
+    let w = todo_world()
+    let r = tasks("not done\nlimit 1", w, Words {})
+    assert(r is .Ok(a) && a.tasks == [Place { path: "Work/Plan.md", line: 3, text: "Draft 📅 2026-12-20" }])
+    assert(dataview("TASK WHERE !completed", w, Words {}) is .Ok(a) && a.tasks.len() == a.mark.split("- [").len() - 1)
+    let w2 = World.new([page_of("a.md", "---\nn: 1\ncover: \"[[b.png]]\"\n---\n"), page_of("c.md", "---\nn: 2\n---\n"), page_of("b.png", "")], 0)
+    let src = "filters: file.ext == \"md\"\nviews:\n  - type: list\n  - type: cards\n    image: note.cover\n    cardSize: 180\n    order: [file.name, n]\n"
+    let b = base(src, "", mut w2, Words {}, [Sort { view: 1, by: "n", down: true }])
+    assert(b is .Ok(a) && a.grids == [Grid { view: 1, cols: ["file.name", "n"], paths: ["c.md", "a.md"], cards: true, size: 180.0, images: ["", "b.png"] }] && a.mark.contains("| n ↓ |"))
+}

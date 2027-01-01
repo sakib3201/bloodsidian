@@ -171,7 +171,7 @@ pub struct Spaces {
 /// Where things are, and which buttons are not shown. The keys always work.
 @derive(Eq, Show)
 /// `language` is the one the app itself speaks. Notes are not touched by it.
-pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [], language: str = "english", spelling: bool = false }
+pub struct Layout { sidebar_right: bool = false, hidden: Vec<str> = [], language: str = "english", spelling: bool = false, reminders: bool = false, line_width: f32 = 0.0, all_signs: bool = false }
 
 /// Movement, in seconds.
 @derive(Copy, Eq, Show)
@@ -183,5 +183,10 @@ pub struct Theme { color: Colors = Colors {}, text: Texts = Texts {}, space: Spa
 pub fn Theme.dark() -> Theme { Theme {} }
 
 pub fn Theme.heading(t: Theme, level: u64) -> TextSize {
-    if level <= 1 { t.text.title } else if level == 2 { t.text.heading2 } else { t.text.heading3 }
+    if level <= 1 { return t.text.title }
+    if level == 2 { return t.text.heading2 }
+    // Each level below the third is a step smaller, so that one sees which part belongs to which.
+    let part: f32 = match level { 3 => 1.0, 4 => 0.92, 5 => 0.85, _ => 0.78 }
+    let h = t.text.heading3
+    TextSize { size: h.size * part, line: (h.line * part + 0.5).floor() }
 }

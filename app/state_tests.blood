@@ -67,7 +67,7 @@ test "notes that cannot be shown say why" {
         send(mut s, .Row { row: 1, tab: false })
         assert s.pane.reader.message == "This note is empty."
         send(mut s, .Row { row: 3, tab: false })
-        assert s.pane.reader.message.contains("not valid text")
+        assert s.pane.reader.message.contains("not a text file")
         try { std.sys.Fs.remove("/v/long.md")? } catch { std.sys.IoError { .. } => assert false }
         send(mut s, .Row { row: 2, tab: false })
         assert s.pane.reader.message.contains("no longer exists")
@@ -95,7 +95,7 @@ test "only the rows near the visible part are laid out, and scrolling reaches bo
 test "clicks and the wheel reach the right part" {
     provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
         let s = sample()
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         // The third row, "long".
@@ -122,4 +122,7 @@ test "columns keep their text's width when it fits, and share the rest when not"
     assert column_edges([50.0, 30.0], 200.0) == [0.0, 50.0, 80.0]
     assert column_edges([50.0, 500.0, 300.0], 450.0) == [0.0, 50.0, 250.0, 450.0]
     assert column_edges([], 100.0) == [0.0]
+    // No word is broken while there is room for all of them.
+    assert column_edges([50.0, 500.0, 300.0], 450.0, [40.0, 60.0, 260.0]) == [0.0, 50.0, 190.0, 450.0]
+    assert column_edges([300.0, 300.0], 200.0, [150.0, 150.0]) == [0.0, 100.0, 200.0]
 }

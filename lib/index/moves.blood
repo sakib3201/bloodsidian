@@ -63,7 +63,12 @@ pub fn Move.count(m: Move, names: Vec<str>, home: str) -> u64 {
     n
 }
 
-priv fn without_md(path: str) -> str { if std.text.lower(path).ends_with(".md") { path[0..path.len() - 3].clone() } else { path.clone() } }
+/// The name of a note without the end that says so.
+fn without_md(path: str) -> str {
+    let low = std.text.ascii_lower_str(path)
+    let end: u64 = if low.ends_with(".md") { 3 } else if low.ends_with(".markdown") { 9 } else { 0 }
+    path[0..path.len() - end].clone()
+}
 
 /// The way from the folder of `home` to `path`.
 priv fn way_to(path: str, home: str) -> str {
@@ -87,7 +92,7 @@ priv fn encode(path: str) -> str {
 /// The shortest name that leads from the note `home` to file `want`.
 priv fn Move.name_for(m: Move, want: u64, home: str, l: LinkAt) -> str {
     let path = m.new.paths[want].clone()
-    let bare = !(l.how is .Wiki) && !std.text.lower(l.name).ends_with(".md")
+    let bare = !(l.how is .Wiki) && without_md(l.name) == l.name
     let names: Vec<str> = if l.how is .Wiki { [without_md(last_part(path)), without_md(path)] } else { [way_to(path, home), path.clone()] }
     for n in names {
         let name = if bare { without_md(n) } else { n.clone() }

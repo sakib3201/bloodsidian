@@ -22,6 +22,10 @@ priv fn part(s: str) -> Vec<(str, u64)> { [(s[a..z].clone(), n) for (a, z, n) in
 test "text is cut where the writing system changes" {
     assert part("plain, é and Ж") == [("plain, é and Ж", 0u64)]
     assert part("আজ আকাশ।") == [("আজ আকাশ।", 7u64)]
+    // Behind a Latin word it is still the full stop of the letters before.
+    assert part("তালিকা: en_GB। Enter") == [("তালিকা", 7u64), (": en_GB", 0u64), ("। ", 7u64), ("Enter", 0u64)]
+    assert scripts_in("তালিকা: en_GB।") == 1 << 7
+    assert scripts_in("en।") == 1 << 6
     assert part("a বাংলা b") == [("a ", 0u64), ("বাংলা ", 7u64), ("b", 0u64)]
     assert part("日本語とخط") == [("日本語と", 1u64), ("خط", 2u64)]
     // Joined emoji stay whole.

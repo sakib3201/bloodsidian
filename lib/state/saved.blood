@@ -5,6 +5,10 @@ namespace state
 @derive(Eq, Show, std.Json)
 pub struct Reading { path: str, spot: Spot }
 
+/// How a folder looks in the tree: the name of an icon or an emoji, and the number of a colour, or 0.
+@derive(Eq, Show, std.Json)
+pub struct FolderMark { path: str, icon: str = "", color: u64 = 0 }
+
 @derive(Eq, Show, std.Json)
 pub struct Saved {
     version: u64 = 1
@@ -28,9 +32,18 @@ pub struct Saved {
     folders: Vec<str> = []
     /// Notes in the order they were last open, newest first.
     recent: Vec<str> = []
+    /// The commands used last, newest first.
+    used: Vec<str> = []
     /// The bookmarks.
     marks: Vec<str> = []
     readings: Vec<Reading> = []
+    /// How the notes in the tree are sorted.
+    order: str = "name"
+    folder_marks: Vec<FolderMark> = []
+    /// Searches to use again, newest first.
+    searches: Vec<str> = []
+    /// Up to when the desktop was told about tasks that are due, in seconds on the clock in the room.
+    reminded: i64 = 0
 }
 
 /// The only code in the app that writes. It takes a name, not a path, so it cannot reach another folder.
@@ -70,6 +83,51 @@ pub fn load_words() -> Vec<str> needs { Shelf } {
 pub fn save_words(words: Vec<str>) -> bool needs { Shelf } {
     try {
         Shelf.save(WORDS_NAME, std.json.encode(OwnWords { words: words.clone() }))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Keys that the user gave a command, and the ones it had.
+@derive(Eq, Show, std.Json)
+pub struct OwnKeys { id: str, keys: str, usual: str = "" }
+
+@derive(Eq, Show, std.Json)
+priv struct KeyList { version: u64 = 1, keys: Vec<OwnKeys> = [] }
+
+/// What agents may do besides working in the open note. Only the user changes it; the look is not the place, because agents may change that.
+@derive(Copy, Eq, Show, std.Json)
+pub struct AgentsMay { version: u64 = 1, read: bool = true, search: bool = false, make: bool = false }
+
+const AGENTS_NAME: str = "agents"
+
+/// A file that cannot be understood allows nothing.
+pub fn load_agents() -> AgentsMay needs { Shelf } {
+    let none = AgentsMay { read: false }
+    let text = try { Shelf.load(AGENTS_NAME)? } catch { std.sys.IoError { kind, .. } => return if kind is .NotFound { AgentsMay {} } else { none }, std.Malformed { .. } => return none }
+    let l = try { std.json.decode<AgentsMay>(text)? } catch { std.json.Bad { .. } => return none }
+    if l.version == 1 { l } else { none }
+}
+
+/// False when it could not be saved.
+pub fn save_agents(may: AgentsMay) -> bool needs { Shelf } {
+    try {
+        Shelf.save(AGENTS_NAME, std.json.encode(may))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+const KEYS_NAME: str = "own-keys"
+
+pub fn load_keys() -> Vec<OwnKeys> needs { Shelf } {
+    let text = try { Shelf.load(KEYS_NAME)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => return [] }
+    let l = try { std.json.decode<KeyList>(text)? } catch { std.json.Bad { .. } => return [] }
+    if l.version == 1 { l.keys } else { [] }
+}
+
+/// False when they could not be saved.
+pub fn save_keys(keys: Vec<OwnKeys>) -> bool needs { Shelf } {
+    try {
+        Shelf.save(KEYS_NAME, std.json.encode(KeyList { keys: keys.clone() }))?
         true
     } catch { std.sys.IoError { .. } => false }
 }

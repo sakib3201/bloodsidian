@@ -1,0 +1,18 @@
+/// Tidying, for every note that three pieces can make.
+namespace note
+
+const PIECES: [str; 23] = ["# A\n", "#  B \n", "\n", "\n\n\n", "  \n", "* x\n", "+ y  \n", "- [ ] ü \n", "1. a\n", "1. b\n", "10. c\n", "    d  \n", "  e\n", "> q \n", "> * r\n", "```\n", "text  \n", "ঘর \n", "| a | b |\n|---|---|\n", "$$\n", "<div>\n", "%%", "---\n"]
+
+test "tidying changes nothing that a short note shows" {
+    let (cases, bad) = (0u64, 0u64)
+    for a in PIECES { for b in PIECES { for c in PIECES {
+        let src = "$a$b$c"
+        let out = tidied(src)
+        if seen(out) != seen(src) || tidied(out) != out {
+            bad += 1
+            if bad < 60 { let _ = dbg("${src.replace("\n", "¶")} => ${out.replace("\n", "¶")}") }
+        }
+        cases += 1
+    } } }
+    assert cases == 12167 && bad == 0
+}

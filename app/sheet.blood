@@ -1,5 +1,5 @@
 /// Canvases and drawings over the whole window, to look at: they can be moved, made larger, and lead to the notes on them.
-/// `lib/draw/sheet.blood` reads the files. Nothing here changes one.
+/// `lib/draw/sheet.blood` reads the files. `app/sheet_change.blood` changes them.
 namespace bloodsidian
 
 pub struct SheetView {
@@ -19,6 +19,35 @@ pub struct SheetView {
     dragged: bool = false
     /// The link under the pointer.
     over: Option<u64> = .None
+    /// The file as it was read, and the notes that lie on it.
+    src: str = ""
+    inside: std.Map<str, str> = std.Map.new()
+    /// The sheet may be changed. What is chosen, and the change that is being tried.
+    changing: bool = false
+    chosen: Vec<str> = []
+    trying: Option<draw.SheetEdit> = .None
+    /// The sheet must be made again from `src`.
+    fresh: bool = false
+    grab: Grab = .None
+    from: draw.Pt = draw.Pt {}
+    now: draw.Pt = draw.Pt {}
+    was_at: draw.Area = draw.Area {}
+    held_ids: Vec<str> = []
+    back: Vec<SheetStep> = []
+    forth: Vec<SheetStep> = []
+    writing: Vec<Writing> = []
+    /// How much of it is saved, and when the last key came.
+    saved_rev: u64 = 0
+    typed_at: u64 = 0
+    /// What was just made wants words, and the box for them the keyboard.
+    write_next: bool = false
+    focus: bool = false
+    texts: u64 = 0
+    /// What a drawing is changed with, the colour for it, and the line that is being drawn, in the places of the file.
+    pencil: Pencil = .Choose
+    ink: u64 = 0
+    drawn: Vec<draw.Pt> = []
+    ghost: draw.Drawing = draw.Drawing {}
 }
 
 @derive(Copy, Eq)
@@ -29,6 +58,7 @@ const SHEET_LARGEST: f32 = 5.0
 
 /// Shows the canvas or drawing at `path` before the next frame.
 fn State.open_sheet(mut s: State, path: str) {
+    s.end_writing()
     s.close_panels()
     s.drawer = false
     s.sheet = SheetView { on: true, path: path.clone(), stale: true, fit: true }
@@ -38,7 +68,7 @@ fn State.open_sheet(mut s: State, path: str) {
 fn State.sheets(s: State) -> Vec<str> { [e.path.clone() for e in s.tree.entries if e.kind is .Sheet && draw.is_sheet(e.path)] }
 
 /// Where something on a sheet leads: a file of this vault, or nothing.
-priv fn State.held_path(s: State, to: str, from: str) -> Option<(str, str)> {
+fn State.held_path(s: State, to: str, from: str) -> Option<(str, str)> {
     match index.aim_of(to) {
         .File { target } => match s.lib.path_for(target.name, from) { .Some(p) => .Some((p, target.part)), .None => .None }
         _ => .None
@@ -47,7 +77,8 @@ priv fn State.held_path(s: State, to: str, from: str) -> Option<(str, str)> {
 
 /// Reads the sheet when it is new or its file changed. True when there is something new to see.
 pub fn State.run_sheet(mut s: State) -> bool needs { vault.Files } {
-    if !s.sheet.on || !s.sheet.stale { return false }
+    if !s.sheet.on { return false }
+    if !s.sheet.stale { return if s.sheet.fresh { s.make_sheet(); true } else { s.tend_sheet() } }
     s.sheet.stale = false
     let path = s.sheet.path.clone()
     let src = match vault.read_note(s.lib.root, path) {
@@ -59,14 +90,35 @@ pub fn State.run_sheet(mut s: State) -> bool needs { vault.Files } {
         }
     }
     let inside: std.Map<str, str> = std.Map.new()
-    for p in if path.ends_with(".md") { [] } else { draw.notes_on(src) } {
+    for p in if note.is_note_file(path) { [] } else { draw.notes_on(src) } {
         // The file may name anything. Only what is a note of this vault is read.
         if inside.contains(p) || s.tree.find(p) is .None { continue }
         if vault.read_note(s.lib.root, p) is .Ok(t) { inside.insert(p.clone(), t) }
     }
-    match draw.read_sheet(path, src, inside, s.kind.kit) {
+    s.sheet.src = draw.unpacked(path, src)
+    s.sheet.inside = move inside
+    s.make_sheet()
+    if s.sheet.fit {
+        s.sheet.fit = false
+        s.fit_sheet()
+    }
+    true
+}
+
+/// Makes the sheet from its text, with the change that is being tried. What is seen stays where it is.
+priv fn State.make_sheet(mut s: State) {
+    s.sheet.fresh = false
+    let (path, src) = (s.sheet.path.clone(), s.sheet.src.clone())
+    if s.sheet.trying is .Some(edit) && draw.change_sheet(path, src, edit, s.kind.kit) is .Ok((t, _)) { src = t }
+    let was = s.sheet.sheet.origin
+    let made = if s.may_edit && draw.is_blank_sheet(path, src) { Result<draw.Sheet, draw.Trouble>.Ok(draw.Sheet { origin: was }) } else { draw.read_sheet(path, src, s.sheet.inside, s.kind.kit) }
+    match move made {
         .Ok(made) => {
             let made = made
+            if !s.sheet.fit {
+                s.sheet.mid.x += was.x - made.origin.x
+                s.sheet.mid.y += was.y - made.origin.y
+            }
             // Pictures are known by their place in the vault from here on.
             let shown: Vec<draw.Held> = []
             for h in made.pictures { if s.held_path(h.to, path) is .Some((p, _)) && vault.is_picture(p) { shown.push(draw.Held { at: h.at, to: p }) } }
@@ -82,11 +134,6 @@ pub fn State.run_sheet(mut s: State) -> bool needs { vault.Files } {
             s.sheet.sheet = draw.Sheet {}
         }
     }
-    if s.sheet.fit {
-        s.sheet.fit = false
-        s.fit_sheet()
-    }
-    true
 }
 
 priv fn State.fit_sheet(mut s: State) {
@@ -99,7 +146,7 @@ priv fn State.fit_sheet(mut s: State) {
 }
 
 /// Where the sheet's corner is in the window.
-priv fn State.sheet_corner(s: State) -> draw.Pt {
+fn State.sheet_corner(s: State) -> draw.Pt {
     draw.Pt { x: s.width / 2.0 - s.sheet.mid.x * s.sheet.scale, y: s.height / 2.0 - s.sheet.mid.y * s.sheet.scale }
 }
 
@@ -122,7 +169,10 @@ priv fn State.zoom_sheet(mut s: State, x: f32, y: f32, by: f32) {
 
 fn State.act_on_sheet(mut s: State, act: SheetAct) {
     match act {
-        .Close => { s.sheet = SheetView {} }
+        .Close => {
+            s.end_writing()
+            s.sheet = SheetView {}
+        }
         .Fit => s.fit_sheet()
         .Text => {
             let path = s.sheet.path.clone()
@@ -167,7 +217,7 @@ priv fn State.follow_held(mut s: State, i: u64) {
         return
     }
     let .Some((path, part)) = s.held_path(to, s.sheet.path) else {
-        s.notice = tr(s.look, "There is no file called {} in this vault.", [to])
+        s.notice = tr(s.look, "{} was not found in this vault.", [to])
         return
     }
     if vault.is_picture(path) { return }
@@ -183,6 +233,10 @@ fn draw_sheet_keys(mut v: ui.View<Msg>) {
     v.key(.Char { ch: '=' }, plain, .Sheet { act: .Grow { by: 1.25 } })
     v.key(.Char { ch: '+' }, ui.Mods { shift: true }, .Sheet { act: .Grow { by: 1.25 } })
     v.key(.Char { ch: '-' }, plain, .Sheet { act: .Grow { by: 0.8 } })
+}
+
+fn draw_sheet_arrows(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
     v.key(.Left, plain, .Sheet { act: .Pan { x: -80.0, y: 0.0 } })
     v.key(.Right, plain, .Sheet { act: .Pan { x: 80.0, y: 0.0 } })
     v.key(.Up, plain, .Sheet { act: .Pan { x: 0.0, y: -80.0 } })
@@ -197,6 +251,10 @@ fn draw_sheet(s: State, b: SheetView, mut v: ui.View<Msg>) {
     v.stack("sheet", ui.Box { h: .Fill, style: veil }) { mut v =>
         draw_keys(s, mut v)
         draw_shapes(b.sheet.drawing.through(f, corner.x, corner.y, s.width, s.height), s.kind, mut v)
+        if !b.ghost.shapes.is_empty() {
+            let o = b.sheet.origin
+            v.stack("ghost", ui.Box { h: .Fill }) { mut v => draw_shapes(b.ghost.through(f, corner.x - o.x * f, corner.y - o.y * f, s.width, s.height), s.kind, mut v) }
+        }
         for i in 0..b.sheet.pictures.len() {
             let h = b.sheet.pictures.get_view(i) ?? break
             let .Some(.Ready { id, w: pw, h: ph }) = s.pics.items.get_view(h.to) else { continue }
@@ -217,10 +275,17 @@ fn draw_sheet(s: State, b: SheetView, mut v: ui.View<Msg>) {
                 write_line(mut v, s.kind.kit.cut(b.trouble, look.text.hit.size, .Body, s.width - 32.0), ui.PaintText { at: ui.Rect { x: 16.0, y: s.height / 2.0 - look.text.hit.line / 2.0, w: s.width - 32.0, h: look.text.hit.line }, color: rgb(c.muted), font: ui.Font.aligned(look.text.hit.size, slot(.Body), .Center) })
             }
         }
+        if b.changing { draw_chosen(s, mut v) }
         draw_sheet_head(s, b, mut v)
+        if b.changing { draw_sheet_tools(s, mut v) }
+        if !b.writing.is_empty() { draw_writing(s, b.writing[0], mut v) }
     }
+    let changing = b.changing
     v.on_input() { move e =>
         match e.kind {
+            .Down { button: .Left, clicks } if changing => .Send(.SheetPress { x: e.x, y: e.y, clicks, more: e.mods.shift })
+            .Move if changing => .Send(.SheetPull { x: e.x, y: e.y })
+            .Up { .. } | .Cancel if changing => .Send(.SheetRelease)
             .Down { .. } => .Send(.Sheet { act: .Down { x: e.x, y: e.y } })
             .Move => .Send(.Sheet { act: .Move { x: e.x, y: e.y } })
             .Up { .. } => .Send(.Sheet { act: .Up { x: e.x, y: e.y } })
@@ -234,14 +299,18 @@ fn draw_sheet(s: State, b: SheetView, mut v: ui.View<Msg>) {
 priv fn draw_sheet_head(s: State, b: SheetView, mut v: ui.View<Msg>) {
     let look = s.look
     let line = look.text.hit.line
-    let (text, fit, close): (f32, f32, f32) = (if b.path.ends_with(".md") { 64.0 } else { 0.0 }, 90.0, 90.0)
-    let room = std.num.max(s.width - 24.0 - text - fit - close - 10.0, 60.0)
+    let (text, fit, close, change): (f32, f32, f32, f32) = (
+        if note.is_note_file(b.path) { wide_for(s.kind.kit, tr(look, "Text"), 64.0) } else { 0.0 }, wide_for(s.kind.kit, tr(look, "Show all"), 90.0), wide_for(s.kind.kit, tr(look, "Close"), 74.0)
+        if s.may_edit && can_change_sheet(b.path) { wide_for(s.kind.kit, if b.changing { tr(look, "Done") } else { tr(look, "Change") }, 74.0) } else { 0.0 }
+    )
+    let room = std.num.max(s.width - 24.0 - text - fit - close - change - 10.0, 60.0)
     let ground = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(look.color.ground, 0.92)) })
     v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0), style: ground }) { mut v =>
         v.stack("said", ui.Box { w: .Fixed(room), h: .Fixed(line) }) { mut v =>
             write_line(mut v, s.kind.kit.cut(file_title(b.path), look.text.hit.size, .Bold, room - 10.0), mark_at(8.0, room - 10.0, look.text.hit, rgb(look.color.text), .Bold))
         }
         if text > 0.0 { draw_tool("text", tr(look, "Text"), text, false, look, mut v, .Sheet { act: .Text }) }
+        if change > 0.0 { draw_tool("change", if b.changing { tr(look, "Done") } else { tr(look, "Change") }, change, b.changing, look, mut v, .SheetTool { tool: .Change }) }
         draw_tool("fit", tr(look, "Show all"), fit, false, look, mut v, .Sheet { act: .Fit })
         draw_tool("close", tr(look, "Close"), close, false, look, mut v, .Sheet { act: .Close })
     }

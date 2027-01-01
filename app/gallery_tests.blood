@@ -1,0 +1,107 @@
+/// Tasks in answers, values within a line, and tables and cards of a base that can be changed.
+namespace bloodsidian
+
+priv const BOOKS: str = "filters: file.hasTag(\"t\")\nviews:\n  - type: table\n    order: [file.name, n, read, in]\n  - type: cards\n    order: [file.name, n]\n"
+
+priv fn grid_block(s: State, cards: bool) -> u64 {
+    for (b, _, g) in s.pane.reader.page.grids { if g.cards == cards { return b } }
+    assert false
+    0
+}
+
+priv fn grid_act(mut s: State, act: GridAct) needs { vault.Files, Ruler } {
+    send(mut s, .Grid { act: act.clone() })
+}
+
+test "a base is sorted and changed by clicking" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = asking()
+        put("/p/a.md", "---\nn: 1\ntags: t\nread: false\n---\nin:: text\n")
+        put("/p/All.base", BOOKS)
+        s.open("All.base", "", false)
+        go_on(mut s)
+        let t = grid_block(s, false)
+        assert shown_words(s).contains("File,n,read,in,a,1,false,text,b,7,,") && !shown_words(s).contains("↑")
+        // Once up, once down, and back.
+        grid_act(mut s, .Sort { block: t, col: 1 })
+        go_on(mut s)
+        assert shown_words(s).contains("File,n ↑,read,in,a,1")
+        grid_act(mut s, .Sort { block: t, col: 1 })
+        go_on(mut s)
+        assert shown_words(s).contains("File,n ↓,read,in,b,7")
+        grid_act(mut s, .Sort { block: t, col: 1 })
+        go_on(mut s)
+        assert shown_words(s).contains("File,n,read,in,a,1")
+        assert vault.read_note("/p", "All.base") is .Ok(b) && b == BOOKS
+        // A value that is yes or no turns round at once.
+        grid_act(mut s, .Change { block: t, row: 0, col: 2 })
+        let _ = s.run_jobs()
+        assert vault.read_note("/p", "a.md") is .Ok(a) && a == "---\nn: 1\ntags: t\nread: true\n---\nin:: text\n"
+        go_on(mut s)
+        assert shown_words(s).contains("a,1,true,text")
+        // Others are asked for, and one that is missing is added.
+        grid_act(mut s, .Change { block: t, row: 0, col: 1 })
+        assert s.ask.on is .Some(.Value { path: "a.md", .. }) && s.ask.text == "1"
+        s.ask.text = "12"
+        assert s.answer()
+        grid_act(mut s, .Change { block: t, row: 1, col: 2 })
+        s.ask.text = "true"
+        assert s.answer()
+        let _ = s.run_jobs()
+        assert vault.read_note("/p", "a.md") is .Ok(a) && a.contains("\nn: 12\n")
+        assert vault.read_note("/p", "b.md") is .Ok(b) && b == "---\nn: 7\ntags: t\nread: true\n---\n"
+        // What stands in the text is left alone, and so is a name that the base works out.
+        s.ask = Ask {}
+        go_on(mut s)
+        grid_act(mut s, .Change { block: t, row: 0, col: 3 })
+        assert s.ask.on is .None && !s.notice.is_empty()
+        // Somebody else was faster.
+        s.jobs.push(.SetValue { path: "a.md", what: .Value { name: "n", was: .Some("1"), text: "5" } })
+        let _ = s.run_jobs()
+        assert vault.read_note("/p", "a.md") is .Ok(a) && a.contains("\nn: 12\n")
+        // Cards are laid out side by side.
+        go_on(mut s)
+        let k = grid_block(s, true)
+        let row = s.pane.reader.rows.find_index({ r => r.block == k }) ?? 0
+        s.pane.reader.lay_all(s.pics, s.kind, s.look)
+        let q = s.pane.reader.rows[row].extra.cards.clone()
+        assert q is .Some(g) && g.cards.len() == 2 && g.cards[0].at.y == g.cards[1].at.y && g.cards[1].at.x > 100.0 && g.tall == 0.0
+    } }
+}
+
+test "tasks in an answer are ticked in their own notes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = asking()
+        put("/p/work/x.md", "---\nn: 1\n---\n# ü\n- [ ] one\n> - [ ] one [[a|b]] ক\n")
+        put("/p/ask.md", "```tasks\nnot done\n```\n\n```dataview\nTASK WHERE !completed\n```\n")
+        s.refresh(vault.list_all("/p"))
+        s.open("ask.md", "", false)
+        go_on(mut s)
+        assert s.pane.reader.page.tasks.len() == 4
+        let (block, _) = s.pane.reader.page.tasks[1].clone()
+        grid_act(mut s, .Tick { block })
+        let _ = s.run_jobs()
+        assert vault.read_note("/p", "work/x.md") is .Ok(t) && t.starts_with("---\nn: 1\n---\n# ü\n- [ ] one\n> - [x] one [[a|b]] ক")
+        go_on(mut s)
+        assert s.pane.reader.page.tasks.len() == 2
+    } }
+}
+
+test "a value within a line takes the place of its question, and the cursor still finds it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } { provide { save.Notes.Disk("/p", "/b") } {
+        let s = asking()
+        let src = "---\nn: 1\nto: \"[[b]]\"\n---\nIt is `= this.n + 4`, **see** `= this.to` or `=SUM(A1)` but `= foo(` end.\n\n| x `= this.n` y |\n|---|\n"
+        put("/p/a.md", src)
+        s.open("a.md", "", false)
+        go_on(mut s)
+        let b = s.pane.reader.page.note.blocks[0].clone()
+        assert b.text.plain.starts_with("It is 5, see b or =SUM(A1) but (foo(") && b.text.plain.ends_with(" end.")
+        assert b.text.marks.any({ m => m.link is .Note { target } && target.starts_with("b") && m.style.asked })
+        assert s.pane.reader.page.note.blocks[1].cells[0].plain == "x 1 y"
+        let places = b.trace(src, 0)
+        for word in ["see", "or", "SUM", "but"] { assert places[b.text.plain.find(word) ?? 0] == (src.find(word) ?? 0) }
+        assert places[b.text.plain.rfind("end.") ?? 0] == (src.find("end.") ?? 0)
+        assert src[places[6]..].starts_with("`= this.n + 4`")
+        assert s.drafts[0].doc.to_str() == src && !s.drafts[0].is_dirty()
+    } }
+}

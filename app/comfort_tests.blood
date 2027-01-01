@@ -100,7 +100,7 @@ test "a slash at the start of a line offers what can be inserted" {
             step(mut s, .Edit { op: .Enter })
             step(mut s, .Edit { op: .Enter })
             step(mut s, .Edit { op: .Type { text: "/" } })
-            assert s.names.on && s.names.slash && s.names.list.hits.len() > 10
+            assert s.names.on && s.names.kind is .Piece && s.names.list.hits.len() > 10
             step(mut s, .Edit { op: .Type { text: "tab" } })
             assert s.names.list.hits.get_cloned(0) == .Some("Table")
             step(mut s, .Edit { op: .PutName { hit: 0 } })
@@ -114,7 +114,7 @@ test "a slash at the start of a line offers what can be inserted" {
             step(mut s, .Edit { op: .Erase { back: true, word: true } })
             step(mut s, .Edit { op: .Type { text: "link" } })
             step(mut s, .Edit { op: .PutName { hit: 0 } })
-            assert s.names.on && !s.names.slash && s.names.list.hits == ["other.md"]
+            assert s.names.on && s.names.kind is .Note && s.names.list.hits == ["other.md"]
         }
     }
 }
@@ -162,7 +162,7 @@ test "the focus view hides the rest and the count knows chosen text" {
             assert s.notice.contains("3 words") && s.notice.contains("1 min")
             step(mut s, .Edit { op: .Select { from: 0, to: 7 } })
             step(mut s, .Count)
-            assert s.notice.starts_with("Chosen") && s.notice.contains("2 words")
+            assert s.notice.starts_with("Selection") && s.notice.contains("2 words")
         }
     }
 }

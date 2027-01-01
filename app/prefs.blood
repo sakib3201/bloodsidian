@@ -1,0 +1,460 @@
+/// The settings: what people change most, with a row for each, and the keys of every command.
+namespace bloodsidian
+
+@derive(Copy, Eq, Show)
+pub enum PrefPart { Look, Keys }
+
+@derive(Copy, Eq, Show)
+pub enum Pref { Theme, Follow, Language, Size, Line, Width, Tree, Side, Signs, Spelling, Reminders, Movement, AgentsRead, AgentsSearch, AgentsMake }
+
+pub struct Prefs {
+    on: bool = false
+    part: PrefPart = .Look
+    chosen: u64 = 0
+    /// The first row on show.
+    first: u64 = 0
+    /// The command that waits for new keys.
+    waits: str = ""
+    trouble: str = ""
+    /// The keys that the user chose, and whether they are still to be written down.
+    keys: Vec<state.OwnKeys> = []
+    unsaved: bool = false
+    agents: state.AgentsMay = state.AgentsMay {}
+    agents_unsaved: bool = false
+}
+
+@derive(Eq, Show)
+pub enum PrefAct { Open, Close, Show { part: PrefPart }, Step { down: bool }, Wheel { down: bool }, Turn { row: u64, up: bool }, TurnHere { up: bool }, Enter, Pick { row: u64 }, Caught { keys: str }, Usual { row: u64 } }
+
+/// How many rows fit in the window.
+/// How high a row is. In a small window it has room for a finger, and for two lines.
+fn State.pref_line(s: State) -> f32 { if s.is_slim() { s.look.space.slim_row } else { s.look.text.hit.line } }
+
+/// Words in a row, on two lines when one is too short for them.
+priv fn write_row(s: State, text: str, x: f32, w: f32, h: f32, ink: ui.Color, align: ui.TextAlign, mut v: ui.View<Msg>) {
+    let kit = s.kind.kit
+    let size = s.look.text.hit.size
+    if kit.width(text, size, .Body) <= w || h < 2.4 * size {
+        write_line(mut v, kit.cut(text, size, .Body, w), mark_to(x, w, theme.TextSize { size, line: h }, ink, .Body, align))
+        return
+    }
+    let small = s.look.text.section.size
+    let step = small * 1.35
+    let lines = kit.lines(text, small, .Body, w)
+    for i in 0..std.num.min(lines.len(), 2) {
+        let mark = mark_to(x, w, theme.TextSize { size: small, line: step }, ink, .Body, align)
+        write_line(mut v, if i == 1 && lines.len() > 2 { kit.cut(std.text.join(lines[1..].to_vec(), " "), small, .Body, w) } else { lines[i].clone() }, ui.PaintText { at: ui.Rect { y: (h - step * std.num.min(lines.len(), 2).to_f32()) / 2.0 + i.to_f32() * step + mark.at.y, ..mark.at }, ..mark })
+    }
+}
+
+fn State.pref_rows(s: State) -> u64 { std.num.clamp(((s.height * 0.92 - 130.0) / s.pref_line()).floor(), 4.0, 15.0).to_u64() }
+
+// Keys as words.
+
+/// The keys as they are written, such as `Ctrl+Shift+B`, or nothing for a key that cannot be chosen.
+fn keys_text(key: ui.KeyIn, m: ui.Mods) -> Option<str> {
+    let name = match key {
+        .Char { ch } => {
+            if ch <= 32 { return .None }
+            // With Shift the same key writes another sign.
+            if ch == '|' { "\\" } else { std.text.upper(std.text.from_scalar(ch)) }
+        }
+        .F { n } => "F$n"
+        _ => return .None
+    }
+    .Some("${if m.cmd || m.ctrl { "Ctrl+" } else { "" }}${if m.opt { "Alt+" } else { "" }}${if m.shift { "Shift+" } else { "" }}$name")
+}
+
+/// Reads what `keys_text` wrote.
+fn keys_from(text: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    let m = ui.Mods {}
+    let rest = text.clone()
+    if rest.starts_with("Ctrl+") { m.cmd = true; rest = rest[5..].clone() }
+    if rest.starts_with("Alt+") { m.opt = true; rest = rest[4..].clone() }
+    if rest.starts_with("Shift+") { m.shift = true; rest = rest[6..].clone() }
+    if rest.is_empty() { return .None }
+    if rest.starts_with("F") && rest.len() > 1 {
+        let n = try { std.num.parse_u64(rest[1..].clone())? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        return if n >= 1 && n <= 12 { .Some((.F { n: n.to_u8() }, m)) } else { .None }
+    }
+    let c = std.text.decode_char(rest, 0)
+    if c.len != rest.len() { .None } else { .Some((.Char { ch: std.text.decode_char(std.text.lower(rest), 0).c }, m)) }
+}
+
+/// Keys that writing needs, or that must always work.
+const KEPT_KEYS: [str; 18] = ["Ctrl+A", "Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+Z", "Ctrl+Y", "Ctrl+B", "Ctrl+I", "Ctrl+K", "Ctrl+S", "Ctrl+P", "Ctrl+,", "Ctrl+Shift+V", "Ctrl+Shift+Z", "Ctrl+Alt+Z", "Ctrl+Alt+0", "Alt+1", "Alt+2"]
+
+/// Why a command cannot have these keys.
+fn State.keys_trouble(s: State, id: str, keys: str) -> Option<str> {
+    let .Some((key, m)) = keys_from(keys) else { return .Some(tr(s.look, "These keys cannot be used. Try Ctrl or Alt with another key, or F1 to F12.")) }
+    if !m.cmd && !m.opt && !(key is .F { .. }) { return .Some(tr(s.look, "This key types a letter. Add Ctrl or Alt.")) }
+    let digit = key is .Char { ch } && ch >= '0' && ch <= '9' && m.cmd && !m.opt && !m.shift
+    if KEPT_KEYS.any({ k => k == keys }) || digit { return .Some(tr(s.look, "{} is reserved by the app.", [keys.clone()])) }
+    for c in s.commands() { if c.id != id && !c.id.is_empty() && c.keys == keys { return .Some(tr(s.look, "{} is already used by “{}”. Change that shortcut first.", [keys.clone(), c.name.clone()])) } }
+    .None
+}
+
+/// The keys of a command: its own, or the usual ones.
+fn State.keys_for(s: State, id: str, usual: str) -> str {
+    for k in s.prefs.keys { if k.id == id { return k.keys.clone() } }
+    usual.clone()
+}
+
+fn State.cmd(s: State, id: str, keys: str, move msg: Msg) -> Command { Command { id: id.clone(), name: tr(s.look, id), keys: s.keys_for(id, keys), usual: keys.clone(), msg: move msg } }
+
+/// A key that always means the same, unless the user gave its command other keys, or gave these keys to another command.
+fn State.key(s: State, mut v: ui.View<Msg>, key: ui.KeyIn, m: ui.Mods, move msg: Msg) {
+    if !s.prefs.keys.is_empty() && keys_text(key, m) is .Some(text) && s.prefs.keys.any({ k => k.keys == text || k.usual == text }) { return }
+    v.key(key, m, move msg)
+}
+
+/// The keys that the user chose.
+fn State.draw_own_keys(s: State, mut v: ui.View<Msg>) {
+    if s.prefs.keys.is_empty() { return }
+    for c in move s.commands() {
+        if !s.prefs.keys.any({ k => k.id == c.id }) { continue }
+        let .Some((key, m)) = keys_from(c.keys) else { continue }
+        // With Shift some keyboards send the large letter.
+        if m.shift && key is .Char { ch } {
+            let large = std.text.decode_char(std.text.upper(std.text.from_scalar(ch)), 0).c
+            if large != ch { v.key(.Char { ch: large }, m, c.msg.clone()) }
+            if ch == '\\' { v.key(.Char { ch: '|' }, m, c.msg.clone()) }
+        }
+        v.key(key, m, move c.msg)
+    }
+}
+
+// The rows.
+
+fn State.prefs_shown(s: State) -> Vec<Pref> {
+    let all: Vec<Pref> = [.Theme, .Follow, .Language, .Size, .Line, .Width, .Tree, .Side, .Signs, .Spelling, .Reminders, .Movement, .AgentsRead, .AgentsSearch, .AgentsMake]
+    // A web page has no desktop around it.
+    if s.in_page { all.retain() { p => !(p is .Follow | .Spelling | .Reminders | .AgentsRead | .AgentsSearch | .AgentsMake) } }
+    all
+}
+
+fn State.key_rows(s: State) -> Vec<Command> {
+    let all = s.commands()
+    let out: Vec<Command> = []
+    for c in move all { if !c.id.is_empty() { out.push(move c) } }
+    out
+}
+
+fn State.pref_count(s: State) -> u64 { if s.prefs.part is .Look { s.prefs_shown().len() } else { s.key_rows().len() } }
+
+/// Sizes that grow and shrink with the text, so that headings stay headings.
+const GROWING: [str; 6] = ["size.body", "size.title", "size.heading2", "size.heading3", "size.table", "size.code"]
+
+priv fn State.change_one(mut s: State, changes: Vec<(str, str)>) {
+    let all = s.looks.changes.clone()
+    for (name, value) in changes {
+        all.retain() { c => c.name != name }
+        if !value.is_empty() { all.push(theme.Change { name: name.clone(), value: value.clone() }) }
+    }
+    if s.change_look("You", all) is .Err(why) { s.prefs.trouble = why }
+}
+
+/// The look without the changes named here, to know where sizes start.
+priv fn State.look_without(s: State, names: Vec<str>) -> theme.Theme {
+    match s.looks.fitted([c.clone() for c in s.looks.changes if !names.contains(c.name)]) { .Ok(t) => t, .Err(_) => theme.Theme.dark() }
+}
+
+/// Makes a number larger or smaller. Back at its usual value, it is no change any more.
+priv fn State.step_number(mut s: State, name: str, now: f32, by: f32, low: f32, high: f32) {
+    let to = std.num.clamp(now + by, low, high)
+    let usual = s.look_without([name.clone()]).value(name)
+    let text = whole(to)
+    s.change_one([(name.clone(), if text == usual { "" } else { text })])
+}
+
+priv fn whole(n: f32) -> str { "${(n + 0.5).floor().to_u64()}" }
+
+priv fn State.step_size(mut s: State, up: bool) {
+    let plain = s.look_without([g.clone() for g in GROWING])
+    let to = std.num.clamp(s.look.text.body.size.round() + if up { 1.0 } else { -1.0 }, 12.0, 32.0)
+    let base = plain.text.body.size
+    let out: Vec<(str, str)> = []
+    for g in GROWING {
+        let was = match g { "size.title" => plain.text.title.size, "size.heading2" => plain.text.heading2.size, "size.heading3" => plain.text.heading3.size, "size.table" => plain.text.table.size, "size.code" => plain.text.code.size, _ => base }
+        out.push((g.clone(), if to == base.round() { "" } else { whole(std.num.min(was * to / base, match g { "size.title" => 64.0, "size.heading2" => 48.0, "size.heading3" => 40.0, "size.table" => 28.0, "size.code" => 26.0, _ => 32.0 })) }))
+    }
+    s.change_one(out)
+}
+
+/// The keys and the wheel change the size of the text from anywhere.
+fn State.size_text(mut s: State, by: i64) {
+    s.prefs.trouble = ""
+    if by == 0 { s.change_one([(g.clone(), "") for g in GROWING]) } else { s.step_size(by > 0) }
+    if !s.prefs.on && !s.prefs.trouble.is_empty() { s.notice = s.prefs.trouble.clone() }
+}
+
+/// The widest lines that can be chosen. Beyond it there is no limit.
+const WIDE_LINE: f32 = 1400.0
+
+priv fn State.step_width(mut s: State, up: bool) {
+    let now = s.look.layout.line_width
+    let to: f32 = if up { if now == 0.0 || now + 50.0 > WIDE_LINE { 0.0 } else { now + 50.0 } } else if now == 0.0 { WIDE_LINE } else { std.num.max(now - 50.0, 400.0) }
+    s.change_one([("layout.line_width", if to == 0.0 { "" } else { whole(to) })])
+}
+
+priv fn on_off(on: bool, look: theme.Theme) -> str { if on { tr(look, "on") } else { tr(look, "off") } }
+
+/// What a row says: its name, how it is now, and whether it has steps to both sides.
+fn State.pref_row(s: State, p: Pref) -> (str, str, bool) {
+    let look = s.look
+    match p {
+        .Theme => (tr(look, "Theme"), shown_theme(s.looks.changes, s.looks.light), false)
+        .Follow => (tr(look, "Match the system's light or dark mode"), on_off(s.looks.follows(), look), false)
+        .Language => (tr(look, "App language"), words.own_name(look.layout.language), false)
+        .Size => (tr(look, "Text size"), whole(look.text.body.size), true)
+        .Line => (tr(look, "Line spacing"), whole(look.text.body.line), true)
+        .Width => (tr(look, "Maximum line width"), if look.layout.line_width == 0.0 { tr(look, "no limit") } else { whole(look.layout.line_width) }, true)
+        .Tree => (tr(look, "File list text size"), whole(look.text.sidebar.size), true)
+        .Side => (tr(look, "Sidebar position"), if look.layout.sidebar_right { tr(look, "right") } else { tr(look, "left") }, false)
+        .Signs => (tr(look, "Show Markdown symbols"), if look.layout.all_signs { tr(look, "in the whole paragraph") } else { tr(look, "only at the cursor") }, false)
+        .Spelling => (tr(look, "Spell check"), on_off(look.layout.spelling, look), false)
+        .Reminders => (tr(look, "Task reminders"), on_off(look.layout.reminders, look), false)
+        .Movement => (tr(look, "Animations"), on_off(!s.pics.still, look), false)
+        .AgentsRead => (tr(look, "Agents can read other notes"), on_off(s.prefs.agents.read, look), false)
+        .AgentsSearch => (tr(look, "Agents can search all notes"), on_off(s.prefs.agents.search, look), false)
+        .AgentsMake => (tr(look, "Agents can create notes"), on_off(s.prefs.agents.make, look), false)
+    }
+}
+
+/// What a setting does, in one line under the list.
+fn State.pref_hint(s: State, p: Pref) -> str {
+    let look = s.look
+    match p {
+        .Theme => tr(look, "Changes the colours of the whole app. Ctrl+Shift+L shows what you changed.")
+        .Follow => tr(look, "Switches between a light and a dark theme when your system does.")
+        .Language => tr(look, "Only changes the app. Your notes stay as they are.")
+        .Size => tr(look, "Size of the text in your notes. You can also use Ctrl++ and Ctrl+-.")
+        .Line => tr(look, "Space between the lines in your notes.")
+        .Width => tr(look, "Keeps lines short in wide windows, so that they are easier to read.")
+        .Tree => tr(look, "Size of the names in the sidebar.")
+        .Side => tr(look, "Puts the sidebar on the left or on the right.")
+        .Signs => tr(look, "Shows signs such as ** and # while you edit a paragraph.")
+        .Spelling => tr(look, "Underlines misspelled words. Needs the program hunspell.")
+        .Reminders => tr(look, "Shows a notification when a task is due, while the app is running.")
+        .Movement => tr(look, "Smooth movement when things open, close or change.")
+        .AgentsRead => tr(look, "Lets connected AI agents read notes that are not open.")
+        .AgentsSearch => tr(look, "Lets connected AI agents search the text of all notes.")
+        .AgentsMake => tr(look, "Lets connected AI agents add new notes to your vault.")
+    }
+}
+
+/// The hint of the chosen setting. It always takes the room of the longest one, so that the box does not change its height.
+priv fn State.pref_hint_lines(s: State, w: f32) -> Vec<str> {
+    let size = s.look.text.small.size
+    let all = s.prefs_shown()
+    let most: u64 = 1
+    for p in all { most = std.num.max(most, s.kind.kit.lines(s.pref_hint(p), size, .Body, w).len()) }
+    let out = if s.prefs.chosen < all.len() { s.kind.kit.lines(s.pref_hint(all[s.prefs.chosen]), size, .Body, w) } else { [] }
+    while out.len() < most { out.push("") }
+    out
+}
+
+/// The message that a row of the first part sends besides changing a number.
+fn State.pref_msg(s: State, p: Pref) -> Option<Msg> {
+    match p {
+        .Theme => .Some(.Offer { what: .Themes })
+        .Follow => .Some(.Look { act: .Follow })
+        .Language => .Some(.Offer { what: .Languages })
+        .Spelling => .Some(.Spell { act: .Turn })
+        .Reminders => .Some(.Remind)
+        .Movement => .Some(.Motion)
+        _ => .None
+    }
+}
+
+fn State.act_on_prefs(mut s: State, act: PrefAct) {
+    let n = s.pref_count()
+    if !(act is .Caught { .. }) { s.prefs.trouble = "" }
+    match act {
+        .Open => {
+            s.close_panels()
+            s.quick.on = false
+            s.git.on = false
+            s.prefs.on = true
+            s.prefs.waits = ""
+            s.prefs.chosen = 0
+            s.prefs.first = 0
+        }
+        .Close => { if s.prefs.waits.is_empty() { s.prefs.on = false } else { s.prefs.waits = "" } }
+        .Show { part } => {
+            s.prefs.part = part
+            s.prefs.waits = ""
+            s.prefs.chosen = 0
+            s.prefs.first = 0
+        }
+        .Step { down } => {
+            if n == 0 { return }
+            s.prefs.chosen = (std.num.min(s.prefs.chosen, n - 1) + if down { 1 } else { n - 1 }) % n
+            if s.prefs.chosen < s.prefs.first { s.prefs.first = s.prefs.chosen }
+            if s.prefs.chosen >= s.prefs.first + s.pref_rows() { s.prefs.first = s.prefs.chosen + 1 - s.pref_rows() }
+        }
+        .Wheel { down } => { if down { if s.prefs.first + s.pref_rows() < n { s.prefs.first += 1 } } else if s.prefs.first > 0 { s.prefs.first -= 1 } }
+        .TurnHere { up } => s.act_on_prefs(.Turn { row: s.prefs.chosen, up })
+        .Turn { row, up } => {
+            if !(s.prefs.part is .Look) || row >= n { return }
+            s.prefs.chosen = row
+            match s.prefs_shown()[row] {
+                .Size => s.step_size(up)
+                .Line => s.step_number("line.body", s.look.text.body.line, if up { 1.0 } else { -1.0 }, 16.0, 60.0)
+                .Width => s.step_width(up)
+                .Tree => s.step_number("size.sidebar", s.look.text.sidebar.size, if up { 1.0 } else { -1.0 }, 11.0, 18.0)
+                .Signs => s.change_one([("layout.signs", if s.look.layout.all_signs { "" } else { "all" })])
+                .Side => s.change_one([("layout.sidebar_side", if s.look.layout.sidebar_right { "" } else { "right" })])
+                _ => ()
+            }
+        }
+        .Enter => s.act_on_prefs(.Pick { row: s.prefs.chosen })
+        .Pick { row } => {
+            if row >= n { return }
+            s.prefs.chosen = row
+            if s.prefs.part is .Keys {
+                s.prefs.waits = s.key_rows()[row].id.clone()
+                return
+            }
+            match s.prefs_shown()[row] {
+                .Side | .Signs => s.act_on_prefs(.Turn { row, up: true })
+                .AgentsRead => { s.prefs.agents.read = !s.prefs.agents.read; s.prefs.agents_unsaved = true }
+                .AgentsSearch => { s.prefs.agents.search = !s.prefs.agents.search; s.prefs.agents_unsaved = true }
+                .AgentsMake => { s.prefs.agents.make = !s.prefs.agents.make; s.prefs.agents_unsaved = true }
+                _ => ()
+            }
+        }
+        .Caught { keys } => {
+            let id = s.prefs.waits.clone()
+            if id.is_empty() { return }
+            if s.keys_trouble(id, keys) is .Some(why) {
+                s.prefs.trouble = why
+                return
+            }
+            let usual = ""
+            for c in s.key_rows() { if c.id == id { usual = c.usual.clone() } }
+            s.prefs.keys.retain() { k => k.id != id }
+            if keys != usual { s.prefs.keys.push(state.OwnKeys { id: id.clone(), keys: keys.clone(), usual }) }
+            s.prefs.waits = ""
+            s.prefs.trouble = ""
+            s.prefs.unsaved = true
+        }
+        .Usual { row } => {
+            let all = s.key_rows()
+            if row >= all.len() { return }
+            let (name, usual) = (all[row].id.clone(), all[row].usual.clone())
+            if s.prefs.keys.any({ k => k.id != name && k.keys == usual }) {
+                s.prefs.trouble = tr(s.look, "{} is now used by another command.", [usual])
+                return
+            }
+            s.prefs.keys.retain() { k => k.id != name }
+            s.prefs.unsaved = true
+        }
+    }
+}
+
+/// Where the keyboard goes while a command waits for its keys.
+pub fn prefs_box() -> ui.Id { ui.key("root").child("prefs").child("box") }
+
+fn draw_prefs_keys(s: State, mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    // Every other key is taken by the box itself then.
+    if !s.prefs.waits.is_empty() { return }
+    v.key(.Escape, plain, .Prefs { act: .Close })
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Prefs { act: .Close })
+    v.key(.Up, plain, .Prefs { act: .Step { down: false } })
+    v.key(.Down, plain, .Prefs { act: .Step { down: true } })
+    v.key(.Left, plain, .Prefs { act: .TurnHere { up: false } })
+    v.key(.Right, plain, .Prefs { act: .TurnHere { up: true } })
+    v.key(.Tab, plain, .Prefs { act: .Show { part: if s.prefs.part is .Look { .Keys } else { .Look } } })
+    if s.prefs.part is .Keys { v.key(.Backspace, plain, .Prefs { act: .Usual { row: s.prefs.chosen } }) }
+    let msg = if s.prefs.part is .Look && s.prefs.chosen < s.prefs_shown().len() { s.pref_msg(s.prefs_shown()[s.prefs.chosen]) } else { Option<Msg>.None }
+    v.key(.Enter, plain, msg ?? .Prefs { act: .Enter })
+}
+
+pub fn draw_prefs(s: State, p: Prefs, mut v: ui.View<Msg>) {
+    let look = s.look
+    let c = look.color
+    let sp = look.space
+    let w = std.num.min(sp.git, s.width * 0.9)
+    let inner = w - 2.0 * sp.quick_pad
+    let veil = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.35)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true })
+    v.col("prefs", ui.Box { h: .Fill, pad: ui.Insets { left: (s.width - w) / 2.0, top: s.height * 0.08 }, style: veil }) { mut v =>
+        draw_keys(s, mut v)
+        let box = v.style(ui.Style {
+            pad: ui.Insets.all(sp.quick_pad), radius: sp.quick_corner, bg: .Some(rgb(c.panel)), border_w: sp.rule, border: .Some(rgb(c.strong_rule))
+            enter_dy: -sp.quick_drop, transition: .Curve(gentle(look)), animate: true
+        })
+        v.col("box", ui.Box { w: .Fixed(w), style: box }) { mut v =>
+            let size = look.text.hit
+            let n = s.pref_count()
+            paint_bar(rows_long(p.first, s.pref_rows(), n), ui.Rect { x: 0.0, y: sp.quick_pad + size.line, w: w - 2.0, h: s.pref_rows().to_f32() * s.pref_line() }, rgb(c.strong_rule), mut v)
+            v.stack("head", ui.Box { h: .Fixed(size.line) }) { mut v =>
+                let (a, b) = (tr(look, "Settings"), tr(look, "Keyboard shortcuts"))
+                let (aw, bw) = (s.kind.kit.width(a, look.text.small.size, .Body) + 28.0, s.kind.kit.width(b, look.text.small.size, .Body) + 28.0)
+                draw_quiet_on("look", a, ui.Rect { x: 4.0, y: 4.0, w: aw, h: size.line - 8.0 }, p.part is .Look, look, mut v, .Prefs { act: .Show { part: .Look } })
+                draw_quiet_on("keys", b, ui.Rect { x: 8.0 + aw, y: 4.0, w: bw, h: size.line - 8.0 }, p.part is .Keys, look, mut v, .Prefs { act: .Show { part: .Keys } })
+            }
+            if p.part is .Look {
+                let all = s.prefs_shown()
+                for i in p.first..std.num.min(p.first + s.pref_rows(), n) { draw_pref(s, all[i], i, inner, mut v) }
+            } else {
+                let all = s.key_rows()
+                for i in p.first..std.num.min(p.first + s.pref_rows(), n) { draw_key_row(s, all[i], i, inner, mut v) }
+            }
+            let hint = if !p.trouble.is_empty() { p.trouble.clone() } else if !p.waits.is_empty() { tr(look, "Press the new shortcut for “{}”. Escape cancels.", [tr(look, p.waits)]) } else if p.part is .Look { "" } else { tr(look, "Press Enter to change a shortcut, Backspace to reset it.") }
+            let lines = if hint.is_empty() { s.pref_hint_lines(inner - 24.0) } else { s.kind.kit.lines(hint, look.text.small.size, .Body, inner - 24.0) }
+            draw_lines("hint", lines, 12.0, inner - 20.0, look.text.small, if p.trouble.is_empty() { c.muted } else { c.removed }, .Body, mut v)
+        }
+        v.on_input() { move e => match e.kind {
+            .Down { .. } => .Take
+            .Wheel { dy, .. } => .Send(.Prefs { act: .Wheel { down: dy > 0.0 } })
+            .Key { key, .. } => if p.waits.is_empty() { .Pass } else if key is .Escape { .Send(.Prefs { act: .Close }) } else { match keys_text(key, e.mods) { .Some(keys) => .Send(.Prefs { act: .Caught { keys } }), .None => .Take } }
+            _ => .Pass
+        } }
+    }
+    v.on_input() { move e => match e.kind { .Down { .. } => .Send(.Prefs { act: .Close }), .Wheel { .. } => .Take, _ => .Pass } }
+}
+
+priv fn pref_style(s: State, i: u64, mut v: ui.View<Msg>) -> ui.StyleId {
+    let c = s.look.color
+    v.style(ui.Style { radius: s.look.space.row_corner, bg: if i == s.prefs.chosen { .Some(rgb(c.chosen)) } else { .None }, hover_bg: .Some(rgb(c.chosen)), transition: .Curve(gentle(s.look)), animate: true })
+}
+
+priv fn draw_pref(s: State, p: Pref, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let size = theme.TextSize { size: look.text.hit.size, line: s.pref_line() }
+    let (name, value, steps) = s.pref_row(p)
+    let style = pref_style(s, i, mut v)
+    v.stack("r$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+        let side: f32 = 30.0
+        let wide = std.num.min(s.kind.kit.width(value, size.size, .Body) + 8.0, w * 0.4)
+        let room = w - 24.0 - if steps { 2.0 * side + 76.0 } else { wide + 12.0 }
+        write_row(s, name, 12.0, room, size.line, rgb(look.color.text), .Left, mut v)
+        let small = theme.TextSize { size: size.size, line: size.line }
+        if steps { write_line(mut v, value, mark_to(w - side - 76.0, 68.0, if wide > 74.0 { theme.TextSize { size: size.size * 0.82, line: size.line } } else { small }, rgb(look.color.text), .Body, .Center)) } else { write_row(s, value, w - 12.0 - wide, wide, size.line, rgb(look.color.link), .Right, mut v) }
+        v.on_click(s.pref_msg(p) ?? .Prefs { act: .Pick { row: i } })
+        if steps {
+            draw_quiet_on("less", "−", ui.Rect { x: w - 2.0 * side - 76.0, y: 4.0, w: side, h: size.line - 8.0 }, true, look, mut v, .Prefs { act: .Turn { row: i, up: false } })
+            draw_quiet_on("more", "+", ui.Rect { x: w - side - 6.0, y: 4.0, w: side, h: size.line - 8.0 }, true, look, mut v, .Prefs { act: .Turn { row: i, up: true } })
+        }
+    }
+}
+
+priv fn draw_key_row(s: State, k: Command, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let look = s.look
+    let size = theme.TextSize { size: look.text.hit.size, line: s.pref_line() }
+    let style = pref_style(s, i, mut v)
+    let own = k.keys != k.usual
+    v.stack("k$i", ui.Box { h: .Fixed(size.line), style }) { mut v =>
+        let back = tr(look, "Reset")
+        let bw = if own { s.kind.kit.width(back, look.text.small.size, .Body) + 16.0 } else { 0.0 }
+        let keys = if s.prefs.waits == k.id { "…" } else if k.keys.is_empty() { "–" } else { k.keys.clone() }
+        let kw = s.kind.kit.width(keys, look.text.small.size, .Body) + 8.0
+        let room = w - 30.0 - kw - bw
+        write_row(s, k.name, 12.0, room, size.line, rgb(look.color.text), .Left, mut v)
+        write_line(mut v, keys, mark_to(w - 12.0 - bw - kw, kw, theme.TextSize { size: look.text.small.size, line: size.line }, rgb(if own { look.color.link } else { look.color.muted }), .Body, .Right))
+        v.on_click(.Prefs { act: .Pick { row: i } })
+        if own { draw_quiet_on("usual", back, ui.Rect { x: w - bw - 4.0, y: 4.0, w: bw, h: size.line - 8.0 }, false, look, mut v, .Prefs { act: .Usual { row: i } }) }
+    }
+}

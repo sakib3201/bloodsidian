@@ -60,7 +60,7 @@ test "an agent changes the look, one key undoes it, and the list outlives the ap
         let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
         assert later.look == theme.Theme.dark()
         let _ = update(mut later, .Look { act: .Undo }, ui.Cmds.new<Msg>())
-        assert later.notice.contains("no change")
+        assert later.notice.contains("No appearance change")
         // Any look in the list can be chosen again.
         let _ = update(mut later, .Look { act: .Pick { row: 0 } }, ui.Cmds.new<Msg>())
         tend(mut later)
@@ -76,7 +76,7 @@ test "an agent changes the look, one key undoes it, and the list outlives the ap
 test "the keys that bring back a look work while anything else is open" {
     provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
         let s = moving_desk()
-        let w = ui.Scene.new<Msg>(1400.0, 1000.0)
+        let w = new_scene(1400.0, 1000.0)
         let shell = ui.FakeShell {}
         let ctrl_alt = ui.Mods { cmd: true, opt: true }
         for open in 0u64..6 {
@@ -136,7 +136,7 @@ test "a theme is tried on, kept or put back, and the user's own sizes stay" {
         let mine = s.look.clone()
         let _ = update(mut s, .Offer { what: .Themes }, ui.Cmds.new<Msg>())
         tend(mut s)
-        assert s.quick.hits == ["Bloodsidian", "Daylight", "Warm paper", "Soft dark", "High contrast", "Broken", "Greedy", "Paper"] && s.quick.chosen == 0 && s.look == mine
+        assert s.quick.hits == ["Bloodsidian", "Daylight", "Warm paper", "Soft dark", "High contrast", "Blood", "Broken", "Greedy", "Paper"] && s.quick.chosen == 0 && s.look == mine
         // The app's own are seen at once.
         for name in theme.built_in_names() {
             let _ = update(mut s, .QuickStep { down: true }, ui.Cmds.new<Msg>())

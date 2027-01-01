@@ -164,7 +164,7 @@ fn State.keep_folds(mut s: State) {
 const ARROW: f32 = 16.0
 
 /// Where the arrow of row `n` stands, from the corner of the pane. `gap` is the empty side of the note.
-priv fn Reader.arrow_at(r: Reader, n: u64, gap: f32, look: theme.Theme) -> Option<ui.Rect> {
+fn Reader.arrow_at(r: Reader, n: u64, gap: f32, look: theme.Theme) -> Option<ui.Rect> {
     let row = r.rows.get_view(n) ?? return .None
     if !row.laid || !r.may_fold(row.block) { return .None }
     let b = r.page.note.blocks.get_view(row.block) ?? return .None
@@ -189,7 +189,7 @@ fn Reader.arrow_under(r: Reader, x: f32, y: f32, gap: f32, look: theme.Theme) ->
 /// The arrows beside what can be closed. They stand left of the text, where the rows themselves cannot draw.
 fn draw_arrows(s: State, p: Pane, gap: f32, mut v: ui.View<Msg>) {
     let r = p.reader
-    if !r.message.is_empty() || p.reveal is .Some(_) { return }
+    if !r.message.is_empty() || p.reveal is .Some(_) || s.clash_in(p) is .Some(_) { return }
     let shown = r.list.shown()
     for n in shown.first..std.num.min(shown.end, r.rows.len()) {
         let at = r.arrow_at(n, gap, s.look) ?? continue

@@ -1,0 +1,440 @@
+/// The questions of the plugin Tasks: one filter, order, group or limit on each line. What is not known says so.
+namespace query
+
+@derive(Copy, Eq)
+priv enum Date { Due, Scheduled, Start, Done, Created, Cancelled, Happens }
+
+@derive(Copy, Eq)
+priv enum What { Description, Path, Filename, Folder, Root, Heading, Tag, Status, Recurrence }
+
+priv enum Test {
+    /// Between two days, both counted. `empty` is for tasks without this date.
+    In { of: Date, from: i64, to: i64, empty: bool }
+    Has { of: Date }
+    Closed
+    Type { name: str }
+    Repeats
+    Urgent { from: i64, to: i64 }
+    Words { of: What, word: str }
+    Pattern { of: What, pattern: str, flags: str }
+    Tagged
+    Nested
+    Not { a: u64 }
+    Both { a: u64, b: u64 }
+    Either { a: u64, b: u64 }
+    One { a: u64, b: u64 }
+}
+
+@derive(Copy, Eq)
+priv enum Order { Date { of: Date }, Words { of: What }, Priority, Urgency, Type, Repeats }
+
+/// A task with all that is asked about it.
+priv struct Todo { at: u64, item: u64, text: str, sign: u8, plan: note.Plan, heading: str, inner: bool, path: str, tags: List }
+priv struct List { all: Vec<str> }
+
+const FAR: i64 = 4_000_000
+
+/// What a box means: the signs that the plugin knows from the start.
+priv fn type_of(sign: u8) -> str { match sign { 'x' | 'X' => "DONE", '/' => "IN_PROGRESS", '-' => "CANCELLED", _ => "TODO" } }
+priv fn sign_name(sign: u8) -> str { match sign { 'x' | 'X' => "Done", '/' => "In Progress", '-' => "Cancelled", ' ' => "Todo", _ => "Unknown" } }
+
+priv fn Todo.day(t: Todo, of: Date) -> Option<i64> {
+    match of {
+        .Due => t.plan.due, .Scheduled => t.plan.scheduled, .Start => t.plan.start, .Done => t.plan.done, .Created => t.plan.created, .Cancelled => t.plan.cancelled
+        .Happens => {
+            let all = [d for d in [t.plan.due ?? FAR, t.plan.scheduled ?? FAR, t.plan.start ?? FAR] if d != FAR]
+            if all.is_empty() { return .None }
+            let low = all[0]
+            for d in all { low = std.num.min(low, d) }
+            .Some(low)
+        }
+    }
+}
+
+/// The first folder of a path.
+priv fn root_of(path: str) -> str { path[0..(path.find("/") ?? return "/") + 1].clone() }
+
+priv fn Todo.words(t: Todo, of: What) -> str {
+    match of {
+        .Description => t.plan.text.clone()
+        .Path => t.path.clone()
+        .Filename => std.path.file_name(t.path) ?? t.path.clone()
+        .Folder => "${std.path.parent(t.path) ?? ""}/"
+        .Root => root_of(t.path)
+        .Heading => t.heading.clone()
+        .Tag => std.text.join(t.tags.all, " ")
+        .Status => sign_name(t.sign)
+        .Recurrence => t.plan.repeat.clone()
+    }
+}
+
+/// How soon a task wants to be done, as the plugin counts it.
+priv fn Todo.urgency(t: Todo, today: i64) -> f64 {
+    let out: f64 = match t.plan.priority { 3 => 9.0, 2 => 6.0, 1 => 3.9, 0 => 1.95, -1 => 0.0, _ => -1.8 }
+    if t.plan.due is .Some(d) {
+        let late = (today - d).to_f64()
+        out += 12.0 * if late >= 7.0 { 1.0 } else if late >= -14.0 { (late + 14.0) * 0.8 / 21.0 + 0.2 } else { 0.2 }
+    }
+    if t.plan.scheduled is .Some(d) && d <= today { out += 5.0 }
+    if t.plan.start is .Some(d) && d > today { out -= 3.0 }
+    out
+}
+
+priv fn date_kind(w: str) -> Option<Date> {
+    match w { "due" => .Some(.Due), "scheduled" => .Some(.Scheduled), "start" | "starts" => .Some(.Start), "done" => .Some(.Done), "created" => .Some(.Created), "cancelled" => .Some(.Cancelled), "happens" => .Some(.Happens), _ => .None }
+}
+
+priv fn what_kind(w: str) -> Option<What> {
+    match w {
+        "description" => .Some(.Description), "path" => .Some(.Path), "filename" => .Some(.Filename), "folder" => .Some(.Folder), "root" => .Some(.Root), "heading" => .Some(.Heading)
+        "tag" | "tags" => .Some(.Tag), "status.name" => .Some(.Status), "recurrence" => .Some(.Recurrence), _ => .None
+    }
+}
+
+priv fn month_start(y: i64, m: i64) -> Option<i64> {
+    let (year, month) = (y + (m - 1).div_floor(12), (m - 1) - (m - 1).div_floor(12) * 12 + 1)
+    note.day_of("$year-${if month < 10 { "0" } else { "" }}$month-01")
+}
+
+priv fn digits(t: str) -> Option<i64> {
+    if t.is_empty() || t.len() > 5 { return .None }
+    for i in 0..t.len() { if !std.text.is_ascii_digit(t.byte(i)) { return .None } }
+    try { .Some(std.num.parse_i64(t)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+/// The first and last day that words such as `this week`, `2027-W03`, `tomorrow` or two dates name.
+priv fn days_in(t: str, today: i64) -> Option<(i64, i64)> {
+    let parts = [p.clone() for p in t.split(" ") if !p.is_empty()]
+    if parts.len() == 2 {
+        if note.day_of(parts[0]) is .Some(a) && note.day_of(parts[1]) is .Some(b) { return .Some((std.num.min(a, b), std.num.max(a, b))) }
+        let by: Option<i64> = match parts[0] { "last" => .Some(-1), "this" => .Some(0), "next" => .Some(1), _ => .None }
+        if by is .Some(k) {
+            let year = digits(note.date_text(today * 86400, "YYYY")) ?? 1970
+            let month = digits(note.date_text(today * 86400, "M")) ?? 1
+            match parts[1] {
+                "week" => { let monday = today - (today + 3) % 7 + k * 7; return .Some((monday, monday + 6)) }
+                "month" => return .Some((month_start(year, month + k)?, month_start(year, month + k + 1)? - 1))
+                "quarter" => { let m = (month - 1) / 3 * 3 + 1 + k * 3; return .Some((month_start(year, m)?, month_start(year, m + 3)? - 1)) }
+                "year" => return .Some((month_start(year + k, 1)?, month_start(year + k + 1, 1)? - 1))
+                _ => ()
+            }
+            // The last Monday before today.
+            if k == -1 { return match note.day_named(parts[1], today - 8) { .Some(d) => .Some(if d == today - 7 || d < today { (d, d) } else { (d - 7, d - 7) }), .None => .None } }
+        }
+    }
+    if parts.len() == 1 && std.text.is_ascii(t) {
+        if t.len() == 4 && digits(t) is .Some(y) { return .Some((month_start(y, 1)?, month_start(y + 1, 1)? - 1)) }
+        if t.len() == 7 && t.byte(4) == '-' && digits(t[0..4].clone()) is .Some(y) && digits(t[5..7].clone()) is .Some(m) && m >= 1 && m <= 12 { return .Some((month_start(y, m)?, month_start(y, m + 1)? - 1)) }
+        if t.len() == 7 && t[4..6] == "-q" && digits(t[0..4].clone()) is .Some(y) && digits(t[6..7].clone()) is .Some(q) && q >= 1 && q <= 4 { return .Some((month_start(y, q * 3 - 2)?, month_start(y, q * 3 + 1)? - 1)) }
+        if t.len() == 8 && t[4..6] == "-w" && digits(t[0..4].clone()) is .Some(y) && digits(t[6..8].clone()) is .Some(n) && n >= 1 && n <= 53 {
+            // The first week is the one with the fourth of January.
+            let fourth = month_start(y, 1)? + 3
+            let monday = fourth - (fourth + 3) % 7 + (n - 1) * 7
+            return .Some((monday, monday + 6))
+        }
+    }
+    if parts.len() == 3 && parts[2] == "ago" {
+        let n = digits(parts[0])?
+        let by: i64 = match parts[1] { "day" | "days" => 1, "week" | "weeks" => 7, _ => return .None }
+        return .Some((today - n * by, today - n * by))
+    }
+    let d = note.day_named(t, today)?
+    .Some((d, d))
+}
+
+const PRIORITIES: [(str, i64); 6] = [("highest", 3), ("high", 2), ("medium", 1), ("none", 0), ("low", -1), ("lowest", -2)]
+
+priv fn tail_of(low: str, heads: [str]) -> Option<str> {
+    for h in heads { if low == h { return .Some("") }; if low.starts_with("$h ") { return .Some(low[h.len() + 1..].clone().trim()) } }
+    .None
+}
+
+/// Reads one filter without AND and OR around it.
+priv fn one_test(line: str, today: i64, mut all: Vec<Test>) -> u64 fails { Oops } {
+    let low = std.text.lower(line).trim()
+    let add = all.len()
+    let cut = low.find(" ") ?? low.len()
+    let (head, rest) = (low[0..cut].clone(), low[cut..].clone().trim())
+    match low {
+        "done" => { all.push(.Closed); return add }
+        "not done" => { all.push(.Closed); all.push(.Not { a: add }); return add + 1 }
+        "is recurring" => { all.push(.Repeats); return add }
+        "is not recurring" => { all.push(.Repeats); all.push(.Not { a: add }); return add + 1 }
+        "has tags" | "has tag" => { all.push(.Tagged); return add }
+        "no tags" | "no tag" => { all.push(.Tagged); all.push(.Not { a: add }); return add + 1 }
+        "exclude sub-items" => { all.push(.Nested); all.push(.Not { a: add }); return add + 1 }
+        _ => ()
+    }
+    if (head == "has" || head == "no") && rest.ends_with(" date") && date_kind(rest[0..rest.len() - 5].clone().trim()) is .Some(of) {
+        all.push(.Has { of })
+        if head == "has" { return add }
+        all.push(.Not { a: add })
+        return add + 1
+    }
+    if head == "priority" {
+        let t = tail_of(rest, ["is"]) ?? rest
+        let (from, to, not) = (0i64, 0i64, false)
+        let (way, name) = if tail_of(t, ["above"]) is .Some(n) { ("above", n) } else if tail_of(t, ["below"]) is .Some(n) { ("below", n) } else if tail_of(t, ["not"]) is .Some(n) { ("not", n) } else { ("is", t) }
+        let known = false
+        for (word, n) in PRIORITIES { if word == name {
+            known = true
+            match way { "above" => { from = n + 1; to = 9 }, "below" => { from = -9; to = n - 1 }, _ => { from = n; to = n; not = way == "not" } }
+        } }
+        if !known { fail oops("Priorities are highest, high, medium, none, low and lowest, but not “$name”.") }
+        all.push(.Urgent { from, to })
+        if !not { return add }
+        all.push(.Not { a: add })
+        return add + 1
+    }
+    if head == "status.type" {
+        let (not, name) = if tail_of(rest, ["is not"]) is .Some(n) { (true, n) } else { (false, tail_of(rest, ["is"]) ?? "") }
+        let up = std.text.upper(name)
+        if !["TODO", "DONE", "IN_PROGRESS", "ON_HOLD", "CANCELLED", "NON_TASK"].any({ k => k == up }) { fail oops("status.type is TODO, IN_PROGRESS, ON_HOLD, DONE, CANCELLED or NON_TASK.") }
+        all.push(.Type { name: up })
+        if !not { return add }
+        all.push(.Not { a: add })
+        return add + 1
+    }
+    if date_kind(head) is .Some(of) && !rest.is_empty() {
+        // The longer words come first, since “on” begins “on or before”.
+        let way: str = "in"
+        let t = rest.clone()
+        for (word, k) in [("on or before", "until"), ("in or before", "until"), ("on or after", "since"), ("in or after", "since"), ("before", "before"), ("after", "after"), ("on", "in"), ("in", "in")] {
+            // `due in 3 days` names a day, and `in` belongs to it.
+            if tail_of(rest, [word.clone()]) is .Some(r) && !r.is_empty() { t = r; way = k.clone(); break }
+        }
+        let (a, b) = days_in(t, today) ?? fail oops("“$t” is no day or time known here. Try 2027-01-31, tomorrow, next Friday or this week.")
+        let (from, to) = match way { "until" => (-FAR, b), "since" => (a, FAR), "before" => (-FAR, a - 1), "after" => (b + 1, FAR), _ => (a, b) }
+        // The plugin also gives tasks without a start, because nothing holds them back.
+        all.push(.In { of, from, to, empty: of == .Start })
+        return add
+    }
+    if what_kind(head) is .Some(of) {
+        for (words, not) in [("does not include", true), ("do not include", true), ("includes", false), ("include", false), ("regex does not match", true), ("regex matches", false)] {
+            if tail_of(rest, [words.clone()]) is .None { continue }
+            // The words themselves, as they were typed.
+            let typed = line.trim()
+            let value = typed[std.num.min(head.len() + 1 + (low[cut..].len() - low[cut..].trim_start_view().len() - 1) + words.len(), typed.len())..].clone().trim()
+            if words.starts_with("regex") {
+                let end = value.rfind("/") ?? 0
+                if !value.starts_with("/") || end == 0 { fail oops("A pattern stands between two / signs.") }
+                let pattern = value[1..end].clone()
+                let flags = value[end + 1..].clone()
+                all.push(.Pattern { of, pattern, flags })
+            } else { all.push(.Words { of, word: index.fold(value, .Case) }) }
+            if !not { return add }
+            all.push(.Not { a: add })
+            return add + 1
+        }
+    }
+    if low.contains("by function") { fail oops("Functions in JavaScript are not run here.") }
+    fail oops("This line is not known here: “${line.trim()}”.")
+}
+
+/// The end of what opens at `from`.
+priv fn closing(t: str, from: u64) -> Option<u64> {
+    let deep: u64 = 0
+    for i in from..t.len() {
+        if t.byte(i) == '(' { deep += 1 }
+        if t.byte(i) == ')' { deep -= 1; if deep == 0 { return .Some(i) } }
+    }
+    .None
+}
+
+/// Filters in brackets with NOT, XOR, AND and OR between them, which bind in this order. `level` is the word to look for.
+priv fn many_tests(t: str, level: u64, deep: u64, today: i64, mut all: Vec<Test>) -> u64 fails { Oops } {
+    if deep > 60 { fail oops("This is nested too deeply.") }
+    let s = t.trim()
+    if level < 3 {
+        let word: str = ["OR", "AND", "XOR"][level].clone()
+        let parts: Vec<str> = []
+        let (from, i) = (0u64, 0u64)
+        while i < s.len() {
+            if s.byte(i) == '(' { i = (closing(s, i) ?? fail oops("A bracket is not closed.")) + 1; continue }
+            // A letter of another script may be longer than a byte.
+            if s.is_char_boundary(i) && s[i..].starts_with(word) && (i == 0 || s.byte(i - 1) == ' ' || s.byte(i - 1) == ')') && (i + word.len() == s.len() || s.byte(i + word.len()) == ' ' || s.byte(i + word.len()) == '(') {
+                parts.push(s[from..i].clone())
+                i += word.len()
+                from = i
+                continue
+            }
+            i += 1
+        }
+        parts.push(s[from..].clone())
+        let a = many_tests(parts[0], level + 1, deep, today, mut all)?
+        for k in 1..parts.len() {
+            let b = many_tests(parts[k], level + 1, deep, today, mut all)?
+            all.push(match level { 0 => .Either { a, b }, 1 => .Both { a, b }, _ => .One { a, b } })
+            a = all.len() - 1
+        }
+        return a
+    }
+    if s.starts_with("NOT ") || s.starts_with("NOT(") {
+        let a = many_tests(s[3..].clone(), 3, deep + 1, today, mut all)?
+        all.push(.Not { a })
+        return all.len() - 1
+    }
+    if !s.starts_with("(") || closing(s, 0) != .Some(s.len() - 1) { fail oops("Each filter beside AND, OR and NOT stands in brackets of its own.") }
+    let inside = s[1..s.len() - 1].clone().trim()
+    if inside.starts_with("(") || inside.starts_with("NOT ") || inside.starts_with("NOT(") { many_tests(inside, 0, deep + 1, today, mut all)? } else { one_test(inside, today, mut all)? }
+}
+
+priv fn meets(all: Vec<Test>, i: u64, t: Todo, mut m: Meter) -> bool fails { Oops } {
+    m.steps += 1
+    if m.steps > MOST_STEPS { fail oops("This question takes too long. Narrow it down with a filter.") }
+    match all[i] {
+        .In { of, from, to, empty } => match t.day(of) { .Some(d) => d >= from && d <= to, .None => empty }
+        .Has { of } => t.day(of) is .Some(_)
+        .Closed => t.sign == 'x' || t.sign == 'X' || t.sign == '-'
+        .Type { name } => type_of(t.sign) == name
+        .Repeats => !t.plan.repeat.is_empty()
+        .Urgent { from, to } => t.plan.priority >= from && t.plan.priority <= to
+        .Words { of, word } => index.fold(t.words(of), .Case).contains(word)
+        .Pattern { of, pattern, flags } => m.fits(t.words(of), pattern, flags, false)?
+        .Tagged => !t.tags.all.is_empty()
+        .Nested => t.inner
+        .Not { a } => !meets(all, a, t, mut m)?
+        .Both { a, b } => meets(all, a, t, mut m)? && meets(all, b, t, mut m)?
+        .Either { a, b } => meets(all, a, t, mut m)? || meets(all, b, t, mut m)?
+        .One { a, b } => meets(all, a, t, mut m)? != meets(all, b, t, mut m)?
+    }
+}
+
+/// What to sort or group by, and whether it is turned round.
+priv fn order_in(t: str) -> (Order, bool) fails { Oops } {
+    let down = t.ends_with(" reverse")
+    let name = (if down { t[0..t.len() - 8].clone() } else { t.clone() }).trim()
+    if name.contains("function") { fail oops("Functions in JavaScript are not run here.") }
+    if date_kind(name) is .Some(of) { return (.Date { of }, down) }
+    match name {
+        "priority" => (.Priority, down)
+        "urgency" => (.Urgency, down)
+        "status.type" | "status" => (.Type, down)
+        "recurring" => (.Repeats, down)
+        "backlink" => (.Words { of: .Filename }, down)
+        _ => {
+            // `sort by tag 2` would need the second tag.
+            let of = what_kind(name) ?? fail oops("Tasks cannot be put in order by “$name” here.")
+            (.Words { of }, down)
+        }
+    }
+}
+
+const TYPE_ORDER: [str; 4] = ["IN_PROGRESS", "TODO", "DONE", "CANCELLED"]
+
+priv fn order_key(o: Order, t: Todo, today: i64) -> Val {
+    match o {
+        .Date { of } => number((t.day(of) ?? FAR).to_f64())
+        .Words { of } => text(index.fold(t.words(of), .Case))
+        .Priority => number((-t.plan.priority).to_f64())
+        .Urgency => number(-t.urgency(today))
+        .Type => number((TYPE_ORDER.find_index() { k => k == type_of(t.sign) } ?? 9).to_f64())
+        .Repeats => number(if t.plan.repeat.is_empty() { 1.0 } else { 0.0 })
+    }
+}
+
+priv fn World.group_name(w: World, o: Order, t: Todo, today: i64) -> str {
+    match o {
+        .Date { of } => match t.day(of) { .Some(d) => note.date_text(d * 86400, "YYYY-MM-DD dddd"), .None => "No date" }
+        .Words { of: .Filename } => w.link_to(t.at).mark(false)
+        .Words { of } => { let s = t.words(of); if s.is_empty() { "–" } else { s.strip_suffix(".md") ?? s } }
+        .Priority => { let out: str = ""; for (word, n) in PRIORITIES { if n == t.plan.priority { out = "Priority: $word" } }; out }
+        .Urgency => number_text((t.urgency(today) * 100.0).round() / 100.0)
+        .Type => sign_name(t.sign)
+        .Repeats => if t.plan.repeat.is_empty() { "Not recurring" } else { "Recurring" }
+    }
+}
+
+/// Answers a block of the plugin Tasks, or says why it cannot.
+pub fn tasks(src: str, w: World, words: Words) -> Result<Answer, Oops> {
+    let n: u64 = 0
+    let (tests, want): (Vec<Test>, Vec<u64>) = ([], [])
+    let (sorts, groups): (Vec<(Order, bool)>, Vec<(Order, bool)>) = ([], [])
+    let (limit, each): (Option<i64>, Option<i64>) = (.None, .None)
+    let today = w.now.div_floor(86400)
+    try {
+        // A line that ends with \ goes on in the next.
+        let whole = w.with_names(src.replace("\r", "").replace("\\\n", " "))
+        for line in whole.split("\n") {
+            n += 1
+            let t = line.trim()
+            let low = std.text.lower(t)
+            if t.is_empty() || t.starts_with("#") || low == "explain" || low == "short" || low == "short mode" || low == "full" || low == "full mode" || low.starts_with("hide ") || low.starts_with("show ") || low == "ignore global query" { continue }
+            if tail_of(low, ["sort by"]) is .Some(by) { sorts.push(order_in(by)?); continue }
+            if tail_of(low, ["group by"]) is .Some(by) { groups.push(order_in(by)?); continue }
+            if tail_of(low, ["limit groups to", "limit groups"]) is .Some(k) { each = .Some(digits(k.replace(" tasks", "").replace(" task", "").trim()) ?? fail oops("LIMIT needs a number.")); continue }
+            if tail_of(low, ["limit to", "limit"]) is .Some(k) { limit = .Some(digits(k.replace(" tasks", "").replace(" task", "").trim()) ?? fail oops("LIMIT needs a number.")); continue }
+            want.push(if t.starts_with("(") || t.starts_with("NOT ") || t.starts_with("NOT(") { many_tests(t, 0, 0, today, mut tests)? } else { one_test(t, today, mut tests)? })
+        }
+        n = 0
+        let m = Meter {}
+        let found: Vec<Todo> = []
+        for at in 0..w.pages.len() {
+            if !w.pages[at].is_note() { continue }
+            for k in 0..w.pages[at].items.len() {
+                let i = w.pages[at].items.get_view(k) ?? break
+                if !i.task { continue }
+                let t = Todo { at, item: k, text: i.text.clone(), sign: i.sign, plan: note.read_plan(i.text), heading: i.heading.clone(), inner: i.inner, path: w.pages[at].path.clone(), tags: List { all: ["#$x" for x in note.tags_of(i.text, 0)] } }
+                let good = true
+                for q in want { if good && !meets(tests, q, t, mut m)? { good = false } }
+                if good { found.push(move t) }
+            }
+        }
+        // After the order that was asked for, the one that the plugin always has.
+        let usual: Vec<Order> = [.Type, .Urgency, .Date { of: .Due }, .Priority, .Words { of: .Path }]
+        for o in move usual { sorts.push((move o, false)) }
+        let all = ordered(found, sorts, today)
+        if limit is .Some(k) && k.to_u64() < all.len() { all.truncate(k.to_u64()) }
+        if all.is_empty() { return .Ok(Answer { mark: "*${words.none}*\n" }) }
+        let count = all.len()
+        if !groups.is_empty() {
+            let kept = [found[i].clone() for i in all]
+            all = [all[k] for k in ordered(kept, groups, today)]
+        }
+        let out: str = ""
+        let places: Vec<Place> = []
+        let (shown, last, inside) = (0u64, "", 0i64)
+        for i in all {
+            let t = found.get_view(i) ?? continue
+            if !groups.is_empty() {
+                let name = std.text.join([w.group_name(g.0, t, today) for g in groups], " › ")
+                if name != last || shown == 0 { out.push("\n**${calm(name)}**\n\n"); inside = 0 }
+                last = name
+                inside += 1
+                if each is .Some(k) && inside > k { shown += 1; continue }
+            }
+            shown += 1
+            if shown > MOST_ROWS { break }
+            places.push(w.place_of(t.at, t.item))
+            out.push("- [${std.text.from_scalar(t.sign.to_u32())}] ${w.shown(.Item { at: t.at, item: t.item }).mark(false)} · ${w.link_to(t.at).mark(false)}\n")
+        }
+        out.push(words.left_out(count))
+        .Ok(Answer { mark: out, count, tasks: move places })
+    } catch { Oops { why, .. } => .Err(Oops { line: n, why }) }
+}
+
+/// The places of the tasks in order.
+priv fn ordered(found: Vec<Todo>, by: Vec<(Order, bool)>, today: i64) -> Vec<u64> {
+    let (keys, down) = ([[order_key(o.0, t, today) for o in by] for t in found], [o.1 for o in by])
+    [match h.row { .Num { n } => n.to_u64(), _ => 0 } for h in sort_hits([Hit { row: number(i.to_f64()) } for i in 0..found.len()], keys, down)]
+}
+
+/// Puts the name and folder of the note that asks into `{{query.file.path}}` and the like.
+priv fn World.with_names(w: World, src: str) -> str {
+    if !src.contains("{{") || w.here >= w.pages.len() { return src.clone() }
+    let path = w.pages[w.here].path.clone()
+    let name = std.path.file_name(path) ?? path.clone()
+    let bare = path.strip_suffix(".md") ?? path.clone()
+    let root = root_of(path)
+    src.replace("{{query.file.pathWithoutExtension}}", bare).replace("{{query.file.path}}", path).replace("{{query.file.filenameWithoutExtension}}", title_of(path)).replace("{{query.file.filename}}", name).replace("{{query.file.folder}}", "${std.path.parent(path) ?? ""}/").replace("{{query.file.root}}", root)
+}
+
+/// The value of one expression, for `= this.rating` within a line. `this` is the note that asks.
+pub fn inline_value(src: str, w: World) -> Result<str, Oops> {
+    try {
+        let e = read_expr(src, true)?
+        let m = Meter {}
+        let v = w.shown(w.eval(e, e.root, Scope { row: if w.here < w.pages.len() { .Page { at: w.here } } else { .Null } }, mut m)?)
+        .Ok(if v is .Null { "–" } else { v.mark(false) })
+    } catch { Oops { line, why } => .Err(Oops { line, why }) }
+}

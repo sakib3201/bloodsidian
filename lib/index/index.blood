@@ -1,7 +1,7 @@
 namespace index
 
 /// Every file a link may lead to. A file is known by its place in the list given to `Index.new`.
-pub struct Index { paths: Vec<str> = [], by_name: std.Map<str, Vec<u64>> = std.Map.new() }
+pub struct Index { paths: Vec<str> = [], keys: Vec<str> = [], by_name: std.Map<str, Vec<u64>> = std.Map.new() }
 
 /// Where a link leads: `name` of a file, and `part` of it, such as a heading or `^name`. Both may be empty.
 @derive(Eq, Show)
@@ -21,7 +21,7 @@ pub enum Aim {
 /// The name as links compare it: in small letters, each written one way, and without `.md`.
 priv fn key_of(path: str) -> str {
     let low = fold(path, .Case)
-    if low.ends_with(".md") { low[0..low.len() - 3].clone() } else { low }
+    without_md(low)
 }
 
 priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }
@@ -29,7 +29,7 @@ priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }
 priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "" }
 
 pub fn Index.new(paths: Vec<str>) -> Index {
-    let x = Index { paths: paths.clone() }
+    let x = Index { paths: paths.clone(), keys: [key_of(p) for p in paths] }
     for i in 0..paths.len() { x.by_name.push_entry(key_of(last_part(paths[i])), i) }
     x
 }
@@ -59,13 +59,13 @@ pub fn Index.find(x: Index, name: str, from: str) -> Option<u64> {
     let all = x.by_name.lookup(last) ?? return .None
     // `./` and `../` say that the way starts at `from`'s folder and nowhere else.
     let near = name.starts_with("../") || name.starts_with("./")
-    if !near { for i in all { if key_of(x.paths[i]) == want { return .Some(i) } } }
-    for i in all { if key_of(x.paths[i]) == beside { return .Some(i) } }
+    if !near { for i in all { if x.keys[i] == want { return .Some(i) } } }
+    for i in all { if x.keys[i] == beside { return .Some(i) } }
     if want.is_empty() || near { return .None }
     let home = folder_of(from)
     let best: Option<u64> = .None
     for i in all {
-        if !ends_in(key_of(x.paths[i]), want) { continue }
+        if !ends_in(x.keys[i], want) { continue }
         if best is .Some(b) && !x.comes_first(i, b, home) { continue }
         best = .Some(i)
     }

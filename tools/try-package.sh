@@ -14,7 +14,7 @@ tar -xzf "$root/dist/$file" -C "$tmp"
 "$tmp/${file%.tar.gz}/install.sh"
 app="$HOME/.local/bin/bloodsidian"
 [ "$("$app" --version)" = "Bloodsidian $version" ] || bad "the installed program names another version"
-grep -m 1 '^Exec=' "$HOME/.local/share/applications/"*Bloodsidian.desktop | grep -q -e '--last --edit$' || bad "the menu entry does not open notes for writing"
+grep -m 1 '^Exec=' "$HOME/.local/share/applications/"*Bloodsidian.desktop | grep -q -e '--last --edit %f$' || bad "the menu entry does not open notes for writing"
 ldd "$app" | grep -q "libwgpu_native.so => $HOME/.local/lib/bloodsidian/" || bad "the graphics library is not the one that came along"
 "$app" "$HOME/Notes" --note One.md --shot "$tmp/one.png" 2> "$tmp/said"
 [ -s "$tmp/one.png" ] && ! grep -q "font not found" "$tmp/said" || { cat "$tmp/said"; bad "the installed program cannot draw"; }

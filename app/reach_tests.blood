@@ -1,0 +1,117 @@
+/// What comes from outside: copied files, a line from the small window, git's other place, and a search that forgives one letter.
+namespace bloodsidian
+
+priv fn reach_desk() -> State needs { vault.Files } {
+    let kind = Type { kit: draw.Kit { adv: rich.Advances.fixed(0.5), look: theme.Theme.dark() }, rise: [0.3 for _ in 0..rich.FACES] }
+    let s = State.new("/r", vault.list_all("/r"), move kind, 1200.0, 800.0)
+    s.may_edit = true
+    s
+}
+
+priv fn reach_round(mut s: State) needs { vault.Files, Ruler, Board, save.Notes, std.sys.Clock } {
+    for _ in 0..4 {
+        s.run_ops()
+        let _ = s.load()
+        s.run_ops()
+        let _ = s.run_jobs()
+    }
+}
+
+priv fn blob(text: str) -> Vec<u8> { std.bytes.of_str(text).view_of().to_vec() }
+
+test "what is a list of files, and what is not" {
+    assert files_in("# remark\r\nfile:///home/a%20b/%E0%A6%95.pdf\r\nfile://localhost/x.png\r\nhttps://example.com/a\r\n") == ["/home/a b/ক.pdf", "/x.png"]
+    assert is_files("/home/a.pdf\n/home/b.png\n") && is_files("file:///x") && !is_files("") && !is_files("see /home/a.pdf") && !is_files("/a\nb")
+    assert link_safe("a[1]#x|y^.pdf") == "a(1)-x-y-.pdf" && link_safe(".env") == "env" && link_safe("...") == "file" && link_safe("ü ক.png") == "ü ক.png"
+}
+
+test "copied files go beside the notes, and nothing is replaced" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/r", "/back") } {
+            put("/r/.obsidian/app.json", "{\"attachmentFolderPath\": \"files\"}")
+            put("/r/n.md", "Here: ")
+            put("/r/files/a.pdf", "old")
+            put("/r/own.md", "own")
+            let s = reach_desk()
+            s.vault = vault.read_settings("/r")
+            s.open("n.md", "", false)
+            reach_round(mut s)
+            s.add_op(.Begin)
+            reach_round(mut s)
+            let ask = ClipAsk { path: "n.md", right: false, text: "/x/a.pdf" }
+            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Files { all: [CopiedFile { from: "/x/a.pdf", bytes: blob("new") }, CopiedFile { from: "/x/p[1].png", bytes: blob("pic") }, CopiedFile { from: "/r/own.md", bytes: blob("own") }, CopiedFile { from: "/x/z.zip", bytes: blob("zip") }] }) })
+            reach_round(mut s)
+            assert std.sys.Fs.read_text("/r/files/a.pdf")? == "old" && std.sys.Fs.read_text("/r/files/a 2.pdf")? == "new" && std.sys.Fs.read_text("/r/files/p(1).png")? == "pic"
+            let i = s.draft_at("n.md") ?? 99
+            assert s.drafts[i].doc.to_str().contains("[[a 2.pdf]]\n![[p(1).png]]\n[[own]]\n[[files/z.zip]]")
+            // A path that was only text is pasted as text, also when the other program did not answer.
+            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Nothing) })
+            s.hear_clip(ClipSaid { ask, got: .Err("gone") })
+            reach_round(mut s)
+            assert s.drafts[i].doc.to_str().count("/x/a.pdf") == 2
+        }
+    }
+}
+
+test "a line from the small window is added, and only in its own folder" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        provide { save.Notes.Disk("/r", "/back") } {
+            put("/r/n.md", "one")
+            let s = reach_desk()
+            assert s.answer_agent("add_line", "{\"root\":\"/other\",\"text\":\"x\"}") is .Err(_)
+            s.may_edit = false
+            assert s.answer_agent("add_line", "{\"root\":\"/r\",\"text\":\"x\"}") is .Err(_)
+            s.may_edit = true
+            assert s.answer_agent("add_line", "{\"root\":\"/r\",\"text\":\"[] buy seeds\"}") is .Ok(_)
+            reach_round(mut s)
+            assert s.lib.index.paths.len() == 2
+            for p in s.lib.index.paths { if p != "n.md" { assert std.sys.Fs.read_text("/r/$p")?.contains("- [ ] buy seeds") } }
+        }
+    }
+}
+
+test "git gets and sends only when it may" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/r/n.md", "one")
+        let s = reach_desk()
+        s.open("n.md", "", false)
+        let _ = s.load()
+        s.add_op(.Begin)
+        s.run_ops()
+        s.act_on_git(.Open)
+        s.git.jobs.clear()
+        s.hear_git(.Status { items: [], far: .Some(repo.Far { branch: "main", remote: "origin", target: "refs/heads/main", ahead: 1, behind: 2, known: true }) })
+        s.add_op(.Put { text: "typed " })
+        s.run_ops()
+        // What was typed is saved first.
+        s.act_on_git(.Go { way: .Pull })
+        assert s.git.jobs.is_empty() && !s.git.trouble.is_empty()
+        s.act_on_git(.Go { way: .Push })
+        assert s.git.jobs.len() == 1 && s.git.busy
+        s.act_on_git(.Go { way: .Fetch })
+        assert s.git.jobs.len() == 1
+        s.git.jobs.clear()
+        s.hear_git(.Went { way: .Push })
+        assert s.git.jobs.len() == 1 && s.git.jobs[0] is .Status { .. } && !s.git.went.is_empty()
+        s.git.jobs.clear()
+        s.git.busy = false
+        s.may_edit = false
+        s.act_on_git(.Go { way: .Push })
+        assert s.git.jobs.is_empty()
+    }
+}
+
+test "the search forgives one letter, and says so" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide, NoBoard } {
+        put("/r/n.md", "The lavender grows")
+        let s = reach_desk()
+        s.find.show_about("")
+        s.find.on = true
+        for (typed, near) in [("lavendre", true), ("lavend", false), ("tulip", false)] {
+            s.find.text = typed.clone()
+            s.find.stale = true
+            while s.run_find() {}
+            assert !s.find.near.is_empty() == near && s.find.hits.is_empty() == (typed == "tulip")
+        }
+    }
+}

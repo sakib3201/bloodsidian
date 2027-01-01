@@ -65,7 +65,7 @@ test "a new name goes into all links, and one step takes everything back" {
             assert s.path() == "n.md" && said("/e/sub/New name.md") == "(gone)"
             assert said("/e/sub/a.md") == "---\nup: \"[[n]]\"\n---\nSee [[n]] and [n](../n.md#x)."
             assert said("/e/b.md").contains("`[[n]]` [[n|the note]]") && said("/e/n.md").ends_with("[[n]]")
-            assert s.renamed is .None && s.notice.contains("again")
+            assert s.renamed is .None && s.notice.contains("links were restored")
         }
     }
 }
@@ -141,7 +141,7 @@ test "when the app only reads, words can be found but not replaced" {
             round(mut s, .Here { act: .All })
             assert s.ops.is_empty() && said("/e/n.md").starts_with("One")
             round(mut s, .Diary { week: false })
-            assert s.path() == "n.md" && s.notice.contains("reading only")
+            assert s.path() == "n.md" && s.notice.contains("this vault is read-only")
         }
     }
 }
@@ -152,7 +152,7 @@ test "keys reach the bar and not the note under it" {
             let s = linked_desk()
             round(mut s, .Noted)
             let was = draft_text(s)
-            let w = ui.Scene.new<Msg>(1200.0, 800.0)
+            let w = new_scene(1200.0, 800.0)
             let shell = ui.FakeShell {}
             let ctrl = ui.Mods { cmd: true }
             let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
@@ -197,14 +197,14 @@ test "a copied picture becomes a new file, shown at the cursor" {
             assert is_png(png.view_of())
             // Twice within a second: neither replaces the other.
             for _ in 0..2 {
-                s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Some(png.clone())) })
+                s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Picture { bytes: png.clone() }) })
                 round(mut s, .Noted)
             }
             let files = [p.clone() for p in s.lib.index.paths if p.starts_with("files/pics/Pasted image ")]
             assert files.len() == 2
             for f in files { assert text_of(s, "sub/a.md").contains("![[${std.path.file_name(f) ?? ""}]]") }
             let had = text_of(s, "sub/a.md")
-            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.None) })
+            s.hear_clip(ClipSaid { ask: ask.clone(), got: .Ok(.Nothing) })
             s.hear_clip(ClipSaid { ask, got: .Err("no wl-paste") })
             assert s.notice == "no wl-paste" && text_of(s, "sub/a.md") == had
         }

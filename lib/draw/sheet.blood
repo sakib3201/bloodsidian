@@ -1,18 +1,24 @@
-/// Files that are a picture: Obsidian's canvas and the drawings of Excalidraw. They are only read, never changed.
+/// Files that are a picture: Obsidian's canvas and the drawings of Excalidraw. Changes are made by `canvas_edit.blood`.
 namespace draw
 
 /// Something on a sheet with a file or address behind it.
 @derive(Eq, Show)
 pub struct Held { at: Area, to: str }
 
-/// A sheet ready to be shown. `pictures` are drawn over the shapes, each inside its area.
+/// Something on a sheet that can be changed. `path` is the way of an arrow or line, and empty for everything else. What has the same
+/// `group` is taken together, an `open` shape lets a click through to what lies in it, and a `turned` one keeps its size.
 @derive(Eq, Show)
-pub struct Sheet { drawing: Drawing = Drawing {}, pictures: Vec<Held> = [], links: Vec<Held> = [] }
+pub struct Part { id: str, kind: str, at: Area, words: str = "", color: str = "", path: Vec<Pt> = [], group: str = "", open: bool = false, turned: bool = false }
+
+/// A sheet ready to be shown. `pictures` are drawn over the shapes, each inside its area. `parts` lie in the order they are drawn, and
+/// `origin` is the place in the file where the sheet begins.
+@derive(Eq, Show)
+pub struct Sheet { drawing: Drawing = Drawing {}, pictures: Vec<Held> = [], links: Vec<Held> = [], parts: Vec<Part> = [], origin: Pt = Pt {} }
 
 @derive(Copy, Eq)
-priv enum SheetKind { None, Canvas, Excalidraw, ExcalidrawNote }
+enum SheetKind { None, Canvas, Excalidraw, ExcalidrawNote }
 
-priv fn kind_of(path: str) -> SheetKind {
+fn kind_of(path: str) -> SheetKind {
     let low = std.text.lower(path)
     if low.ends_with(".canvas") { .Canvas } else if low.ends_with(".excalidraw") { .Excalidraw } else if low.ends_with(".excalidraw.md") { .ExcalidrawNote } else { .None }
 }
@@ -44,6 +50,7 @@ priv fn Sheet.at_corner(s: Sheet) -> Sheet {
     let corners: Vec<Pt> = []
     let areas = [x.form.reach() for x in s.drawing.shapes]
     for h in s.pictures { areas.push(h.at) }
+    for p in s.parts { areas.push(p.at) }
     for a in areas {
         corners.push(Pt { x: a.x, y: a.y })
         corners.push(Pt { x: a.right(), y: a.bottom() })
@@ -54,6 +61,8 @@ priv fn Sheet.at_corner(s: Sheet) -> Sheet {
         drawing: Drawing { w: all.w, h: all.h, shapes: [x.put(to) for x in s.drawing.shapes] }
         pictures: [Held { at: h.at.by(to), to: h.to.clone() } for h in s.pictures]
         links: [Held { at: h.at.by(to), to: h.to.clone() } for h in s.links]
+        parts: [Part { at: p.at.by(to), path: [Pt { x: q.x - all.x, y: q.y - all.y } for q in p.path], ..p.clone() } for p in s.parts]
+        origin: Pt { x: all.x, y: all.y }
     }
 }
 
@@ -99,7 +108,7 @@ fn Drawing.tip(mut d: Drawing, name: str, from: Pt, at: Pt, size: f32, i: Ink) {
 fn Area.middle(a: Area, size: f32) -> Area { Area { y: a.y + a.h / 2.0 - size * 0.7, h: size * 1.4, ..a } }
 
 /// Cuts text into lines that fit. Words that are too long are cut as well.
-fn Kit.lines(k: Kit, text: str, size: f32, face: rich.Face, room: f32) -> Vec<str> {
+pub fn Kit.lines(k: Kit, text: str, size: f32, face: rich.Face, room: f32) -> Vec<str> {
     let out: Vec<str> = []
     for part in text.split("\n") {
         let line = ""

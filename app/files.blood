@@ -8,10 +8,14 @@ pub enum Question {
     Delete { path: str }
     /// A property that the open note does not have yet.
     NewProperty
+    /// A line or task for today's note.
+    QuickLine
     /// A card for column `col` of the board.
     NewCard { col: u64 }
     /// A new value for property `at` of the open note.
     Property { at: u64, name: str }
+    /// What property `name` of another note says, asked from a table. `was` is what it says now.
+    Value { path: str, name: str, was: Option<str> }
     /// A number for a script block.
     Number { path: str, nth: u64, name: str }
     /// Whether to run a code block.
@@ -34,6 +38,12 @@ pub enum Question {
     RenameProp { name: str }
     /// A name for the look as it is now.
     SaveTheme
+    /// The address of a web page that should become a note.
+    SavePage
+    Import
+    /// A new canvas in the folder.
+    NewCanvas
+    NewDrawing
 }
 
 /// How many notes the folder has, with those in the folders below it.
@@ -74,19 +84,34 @@ pub enum FileJob {
     Diary { week: bool }
     /// Puts a picture beside the notes, and shows it at the cursor of the note at `path`.
     Picture { path: str, right: bool, bytes: Vec<u8> }
+    /// Puts copied files beside the notes, with a link to each at the cursor.
+    CopyIn { path: str, right: bool, files: Vec<CopiedFile> }
     Trash { path: str }
+    AddLine { text: str }
+    SortTree
     NewFolder { path: str }
     MoveFolder { from: str, to: str, undo: Vec<Followed> }
     TrashFolder { path: str }
     TrashFile { path: str }
     /// Ticks one task of the list.
     TickTask { path: str, tick: Bulk }
+    /// Changes one property of a note.
+    SetValue { path: str, what: Bulk }
+    GradeCard { path: str, what: Bulk }
     /// Finds out which day it is, for the calendar.
     Today
     /// Opens the note of another day, or of its week, and makes it if there is none.
     DiaryOn { day: i64, week: bool }
     /// Writes the note as a web page to the full path `at`.
     WebPage { path: str, at: str }
+    /// Puts a web page that arrived into a note.
+    KeepPage { kept: Kept }
+    /// Changes a canvas. With `write`, words are wanted for what is new. `of` names the thing whose words these are.
+    Sheet { path: str, edits: Vec<draw.SheetEdit>, write: bool, of: str }
+    /// Takes the last change of a canvas back, or makes it again.
+    SheetStep { path: str, back: bool }
+    NewCanvas { path: str }
+    NewDrawing { path: str }
     Merge { from: str, into: str }
     TakeOut { path: str, from: u64, to: u64, text: str, into: str }
     /// Changes all notes. With `undo`, that is taken back.
@@ -99,6 +124,9 @@ pub enum FileJob {
     Versions
     /// Makes a deleted note again.
     BringBack { lost: save.Gone }
+    /// Brings back the note that was just deleted.
+    Revive { path: str }
+    CopyNote { path: str }
     /// Puts an older version in place of what the note says, which is kept first.
     Return { path: str, text: str, label: str }
 }
@@ -114,15 +142,16 @@ fn State.ask(mut s: State, q: Question) {
         kind: kinds.find_index() { k => std.text.lower(file_title(k)) == "note" } ?? 0
         kinds: move kinds
         text: match q {
-            .New => if folder.is_empty() { "" } else { "$folder/" }
-            .Rename { path } => path[0..path.len() - 3].clone()
-            .Delete { .. } | .NewProperty | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme => ""
+            .New | .NewCanvas | .NewDrawing => if folder.is_empty() { "" } else { "$folder/" }
+            .Rename { path } => note.bare_path(path)
+            .Delete { .. } | .NewProperty | .QuickLine | .NewCard { .. } | .DeleteFolder { .. } | .DeleteFile { .. } | .Merge { .. } | .FindAll | .ReplaceAll { .. } | .SaveTheme | .SavePage | .Import => ""
             .NewFolder { inside } => if inside.is_empty() { "" } else { "$inside/" }
             .RenameFolder { path } => path.clone()
             .WebPage { path } => "~/Downloads/${file_title(path)}.html"
             .TakeOut { .. } => if folder.is_empty() { "" } else { "$folder/" }
             .RenameTag { name } | .RenameProp { name } => name.clone()
             .Number { .. } | .Run { .. } => ""
+            .Value { was, .. } => was.clone() ?? ""
             .Property { at, .. } => match s.pane.reader.props.get_view(at) { .Some(p) => p.value.shown(), .None => "" }
         }
         on: .Some(q.clone())
@@ -150,8 +179,15 @@ pub fn path_from(text: str) -> Result<str, str> {
     if name.is_empty() || name.ends_with("/") { return .Err("Type a name.") }
     // Letters that links cannot hold, or that other systems refuse in names.
     for c in ["\\", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]"] { if name.contains(c) { return .Err("A name cannot contain $c") } }
-    let path = if std.text.lower(name).ends_with(".md") { name } else { "$name.md" }
+    let path = if note.is_note_file(name) { name } else { "$name.md" }
     if save.is_plain(path) { .Ok(path) } else { .Err("This name cannot be used.") }
+}
+
+/// The same for the new name of `old`, which keeps its own ending when none was typed.
+fn path_for(old: str, text: str) -> Result<str, str> {
+    let name = text.trim()
+    let end = old[note.bare_path(old).len()..].clone()
+    path_from(if name.is_empty() || name.ends_with("/") || note.is_note_file(name) { name } else { "$name$end" })
 }
 
 /// The same for a folder.
@@ -178,21 +214,21 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
         }
         .NewFolder { .. } => match folder_from(s.ask.text) {
             .Err(why) => why
-            .Ok(path) => if s.tree.find(path) is .Some(_) { "There is already a folder with this name." } else {
+            .Ok(path) => if s.tree.find(path) is .Some(_) { "A folder with this name already exists." } else {
                 s.jobs.push(.NewFolder { path })
                 ""
             }
         }
         .RenameFolder { path } => match folder_from(s.ask.text) {
             .Err(why) => why
-            .Ok(to) => if to == path { "" } else if s.tree.find(to) is .Some(_) { "There is already a folder with this name." } else if to.starts_with("$path/") { "A folder cannot go into itself." } else {
+            .Ok(to) => if to == path { "" } else if s.tree.find(to) is .Some(_) { "A folder with this name already exists." } else if to.starts_with("$path/") { "A folder cannot go into itself." } else {
                 s.jobs.push(.MoveFolder { from: path.clone(), to, undo: [] })
                 ""
             }
         }
         .TakeOut { path, from, to, text } => match path_from(s.ask.text) {
             .Err(why) => why
-            .Ok(into) => if s.tree.find(into) is .Some(_) { "There is already a note with this name." } else {
+            .Ok(into) => if s.tree.find(into) is .Some(_) { "A note with this name already exists." } else {
                 s.jobs.push(.TakeOut { path: path.clone(), from, to, text: text.clone(), into })
                 ""
             }
@@ -201,14 +237,52 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
             let typed = s.ask.text.trim()
             let full = if typed.starts_with("~/") { "${s.places.home}${typed[1..]}" } else { typed }
             if !std.text.lower(full).ends_with(".html") { full.push(".html") }
-            if !full.starts_with("/") || full.ends_with("/.html") { "Type a whole path, such as ~/Downloads/Note.html." } else {
+            if !full.starts_with("/") || full.ends_with("/.html") { "Type a full path, such as ~/Downloads/Note.html." } else {
                 s.jobs.push(.WebPage { path: path.clone(), at: full })
                 ""
             }
         }
+        .SavePage => match web_address(s.ask.text) {
+            .Some(url) => {
+                if s.errands.waits { "Another page is still downloading." } else {
+                    s.errands.page = .Some(url)
+                    s.errands.waits = true
+                    s.notice = tr(s.look, "Downloading the page…")
+                    ""
+                }
+            }
+            .None => "Type a web address, such as https://example.org/page."
+        }
+        .NewDrawing => {
+            let typed = s.ask.text.trim()
+            let name = (typed.strip_suffix(".excalidraw.md") ?? typed.strip_suffix(".excalidraw") ?? typed).clone()
+            if name.is_empty() || name.ends_with("/") { "Type a name." } else if !save.is_plain("$name.excalidraw.md") { "This name cannot be used." } else if s.tree.find("$name.excalidraw.md") is .Some(_) { "There is already a file with this name." } else {
+                s.jobs.push(.NewDrawing { path: "$name.excalidraw.md" })
+                ""
+            }
+        }
+        .NewCanvas => {
+            let typed = s.ask.text.trim()
+            let name = (typed.strip_suffix(".canvas") ?? typed).clone()
+            if name.is_empty() || name.ends_with("/") { "Type a name." } else if !save.is_plain_canvas("$name.canvas") { "This name cannot be used." } else if s.tree.find("$name.canvas") is .Some(_) { "There is already a file with this name." } else {
+                s.jobs.push(.NewCanvas { path: "$name.canvas" })
+                ""
+            }
+        }
+        .Import => match typed_path(s.ask.text, s.places.home) {
+            .Some(from) => {
+                if s.errands.bringing { "Another import is still running." } else {
+                    s.errands.bring = .Some(BringAsk { from, zone: s.zone })
+                    s.errands.bringing = true
+                    s.notice = tr(s.look, "Reading the notes…")
+                    ""
+                }
+            }
+            .None => "Type the full path of the export, such as ~/Downloads/Export.zip."
+        }
         .SaveTheme => s.name_theme(s.ask.text.trim())
         .FindAll => {
-            if s.ask.text.trim_view().is_empty() { "Type the words to look for." } else {
+            if s.ask.text.trim_view().is_empty() { "Type something to find." } else {
                 let find = s.ask.text.clone()
                 s.ask(.ReplaceAll { find })
                 return .Some(false)
@@ -216,7 +290,7 @@ priv fn State.answer_tidy(mut s: State, q: Question) -> Option<bool> {
         }
         .RenameTag { name } => {
             let to = s.ask.text.trim()
-            if !note.is_tag(to.strip_prefix("#") ?? to) { "A tag has no spaces, and not only digits." } else {
+            if !note.is_tag(to.strip_prefix("#") ?? to) { "A tag cannot contain spaces or consist only of digits." } else {
                 if (to.strip_prefix("#") ?? to) != name && bulk_for(q, to) is .Some(what) { s.jobs.push(.Bulk { what, undo: [] }) }
                 ""
             }
@@ -259,12 +333,29 @@ fn State.answer(mut s: State) -> bool {
         s.add_op(.SetProp { at, name: name.clone(), text: s.ask.text.clone() })
         return true
     }
+    if q is .Value { path, name, was } {
+        if s.ask.text.trim() == (was ?? "") { return true }
+        if s.value_trouble(path, name, s.ask.text) is .Some(why) {
+            s.ask.trouble = tr(s.look, why)
+            return false
+        }
+        s.jobs.push(.SetValue { path: path.clone(), what: .Value { name: name.clone(), was: was.clone(), text: s.ask.text.clone() } })
+        return true
+    }
     if q is .NewCard { col } {
         if s.ask.text.trim_view().is_empty() {
-            s.ask.trouble = tr(s.look, "Type the words of the card.")
+            s.ask.trouble = tr(s.look, "Type the text of the card.")
             return false
         }
         s.add_card(col, s.ask.text)
+        return true
+    }
+    if q is .QuickLine {
+        if s.ask.text.trim_view().is_empty() {
+            s.ask.trouble = tr(s.look, "Type something to add.")
+            return false
+        }
+        s.jobs.push(.AddLine { text: s.ask.text.clone() })
         return true
     }
     if q is .NewProperty {
@@ -285,17 +376,17 @@ fn State.answer(mut s: State) -> bool {
     }
     if q is .Number { path, nth, name } {
         if s.take_number(path, nth, name, s.ask.text) { return true }
-        s.ask.trouble = tr(s.look, "This is not a number.")
+        s.ask.trouble = tr(s.look, "Enter a number.")
         return false
     }
-    match path_from(s.ask.text) {
+    match if q is .Rename { path } { path_for(path, s.ask.text) } else { path_from(s.ask.text) } {
         .Err(why) => {
             s.ask.trouble = tr(s.look, why)
             false
         }
         .Ok(to) => {
             if s.tree.find(to) is .Some(_) && !(q is .Rename { path } && path == to) {
-                s.ask.trouble = tr(s.look, "There is already a note with this name.")
+                s.ask.trouble = tr(s.look, "A note with this name already exists.")
                 return false
             }
             match q {
@@ -314,6 +405,9 @@ priv fn local_seconds() -> i64 needs { std.sys.Clock } {
     t.ns / 1_000_000_000 + shift
 }
 
+/// How far the clock here is ahead of that of the world.
+fn zone_seconds() -> i64 needs { std.sys.Clock } { local_seconds() - std.sys.Clock.wall().ns / 1_000_000_000 }
+
 /// Looks at the clock in the room.
 fn State.tell_time(mut s: State) needs { std.sys.Clock } {
     s.clock = local_seconds()
@@ -322,13 +416,13 @@ fn State.tell_time(mut s: State) needs { std.sys.Clock } {
 }
 
 /// The text of a new note at `path`.
-priv fn State.text_from(mut s: State, template: str, path: str, seconds: i64) -> str needs { vault.Files } {
+fn State.text_from(mut s: State, template: str, path: str, seconds: i64) -> str needs { vault.Files } {
     if template.is_empty() { return "" }
-    let from = if std.text.lower(template).ends_with(".md") { template.clone() } else { "$template.md" }
+    let from = if note.is_note_file(template) { template.clone() } else { "$template.md" }
     match vault.read_note(s.lib.root, from) {
         .Ok(src) => note.fill_template(src, note.Filling { title: file_title(path), seconds, date: s.vault.date.clone(), time: s.vault.time.clone() })
         .Err(_) => {
-            s.notice = tr(s.look, "The template {} cannot be read, so the note is empty.", ["${file_title(from)}"])
+            s.notice = tr(s.look, "Could not read the template {}, so the note is empty.", ["${file_title(from)}"])
             ""
         }
     }
@@ -343,7 +437,7 @@ priv fn State.open_diary(mut s: State, week: bool, seconds: i64) -> bool needs {
         return false
     }
     if !s.may_edit {
-        s.notice = tr(s.look, "There is no note {} yet, and this vault is open for reading only.", ["${file_title(path)}"])
+        s.notice = tr(s.look, "{} does not exist yet, and this vault is read-only.", ["${file_title(path)}"])
         return false
     }
     let _ = save.Notes.folder(std.path.parent(path) ?? "")
@@ -351,7 +445,7 @@ priv fn State.open_diary(mut s: State, week: bool, seconds: i64) -> bool needs {
     // Another program may have made it just now.
     let there = outcome is .Failed { why } && why.contains("exists")
     if !(outcome is .Done) && !there {
-        s.say_failed(tr(s.look, "Cannot make this note"), outcome)
+        s.say_failed(tr(s.look, "Could not create this note"), outcome)
         return false
     }
     s.refresh(vault.list_all(s.lib.root))
@@ -364,7 +458,7 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
     let folder = s.vault.picture_folder(path)
     let made = save.Notes.folder(folder)
     if !(made is .Done) {
-        s.say_failed(tr(s.look, "Cannot save this picture"), made)
+        s.say_failed(tr(s.look, "Could not save this picture"), made)
         return false
     }
     let stem = "Pasted image ${note.date_text(local_seconds(), "YYYYMMDDHHmmss")}"
@@ -379,10 +473,48 @@ priv fn State.add_picture(mut s: State, path: str, right: bool, bytes: Vec<u8>) 
             return true
         }
         if outcome is .Failed { why } && why.contains("exists") { continue }
-        s.say_failed(tr(s.look, "Cannot save this picture"), outcome)
+        s.say_failed(tr(s.look, "Could not save this picture"), outcome)
         return false
     }
     false
+}
+
+/// A file's name without the signs that a link cannot hold.
+fn link_safe(name: str) -> str {
+    let out = name.clone()
+    for (sign, other) in [("[", "("), ("]", ")"), ("#", "-"), ("^", "-"), ("|", "-"), ("\\", "-")] { out = out.replace(sign, other) }
+    while out.starts_with(".") { out = out[1..].clone() }
+    if out.trim_view().is_empty() { "file" } else { out }
+}
+
+/// Copies files into the folder for pictures and links them where the cursor is. A file of the vault itself is only linked.
+priv fn State.copy_in(mut s: State, path: str, right: bool, files: Vec<CopiedFile>) -> bool needs { save.Notes, vault.Files, std.sys.Clock } {
+    let folder = s.vault.picture_folder(path)
+    let (links, copied) = (Vec<str>.new(), false)
+    for f in files {
+        let at = ""
+        if f.from.starts_with("${s.lib.root}/") { at = f.from[s.lib.root.len() + 1..].clone() } else {
+            let made = save.Notes.folder(folder)
+            if !(made is .Done) { s.say_failed(tr(s.look, "Could not copy this file"), made); break }
+            match put_beside(folder, link_safe(std.path.file_name(f.from) ?? ""), f.bytes.view_of()) {
+                .Ok(to) => { at = to; copied = true }
+                .Err(outcome) => s.say_failed(tr(s.look, "Could not copy this file"), outcome)
+            }
+        }
+        if !at.is_empty() { links.push(at) }
+    }
+    if copied { s.refresh(vault.list_all(s.lib.root)) }
+    let text = std.text.join([s.link_to_file(at, path) for at in links], "\n")
+    if !text.is_empty() { s.ops.push(Wish { right, path: path.clone(), op: .Put { text } }) }
+    copied
+}
+
+/// A link to a file of the vault, as short as it may be. Pictures are shown.
+priv fn State.link_to_file(s: State, at: str, from: str) -> str {
+    let name = std.path.file_name(at) ?? at.clone()
+    let short = s.lib.path_for(name, from) is .Some(p) && p == at
+    let words = if short { name } else { at.clone() }
+    if note.is_note_file(words) { "[[${note.bare_path(words)}]]" } else if vault.is_picture(words) { "![[$words]]" } else { "[[$words]]" }
 }
 
 /// Does what waits to be done on disk. True when the vault's files changed.
@@ -401,17 +533,26 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     s.refresh(vault.list_all(s.lib.root))
                     s.open(path, "", false)
                     s.add_op(.Begin)
-                } else { s.say_failed(tr(s.look, "Cannot make this note"), outcome) }
+                } else { s.say_failed(tr(s.look, "Could not create this note"), outcome) }
             }
             .Rename { from, to, undo } => { if s.rename_path(from, to, undo, .Note) { changed = true } }
             .Diary { week } => { if s.open_diary(week, local_seconds()) { changed = true } }
             // The clock's time, on the day in question.
             .DiaryOn { day, week } => { if s.open_diary(week, day * 86400 + local_seconds() % 86400) { changed = true } }
             .Today => {
-                s.calendar.today = local_seconds() / 86400
+                s.tell_time()
+                s.calendar.today = s.today
                 s.calendar.day = s.calendar.today
             }
+            .AddLine { text } => { if s.add_line(text, local_seconds()) { changed = true } }
+            .SortTree => {
+                s.sort_all()
+                changed = true
+            }
+            .SetValue { path, what } => { if s.change_note(path, what, tr(s.look, "This property was changed by another program, so your edit was not applied.")) { changed = true } }
             .TickTask { path, tick } => { if s.tick_task(path, tick) { changed = true } }
+            .GradeCard { path, what } => { if s.write_grade(path, what) { changed = true } }
+            .CopyIn { path, right, files } => { if s.copy_in(path, right, files) { changed = true } }
             .Picture { path, right, bytes } => { if s.add_picture(path, right, bytes) { changed = true } }
             .Trash { path } => {
                 if s.waits_for(path) {
@@ -419,7 +560,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     continue
                 }
                 if !s.is_settled(path) {
-                    s.notice = tr(s.look, "This note has changes that are not saved yet, so it was not deleted.")
+                    s.notice = tr(s.look, "Not deleted: this note has unsaved changes.")
                     continue
                 }
                 let outcome = save.Notes.trash(path)
@@ -427,8 +568,9 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     changed = true
                     s.forget(path)
                     s.refresh(vault.list_all(s.lib.root))
-                    s.notice = if s.in_page { tr(s.look, "{} was deleted.", [file_title(path)]) } else { tr(s.look, "{} was deleted. Ctrl+Shift+Y and then Deleted notes brings it back.", [file_title(path)]) }
-                } else { s.say_failed(tr(s.look, "Cannot delete this note"), outcome) }
+                    s.notice = s.gone_words(path)
+                    s.lost = path
+                } else { s.say_failed(tr(s.look, "Could not delete this note"), outcome) }
             }
             .MoveFolder { from, to, undo } => { if s.rename_path(from, to, undo, .Folder) { changed = true } }
             .NewFolder { path } => {
@@ -437,7 +579,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                     changed = true
                     s.refresh(vault.list_all(s.lib.root))
                     if s.tree.find(path) is .Some(e) { s.tree.reveal(e) }
-                } else { s.say_failed(tr(s.look, "Cannot make this folder"), outcome) }
+                } else { s.say_failed(tr(s.look, "Could not create this folder"), outcome) }
             }
             .TrashFolder { path } => { if s.throw_folder(path) { changed = true } }
             .TrashFile { path } => {
@@ -445,9 +587,32 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 if outcome is .Done {
                     changed = true
                     s.refresh(vault.list_all(s.lib.root))
-                    s.notice = tr(s.look, "{} is now in the folder .trash of the vault.", [std.path.file_name(path) ?? path])
-                } else { s.say_failed(tr(s.look, "Cannot delete this file"), outcome) }
+                    s.notice = tr(s.look, "{} was moved to the .trash folder in your vault.", [std.path.file_name(path) ?? path])
+                } else { s.say_failed(tr(s.look, "Could not delete this file"), outcome) }
             }
+            .Sheet { path, edits, write, of } => s.change_sheet(path, edits, write, of)
+            .SheetStep { path, back } => s.step_sheet(path, back)
+            .NewDrawing { path } => {
+                let _ = save.Notes.folder(std.path.parent(path) ?? "")
+                let outcome = save.Notes.create(path, draw.blank_drawing())
+                if outcome is .Done {
+                    s.refresh(vault.list_all(s.lib.root))
+                    s.open_sheet(path)
+                    s.sheet.changing = true
+                    changed = true
+                } else { s.say_failed(tr(s.look, "Could not create this drawing"), outcome) }
+            }
+            .NewCanvas { path } => {
+                let _ = save.Notes.folder(std.path.parent(path) ?? "")
+                let outcome = save.Notes.file(path, std.bytes.of_str("{\n\t\"nodes\":[],\n\t\"edges\":[]\n}").view_of())
+                if outcome is .Done {
+                    s.refresh(vault.list_all(s.lib.root))
+                    s.open_sheet(path)
+                    s.sheet.changing = true
+                    changed = true
+                } else { s.say_failed(tr(s.look, "Could not create this canvas"), outcome) }
+            }
+            .KeepPage { kept } => { if s.keep_page(kept) { changed = true } }
             .WebPage { path, at } => {
                 let src: Result<str, str> = match s.draft_at(path) {
                     .Some(i) => .Ok(s.drafts[i].doc.to_str())
@@ -456,8 +621,8 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 match src {
                     .Err(why) => { s.notice = why }
                     .Ok(text) => match save.Notes.web_page(at, s.web_page(path, text)) {
-                        .Ok(to) => { s.notice = tr(s.look, "The web page is saved: {}.", [s.places.short(to)]) }
-                        .Err(why) => { s.notice = tr(s.look, "Cannot save the web page: {}.", ["$why"]) }
+                        .Ok(to) => { s.notice = tr(s.look, "Web page saved: {}", [s.places.short(to)]) }
+                        .Err(why) => { s.notice = tr(s.look, "Could not save the web page: {}.", ["$why"]) }
                     }
                 }
             }
@@ -468,6 +633,11 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 s.read_versions()
                 changed = true
             }
+            .Revive { path } => {
+                s.revive(path)
+                changed = true
+            }
+            .CopyNote { path } => { if s.copy_note(path) { changed = true } }
             .BringBack { lost } => {
                 s.bring_back(lost)
                 changed = true
@@ -488,7 +658,7 @@ pub fn State.run_jobs(mut s: State) -> bool needs { save.Notes, vault.Files, std
                 } else if outcome is .Failed { why } && why.contains("exists") {
                     // It came back in the meantime; the next look at the disk compares the two.
                     if vault.read_note(s.lib.root, path) is .Ok(now) { let _ = s.drafts[i].hear(.Some(now)) }
-                } else { s.say_failed(tr(s.look, "Cannot write this note"), outcome) }
+                } else { s.say_failed(tr(s.look, "Could not save this note"), outcome) }
             }
         }
     }
@@ -506,18 +676,18 @@ priv fn State.throw_folder(mut s: State, path: str) -> bool needs { save.Notes, 
     }
     for p in mine {
         if !s.is_settled(p) {
-            s.notice = tr(s.look, "{} has changes that are not saved yet, so the folder was not deleted.", [file_title(p)])
+            s.notice = tr(s.look, "Folder not deleted: {} has unsaved changes.", [file_title(p)])
             return false
         }
     }
     let outcome = save.Notes.trash_folder(path)
     if !(outcome is .Done) {
-        s.say_failed(tr(s.look, "Cannot delete this folder"), outcome)
+        s.say_failed(tr(s.look, "Could not delete this folder"), outcome)
         return false
     }
     for p in mine { s.forget(p) }
     s.refresh(vault.list_all(s.lib.root))
-    s.notice = if s.in_page { tr(s.look, "The folder {} was deleted.", [path.clone()]) } else { tr(s.look, "The folder {} was deleted. Ctrl+Shift+Y and then Deleted notes brings its notes back.", [path.clone()]) }
+    s.notice = if s.in_page { tr(s.look, "Folder {} deleted.", [path.clone()]) } else { tr(s.look, "Folder {} deleted. To restore its notes, press Ctrl+Shift+Y and choose Deleted notes.", [path.clone()]) }
     true
 }
 
@@ -545,12 +715,12 @@ priv fn State.take_theirs(mut s: State, path: str, beside: bool) -> bool needs {
     let .Some(c) = s.drafts[i].clash.clone() else { return false }
     let mine = s.drafts[i].doc.to_str()
     if beside {
-        if spare_copy(path, mine) is .Some(copy) { s.notice = tr(s.look, "Your version is now the note {}.", ["${file_title(copy)}"]) } else {
-            s.notice = tr(s.look, "Cannot make a second note, so nothing was changed.")
+        if spare_copy(path, mine) is .Some(copy) { s.notice = tr(s.look, "Your version was saved as {}.", ["${file_title(copy)}"]) } else {
+            s.notice = tr(s.look, "Could not create a second note. Nothing was changed.")
             return false
         }
     } else if !(save.Notes.keep(path, mine) is .Done) {
-        s.notice = tr(s.look, "Cannot back up your version, so nothing was changed.")
+        s.notice = tr(s.look, "Could not back up your version. Nothing was changed.")
         return false
     }
     match c.theirs {
@@ -624,9 +794,9 @@ priv fn State.close_tabs(mut s: State, path: str) {
 priv fn State.prop_hint(s: State, at: u64) -> str {
     let p = s.pane.reader.props.get_view(at) ?? return ""
     match p.value {
-        .Date { .. } => tr(s.look, "A date looks like 2026-12-31. Enter saves it.")
-        .List { .. } => tr(s.look, "Put commas between the items. Enter saves them.")
-        _ => tr(s.look, "Enter saves it. Nothing else in the note changes.")
+        .Date { .. } => tr(s.look, "Use the format 2026-12-31. Press Enter to save.")
+        .List { .. } => tr(s.look, "Separate items with commas. Press Enter to save.")
+        _ => tr(s.look, "Press Enter to save. Nothing else in the note changes.")
     }
 }
 
@@ -664,7 +834,7 @@ priv fn draw_wanted(w: Wanted, room: f32, kind: Type, look: theme.Theme, mut v: 
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 8.0, y: 0.0, w: room + 8.0, h: (shown + if more { 1 } else { 0 }).to_f32() * size.line + 8.0 }, fill: rgb(c.code_ground), radius: look.space.corner })
         for i in 0..=shown {
             if i == shown && !more { break }
-            let text = if i == shown { tr(look, "… {} more lines, all in the note", ["${lines.len() - most}"]) } else { lines[i].clone() }
+            let text = if i == shown { tr(look, "… {} more lines in the note", ["${lines.len() - most}"]) } else { lines[i].clone() }
             let mark = mark_at(16.0, room - 8.0, size, rgb(if i == shown || i < head { c.muted } else { c.text }), .Code)
             write_line(mut v, text, ui.PaintText { at: ui.Rect { y: 4.0 + i.to_f32() * size.line + mark.at.y, ..mark.at }, ..mark })
         }
@@ -705,26 +875,32 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
         overlay: true, bg: .Some(ui.Color.from_rgb(c.ground, 0.62)), opacity: s.risen(), transition: .Curve(gentle(look)), animate: true
     })
     let (title, hint) = match q {
-        .New => (tr(look, "New note"), if s.ask.kinds.is_empty() { tr(look, "Enter makes the note. A folder in front, such as Projects/Name, puts it there.") } else { tr(look, "Enter makes the note. The arrow keys choose a template.") })
+        .New => (tr(look, "New note"), if s.ask.kinds.is_empty() { tr(look, "Press Enter to create it. To put it in a folder, type Folder/Name.") } else { tr(look, "Press Enter to create it. Use the arrow keys to choose a template.") })
         .Rename { .. } => (tr(look, "Rename or move"), s.rename_hint())
-        .NewCard { col } => (tr(look, "New card"), tr(look, "Enter puts it at the end of {}.", [if col < s.kanban.cols.len() { s.kanban.cols[col].name.clone() } else { "" }]))
-        .NewProperty => (tr(look, "Add a property"), tr(look, "A name, a colon and a value, such as status: seed. Enter adds it."))
-        .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
-        .Property { at, name } => (tr(look, "Change {}", ["${name}"]), s.prop_hint(at))
-        .Run { .. } => (tr(look, "Run this code?"), tr(look, "Enter runs it, Escape does not. This note asks again only for new or changed code."))
-        .NewFolder { .. } => (tr(look, "New folder"), tr(look, "Enter makes the folder, and those in front of it. A new folder is empty until a note lies in it."))
+        .NewCard { col } => (tr(look, "New card"), tr(look, "Press Enter to add it to {}.", [if col < s.kanban.cols.len() { s.kanban.cols[col].name.clone() } else { "" }]))
+        .QuickLine => (tr(look, "Add a line to today's note"), if s.only_line { tr(look, "Press Enter to add it and close this window. Start with [] to make it a task.") } else { tr(look, "Press Enter to add it. Start with [] to make it a task.") })
+        .NewProperty => (tr(look, "Add a property"), tr(look, "Type a name, a colon and a value, such as status: draft. Press Enter to add it."))
+        .Delete { path } => (tr(look, "Delete {}?", ["${file_title(path)}"]), tr(look, "It moves to the .trash folder in your vault."))
+        .Property { at, name } => (tr(look, "Edit {}", ["${name}"]), s.prop_hint(at))
+        .Value { path, name, .. } => (tr(look, "{} of {}", [name.clone(), file_title(path)]), tr(look, "Press Enter to save it in that note. You can undo it with Ctrl+Z."))
+        .Run { .. } => (tr(look, "Run this code?"), tr(look, "Press Enter to run it. You will be asked again only if the code is new or changed."))
+        .NewFolder { .. } => (tr(look, "New folder"), tr(look, "Press Enter to create it. Type Parent/Name to put it inside another folder."))
         .RenameFolder { .. } => (tr(look, "Rename or move this folder"), s.rename_hint())
-        .DeleteFolder { path } => (tr(look, "Delete the folder {}?", [path.clone()]), tr(look, "Enter moves it with {} to the folder .trash in the vault. Escape keeps it.", [count_of(look, s.notes_in(path), "note")]))
-        .DeleteFile { path } => (tr(look, "Delete {}?", [std.path.file_name(path) ?? path.clone()]), tr(look, "Enter moves it to the folder .trash in the vault. Escape keeps it."))
-        .Merge { from, into } => (tr(look, "Put {} at the end of {}?", [file_title(from), file_title(into)]), match s.ask.links { .Some((links, _)) => tr(look, "Enter does it. {} will lead there, and the old note goes to the trash.", [count_of(look, links, "link")]), .None => tr(look, "Looking for links to this note…") })
-        .TakeOut { .. } => (tr(look, "Move the chosen text to a new note"), tr(look, "Enter makes the note and leaves a link to it here."))
-        .WebPage { .. } => (tr(look, "Save this note as a web page"), tr(look, "Enter saves it. No file is replaced."))
-        .SaveTheme => (tr(look, "Save this look as a theme"), tr(look, "Enter saves its colours, sizes and space under this name."))
-        .FindAll => (tr(look, "Which words should change in all notes?"), tr(look, "Enter goes on. Nothing changes yet."))
-        .ReplaceAll { find } => (tr(look, "What should “{}” become?", [find.clone()]), s.bulk_hint())
-        .RenameTag { name } => (tr(look, "Another name for #{}", [name.clone()]), s.bulk_hint())
-        .RenameProp { name } => (tr(look, "Another name for the property {}", [name.clone()]), s.bulk_hint())
-        .Number { name, .. } => (name.clone(), tr(look, "Enter takes the number. It is not written into the note."))
+        .DeleteFolder { path } => (tr(look, "Delete the folder {}?", [path.clone()]), tr(look, "It moves to the .trash folder in your vault, together with {}.", [count_of(look, s.notes_in(path), "note")]))
+        .DeleteFile { path } => (tr(look, "Delete {}?", [std.path.file_name(path) ?? path.clone()]), tr(look, "It moves to the .trash folder in your vault."))
+        .Merge { from, into } => (tr(look, "Merge {} into {}?", [file_title(from), file_title(into)]), match s.ask.links { .Some((links, _)) => tr(look, "The text is added at the end. {} will point there, and the old note moves to the trash.", [count_of(look, links, "link")]), .None => tr(look, "Checking links to this note…") })
+        .TakeOut { .. } => (tr(look, "Move selection to a new note"), tr(look, "Press Enter to create the note. A link to it stays here."))
+        .WebPage { .. } => (tr(look, "Export as a web page"), tr(look, "Press Enter to save. Existing files are never replaced."))
+        .SavePage => (tr(look, "Save a web page as a note"), tr(look, "Saves the article and its pictures in the folder Clippings, without menus and ads."))
+        .NewCanvas => (tr(look, "New canvas"), tr(look, "Press Enter to create it. You can place cards, notes and pictures on it and connect them with arrows."))
+        .NewDrawing => (tr(look, "New drawing"), tr(look, "Press Enter to create it. It also opens in Obsidian with the Excalidraw plugin."))
+        .Import => (tr(look, "Import notes from another app"), tr(look, "Type the path of the export: a ZIP from Notion or Google Keep, .enex from Evernote, .jex from Joplin, or a folder. The notes go into a new folder."))
+        .SaveTheme => (tr(look, "Save appearance as a theme"), tr(look, "Saves the current colours, sizes and spacing. Press Enter to save."))
+        .FindAll => (tr(look, "Find in all notes"), tr(look, "Press Enter to continue. Nothing changes yet."))
+        .ReplaceAll { find } => (tr(look, "Replace “{}” with", [find.clone()]), s.bulk_hint())
+        .RenameTag { name } => (tr(look, "Rename #{}", [name.clone()]), s.bulk_hint())
+        .RenameProp { name } => (tr(look, "Rename the property {}", [name.clone()]), s.bulk_hint())
+        .Number { name, .. } => (name.clone(), tr(look, "Press Enter to use this number. The note is not changed."))
     }
     v.col("ask", ui.Box { h: .Fill, pad: ui.Insets { left: side, top: s.height * 0.12 }, style: veil }) { mut v =>
         draw_keys(s, mut v)
@@ -743,7 +919,7 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
             let h = size.size * 1.5
             v.stack("input", ui.Box { h: .Fixed(if still { 0.0 } else { size.line }), pad: ui.Insets { top: if still { 0.0 } else { (size.line - h) / 2.0 } } }) { mut v =>
                 if !still {
-                    let empty = match q { .FindAll => tr(look, "Words"), .ReplaceAll { .. } => tr(look, "The new words"), _ => tr(look, "Name") }
+                    let empty = match q { .FindAll => tr(look, "Text"), .ReplaceAll { .. } => tr(look, "New text"), .QuickLine => tr(look, "Text"), .Value { .. } => tr(look, "No value"), .SavePage => tr(look, "Address"), .Import => "~/Downloads/Export.zip", _ => tr(look, "Name") }
                     v.field("field", empty, s.ask.text, ui.FieldSpec { h: .Fixed { pt: h }, font: .Some(field_font(s.ask.text, empty, size.size)), style: ink }) { move text => .AskType { text } }
                     v.on_key(.Enter, ui.Mods {}, .AskEnter)
                     v.on_key(.Escape, ui.Mods {}, .AskClose)
@@ -757,9 +933,19 @@ pub fn draw_ask(s: State, q: Question, mut v: ui.View<Msg>) {
                     write_line(mut v, s.kind.kit.cut(s.ask.lines[i], look.text.small.size, .Body, room), mark_at(12.0, room, look.text.small, rgb(c.text), .Body))
                 }
             }
-            v.stack("hint", ui.Box { h: .Fixed(look.text.small.line) }) { mut v =>
-                let bad = !s.ask.trouble.is_empty()
-                write_line(mut v, if bad { tr(look, s.ask.trouble) } else { hint }, mark_at(12.0, room, look.text.small, rgb(if bad { c.removed } else { c.muted }), .Body))
+            let bad = !s.ask.trouble.is_empty()
+            draw_lines("hint", s.kind.kit.lines(if bad { tr(look, s.ask.trouble) } else { hint }, look.text.small.size, .Body, room), 12.0, room, look.text.small, if bad { c.removed } else { c.muted }, .Body, mut v)
+            // Where nothing is typed, a hand on the mouse must be able to answer too.
+            if still {
+                let yes = match q { .Run { .. } => tr(look, "Run"), .Merge { .. } => tr(look, "Merge"), _ => tr(look, "Delete") }
+                let no = tr(look, "Cancel")
+                let small = look.text.small.size
+                let (a, b) = (s.kind.kit.width(yes, small, .Body) + 32.0, s.kind.kit.width(no, small, .Body) + 32.0)
+                let high = look.text.small.line + 8.0
+                v.stack("answers", ui.Box { h: .Fixed(high + 8.0) }) { mut v =>
+                    draw_quiet_on("no", no, ui.Rect { x: room + 16.0 - a - b - 8.0, y: 8.0, w: b, h: high }, false, look, mut v, .AskClose)
+                    draw_quiet_on("yes", yes, ui.Rect { x: room + 16.0 - a, y: 8.0, w: a, h: high }, true, look, mut v, .AskEnter)
+                }
             }
         }
         v.on_input() { move e => match e.kind { .Down { .. } => .Take, _ => .Pass } }

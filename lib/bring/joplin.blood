@@ -1,0 +1,104 @@
+/// Joplin's own exports: one file for each thing, named by its number, with what it is at its end.
+namespace bring
+
+priv struct Item { id: str, title: str, body: str, about: Map<str, str> }
+
+/// The last lines of each file are `name: value`, after an empty line.
+priv fn read_item(text: str) -> Option<Item> {
+    let lines = text.replace("\r\n", "\n").trim_end().split("\n")
+    let about: Map<str, str> = std.Map.new()
+    let i = lines.len()
+    while i > 0 {
+        let l = lines[i - 1].clone()
+        if l.is_empty() { break }
+        let colon = l.find(":") ?? return .None
+        about.insert(l[0..colon].clone(), l[colon + 1..].trim())
+        i -= 1
+    }
+    let id = about.get_cloned("id") ?? return .None
+    if about.get_cloned("type_") is .None { return .None }
+    let title = if i == 0 { "" } else { lines[0].clone() }
+    let from: u64 = if i > 1 && lines[1].is_empty() { 2 } else { 1 }
+    let body = if from < i { std.text.join(lines[from..i - 1].to_vec(), "\n") } else { "" }
+    .Some(Item { id, title, body, about })
+}
+
+priv fn Item.say(i: Item, name: str) -> str { i.about.get_cloned(name) ?? "" }
+
+/// "2026-01-02T03:04:05.678Z" in the time of here.
+priv fn joplin_time(t: str, zone: i64) -> str { let plain = t.replace("-", "").replace(":", ""); moment(read_stamp(plain), zone) }
+
+fn read_joplin(all: Vec<Entry>, root: str, zone: i64) -> Brought {
+    let out = Brought { app: "Joplin" }
+    let (items, files): (Vec<Item>, Map<str, u64>) = ([], std.Map.new())
+    for i in 0..all.len() {
+        let (stem, end) = cut_name(all[i].path)
+        if all[i].path.contains("resources/") { files.insert(stem, i); continue }
+        if std.text.lower(end) == ".md" && read_item(std.text.from_utf8_lossy(all[i].bytes.view_of())) is .Some(one) { items.push(one) }
+    }
+    let (folders, tags, places, tagged): (Map<str, (str, str)>, Map<str, str>, Map<str, str>, Map<str, Vec<str>>) = (std.Map.new(), std.Map.new(), std.Map.new(), std.Map.new())
+    let names = Names {}
+    for it in items {
+        match it.say("type_") {
+            "2" => folders.insert(it.id.clone(), (it.title.clone(), it.say("parent_id")))
+            "5" => tags.insert(it.id.clone(), it.title.clone())
+            "4" => {
+                let at = files.get_cloned(it.id) ?? { out.left.push("${it.title}: this file is not in the export."); continue }
+                let (stem, end) = cut_name(it.title)
+                let ext = it.say("file_extension")
+                let to = names.take("$root/files", if stem.is_empty() { it.id.clone() } else { stem }, if !end.is_empty() { std.text.lower(end) } else if ext.is_empty() { end_for(it.say("mime")) } else { ".$ext" })
+                places.insert(":/${it.id}", to.clone())
+                out.files.push(Entry { path: to, bytes: all[at].bytes.clone() })
+            }
+            _ => {}
+        }
+    }
+    for it in items {
+        if it.say("type_") != "6" { continue }
+        let name = tags.get_cloned(it.say("tag_id")) ?? continue
+        let has = tagged.get_cloned(it.say("note_id")) ?? []
+        has.push(name)
+        tagged.insert(it.say("note_id"), has)
+    }
+    for it in items {
+        if it.say("type_") != "1" { continue }
+        let (path, up) = (Vec<str>.new(), it.say("parent_id"))
+        // Folders may lie in folders. A circle ends here.
+        for _ in 0..50 {
+            let (name, more) = folders.get_cloned(up) ?? break
+            path.push(from_html.file_name(name, 120))
+            up = more
+        }
+        path.push(root.clone())
+        path.reverse()
+        places.insert(":/${it.id}", names.take(std.text.join(path, "/"), it.title, ".md"))
+    }
+    for it in items {
+        if it.say("type_") != "1" { continue }
+        if it.say("encryption_applied") == "1" { out.left.push("${if it.title.is_empty() { it.id.clone() } else { it.title.clone() }}: locked by Joplin. Export it after Joplin has unlocked it."); continue }
+        let to = places.get_cloned(":/${it.id}") ?? continue
+        let source = it.say("source_url")
+        let all: Vec<(str, str)> = [("created", joplin_time(it.say("user_created_time"), zone)), ("updated", joplin_time(it.say("user_updated_time"), zone)), ("source", if source.is_empty() { "" } else { from_html.quoted(source) }), ("tags", tag_list(tagged.get_cloned(it.id) ?? []))]
+        if it.say("is_todo") == "1" { all.push(("done", if it.say("todo_completed") == "0" || it.say("todo_completed").is_empty() { "false" } else { "true" })) }
+        out.pages.push(Page { path: to, text: "${props(all)}${relink(shown_pictures(it.body, places), "", places).trim_end()}\n" })
+    }
+    out
+}
+
+/// Pictures that are written as HTML, which Joplin does to keep their size.
+priv fn shown_pictures(text: str, places: Map<str, str>) -> str {
+    let out = ""
+    let from: u64 = 0
+    while true {
+        let at = text.find_from("<img ", from) ?? break
+        let end = text.find_from(">", at) ?? break
+        let tag = text[at..end + 1].clone()
+        out.push(text[from..at])
+        let id = tag.find(":/") ?? tag.len()
+        let key = if id + 34 <= tag.len() && tag.is_char_boundary(id + 34) { tag[id..id + 34].clone() } else { "" }
+        out.push(if places.get_cloned(key) is .Some(p) { "![[$p]]" } else { tag })
+        from = end + 1
+    }
+    out.push(text[from..])
+    out
+}

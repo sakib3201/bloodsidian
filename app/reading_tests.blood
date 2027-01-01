@@ -193,7 +193,7 @@ test "clicking a link follows it, and a click on a folder opens it once" {
         let s = garden()
         s.open("a.md", "", false)
         send(mut s, .ScrollNote { dy: 0.0 })
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         let (x, y) = link_middle(s, "b")
@@ -230,7 +230,7 @@ test "quick open works with the keyboard alone" {
         let s = garden()
         s.open("a.md", "", false)
         send(mut s, .Top)
-        let w = ui.Scene.new<Msg>(1200.0, 800.0)
+        let w = new_scene(1200.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         w.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, update)
@@ -257,7 +257,7 @@ test "the button beside the tabs hides the sidebar and brings it back" {
         for width in [1400.0f32, 700.0] {
             s.resize(width, 800.0)
             s.prepare()
-            let w = ui.Scene.new<Msg>(width, 800.0)
+            let w = new_scene(width, 800.0)
             let shell = ui.FakeShell {}
             for want in [false, true] {
                 w.invalidate()
@@ -285,7 +285,7 @@ test "in a window as small as a phone's the sidebar lies over the note, and goes
         s.resize(390.0, 780.0)
         s.prepare()
         assert s.side_width() == 0.0 && !s.shows_sidebar() && s.note_width() == 390.0 - 2.0 * s.look.space.side_slim
-        let w = ui.Scene.new<Msg>(390.0, 780.0)
+        let w = new_scene(390.0, 780.0)
         let shell = ui.FakeShell {}
         press_at(mut s, mut w, mut shell, 20.0, 16.0)
         assert s.drawer && s.sidebar
@@ -309,4 +309,61 @@ test "in a window as small as a phone's the sidebar lies over the note, and goes
         s.resize(1200.0, 800.0)
         assert s.side_width() > 0.0
     }
+}
+
+test "the buttons of a code block cover none of its first line" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, vault.Files.Disk, HalfWide, NoBoard } {
+        for (text, low) in [("short", false), (std.text.join(["word" for _ in 0..60], " "), true)] {
+            let s = note_with("```sh\n$text\n```\n")
+            s.may_edit = false
+            turn(mut s)
+            let row = s.pane.reader.rows[0]
+            assert (row.extra.drop > 0.0) == low
+            // A click must find the letters where they are drawn.
+            let f = s.pane.reader.fields(0, s.look)[0]
+            assert f.y == row.above + row.pad_top + s.look.space.code_pad + row.extra.drop
+        }
+    }
+}
+
+test "a file that was there before and still is changes only what it says, and everything else is listed anew" {
+    provide { std.sys.MemFs, vault.Files.Disk, HalfWide } {
+        // One takes in the paths that changed, the other lists the vault each time. First only reading, then writing.
+        for writes in [false, true] { check_taking_in(writes) }
+    }
+}
+
+priv fn check_taking_in(writes: bool) needs { std.sys.Fs, vault.Files, Ruler } {
+    let (short, whole) = (garden(), garden())
+    short.may_edit = writes
+    whole.may_edit = writes
+    short.open("b.md", "", false)
+    whole.open("b.md", "", false)
+    send(mut short, .Top)
+    send(mut whole, .Top)
+    for step in 0u64..11 {
+        let changed: Vec<str> = match step {
+            8 => { put("/g/b.md", "![[a]] shows\n\n![[a]]\n"); ["b.md"] }
+            9 => { put("/g/a.md", "another A"); ["a.md"] }
+            10 => { put("/g/b.md", "[[a]] and [[gone]]"); ["b.md"] }
+            0 => { put("/g/b.md", "# Other\n\n[[a]] and [[new]]\n"); ["b.md"] }
+            1 => { put("/g/new.md", "n"); ["new.md"] }
+            2 => { put("/g/new.md", "more"); ["new.md", "b.md"] }
+            3 => { put("/g/deep/one.md", "in a folder"); ["deep", "deep/one.md"] }
+            4 => { put("/g/deep/two.png", "no picture"); ["deep/two.png"] }
+            5 => { try { std.sys.Fs.remove("/g/new.md")? } catch { std.sys.IoError { .. } => assert false }; ["new.md", "b.md"] }
+            6 => { put("/g/b.md", "the end"); put("/g/last.md", "x"); [""] }
+            _ => { put("/g/b.md", "again"); ["b.md", "b.md"] }
+        }
+        short.heard(changed)
+        whole.heard(changed)
+        short.take_in(changed)
+        whole.refresh(vault.list_all("/g"))
+        short.prepare()
+        whole.prepare()
+        assert short.tree.entries == whole.tree.entries
+        assert short.lib.index.paths == whole.lib.index.paths && short.lib.notes == whole.lib.notes
+        assert short.pane.reader.page.note == whole.pane.reader.page.note && short.pane.reader.message == whole.pane.reader.message
+    }
+    assert vault.is_still_there("/g", "deep/one.md") && !vault.is_still_there("/g", "deep") && !vault.is_still_there("/g", "new.md") && !vault.is_still_there("/g", "no/where.md")
 }

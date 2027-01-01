@@ -7,11 +7,14 @@ pub struct GraphDone { id: u64, at: Vec<draw.Pt> }
 
 pub fn place_job(job: GraphJob) -> GraphDone { GraphDone { id: job.id, at: draw.place_graph(job.count, job.ties) } }
 
+/// The same with several threads.
+pub fn place_job_together(job: GraphJob) -> GraphDone needs { std.tasks.Tasks } { GraphDone { id: job.id, at: draw.place_graph_together(job.count, job.ties) } }
+
 /// Runs on its own thread.
-fn place_graphs(jobs: std.sync.Channel<GraphJob>, done: std.sync.Channel<GraphDone>) {
+fn place_graphs(jobs: std.sync.Channel<GraphJob>, done: std.sync.Channel<GraphDone>) needs { std.tasks.Tasks } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
-        if done.send(place_job(job)) is .Err(_) { return }
+        if done.send(place_job_together(job)) is .Err(_) { return }
     }
 }
 
@@ -326,7 +329,10 @@ priv fn draw_dot_names(s: State, g: Graph, all: Vec<draw.Pt>, lit: Vec<bool>, mu
         if taken.len() >= NAMES_SHOWN { break }
         let name = s.kind.kit.cut(file_title(g.web.paths[i]), size, .Body, 220.0)
         let w = s.kind.kit.width(name, size, .Body) + 4.0
-        let at = draw.Area { x: all[i].x + g.radius(i) + 4.0, y: all[i].y - line / 2.0, w, h: line }
+        // A name that would leave the window stands on the other side of its dot.
+        let right = all[i].x + g.radius(i) + 4.0
+        let left = all[i].x - g.radius(i) - 2.0 - w
+        let at = draw.Area { x: if right + w > s.width && left >= 0.0 { left } else { right }, y: all[i].y - line / 2.0, w, h: line }
         if taken.any({ t => t.meets(at) }) { continue }
         // In a small graph there is time to keep names off the other dots as well.
         if all.len() <= 600 && all.any({ q => at.holds(q.x, q.y) }) { continue }
@@ -341,18 +347,22 @@ priv fn draw_graph_head(s: State, g: Graph, mut v: ui.View<Msg>) {
     let line = look.text.hit.line
     let slim = s.is_slim()
     let (near, fit, close): (f32, f32, f32) = if slim { (76.0, 72.0, 56.0) } else { (140.0, 90.0, 90.0) }
+    let near = wide_for(s.kind.kit, if g.near { tr(look, "All notes") } else if slim { tr(look, "Neighbours") } else { tr(look, "Around this note") }, near)
+    let fit = wide_for(s.kind.kit, tr(look, "Show all"), fit)
+    let close = wide_for(s.kind.kit, tr(look, "Close"), close)
     let tools = near + fit + close
     v.row("head", ui.Box { h: .Fixed(line + 24.0), pad: ui.Insets.all(12.0) }) { mut v =>
-        let said = if g.busy && g.at.is_empty() { tr(look, "Placing the notes…") } else {
+        let said = if g.busy && g.at.is_empty() { tr(look, "Drawing the graph…") } else {
             let (n, m) = (g.web.paths.len(), g.web.ties.len())
-            let base = "${count_of(look, n, "note")}, ${count_of(look, m, "link")}"
+            let both = "${count_of(look, n, "note")}, ${count_of(look, m, "link")}"
+            let base = if s.kind.kit.width(both, look.text.hit.size, .Body) > std.num.max(s.width - 24.0 - tools - 20.0, 70.0) { count_of(look, n, "note") } else { both }
             if g.over is .Some(o) && o < n { "${file_title(g.web.paths[o])}: ${g.web.near[o].len()} linked" } else { base }
         }
         v.stack("said", ui.Box { w: .Fixed(std.num.max(s.width - 24.0 - tools - 10.0, 80.0)), h: .Fixed(line) }) { mut v =>
             let w = std.num.max(s.width - 24.0 - tools - 20.0, 70.0)
             write_line(mut v, s.kind.kit.cut(said, look.text.hit.size, .Body, w), mark_at(8.0, w, look.text.hit, rgb(look.color.text), .Body))
         }
-        draw_tool("near", if g.near { tr(look, "All notes") } else if slim { tr(look, "Nearby") } else { tr(look, "Around this note") }, near, g.near, look, mut v, .Graph { act: .Near })
+        draw_tool("near", if g.near { tr(look, "All notes") } else if slim { tr(look, "Neighbours") } else { tr(look, "Around this note") }, near, g.near, look, mut v, .Graph { act: .Near })
         draw_tool("fit", tr(look, "Show all"), fit, false, look, mut v, .Graph { act: .Fit })
         draw_tool("close", tr(look, "Close"), close, false, look, mut v, .Graph { act: .Close })
     }

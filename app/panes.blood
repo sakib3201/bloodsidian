@@ -7,6 +7,8 @@ pub struct Pane {
     active: u64 = 0
     /// Reading files is left to the window loop.
     wanted: Option<Goal> = .None
+    /// Where to go in a PDF once its pages are known.
+    waits: Option<Goal> = .None
     /// The code block that was just copied.
     copied: Option<u64> = .None
     /// The cursor is in the note.
@@ -90,11 +92,14 @@ pub fn State.keep_step(mut s: State) needs { vault.Files } {
 pub fn State.pictures(s: State) -> Vec<str> {
     let out = s.pane.reader.pictures()
     if s.other is .Some(o) { for p in o.reader.pictures() { if !out.contains(p) { out.push(p.clone()) } } }
+    if s.cards.pane is .Some(c) { for p in c.reader.pictures() { if !out.contains(p) { out.push(p.clone()) } } }
     for h in s.sheet.sheet.pictures { if !out.contains(h.to) { out.push(h.to.clone()) } }
     out
 }
 
 pub fn State.picture_changed(mut s: State, path: str) {
+    if s.cards.on { s.cards.fresh = true }
+    if vault.is_pdf(path) { s.hear_paper(path) }
     s.pane.reader.picture_changed(path)
     if s.other is .None { return }
     s.flip()
@@ -115,7 +120,7 @@ fn State.divide(mut s: State, x: f32) {
 /// A message that came from one side. Scrolling with the wheel works without moving the keyboard there.
 fn State.update_side(mut s: State, right: bool, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.other is .None || s.right == right { return update(mut s, move msg, move cmds) }
-    if msg is .ScrollNote { .. } | .Over { .. } | .Peek { .. } | .Point { .. } | .Unpoint | .Slide { .. } | .SlideEnd | .Control { .. } | .Diff { .. } | .Play { .. } {
+    if msg is .ScrollNote { .. } | .Rail { .. } | .Over { .. } | .Peek { .. } | .Point { .. } | .Unpoint | .Slide { .. } | .SlideEnd | .Control { .. } | .Diff { .. } | .Play { .. } {
         s.flip()
         let out = update(mut s, move msg, move cmds)
         s.flip()
@@ -137,13 +142,15 @@ priv fn draw_pane(s: State, p: Pane, right: bool, mut v: ui.View<Msg>) {
         v.col("pane", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
             draw_tabs(s, p, right, mut v)
             v.row("work", ui.Box { h: .Fill }) { mut v =>
-                let gap = s.note_side()
+                let gap = s.side_in(right)
                 v.col("reader", ui.Box { h: .Fill, pad: ui.Insets { left: gap, right: gap } }) { mut v =>
                     draw_agent_marks(s, p, gap, mut v)
                     draw_arrows(s, p, gap, mut v)
-                    if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, mut v) }
+                    if s.clash_in(p) is .Some(c) { draw_conflict(s, p, c, mut v) } else { draw_reader(s, p, std.num.max(w - 2.0 * gap, 120.0), mut v) }
                 }
                 v.on_input() { move e => note_input(s, p, e, gap) }
+                // Everything to click in a note says which pointer it wants, or it would get this one.
+                if s.clash_in(p) is .None && (s.may_edit || s.over_arrow) { v.cursor(if s.over_arrow { .Pointer } else { .Text }) }
                 if s.shows_sections() { draw_sections(s, mut v) }
             }
         }
@@ -162,6 +169,7 @@ pub fn draw_panes(s: State, mut v: ui.View<Msg>) {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: sp.grip - sp.rule, y: 0.0, w: sp.rule, h: s.height }, fill: rgb(s.look.color.rule) })
         }
         v.on_drag() { e => .Some(.Divide { x: e.x }) }
+        v.cursor(.ResizeEW)
         if s.right { draw_pane(s, s.pane, true, mut v) } else { draw_pane(s, o, true, mut v) }
     }
 }

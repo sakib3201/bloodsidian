@@ -1,0 +1,58 @@
+namespace from_html
+
+priv fn md(text: str) -> str { convert(text, "https://x.org/a/b").with([]) }
+
+test "words, lists, code and tables become Markdown" {
+    assert md("<p>A <b>bold </b>and <i>x</i>, <a href='../c?d=1 2'>a link</a><br>next <code>a`b</code></p>") == "A **bold** and *x*, [a link](https://x.org/c?d=1%202)\nnext `` a`b ``"
+    assert md("<h2>Title <a href='#t'>#</a></h2>text<hr><blockquote><p>one</p><p>two</p></blockquote>") == "## Title\n\ntext\n\n---\n\n> one\n>\n> two"
+    assert md("<ul><li>a<ul><li>b</li></ul></li><li><input type=checkbox checked> done</li></ul><ol start=3><li><p>c</p><p>d</p></li><li>e</li></ol>") == "- a\n  - b\n- [x] done\n\n3. c\n\n   d\n4. e"
+    assert md("<div class='highlight highlight-source-rust'><pre>fn  a() {\n  <span>b</span>\n}\n</pre></div>") == "```rust\nfn  a() {\n  b\n}\n```"
+    assert md("<table><tr><th>A<th>B<tr><td rowspan=2>1|2<td><b>x</b><tr><td>y</table>") == "| A | B |\n| --- | --- |\n| 1\\|2 | **x** |\n|  | y |"
+    assert md("<p>E = <math><annotation encoding='application/x-tex'>{\\displaystyle mc^2}</annotation></math> H<sub>2</sub>O</p>") == "E = $$mc^2$$ H₂O"
+    assert md("<p><img src='/p.png' alt='a pic' width=300><img src=/dot.gif width=1 height=1></p>") == "![a pic](https://x.org/p.png)"
+}
+
+test "formulas that carry no TeX are written from their MathML" {
+    assert md("<math display=block><msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><mfrac><mi>π</mi><msqrt><mi>x</mi></msqrt></mfrac><mo>≤</mo><msubsup><mo>∑</mo><mn>1</mn><mi>n</mi></msubsup></math>") == "$$$$\na^{2}+\\frac{\\pi }{\\sqrt{x}}\\le {\\sum }_{1}^{n}\n$$$$"
+    assert md("<p>one<br><br><br>two<br>three <input type=checkbox></p>") == "one\n\ntwo\nthree"
+    assert without_site("News | The Blog", "blog.the.org", "") == "News" && without_site("A | B", "x.org", "") == "A | B" && without_site("A - My Site", "x.org", "My Site") == "A"
+}
+
+test "a formula in many others is read in a moment" {
+    let t = "<mi>x</mi>"
+    for _ in 0..40 { t = "<mrow><msup>$t<mn>2</mn></msup></mrow>" }
+    assert md("<p><math>$t</math></p>").count("^{2}") == 40
+}
+
+test "words of a page never turn into signs, and scripts never into words" {
+    assert md("<p>2 * 3 * 4 a_b _c_ [x] #tag <span>&lt;b&gt;</span></p><p>- no list</p><p>1. no list</p><p># no</p>") == "2 \\* 3 \\* 4 a_b \\_c\\_ \\[x] \\#tag \\<b>\n\n\\- no list\n\n1\\. no list\n\n\\# no"
+    assert md("<p>a<script>alert(1)</script><style>p{}</style><a href='javascript:alert(1)'>b</a><span hidden>c</span></p>") == "ab"
+    assert md("<p>\u{1}0\u{1} <b> </b>ক<b>ü</b></p>") == "0 ক**ü**"
+}
+
+test "pictures get the files they were saved as" {
+    let m = convert("<p><img src=a.png><img src=b.png><img src=a.png></p>", "https://x.org/")
+    assert m.pictures.len() == 2 && m.pictures[0].url == "https://x.org/a.png"
+    assert m.with([.Some("a 1.png")]) == "![[a 1.png]]![](https://x.org/b.png)![[a 1.png]]"
+}
+
+const SITE: str = "<html><head><title>The garden in May – Example Site</title><meta property='og:title' content='The garden in May'><meta name=author content='A. Writer'><meta property='article:published_time' content='2026-05-02T10:00:00Z'><link rel=canonical href='/garden'></head><body><nav><a href=/>Home</a></nav><div class=sidebar><p>Other things that one can read, and more of them, and more.</p></div><div id=content><div class=post><h1>The garden in May</h1><p>The beans are out, the peas too, and it rained for three days in a row.</p><div class='share-buttons'><a href=/tw>Tweet</a></div><p>Tomatoes wait, because the nights are cold, and the glass house is full of them already.</p><aside><p>Read also this, and that.</p></aside></div></div><footer><p>Copyright, all of it, by all of us, in all years.</p></footer></body></html>"
+
+test "the article is found among menus, and the page says who wrote it" {
+    let p = read_page(SITE, "https://example.org/garden?utm=1") ?? Page {}
+    assert p.title == "The garden in May" && p.author == "A. Writer" && p.published == "2026-05-02" && p.address == "https://example.org/garden"
+    assert p.body.with([]) == "The beans are out, the peas too, and it rained for three days in a row.\n\nTomatoes wait, because the nights are cold, and the glass house is full of them already."
+    assert read_page("<html><body><script>app()</script></body></html>", "https://a.b/") is .None
+}
+
+test "nothing that a page may hold stops the reader" (seed: u64) {
+    let d = std.rand.seeded(seed)
+    let parts: [str; 22] = ["<ul>", "<li>", "</ul>", "<table>", "<tr>", "<td rowspan=3 colspan=2>", "</table>", "<b>", "</b>", "<p>", "<pre>", "</pre>", "<a href='//x'>", "</a>", "<br>", "ক ü", "*`_", "<img src=a>", "<sup>2</sup>", "<input type=checkbox>", "<blockquote>", "|#$$"]
+    for _ in 0..60 {
+        let text: str = ""
+        for _ in 0..d.below(40) { text.push(parts[d.below(22)]) }
+        let m = convert(text, "https://x.org/")
+        assert !m.with([]).contains("\u{1}")
+        let _ = read_page(text, "https://x.org/")
+    }
+}

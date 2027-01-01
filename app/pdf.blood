@@ -1,0 +1,184 @@
+/// PDFs: each page is a picture on a page of the reader, so tabs, two sides and places to come back to work as for notes.
+/// They are only looked at. `pdftoppm` draws a page once it comes into view, and `pdfinfo` says how large all of them are.
+namespace bloodsidian
+
+/// The pages of a PDF: how large each is, or why there are none.
+pub enum Paper { Waiting, Open { sizes: Vec<(f32, f32)> }, Bad { why: str } }
+
+pub service Pdf {
+    fn sizes(file: str) -> Result<Vec<(f32, f32)>, str>
+    /// Pages count from 1.
+    fn draw(file: str, page: u64) -> Result<Raster, str>
+}
+
+/// What stands between the file and the number of the page in the name of a page's picture.
+const PAGE_SIGN: str = ".pdf#page="
+/// The longest side of a drawn page, in points of the picture.
+const PAGE_LONG: u64 = 2000
+const MOST_PAGES: u64 = 5000
+/// A page may not become wider on a large screen.
+const PAGE_WIDEST: f32 = 1000.0
+/// So many pages above and below what is seen are kept.
+const PAGES_NEAR: u64 = 3
+/// Pages that are drawn at once. Others wait, and are forgotten when they have left the view.
+const PAGES_AT_ONCE: u64 = 2
+
+/// Files that are only looked at, so they never get a draft.
+fn is_read_only(path: str) -> bool { is_base(path) || vault.is_pdf(path) }
+
+/// The name of a page's picture, such as `a/b.pdf#page=3`.
+fn page_name(path: str, page: u64) -> str { "$path#page=$page" }
+
+/// The file and the page behind such a name.
+fn page_in(name: str) -> Option<(str, u64)> {
+    let at = std.text.lower(name).rfind(PAGE_SIGN) ?? return .None
+    // Small letters can be longer than large ones, and then the places differ.
+    if !name.is_char_boundary(at + 4) || !std.text.lower(name[at + 4..]).starts_with("#page=") { return .None }
+    .Some((name[0..at + 4].clone(), std.text.parse_u64(name[at + 10..]) ?? return .None))
+}
+
+/// The page that the part of a link names: `page=3`, also when more follows as other programs write it. The first page otherwise.
+fn page_of_part(part: str) -> u64 {
+    for p in part.split("&") { if p.starts_with("page=") { return std.num.max(std.text.parse_u64(p[5..]) ?? 1, 1) } }
+    1
+}
+
+fn pdf_page(path: str, count: u64) -> Page {
+    let page = Page { path: path.clone() }
+    // The text is never seen. It tells one page from another when the place is kept.
+    for i in 1..=count { page.note.blocks.push(note.Block { kind: .Embed, start: 0, end: 0, target: page_name(path, i), text: note.Text { plain: "$i" } }) }
+    page
+}
+
+/// Shows the PDF, or asks for its pages first. `State.hear_paper` goes on when they are known.
+fn State.open_pdf(mut s: State, path: str, view: f32) {
+    s.pane.reader = match s.pics.papers.get_view(path) {
+        .Some(.Open { sizes }) => Reader.open(pdf_page(path, sizes.len()), view, s.look)
+        // As a paragraph, so that all of it can be read in a small window.
+        .Some(.Bad { why }) => Reader.open(Page { path: path.clone(), note: note.Note { blocks: [note.Block { kind: .Para, start: 0, end: 0, text: note.Text { plain: tr(s.look, "Could not show {}: {}.", [path.clone(), tr(s.look, why.clone())]) } }] } }, view, s.look)
+        _ => Reader.say(tr(s.look, "Loading {}…", [path.clone()]))
+    }
+    s.pane.waits = .None
+    if !s.pics.papers.contains(path) {
+        s.pics.papers.insert(path.clone(), .Waiting)
+        s.pics.jobs.push(path.clone())
+    }
+}
+
+/// The pages of the PDF at `path` are known. Each side that shows it goes to where it wanted to be.
+fn State.hear_paper(mut s: State, path: str) {
+    for _ in 0..2 {
+        if s.path() == path && s.pane.wanted is .None && !s.pane.reader.message.is_empty() {
+            s.pane.wanted = .Some(s.pane.waits.clone() ?? Goal { path: path.clone(), spot: s.readings.get_cloned(path) })
+            s.pane.waits = .None
+        }
+        if s.other is .None { return }
+        s.flip()
+    }
+}
+
+/// The page at the top of the view, or the next one when less than half of it is left.
+fn State.pdf_page_now(s: State) -> Option<u64> {
+    if !vault.is_pdf(s.path()) || s.pane.reader.rows.is_empty() || !(s.pics.papers.get_view(s.path()) is .Some(.Open { .. })) { return .None }
+    let r = s.pane.reader
+    let i = std.num.min(r.list.anchor.row, r.rows.len() - 1)
+    let down = ui.engine.points(r.list.offset() - r.list.rows.top(i))
+    .Some(std.num.min(if down > r.rows[i].tall / 2.0 { i + 2 } else { i + 1 }, r.rows.len()))
+}
+
+/// Copies a link that leads to the page on show.
+fn State.copy_page_link(mut s: State) {
+    let page = s.pdf_page_now() ?? return
+    let (path, name) = (s.path(), std.path.file_name(s.path()) ?? "")
+    let short = if s.lib.path_for(name, "") is .Some(p) && p == path { name } else { path }
+    s.errands.clip = .Some("[[${page_name(short, page)}]]")
+    s.notice = tr(s.look, "Link to page {} copied.", ["$page"])
+}
+
+/// The pictures of pages near what the reader shows.
+fn Reader.near_pages(r: Reader, mut out: Vec<str>) {
+    let at = r.list.shown()
+    for i in at.first - std.num.min(at.first, PAGES_NEAR)..std.num.min(at.end + PAGES_NEAR, r.rows.len()) {
+        let b = r.page.note.blocks.get_view(r.rows[i].block) ?? continue
+        if b.kind is .Embed && page_in(b.target) is .Some(_) && !out.contains(b.target) { out.push(b.target.clone()) }
+    }
+}
+
+priv fn State.near_pages(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    s.pane.reader.near_pages(mut out)
+    if s.other is .Some(o) { o.reader.near_pages(mut out) }
+    if s.cards.pane is .Some(c) { c.reader.near_pages(mut out) }
+    out
+}
+
+/// What should be read or drawn now.
+fn State.next_pictures(mut s: State) -> Vec<str> {
+    if s.pics.jobs.is_empty() { return [] }
+    let near = s.near_pages()
+    let (out, wait) = (Vec<str>.new(), Vec<str>.new())
+    for path in s.pics.jobs.clone() {
+        if page_in(path) is .None { out.push(path.clone()) } else if !near.contains(path) { let _ = s.pics.items.remove(path) } else if s.pics.drawing < PAGES_AT_ONCE {
+            s.pics.drawing += 1
+            out.push(path.clone())
+        } else { wait.push(path.clone()) }
+    }
+    s.pics.jobs = move wait
+    out
+}
+
+/// Frees the pages that are far from what is seen. Each takes about 12 MB.
+fn State.drop_far_pages(mut s: State, mut sh: ui.Window) needs { ui.WindowHost } {
+    if s.pics.items.len() <= 2 * PAGES_NEAR { return }
+    let near: Option<Vec<str>> = .None
+    for path in s.pics.items.keys() {
+        if page_in(path) is .None || s.pics.items.get_view(path) is .Some(.Waiting) { continue }
+        if near is .None { near = .Some(s.near_pages()) }
+        if near is .Some(n) && !n.contains(path) { s.pics.drop_one(path, mut sh) }
+    }
+}
+
+/// Forgets a PDF whose file changed.
+fn Pictures.drop_paper(mut p: Pictures, path: str, mut sh: ui.Window) needs { ui.WindowHost } {
+    let _ = p.papers.remove(path)
+    for k in p.items.keys() { if page_in(k) is .Some((of, _)) && of == path { p.drop_one(k, mut sh) } }
+}
+
+/// What `pdfinfo` says about the pages: `Page    4 size:  612 x 792 pts (letter)` and `Page    4 rot:   90`.
+fn read_sizes(said: str) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for l in said.lines() {
+        let w = [x.clone() for x in l.split(" ") if !x.is_empty()]
+        if w.len() < 4 || w[0] != "Page" { continue }
+        if w[2] == "size:" && w.len() >= 6 && out.len() < MOST_PAGES {
+            out.push((std.num.max(std.num.parse_f32(w[3]) ?? 612.0, 1.0), std.num.max(std.num.parse_f32(w[5]) ?? 792.0, 1.0)))
+        } else if w[2] == "rot:" && (w[3] == "90" || w[3] == "270") && !out.is_empty() {
+            let (a, b) = out[out.len() - 1]
+            out[out.len() - 1] = (b, a)
+        }
+    }
+    out
+}
+
+/// A picture as `pdftoppm` writes it: `P6`, the two sides, 255, and three bytes for each point.
+fn read_ppm(b: [u8]) -> Option<Raster> {
+    if b.len < 12 || b[0] != 'P' || b[1] != '6' { return .None }
+    let (at, n) = (2u64, Vec<u64>.new())
+    while n.len() < 3 {
+        while at < b.len && (b[at] == ' ' || b[at] == '\n') { at += 1 }
+        let (v, from) = (0u64, at)
+        while at < b.len && b[at] >= '0' && b[at] <= '9' && at - from < 6 { v = v * 10 + (b[at] - '0').to_u64(); at += 1 }
+        if at == from { return .None }
+        n.push(v)
+    }
+    at += 1
+    let (w, h) = (n[0], n[1])
+    if w == 0 || h == 0 || n[2] != 255 || w * h > MOST_PIXELS || at + w * h * 3 > b.len { return .None }
+    let pixels = Vec<u8>.filled(w * h * 4, 255)
+    for i in 0..w * h {
+        pixels[i * 4] = b[at + i * 3]
+        pixels[i * 4 + 1] = b[at + i * 3 + 1]
+        pixels[i * 4 + 2] = b[at + i * 3 + 2]
+    }
+    .Some(Raster { w, h, pixels: move pixels, full_w: w, full_h: h })
+}

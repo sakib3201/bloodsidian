@@ -25,3 +25,12 @@ views:
     order:
       - file.name
       - status
+  - type: cards
+    name: Covers
+    image: note.cover
+    cardSize: 190
+    order:
+      - file.name
+      - rating
+      - status
+      - author

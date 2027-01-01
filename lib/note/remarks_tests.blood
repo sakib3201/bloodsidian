@@ -85,8 +85,53 @@ test "reading again after a change gives what reading all gives, also with remar
         let piece = parts[rng.below(parts.len())].clone()
         let was = reaches_far(src)
         src = "${src[0..at]}$piece${src[at..]}"
-        n.reread(src, Change { at, deleted: 0, inserted: piece.len() }, was)
+        let _ = n.reread(src, Change { at, deleted: 0, inserted: piece.len() }, was)
         assert n == read(src)
         for b in n.blocks { if b.cells.is_empty() { assert b.trace(src, 0).len() == b.text.plain.len() + 1 } }
     }
+}
+
+test "the quick look for signs that reach far finds what a plain search finds" (seed: u64) {
+    let r = seed
+    let signs = ["]", ":", "^", "[", "%", "<", "!", "-", "<!-", "ü"]
+    for _ in 0..400 {
+        let text = ""
+        for _ in 0..40 {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            // Mostly plain letters, so that many texts have none of the signs.
+            let k = (r >> 33) % 60
+            text = if k < 10 { "$text${signs[k]}" } else { "${text}a" }
+        }
+        assert reaches_far(text) == (text.contains("]:") || text.contains("^[") || text.contains("%%") || text.contains("<!--"))
+    }
+    for text in ["", "]", "]:", "<!-", "<!--", "0123456789abcde]:", "0123456789abcdef]:", "0123456789abcd<!--"] {
+        assert reaches_far(text) == (text.contains("]:") || text.contains("<!--"))
+    }
+}
+
+test "after a change, a look at its surroundings tells whether the text reaches far now" (seed: u64) {
+    let r = seed
+    let signs = ["]", ":", "^", "[", "%", "<", "!", "-", "<!-", "ü", "--", "a"]
+    let seen: u64 = 0
+    for _ in 0..3000 {
+        let parts: Vec<str> = []
+        for _ in 0..12 {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            parts.push(signs[(r >> 33) % 12].clone())
+        }
+        // Three parts: before the change, what it takes out, and after it. The last part is what it puts in.
+        let (front, out) = (joined(parts[0..4]), joined(parts[4..6]))
+        let (back, words) = (joined(parts[6..10]), if r >> 40 & 1 == 0 { "" } else { joined(parts[10..12]) })
+        if reaches_far("$front$out$back") { continue }
+        seen += 1
+        let now = "$front$words$back"
+        assert reaches_far_after(now, Change { at: front.len(), deleted: out.len(), inserted: words.len() }) == reaches_far(now)
+    }
+    assert seen > 100
+}
+
+priv fn joined(parts: [str]) -> str {
+    let out = ""
+    for p in parts { out.push(p) }
+    out
 }

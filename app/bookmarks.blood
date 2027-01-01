@@ -8,7 +8,7 @@ fn State.bookmark(mut s: State) {
     let path = s.path()
     if path.is_empty() { return }
     if s.marks.contains(path) { s.marks.retain() { p => p != path } } else if s.marks.len() == MARKS_SHOWN {
-        s.notice = tr(s.look, "There is room for {} bookmarks. Open one of them and press Ctrl+Shift+K to take it out.", ["${MARKS_SHOWN}"])
+        s.notice = tr(s.look, "You can have {} bookmarks. To remove one, open it and press Ctrl+Shift+K.", ["${MARKS_SHOWN}"])
         return
     } else { s.marks.push(path) }
     s.touched = true
@@ -50,5 +50,5 @@ fn State.reopen(mut s: State) {
         s.open(path, "", true)
         return
     }
-    s.notice = tr(s.look, "No tab was closed since the app was opened.")
+    s.notice = tr(s.look, "No closed tab to reopen.")
 }
